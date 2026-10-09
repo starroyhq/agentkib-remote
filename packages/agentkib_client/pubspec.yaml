@@ -1,0 +1,12 @@
+name: agentkib_client
+description: Typed HTTP and SSE client for AgentKib remote hosts.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.11.0
+dependencies:
+  http: ^1.6.0
+  uuid: ^4.5.3
+dev_dependencies:
+  test: ^1.29.0
+  lints: ^6.0.0

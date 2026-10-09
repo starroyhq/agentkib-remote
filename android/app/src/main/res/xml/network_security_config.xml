@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Android cannot express dynamic RFC1918 CIDRs in domain-config.
+         LAN HTTP therefore also requires the Dart private-address allowlist,
+         user consent, and redirect rejection. Cloud origins remain HTTPS-only. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">agentkib.com</domain>
+    </domain-config>
+</network-security-config>

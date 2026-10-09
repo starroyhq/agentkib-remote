@@ -1,0 +1,48 @@
+# agentkib_client
+
+AgentKib Remote 的纯 Dart HTTP + SSE 客户端，供 iOS / Android 使用，不依赖 Flutter。协议依据与合成数据见 `fixtures/manifest.json`；禁止把真实主机、凭证或会话数据放入 fixture。
+
+```dart
+final client = AgentKibClient(
+  connection: HostConnection.https(Uri.parse('https://your-host.example')),
+  credentialStore: platformSecureCredentials,
+  pendingStore: platformSecurePendingControls,
+);
+final access = await client.connect();
+final catalog = await client.catalog();
+final history = ConversationHistory();
+final sessionId = catalog.sessions.first.id;
+history.mergePage(await client.events(sessionId));
+final subscription = client.watchSession(sessionId).listen((update) {
+  final reread = history.applyStream(update);
+  // Render history.items; controls require update.connected && update.state.ready.
+  // On reread, capture history.generation before requesting the new first page.
+});
+// Cancel the subscription while backgrounded; recreate on foreground.
+await subscription.cancel();
+client.close();
+```
+
+一个实例只属于一个主机，并拥有注入的 `http.Client`；`close()` 会关闭请求、SSE 和 transport。默认凭证及 pending store 仅在内存中，应用必须注入操作系统安全存储实现。`CredentialStore` 和 `PendingControlStore` 不应记录其内容。
+
+同一持久存储交给替代实例之前，先关闭旧实例并 `await oldClient.closeAndWait()`，再创建新实例。已开始的系统安全存储写无法取消，这个屏障会排空其凭证与 pending 写；已关闭客户端的迟到 logout 不会清除新配对。
+
+HTTPS 直接读取 `/access`，使用独立、严格限制主机与路径的 cookie jar、同源 `Origin`、CSRF 和协议头。LAN 只接受带显式端口的 RFC1918 IPv4 HTTP 地址，先校验 `/info`，使用托管页面 Origin 与 bearer，不发送 cookie。LAN 附件上传不可用。HTTP 重定向不跟随；预览票据返回独立 HTTPS URL，客户端不向它传递控制凭证或自动请求它。
+
+`Access.protocolVersion != 2` 的旧主机可以读取 catalog、events 和 receipt，不能提交控制或订阅 SSE；界面应跳过不一定存在的 `/live`，保留历史阅读能力。功能按钮由 `Access.device` 和 `SessionCapabilities` 决定，服务端仍是权限与可用性的最终裁决者。
+
+所有控制在发送前持久化 UUID、操作、会话/工作区身份，绝不保存提示词、审批输入或答案。超时、连接断开等不确定写入返回 `ApiException(controlOutcome: 'unknown')`，保留 pending 且不自动重发。`reconcilePending()` 仅在精确 requestId、operation、目标匹配的明确回执或合法 legacy-prepared 回执到达后解锁；accepted 仅表示请求被接收。创建命令允许回执引入新会话 ID。不同主机、设备的 pending 隔离。
+
+流 reducer 的 `seq` 只用于投递顺序，控制 CAS 使用 `LiveState.revision`。UTF-16 offset 与 Web 一致；重放重叠必须匹配，缺口/冲突/epoch 更换须新快照，重连只发送已应用的 cursor，匹配 `session-ready` 才启用控制。访问撤销立即清空投影并结束订阅；控制回执变更、catalog invalidation 仍以 `HostEvent` 提供给应用处理。
+
+`ConversationHistory` 移植原 Web 的有序分页合并、native coverage、ephemeral 替换、截断前缀保留、删除墓碑和 history cache epoch。页面请求先捕获 `generation`，再通过 `mergePage(..., generation: captured)` 防止过期页复活内容；`older: true` 用于较早分页。应用应在同一分页方向串行读取，取消已失效主机/会话的请求。
+
+覆盖的 API 包括配对/撤销、catalog/history/live、send/stop/approve/answer、托管会话 create/adopt/release/reconcile、Codex/Claude settings/queue/goals/resources、高级会话操作、附件流式上传/取消/删除、文件/产物/预览票据/git diff、全文检索/定位/引用。`historyConfigure`/`historyClear`/`historyRebuild` 保留服务端 owner-only 边界，配对设备不应显示为已获授权的操作。
+
+验证：
+
+```sh
+dart pub get
+dart analyze
+dart test
+```

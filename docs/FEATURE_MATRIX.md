@@ -1,0 +1,26 @@
+# 功能对照与验收入口
+
+参考主机版本：`11db45587ea136d464a908b17268a3a4599d11eb`。本表记录实现入口与可复现检查，**不代表生产服务或实体设备已验收**。所有控制依赖电脑实际授予的权限、协议 v2、Agent 的能力和状态；只读旧主机不猜测控制协议。
+
+| 模块 | 实现入口 | 对应检查 |
+| --- | --- | --- |
+| 注册、登录、密码恢复 | `AccountRepository.login` 打开 `/#/native`；注册/恢复沿用账号网页 | `account_repository_test`、后端账号/网页测试；真机认证回调待验收 |
+| 密码、TOTP、恢复码、删除账号 | `SecurityScreen`、近期认证、恢复码一次展示 | 账号仓库测试、`state_lifecycle_test`；不使用生产账号 |
+| 登录会话、活动、电脑撤销 | `AccountListScreen`、`ComputersScreen` | 身份 generation 与确认弹窗隔离测试；后端真实 PostgreSQL 旧桌面兼容 |
+| 多电脑、独立配对、二维码、LAN | `HostRepository`、`ComputersScreen`、`ScannerScreen` | `host_repository_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
+| 工作区、筛选、搜索标题、归档、待处理中心 | `CatalogScreen`；主机 catalog invalidation 更新 | Widget/模拟器集成；待处理项跳入实时审批/问答列表 |
+| 历史分页、流式文本、Markdown/代码、工具活动、用量 | `ConversationController/Screen`、`ConversationHistory` | UTF-16、重复/乱序/缺口/墓碑/缓存epoch、历史与实时覆盖测试；300条消息模拟器流程 |
+| 发送、停止、审批、问答、回执 | `ConversationController.run`、`InteractionScreen`、客户端持久 pending store | 未知响应不重发、并发发送、过期问答/审批、精确回执、权限撤销测试；真实服务合成send/SSE/receipt |
+| 托管新建、检查、接管、释放、核对 | 新建会话表单、`AdvancedScreen`、独立 `reconcileManaged` | Agent路由契约；Claude fingerprint+显式确认；未知核对不重发，`reconciled:false`保留未确认状态；无真实付费模型任务 |
+| 模型、effort、权限、协作模式、service tier | `AdvancedScreen` settings 表单 | 只提交已编辑且writable字段；绑定读取revision；Codex与Claude分开处理 |
+| 插入、队列、目标、命名、归档、分叉 | `AdvancedScreen` | 高级控制测试及协议路由；队列只排序pending项目，Claude暂停/继续与Codex启动各自门控 |
+| 图片/文件选择、上传、取消、移除、资源引用 | 聊天composer、`ResourcePicker` | 流式上传/取消、版本删除、授权和主机隔离；系统选择器真机待验收 |
+| 工作区文件、产物、diff | `FilesScreen`；顶层文件入口与授权工作区选择 | controller测试，空catalog的无会话根目录、撤销和迟到隔离；目录/分页、worktree/staged/commit只读diff；主机引用ID不接受手机任意路径 |
+| 文本、图片、HTML、音视频、下载分享 | `ArtifactPreviewScreen` | HTTPS独立transport、无控制凭据、拒绝redirect、票据/权限撤销测试；系统媒体/分享真机待验收 |
+| PDF | 通过主机票据保存或分享给系统应用 | 与现有Web的打开/下载行为一致；不声称提供内嵌PDF阅读器 |
+| 全文历史、覆盖状态、相邻记录、上下文引用 | `HistorySearchScreen`、`HistoryController` | 哈希、UTF-16边界、8KiB片段、server resolve、撤销与迟到搜索隔离测试 |
+| 四语言、深浅主题、大字号、减少动效/透明度 | `Preferences`、本地文案、`kib_glass` | 四语言Widget及320宽1.8倍字、偏好持久化竞态；模拟器主题/弹窗实际操作 |
+| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | `packages/kib_glass` | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
+| 前后台、断线、切换、系统返回 | App/Conversation lifecycle + router | 模拟器集成、订阅取消、身份与授权切换测试；实体系统键盘组合输入仍需验收 |
+
+下载/导出单文件上限为64MiB，超限明确报错；上传沿用主机100MiB限制。历史引用最多5条，引用与最终消息限制由主机协议校验。后台推送、商店发布、生产部署和公共组件发布不属于本轮范围。

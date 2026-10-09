@@ -1,0 +1,503 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_mobile/conversations/conversation_controller.dart';
+import 'package:agentkib_mobile/conversations/conversation_screen.dart';
+import 'package:agentkib_mobile/conversations/advanced_screen.dart';
+import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'support/fakes.dart';
+import 'package:kib_glass/kib_glass.dart';
+
+void main() {
+  late HostRepository host;
+  late ScreenClient client;
+  var providerOwnsHost = false;
+  setUp(() async {
+    providerOwnsHost = false;
+    host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) => client = ScreenClient(connection),
+    );
+    await host.connect('https://synthetic.example.test');
+  });
+  tearDown(() {
+    if (!providerOwnsHost) host.dispose();
+  });
+  Future<void> chat(WidgetTester tester) async {
+    providerOwnsHost = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [hostProvider.overrideWith((ref) => host)],
+        child: MaterialApp(home: ConversationScreen(session: testSession())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    client.ready();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Chinese and emoji input are sent once, draft clears only on accepted result',
+    (tester) async {
+      await chat(tester);
+      await tester.enterText(find.byType(TextField), '你好 👩🏽‍💻\n下一行');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      expect(find.text('Accepted by computer'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'uncertain send preserves draft and exposes verification, without retry',
+    (tester) async {
+      await chat(tester);
+      client.onSend = () async {
+        client.pending = [
+          const PendingControl(
+            requestId: '6a44f107-15e7-41ab-a66d-f85bd9a84ace',
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException('network_unknown', controlOutcome: 'unknown');
+      };
+      await tester.enterText(find.byType(TextField), 'Only once');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Only once',
+      );
+      expect(find.byTooltip('Verify result'), findsOneWidget);
+      expect(
+        tester
+            .widget<KibGlassButton>(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is KibGlassButton && widget.semanticLabel == 'Send',
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+  testWidgets('revocation removes messages and composer immediately', (
+    tester,
+  ) async {
+    await chat(tester);
+    await tester.enterText(find.byType(TextField), 'private draft');
+    client.identity = Access.fromJson({'status': 'ended'});
+    host.synchronizeAccess();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(MessageCard), findsNothing);
+    expect(
+      find.text(
+        'Computer disconnected or changed. Return to the conversation list.',
+      ),
+      findsOneWidget,
+    );
+  });
+  testWidgets(
+    'question preserves multiple choices and blocks stale form submission',
+    (tester) async {
+      final question = UserQuestionRequest.fromJson({
+        'requestId': 'question-1',
+        'turnId': 'turn',
+        'supported': true,
+        'method': 'item/tool/requestUserInput',
+        'questions': [
+          {
+            'id': 'targets',
+            'question': 'Choose targets',
+            'multiSelect': true,
+            'allowCustom': true,
+            'options': [
+              {'label': 'iOS'},
+              {'label': 'Android'},
+            ],
+          },
+        ],
+      });
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'questions': [question.json],
+      });
+      final c = ConversationController(host, testSession());
+      await c.initialize();
+      client.ready();
+      await tester.pumpWidget(
+        MaterialApp(home: InteractionScreen(controller: c)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose targets'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('iOS'));
+      await tester.tap(find.text('Android'));
+      await tester.pump();
+      client.state = idleLive(2);
+      await tester.tap(find.widgetWithText(FilledButton, 'Answer'));
+      await tester.pumpAndSettle();
+      expect(client.lastAnswers, isNull);
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+  for (final edited in [false, true]) {
+    testWidgets(
+      'receipt verification consumes only the original draft (edited=$edited)',
+      (tester) async {
+        await chat(tester);
+        client.onSend = () async {
+          client.pending = [
+            const PendingControl(
+              requestId: 'unknown',
+              kind: 'send',
+              sessionId: 'session-test',
+            ),
+          ];
+          throw const ApiException(
+            'network_unknown',
+            controlOutcome: 'unknown',
+            requestId: 'unknown',
+          );
+        };
+        await tester.enterText(find.byType(TextField), 'original');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pumpAndSettle();
+        if (edited) {
+          await tester.enterText(find.byType(TextField), 'new thought');
+          await tester.pump();
+        }
+        client.acceptedReceipt = true;
+        client.pending = [];
+        await tester.tap(find.byTooltip('Verify result'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          edited ? 'new thought' : '',
+        );
+        expect(client.sends, 1);
+        expect(find.byTooltip('Verify result'), findsNothing);
+      },
+    );
+  }
+  testWidgets(
+    'tool activity opens full details and revocation removes private details',
+    (tester) async {
+      client.page = ConversationEventPage.fromJson({
+        'events': [
+          {
+            'id': 'tool',
+            'kind': 'tool-output',
+            'tool_name': 'Shell',
+            'content': 'private command output',
+          },
+        ],
+      });
+      await chat(tester);
+      expect(find.byType(Card), findsNothing);
+      await tester.tap(find.text('Shell · private command output'));
+      await tester.pumpAndSettle();
+      expect(find.text('private command output'), findsOneWidget);
+      client.identity = Access.fromJson({'status': 'ended'});
+      host.synchronizeAccess();
+      await tester.pumpAndSettle();
+      expect(find.text('private command output'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'approval displays command and complete context while unknown schema has no actions',
+    (tester) async {
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'approvals': [
+          {
+            'requestId': 'a',
+            'turnId': 'turn',
+            'method': 'future/action',
+            'supported': true,
+            'command': 'review command',
+            'context': {'network': 'review full network context'},
+            'availableDecisions': ['accept'],
+          },
+        ],
+      });
+      final c = ConversationController(host, testSession());
+      await c.initialize();
+      client.ready();
+      await tester.pumpWidget(
+        MaterialApp(home: InteractionScreen(controller: c)),
+      );
+      await tester.pumpAndSettle();
+      final details = tester
+          .widgetList<SelectableText>(find.byType(SelectableText))
+          .map((value) => value.data ?? '')
+          .join();
+      expect(details, contains('review command'));
+      expect(details, contains('review full network context'));
+      expect(find.byType(OutlinedButton), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+  testWidgets(
+    'context details distinguish offline and compacted old reports, reject older reports and redact revoked access',
+    (tester) async {
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {
+          ...client.identity!.device!.json,
+          'accessMode': 'full',
+          'advancedControl': true,
+        },
+      });
+      host.synchronizeAccess();
+      final report = {
+        'available': true,
+        'state': 'ready',
+        'usedTokens': 50,
+        'contextWindow': 100,
+        'reportGeneration': 1,
+        'reportId': 3,
+      };
+      client.state = LiveState.fromJson({...idleLive().json, 'usage': report});
+      final c = ConversationController(host, testSession());
+      await c.initialize();
+      client.ready();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ContextUsageIndicator(controller: c)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('50%'), findsOneWidget);
+      await tester.tap(find.byTooltip('Context usage'));
+      await tester.pumpAndSettle();
+      expect(find.text('50 / 100 (50%)'), findsOneWidget);
+      client.updates.add(
+        ConversationUpdate(
+          state: ConversationState(
+            sessionId: 'session-test',
+            live: client.state,
+            ready: true,
+          ),
+          event: const HostEvent(type: 'session-ready'),
+          connected: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Disconnected. These values are from an earlier report.'),
+        findsOneWidget,
+      );
+      expect(find.text('Latest report'), findsNothing);
+      client.state = LiveState.fromJson({
+        ...idleLive(2).json,
+        'usage': report,
+        'activity': 'compacting',
+      });
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.text('Compacting'), findsWidgets);
+      client.state = LiveState.fromJson({...idleLive(3).json, 'usage': report});
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.text('Previous report'), findsWidgets);
+      client.state = LiveState.fromJson({
+        ...idleLive(4).json,
+        'usage': {...report, 'reportId': 4, 'usedTokens': 20},
+      });
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.text('20 / 100 (20%)'), findsOneWidget);
+      expect(find.text('Latest report'), findsOneWidget);
+      client.state = LiveState.fromJson({...idleLive(5).json, 'usage': report});
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.text('20 / 100 (20%)'), findsOneWidget);
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {...client.identity!.device!.json, 'advancedControl': false},
+      });
+      host.synchronizeAccess();
+      await tester.pumpAndSettle();
+      expect(find.text('20 / 100 (20%)'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+  testWidgets(
+    'open usage dialog survives parent indicator removal on revocation',
+    (tester) async {
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {
+          ...client.identity!.device!.json,
+          'accessMode': 'full',
+          'advancedControl': true,
+        },
+      });
+      host.synchronizeAccess();
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'usage': {
+          'available': true,
+          'state': 'ready',
+          'usedTokens': 20,
+          'contextWindow': 100,
+        },
+      });
+      await chat(tester);
+      await tester.tap(find.byTooltip('Context usage'));
+      await tester.pumpAndSettle();
+      client.identity = Access.fromJson({'status': 'ended'});
+      host.synchronizeAccess();
+      await tester.pumpAndSettle();
+      expect(find.text('20 / 100 (20%)'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'adjacent actions share one glass capsule and retain real navigation and attachment actions',
+    (tester) async {
+      client.composerFeatures = true;
+      await chat(tester);
+      final header = find.byKey(const ValueKey('conversation-actions'));
+      final composer = find.byKey(const ValueKey('composer-actions'));
+      expect(
+        tester
+            .widget<KibGlassButtonGroup>(header)
+            .actions
+            .map((action) => action.id),
+        ['conversation-files', 'conversation-controls'],
+      );
+      expect(
+        tester
+            .widget<KibGlassButtonGroup>(composer)
+            .actions
+            .map((action) => action.id),
+        ['composer-attach', 'composer-resources'],
+      );
+      for (final group in [header, composer]) {
+        expect(
+          find.descendant(of: group, matching: find.byType(KibGlassSurface)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: group, matching: find.byType(KibGlassButton)),
+          findsNothing,
+        );
+      }
+      expect(find.byTooltip('Attach files'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pumpAndSettle();
+      expect(find.text('Photo'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-resources')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ResourcePicker), findsOneWidget);
+      expect(client.resourceReads, 1);
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ResourcePicker>(find.byType(ResourcePicker))
+            .controller
+            .resourceIds,
+        ['resource-one'],
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdvancedScreen), findsOneWidget);
+      expect(client.queueReads, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'shared header actions remain disabled after authorization ends',
+    (tester) async {
+      await chat(tester);
+      client.identity = Access.fromJson({'status': 'ended'});
+      host.synchronizeAccess();
+      await tester.pumpAndSettle();
+      final actions = tester
+          .widget<KibGlassButtonGroup>(
+            find.byKey(const ValueKey('conversation-actions')),
+          )
+          .actions;
+      expect(actions.every((action) => action.onPressed == null), true);
+      expect(find.byKey(const ValueKey('composer-actions')), findsNothing);
+      expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    },
+  );
+}
+
+class ScreenClient extends FakeHostClient {
+  ScreenClient(super.connection);
+  bool composerFeatures = false;
+  int resourceReads = 0, queueReads = 0;
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': {
+      if (composerFeatures) 'attachments': {'available': true},
+      if (composerFeatures) 'resources': {'available': true},
+    },
+  });
+  @override
+  Future<SessionResources> sessionResources(
+    String sessionId, {
+    String agent = 'codex',
+    String? directoryId,
+  }) async {
+    resourceReads++;
+    return SessionResources.fromJson({
+      'sessionId': sessionId,
+      'resources': [
+        {'id': 'resource-one', 'name': 'One file', 'available': true},
+      ],
+    });
+  }
+
+  @override
+  Future<SessionQueue> sessionQueue(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    queueReads++;
+    return SessionQueue.fromJson({'sessionId': sessionId, 'data': []});
+  }
+
+  bool acceptedReceipt = false;
+  @override
+  Future<ControlReceipt> receipt(String requestId) async =>
+      ControlReceipt.fromJson({
+        'found': acceptedReceipt,
+        'requestId': requestId,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+}

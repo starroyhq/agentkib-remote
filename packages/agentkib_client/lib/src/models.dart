@@ -1,0 +1,761 @@
+import 'dart:convert' show utf8;
+
+typedef JsonMap = Map<String, Object?>;
+
+JsonMap jsonObject(Object? value) {
+  if (value is! Map) throw const FormatException('Expected a JSON object');
+  return Map<String, Object?>.unmodifiable(
+    value.map((key, value) {
+      if (key is! String) throw const FormatException('Invalid JSON key');
+      return MapEntry(key, _freeze(value));
+    }),
+  );
+}
+
+Object? _freeze(Object? value) {
+  if (value is Map) return jsonObject(value);
+  if (value is List) return List<Object?>.unmodifiable(value.map(_freeze));
+  if (value == null || value is String || value is bool || value is num) {
+    return value;
+  }
+  throw const FormatException('Not a JSON value');
+}
+
+/// Wire data is immutable. Unknown additive fields remain available for
+/// diagnostics/native projections, while application code uses typed getters.
+abstract class WireModel {
+  WireModel(JsonMap value) : json = jsonObject(value);
+  final JsonMap json;
+  JsonMap toJson() => json;
+  String string(String key, [String fallback = '']) =>
+      optionalString(key) ?? fallback;
+  String? optionalString(String key) {
+    final value = json[key];
+    if (value == null) return null;
+    if (value is! String) throw FormatException('Invalid $key');
+    return value;
+  }
+
+  bool flag(String key) => json[key] == true;
+  int integer(String key, [int fallback = 0]) => optionalInt(key) ?? fallback;
+  int? optionalInt(String key) {
+    final value = json[key];
+    if (value == null) return null;
+    if (value is! int) throw FormatException('Invalid $key');
+    return value;
+  }
+
+  double? decimal(String key) {
+    final value = json[key];
+    if (value == null) return null;
+    if (value is! num) throw FormatException('Invalid $key');
+    return value.toDouble();
+  }
+
+  List<String> strings(String key) => list(key, (value) {
+    if (value is! String) throw FormatException('Invalid $key');
+    return value;
+  });
+  List<T> list<T>(String key, T Function(Object?) parse) {
+    final value = json[key];
+    if (value == null) return const [];
+    if (value is! List) throw FormatException('Invalid $key');
+    return List<T>.unmodifiable(value.map(parse));
+  }
+
+  T? object<T>(String key, T Function(JsonMap) parse) =>
+      json[key] == null ? null : parse(jsonObject(json[key]));
+}
+
+class HostInfo extends WireModel {
+  HostInfo.fromJson(super.value);
+  int get protocolVersion => integer('protocolVersion');
+  int get conversationProtocolVersion =>
+      integer('conversationProtocolVersion', protocolVersion);
+  String get transport => string('transport');
+  JsonMap get capabilities =>
+      jsonObject(json['capabilities'] ?? const <String, Object?>{});
+  bool get compatible =>
+      (protocolVersion == 1 || protocolVersion == 2) &&
+      (transport == 'lan' || transport == 'local') &&
+      capabilities['read'] == true &&
+      capabilities['send'] is bool &&
+      capabilities['approve'] is bool;
+}
+
+class Access extends WireModel {
+  Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
+  String get status => string('status');
+  String get bootId => string('bootId');
+  String get csrfToken => string('csrfToken');
+  int? get protocolVersion => optionalInt('protocolVersion');
+  String? get pairingMode => optionalString('pairingMode');
+  bool get approved => status == 'approved';
+  bool get experimentalEnabled => flag('experimentalEnabled');
+  bool get historySearch => flag('historySearch');
+  String? get historySearchScope => optionalString('historySearchScope');
+  DeviceAccess? get device => object('device', DeviceAccess.fromJson);
+  PairingPending? get pending => object('pending', PairingPending.fromJson);
+}
+
+class DeviceAccess extends WireModel {
+  DeviceAccess.fromJson(super.value);
+  String get id => string('id');
+  String get name => string('name');
+  String? get accessMode => optionalString('accessMode');
+  bool get send => flag('send');
+  bool get approve => flag('approve');
+  bool get manage => flag('manage');
+  bool get files => flag('files');
+  bool get attachments => flag('attachments');
+  bool get advancedControl => flag('advancedControl');
+  bool get organize => flag('organize');
+  bool get settings => flag('settings');
+  bool get extendedApproval => flag('extendedApproval');
+}
+
+class PairingPending extends WireModel {
+  PairingPending.fromJson(super.value);
+  String get id => string('id');
+  String get verification => string('verification');
+  DateTime? get expiresAt => dateValue(json['expiresAt']);
+}
+
+DateTime? dateValue(Object? value) => value is int
+    ? DateTime.fromMillisecondsSinceEpoch(value, isUtc: true)
+    : value is String
+    ? DateTime.tryParse(value)
+    : null;
+
+class SessionSummary extends WireModel {
+  SessionSummary.fromJson(super.value);
+  String get id => string('id');
+  String get workspaceId => string('workspace_id');
+  String get agent => string('agent');
+  String get title => string('title');
+  String get availability => string('availability', 'metadata-only');
+  bool get readable => availability == 'readable';
+  bool get archived => flag('archived');
+  bool get sidechain => flag('sidechain');
+  bool get pendingInteraction => flag('pendingInteraction');
+  int? get messageCount => optionalInt('message_count');
+  String? get origin => optionalString('origin');
+  String? get gitBranch => optionalString('git_branch');
+  String? get forkedFromSessionId => optionalString('forked_from_session_id');
+  String? get spawnedBySessionId => optionalString('spawned_by_session_id');
+  String? get indexedSessionId => optionalString('indexedSessionId');
+  List<String> get indexedSessionIds => strings('indexedSessionIds');
+  DateTime? get createdAt => dateValue(json['created_at']);
+  DateTime? get updatedAt => dateValue(json['updated_at']);
+}
+
+class WorkspaceSummary extends WireModel {
+  WorkspaceSummary.fromJson(super.value);
+  String get id => string('id');
+  String get name => string('name');
+  String get path => string('path');
+}
+
+class ConversationCatalog extends WireModel {
+  ConversationCatalog.fromJson(super.value);
+  List<SessionSummary> get sessions =>
+      list('sessions', (v) => SessionSummary.fromJson(jsonObject(v)));
+  List<WorkspaceSummary>? get workspaces => json.containsKey('workspaces')
+      ? list('workspaces', (v) => WorkspaceSummary.fromJson(jsonObject(v)))
+      : null;
+  bool get indexEnabled => flag('indexEnabled');
+}
+
+class ConversationItem extends WireModel {
+  ConversationItem.fromJson(super.value);
+  String get id => string('id');
+  String get kind => string('kind');
+  String? get turnId => optionalString('turn_id');
+  String? get messagePhase => optionalString('message_phase');
+  String get content => string('content');
+  String? get toolName => optionalString('tool_name');
+  String? get toolStatus => optionalString('tool_status');
+  int? get durationMs => optionalInt('duration_ms');
+  int get attachmentCount => integer('attachment_count');
+  bool get truncated => flag('truncated');
+  bool get ephemeral => flag('ephemeral');
+  DateTime? get timestamp => dateValue(json['timestamp']);
+}
+
+class ConversationEventPage extends WireModel {
+  ConversationEventPage.fromJson(super.value);
+  List<ConversationItem> get events =>
+      list('events', (v) => ConversationItem.fromJson(jsonObject(v)));
+  String? get nextCursor => optionalString('next_cursor');
+  List<String> get warnings => strings('warnings');
+}
+
+class Approval extends WireModel {
+  Approval.fromJson(super.value);
+  Object get requestId => wireId(json['requestId']);
+  String get turnId => string('turnId');
+  String get method => string('method');
+  String? get toolName => optionalString('toolName');
+  String? get cwd => optionalString('cwd');
+  bool get supported => flag('supported');
+  String? get unsupportedReason => optionalString('unsupportedReason');
+  List<String> get availableDecisions => strings('availableDecisions');
+  List<DecisionOption> get decisionOptions =>
+      list('decisionOptions', (v) => DecisionOption.fromJson(jsonObject(v)));
+  List<ApprovalOption> get options =>
+      list('options', (v) => ApprovalOption.fromJson(jsonObject(v)));
+  Object? get input => json['input'];
+  Object? get command => json['command'];
+  Object? get changes => json['changes'];
+  Object? get context => json['context'];
+  Object? get toolCall => json['toolCall'];
+}
+
+Object wireId(Object? value) {
+  if (value is String || value is int) return value!;
+  throw const FormatException('Invalid request identity');
+}
+
+class DecisionOption extends WireModel {
+  DecisionOption.fromJson(super.value);
+  String get id => string('id');
+  String get label => string('label');
+  String get scope => string('scope');
+  Object? get decision => json['decision'];
+}
+
+class ApprovalOption extends WireModel {
+  ApprovalOption.fromJson(super.value);
+  String get optionId => string('optionId');
+  String get name => string('name');
+  String get kind => string('kind');
+}
+
+class UserQuestionRequest extends WireModel {
+  UserQuestionRequest.fromJson(super.value);
+  Object get requestId => wireId(json['requestId']);
+  String get turnId => string('turnId');
+  String? get method => optionalString('method');
+  bool get supported => flag('supported');
+  String? get unsupportedReason => optionalString('unsupportedReason');
+  List<UserQuestion> get questions =>
+      list('questions', (v) => UserQuestion.fromJson(jsonObject(v)));
+}
+
+class UserQuestion extends WireModel {
+  UserQuestion.fromJson(super.value);
+  String get id => string('id');
+  String get question => string('question');
+  String? get header => optionalString('header');
+  bool get multiSelect => flag('multiSelect');
+  bool get allowCustom => flag('allowCustom');
+  bool get isSecret => flag('isSecret') || flag('secret');
+  List<QuestionOption> get options =>
+      list('options', (v) => QuestionOption.fromJson(jsonObject(v)));
+}
+
+class QuestionOption extends WireModel {
+  QuestionOption.fromJson(super.value);
+  String get label => string('label');
+  String? get description => optionalString('description');
+}
+
+class LiveState extends WireModel {
+  LiveState.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  String get status => string('status');
+  int get revision => integer('revision');
+  String? get turnId => optionalString('turnId');
+  String? get executionMode => optionalString('executionMode');
+  bool get sendEnabled => flag('sendEnabled');
+  bool get stopEnabled => flag('stopEnabled');
+  bool get cancelling => flag('cancelling');
+  String? get lastOutcome => optionalString('lastOutcome');
+  String? get reason => optionalString('reason');
+  String? get model => optionalString('model');
+  String? get cliVersion => optionalString('cliVersion');
+  String? get activity => optionalString('activity');
+  String get streamText => string('streamText');
+  bool get streamTextTruncated => flag('streamTextTruncated');
+  List<Approval> get approvals =>
+      list('approvals', (v) => Approval.fromJson(jsonObject(v)));
+  List<UserQuestionRequest> get questions =>
+      list('questions', (v) => UserQuestionRequest.fromJson(jsonObject(v)));
+  SessionSettings? get settings => object('settings', SessionSettings.fromJson);
+  ContextUsage? get usage => object('usage', ContextUsage.fromJson);
+  SessionGoal? get goal => object('goal', SessionGoal.fromJson);
+  LiveState merge(JsonMap patch) => LiveState.fromJson({...json, ...patch});
+}
+
+class ControlContext {
+  const ControlContext({
+    required this.sessionId,
+    required this.bootId,
+    required this.expectedRevision,
+    this.turnId,
+  });
+  factory ControlContext.from(Access access, LiveState live) => ControlContext(
+    sessionId: live.sessionId,
+    bootId: access.bootId,
+    expectedRevision: live.revision,
+    turnId: live.turnId,
+  );
+  final String sessionId;
+  final String bootId;
+  final int expectedRevision;
+  final String? turnId;
+  JsonMap toJson() => {
+    'sessionId': sessionId,
+    'bootId': bootId,
+    'expectedRevision': expectedRevision,
+  };
+}
+
+class ControlResult extends WireModel {
+  ControlResult.fromJson(super.value);
+  bool get accepted => flag('accepted');
+  String? get requestId => optionalString('requestId');
+  String? get sessionId => optionalString('sessionId');
+  String? get sourceSessionId => optionalString('sourceSessionId');
+  bool get reconciled => flag('reconciled');
+  Object? get context => json['context'];
+  LiveState? get live => object('live', LiveState.fromJson);
+}
+
+class ControlReceipt extends WireModel {
+  ControlReceipt.fromJson(super.value);
+  bool get found => flag('found');
+  String get requestId => string('requestId');
+  String? get sessionId => optionalString('sessionId');
+  String? get workspaceId => optionalString('workspaceId');
+  String? get status => optionalString('status');
+  String? get operation => optionalString('operation');
+  String? get turnId => optionalString('turnId');
+  String? get runtimeBootId => optionalString('runtimeBootId');
+  int? get expectedRevision => optionalInt('expectedRevision');
+  bool get completionObserved => flag('completionObserved');
+  ControlResult? get ack => object('ack', ControlResult.fromJson);
+  bool get isLegacyPrepared =>
+      found &&
+      status == 'not-dispatched' &&
+      string('recovery') == 'legacy-prepared' &&
+      json['completionObserved'] == false;
+}
+
+class FeatureAvailability extends WireModel {
+  FeatureAvailability.fromJson(super.value);
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+}
+
+class SessionCapabilities extends WireModel {
+  SessionCapabilities.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  String get executionMode => string('executionMode');
+  String get status => string('status');
+  String? get reason => optionalString('reason');
+  Map<String, FeatureAvailability> get features => Map.unmodifiable(
+    jsonObject(
+      json['features'] ?? const <String, Object?>{},
+    ).map((k, v) => MapEntry(k, FeatureAvailability.fromJson(jsonObject(v)))),
+  );
+  bool allows(String feature) => features[feature]?.available ?? false;
+}
+
+class NamedOption extends WireModel {
+  NamedOption.fromJson(super.value);
+  String get id => string('id');
+  String get name => string('name', id);
+  String? get description => optionalString('description');
+}
+
+class ModelOption extends NamedOption {
+  ModelOption.fromJson(super.value) : super.fromJson();
+  List<String> get efforts => strings('efforts');
+  List<String> get serviceTierIds => strings('serviceTierIds');
+  String? get resolvedModel => optionalString('resolvedModel');
+  String? get defaultEffort => optionalString('defaultEffort');
+}
+
+class ManagedOptions extends WireModel {
+  ManagedOptions.fromJson(super.value);
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+  String? get cliVersion => optionalString('cliVersion');
+  List<ModelOption> get models =>
+      list('models', (v) => ModelOption.fromJson(jsonObject(v)));
+  List<WorkspaceSummary> get workspaces =>
+      list('workspaces', (v) => WorkspaceSummary.fromJson(jsonObject(v)));
+  List<NamedOption> get permissionModes =>
+      list('permissionModes', (v) => NamedOption.fromJson(jsonObject(v)));
+}
+
+class ManagedInspection extends WireModel {
+  ManagedInspection.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+  String? get handoffFingerprint => optionalString('handoffFingerprint');
+}
+
+class SettingValues extends WireModel {
+  SettingValues.fromJson(super.value);
+  String? get modelId => optionalString('modelId');
+  String? get effort => optionalString('effort');
+  String? get mode => optionalString('mode');
+  String? get policyId => optionalString('policyId');
+  String? get serviceTierId => optionalString('serviceTierId');
+  String? get permissionMode => optionalString('permissionMode');
+}
+
+class SessionSettings extends WireModel {
+  SessionSettings.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+  int get revision => integer('revision');
+  String? get applicationStatus => optionalString('applicationStatus');
+  SettingValues get current =>
+      object('current', SettingValues.fromJson) ?? SettingValues.fromJson({});
+  SettingValues? get selected => object('selected', SettingValues.fromJson);
+  SettingValues get defaults =>
+      object('defaults', SettingValues.fromJson) ?? SettingValues.fromJson({});
+  Map<String, FeatureAvailability> get writable => Map.unmodifiable(
+    jsonObject(
+      json['writable'] ?? const <String, Object?>{},
+    ).map((k, v) => MapEntry(k, FeatureAvailability.fromJson(jsonObject(v)))),
+  );
+  SettingsOptions get options =>
+      object('options', SettingsOptions.fromJson) ??
+      SettingsOptions.fromJson({});
+  ContextUsage? get usage => object('usage', ContextUsage.fromJson);
+}
+
+class SettingsOptions extends WireModel {
+  SettingsOptions.fromJson(super.value);
+  List<ModelOption> get models =>
+      list('models', (v) => ModelOption.fromJson(jsonObject(v)));
+  List<NamedOption> get policies =>
+      list('policies', (v) => NamedOption.fromJson(jsonObject(v)));
+  List<NamedOption> get serviceTiers =>
+      list('serviceTiers', (v) => NamedOption.fromJson(jsonObject(v)));
+  List<NamedOption> get permissionModes =>
+      list('permissionModes', (v) => NamedOption.fromJson(jsonObject(v)));
+  List<NamedOption> get collaborationModes =>
+      list('collaborationModes', (v) => NamedOption.fromJson(jsonObject(v)));
+}
+
+class ContextUsage extends WireModel {
+  ContextUsage.fromJson(super.value);
+  bool get available => flag('available');
+  String? get state => optionalString('state');
+  String? get reason => optionalString('reason');
+  int? get usedTokens => optionalInt('usedTokens');
+  int? get totalTokens => optionalInt('totalTokens');
+  int? get contextWindow => optionalInt('contextWindow');
+  int? get reportGeneration => optionalInt('reportGeneration');
+  int? get reportId => optionalInt('reportId');
+  double? get percent => decimal('percent');
+}
+
+class SessionQueue extends WireModel {
+  SessionQueue.fromJson(super.value);
+  String? get sessionId => optionalString('sessionId');
+  List<QueueItem> get data =>
+      list('data', (v) => QueueItem.fromJson(jsonObject(v)));
+  List<QueueItem> get items => data;
+  bool get paused => flag('paused');
+  bool get requiresResume => flag('requiresResume');
+}
+
+class QueueItem extends WireModel {
+  QueueItem.fromJson(super.value);
+  String get id => string('id');
+  String get status => string('status', 'pending');
+  String get text => string('text');
+  bool get hasAttachments => flag('hasAttachments');
+  List<String> get attachmentIds => strings('attachmentIds');
+}
+
+class SessionGoal extends WireModel {
+  SessionGoal.fromJson(super.value);
+  String get objective => string('objective');
+  String get status => string('status');
+  int? get tokenBudget => optionalInt('tokenBudget');
+  int? get tokensUsed => optionalInt('tokensUsed');
+  int? get elapsedMs => optionalInt('elapsedMs');
+}
+
+class SessionGoalState extends WireModel {
+  SessionGoalState.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+  int get revision => integer('revision');
+  SessionGoal? get goal => object('goal', SessionGoal.fromJson);
+  Map<String, FeatureAvailability> get actions => Map.unmodifiable(
+    jsonObject(
+      json['actions'] ?? const <String, Object?>{},
+    ).map((k, v) => MapEntry(k, FeatureAvailability.fromJson(jsonObject(v)))),
+  );
+}
+
+class SessionResources extends WireModel {
+  SessionResources.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  int get revision => integer('revision');
+  String? get directoryId => optionalString('directoryId');
+  String? get parentId => optionalString('parentId');
+  List<SessionResource> get resources =>
+      list('resources', (v) => SessionResource.fromJson(jsonObject(v)));
+}
+
+class SessionResource extends NamedOption {
+  SessionResource.fromJson(super.value) : super.fromJson();
+  String get kind => string('kind');
+  String? get navigationId => optionalString('navigationId');
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+}
+
+class UploadedAttachment extends WireModel {
+  UploadedAttachment.fromJson(super.value);
+  String get id => string('id');
+  String get name => string('name');
+  String get mime => string('mime');
+  int get size => integer('size');
+  String get version => string('version');
+}
+
+class ArtifactEntry extends WireModel {
+  ArtifactEntry.fromJson(super.value);
+  String get id => string('id');
+  String get name => string('name');
+  String get kind => string('kind');
+  String get mime => string('mime');
+  int get size => integer('size');
+  String get revision => string('revision');
+  String get previewKind => string('previewKind', 'download');
+  DateTime? get modifiedAt => dateValue(json['modifiedAt']);
+}
+
+class ArtifactListing extends WireModel {
+  ArtifactListing.fromJson(super.value);
+  String get directoryId => string('directoryId');
+  String? get parentId => optionalString('parentId');
+  List<ArtifactEntry> get entries =>
+      list('entries', (v) => ArtifactEntry.fromJson(jsonObject(v)));
+}
+
+class ArtifactPage extends WireModel {
+  ArtifactPage.fromJson(super.value);
+  List<ArtifactEntry> get artifacts =>
+      list('artifacts', (v) => ArtifactEntry.fromJson(jsonObject(v)));
+  String? get nextCursor => optionalString('next_cursor');
+}
+
+class ArtifactTicket extends WireModel {
+  ArtifactTicket.fromJson(super.value);
+  Uri get url => Uri.parse(string('url'));
+  DateTime get expiresAt =>
+      DateTime.fromMillisecondsSinceEpoch(integer('expiresAt'), isUtc: true);
+  String get revision => string('revision');
+  String get kind => string('kind', 'download');
+}
+
+class GitDiff extends WireModel {
+  GitDiff.fromJson(super.value);
+  String get patch => string('patch');
+  bool get binary => flag('binary');
+  bool get submodule => flag('submodule');
+  bool get encodingLossy => flag('encoding_lossy');
+  bool get truncated => flag('truncated');
+}
+
+class HistoryLocation extends WireModel {
+  HistoryLocation.fromJson(super.value);
+  HistoryLocation({
+    required String sessionId,
+    required String recordId,
+    required String chunkId,
+    required String sourceRevision,
+  }) : super({
+         'sessionId': sessionId,
+         'recordId': recordId,
+         'chunkId': chunkId,
+         'sourceRevision': sourceRevision,
+       });
+  String get sessionId => string('sessionId');
+  String get recordId => string('recordId');
+  String get chunkId => string('chunkId');
+  String get sourceRevision => string('sourceRevision');
+}
+
+class HistoryReference extends HistoryLocation {
+  HistoryReference.fromJson(super.value) : super.fromJson();
+  HistoryReference({
+    required HistoryLocation location,
+    required int start,
+    required int end,
+    required String contentHash,
+  }) : super.fromJson({
+         ...location.json,
+         'start': start,
+         'end': end,
+         'contentHash': contentHash,
+       });
+  int get start => integer('start');
+  int get end => integer('end');
+  String get contentHash => string('contentHash');
+}
+
+class HistorySearchQuery {
+  const HistorySearchQuery({
+    required this.query,
+    this.workspaceIds,
+    this.agents,
+    this.kinds,
+    this.archived,
+    this.cursor,
+    this.limit,
+  });
+  final String query;
+  final List<String>? workspaceIds, agents, kinds;
+  final bool? archived;
+  final String? cursor;
+  final int? limit;
+  JsonMap toJson() => {
+    'query': query,
+    if (workspaceIds != null) 'workspaceIds': workspaceIds,
+    if (agents != null) 'agents': agents,
+    if (kinds != null) 'kinds': kinds,
+    if (archived != null) 'archived': archived,
+    if (cursor != null) 'cursor': cursor,
+    if (limit != null) 'limit': limit,
+  };
+}
+
+class HistoryCoverage extends WireModel {
+  HistoryCoverage.fromJson(super.value);
+  int get total => integer('total');
+  int get ready => integer('ready');
+  int get building => integer('building');
+  int get partial => integer('partial');
+  int get stale => integer('stale');
+  int get unavailable => integer('unavailable');
+  List<String> get limitations => strings('limitations');
+}
+
+class HistorySearchStatus extends WireModel {
+  HistorySearchStatus.fromJson(super.value);
+  bool get enabled => flag('enabled');
+  String get generation => string('generation');
+  int get bytes => integer('bytes');
+  int get limitBytes => integer('limitBytes');
+  bool get budgetExceeded => flag('budgetExceeded');
+  List<HistorySourceCoverage> get sources =>
+      list('sources', (v) => HistorySourceCoverage.fromJson(jsonObject(v)));
+  HistoryCoverage get coverage =>
+      object('coverage', HistoryCoverage.fromJson) ??
+      HistoryCoverage.fromJson({});
+}
+
+class HistorySourceCoverage extends WireModel {
+  HistorySourceCoverage.fromJson(super.value);
+  String get agent => string('agent');
+  String get body => string('body');
+  String get tools => string('tools');
+  HistoryCoverage get coverage =>
+      HistoryCoverage.fromJson(jsonObject(json['coverage']));
+}
+
+class HistorySearchHit extends WireModel {
+  HistorySearchHit.fromJson(super.value);
+  HistoryLocation get location =>
+      HistoryLocation.fromJson(jsonObject(json['location']));
+  String get workspaceId => string('workspaceId');
+  String get agent => string('agent');
+  String get title => string('title');
+  String get kind => string('kind');
+  String get snippet => string('snippet');
+  String? get toolName => optionalString('toolName');
+  bool get stale => flag('stale');
+  DateTime? get timestamp => dateValue(json['timestamp']);
+  DateTime? get indexedAt => dateValue(json['indexedAt']);
+  List<(int, int)> get matchRanges => list('matchRanges', (value) {
+    if (value is! List ||
+        value.length != 2 ||
+        value[0] is! int ||
+        value[1] is! int) {
+      throw const FormatException('Invalid match range');
+    }
+    return (value[0] as int, value[1] as int);
+  });
+}
+
+class HistorySearchResult extends WireModel {
+  HistorySearchResult.fromJson(super.value);
+  List<HistorySearchHit> get hits =>
+      list('hits', (v) => HistorySearchHit.fromJson(jsonObject(v)));
+  String? get nextCursor => optionalString('nextCursor');
+  bool get limited => flag('limited');
+  HistorySearchStatus get status =>
+      HistorySearchStatus.fromJson(jsonObject(json['status']));
+}
+
+class HistoryLocatedRecord extends WireModel {
+  HistoryLocatedRecord.fromJson(super.value);
+  HistoryLocation get location =>
+      HistoryLocation.fromJson(jsonObject(json['location']));
+  String get content => string('content');
+  String get contentHash => string('contentHash');
+  String get title => string('title');
+  String get agent => string('agent');
+  String get kind => string('kind');
+  String get workspaceId => string('workspaceId');
+  DateTime? get timestamp => dateValue(json['timestamp']);
+  String? get toolName => optionalString('toolName');
+  HistoryLocation? get before => object('before', HistoryLocation.fromJson);
+  HistoryLocation? get after => object('after', HistoryLocation.fromJson);
+}
+
+class ResolvedHistoryReference extends WireModel {
+  ResolvedHistoryReference.fromJson(super.value);
+  HistoryReference get reference =>
+      HistoryReference.fromJson(jsonObject(json['reference']));
+  String get content => string('content');
+  String get title => string('title');
+  String get agent => string('agent');
+  String get kind => string('kind');
+  String? get toolName => optionalString('toolName');
+}
+
+class HistoryReferencesResult extends WireModel {
+  HistoryReferencesResult.fromJson(super.value);
+  List<ResolvedHistoryReference> get references => list(
+    'references',
+    (v) => ResolvedHistoryReference.fromJson(jsonObject(v)),
+  );
+  String get text => string('text');
+}
+
+bool sameJson(Object? left, Object? right) {
+  if (identical(left, right)) return true;
+  if (left is Map && right is Map) {
+    return left.length == right.length &&
+        left.keys.every(
+          (key) => right.containsKey(key) && sameJson(left[key], right[key]),
+        );
+  }
+  if (left is List && right is List) {
+    return left.length == right.length &&
+        List.generate(
+          left.length,
+          (i) => i,
+        ).every((i) => sameJson(left[i], right[i]));
+  }
+  return left == right;
+}
+
+bool validMessage(String text) =>
+    text.length <= 16000 && utf8.encode(text).length <= 16384;

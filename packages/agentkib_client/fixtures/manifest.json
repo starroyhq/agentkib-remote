@@ -1,0 +1,12 @@
+{
+  "sourceRepository": "agentkib",
+  "sourceCommit": "11db45587ea136d464a908b17268a3a4599d11eb",
+  "sourceFiles": [
+    "packages/web-client/src/index.ts",
+    "packages/conversation-state/src/index.ts",
+    "packages/conversation-ui/src/features/sessions/session-model.ts",
+    "packages/runtime-protocol/src/history-search.ts"
+  ],
+  "webProtocolVersion": 2,
+  "content": "Synthetic contract examples; no production hosts, credentials or conversations."
+}

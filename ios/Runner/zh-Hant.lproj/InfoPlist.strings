@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "掃描電腦連線 QR Code，或拍攝需要傳送到會話的圖片。";
+"NSPhotoLibraryUsageDescription" = "選擇需要傳送到電腦會話的圖片。";
+"NSLocalNetworkUsageDescription" = "在你確認後連接同一區域網路內的 AgentKib 電腦。";

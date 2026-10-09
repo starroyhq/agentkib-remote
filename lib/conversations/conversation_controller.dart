@@ -1,0 +1,1143 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart';
+import '../hosts/host_repository.dart';
+
+/// A page can never regain an authorization once its original identity ended.
+class ConversationController extends ChangeNotifier {
+  ConversationController(this.host, this.session)
+    : client = host.client!,
+      hostGeneration = host.generation,
+      _bootId = host.access?.bootId,
+      _deviceId = host.access?.device?.id,
+      _historyScope = host.access?.historySearchScope {
+    host.addListener(_hostChanged);
+  }
+  final HostRepository host;
+  final SessionSummary session;
+  final AgentKibClient client;
+  final int hostGeneration;
+  final String? _bootId, _deviceId;
+  String? _historyScope;
+  StreamSubscription<ConversationUpdate>? _subscription;
+  final history = ConversationHistory();
+  List<ConversationItem> get items => history.items;
+  LiveState? live;
+  SessionCapabilities? capabilities;
+  List<PendingControl> pending = [];
+  List<UploadedAttachment> attachments = [];
+  List<HistoryReference> references = [];
+  List<ResolvedHistoryReference> resolvedReferences = [];
+  List<String> resourceIds = [];
+  String streamText = '';
+  String get visibleStreamText =>
+      live?.status != 'idle' &&
+          !(live?.turnId != null &&
+              items.any(
+                (item) =>
+                    item.kind == 'agent-message' && item.turnId == live!.turnId,
+              ))
+      ? streamText
+      : '';
+  String? get nextCursor => history.nextCursor;
+  Object? error;
+  bool loading = false,
+      loadingMore = false,
+      acting = false,
+      connected = false,
+      resolvingReferences = false;
+  bool _disposed = false, _ended = false, _suspended = false;
+  int _loadEpoch = 0,
+      _referenceEpoch = 0,
+      _capabilityEpoch = 0,
+      _historyReloadEpoch = 0;
+  Future<void>? _historyReloadFlight;
+  Object? _referenceFlight;
+  CancellationToken? uploadCancellation;
+  double? uploadProgress;
+  String _draftText = '';
+  _SentDraft? _uncertainSend;
+  int draftAcknowledgement = 0;
+  String? acknowledgedDraft;
+  bool get hasUncertainSend => _uncertainSend != null;
+  bool _matches(Access? access) =>
+      access?.approved == true &&
+      access?.bootId == _bootId &&
+      access?.device?.id == _deviceId;
+  bool get _sameIdentity =>
+      host.generation == hostGeneration &&
+      identical(host.client, client) &&
+      !client.isClosed &&
+      _matches(host.access) &&
+      _matches(client.accessState);
+  bool get valid => !_disposed && !_ended && _sameIdentity;
+  bool get canControl =>
+      valid &&
+      !_suspended &&
+      connected &&
+      !acting &&
+      !resolvingReferences &&
+      pending.isEmpty &&
+      !hasUncertainSend &&
+      client.supportsControl &&
+      host.access?.experimentalEnabled == true &&
+      live?.sessionId == session.id;
+  bool get canSend =>
+      canControl &&
+      live!.sendEnabled &&
+      live!.status == 'idle' &&
+      live!.activity != 'compacting' &&
+      host.access?.device?.send == true;
+  bool get canStop =>
+      canControl &&
+      live!.stopEnabled &&
+      live!.turnId != null &&
+      host.access?.device?.send == true;
+  bool get canUpload =>
+      valid &&
+      !_suspended &&
+      !acting &&
+      !resolvingReferences &&
+      pending.isEmpty &&
+      !hasUncertainSend &&
+      host.access?.device?.attachments == true &&
+      capabilities?.allows('attachments') == true &&
+      uploadCancellation == null;
+  ControlContext get controlContext {
+    if (!canControl) {
+      throw const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    return ControlContext.from(host.access!, live!);
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool _current(int epoch) => valid && !_suspended && epoch == _loadEpoch;
+  List<PendingControl> _sessionPending(List<PendingControl> entries) => entries
+      .where((item) => item.sessionId == session.id || item.sessionId == null)
+      .toList();
+  void _end() {
+    if (_ended || _disposed) return;
+    _ended = true;
+    ++_loadEpoch;
+    ++_referenceEpoch;
+    ++_capabilityEpoch;
+    ++_historyReloadEpoch;
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    uploadCancellation?.cancel();
+    uploadCancellation = null;
+    uploadProgress = null;
+    history.clear();
+    live = null;
+    capabilities = null;
+    attachments = [];
+    references = [];
+    resolvedReferences = [];
+    resourceIds = [];
+    pending = [];
+    _uncertainSend = null;
+    _draftText = '';
+    acknowledgedDraft = null;
+    streamText = '';
+    connected = loading = loadingMore = acting = resolvingReferences = false;
+    error = 'hostChanged';
+  }
+
+  void _hostChanged() {
+    if (!valid) _end();
+    if (valid &&
+        (_historyScope != host.access?.historySearchScope ||
+            host.access?.historySearch != true ||
+            host.access?.device?.send != true)) {
+      _historyScope = host.access?.historySearchScope;
+      ++_referenceEpoch;
+      references = [];
+      resolvedReferences = [];
+      resolvingReferences = false;
+    }
+    if (valid && host.access?.device?.attachments != true) {
+      uploadCancellation?.cancel();
+      attachments = [];
+    }
+    _changed();
+  }
+
+  Future<void> initialize() async {
+    if (!valid) {
+      _end();
+      _changed();
+      return;
+    }
+    _suspended = false;
+    final epoch = ++_loadEpoch;
+    ++_historyReloadEpoch;
+    _historyReloadFlight = null;
+    ++_capabilityEpoch;
+    loading = true;
+    error = null;
+    connected = false;
+    live = null;
+    capabilities = null;
+    streamText = '';
+    _changed();
+    final previous = _subscription;
+    _subscription = null;
+    await previous?.cancel();
+    try {
+      final page = await client.events(session.id);
+      if (!_current(epoch)) return;
+      history.mergePage(page);
+      if (!client.supportsControl) return;
+      final nextLive = await client.live(session.id);
+      if (!_current(epoch)) return;
+      if (nextLive.sessionId != session.id) {
+        throw const ApiException('session_mismatch');
+      }
+      live = nextLive;
+      streamText = nextLive.streamText;
+      if (['codex', 'claude-code'].contains(session.agent)) {
+        try {
+          final next = await client.sessionCapabilities(
+            session.id,
+            agent: session.agent,
+          );
+          if (!_current(epoch)) return;
+          if (next.sessionId == session.id) capabilities = next;
+        } on ApiException catch (e) {
+          if (e.statusCode != 404) rethrow;
+        }
+      }
+      if (!_current(epoch)) return;
+      await _checkUncertainDraft();
+      if (!_current(epoch)) return;
+      final nextPending = await client.reconcilePending();
+      if (!_current(epoch)) return;
+      pending = _sessionPending(nextPending);
+      _subscription = client
+          .watchSession(session.id)
+          .listen(
+            (update) {
+              if (_current(epoch)) _onUpdate(update);
+            },
+            onError: (Object e) {
+              if (_current(epoch)) {
+                error = e;
+                connected = false;
+                _changed();
+              }
+            },
+            onDone: () {
+              if (_current(epoch)) {
+                host.synchronizeAccess();
+                connected = false;
+                _changed();
+              }
+            },
+          );
+    } catch (e) {
+      if (_current(epoch)) error = e;
+    } finally {
+      if (!_disposed && epoch == _loadEpoch) {
+        loading = false;
+        _changed();
+      }
+    }
+  }
+
+  void _onUpdate(ConversationUpdate update) {
+    if (!valid || _suspended || update.state.sessionId != session.id) return;
+    if (update.event.type == 'access-changed' ||
+        update.event.type == 'access-ended') {
+      host.synchronizeAccess();
+      if (!valid) return;
+    }
+    connected =
+        update.connected &&
+        update.state.ready &&
+        update.state.resyncRequired == null;
+    if (update.event.type == 'control-changed' &&
+        (update.event.data['sessionId'] == null ||
+            update.event.data['sessionId'] == session.id)) {
+      unawaited(_reconcileFromEvent());
+    }
+    final event = update.event.sessionEvent;
+    if (event != null) {
+      // The protocol reducer can reject a stale frame while retaining its last state.
+      if (event.sessionId != session.id ||
+          update.state.resyncRequired != null ||
+          event.seq != update.state.seq ||
+          event.cursor != update.state.cursor) {
+        _changed();
+        return;
+      }
+      if (history.applyStream(update)) unawaited(_refreshHistory());
+      if (update.state.live?.sessionId == session.id) live = update.state.live;
+      streamText = update.state.streamText;
+      if (event.type == 'invalidate') unawaited(refreshCapabilities());
+    } else if (update.event.type == 'session-ready' &&
+        update.state.live?.sessionId == session.id) {
+      live = update.state.live;
+      streamText = update.state.streamText;
+    }
+    if (connected && pending.isEmpty && !hasUncertainSend) error = null;
+    _changed();
+  }
+
+  Future<void> _reconcileFromEvent() async {
+    try {
+      await reconcile();
+      await refreshCapabilities();
+    } catch (e) {
+      if (valid) {
+        error = e;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> _refreshHistory() {
+    ++_historyReloadEpoch;
+    if (_historyReloadFlight != null) return _historyReloadFlight!;
+    late final Future<void> flight;
+    flight = _reloadHistory().whenComplete(() {
+      if (identical(_historyReloadFlight, flight)) _historyReloadFlight = null;
+    });
+    return _historyReloadFlight = flight;
+  }
+
+  Future<void> _reloadHistory() async {
+    while (valid && !_suspended) {
+      final epoch = _loadEpoch,
+          request = _historyReloadEpoch,
+          pageEpoch = history.generation;
+      try {
+        final page = await client.events(session.id);
+        if (!_current(epoch)) return;
+        if (request != _historyReloadEpoch) continue;
+        history.mergePage(page, generation: pageEpoch);
+        _changed();
+      } catch (e) {
+        if (_current(epoch) && request == _historyReloadEpoch) {
+          error = e;
+          _changed();
+        }
+      }
+      if (request == _historyReloadEpoch) return;
+    }
+  }
+
+  void suspend() {
+    if (_disposed) return;
+    _suspended = true;
+    ++_loadEpoch;
+    ++_referenceEpoch;
+    ++_capabilityEpoch;
+    ++_historyReloadEpoch;
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    uploadCancellation?.cancel();
+    connected = loading = resolvingReferences = false;
+    _changed();
+  }
+
+  Future<void> refreshCapabilities() async {
+    if (!valid ||
+        _suspended ||
+        !['codex', 'claude-code'].contains(session.agent)) {
+      return;
+    }
+    final epoch = _loadEpoch, request = ++_capabilityEpoch;
+    try {
+      final next = await client.sessionCapabilities(
+        session.id,
+        agent: session.agent,
+      );
+      if (_current(epoch) &&
+          request == _capabilityEpoch &&
+          next.sessionId == session.id) {
+        capabilities = next;
+        _changed();
+      }
+    } catch (e) {
+      if (_current(epoch) && request == _capabilityEpoch) {
+        error = e;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> more() async {
+    final cursor = nextCursor,
+        epoch = _loadEpoch,
+        pageEpoch = history.generation;
+    if (!valid || _suspended || loadingMore || cursor == null) return;
+    loadingMore = true;
+    _changed();
+    try {
+      final page = await client.events(session.id, cursor: cursor);
+      if (_current(epoch)) {
+        history.mergePage(page, older: true, generation: pageEpoch);
+      }
+    } catch (e) {
+      if (_current(epoch)) error = e;
+    } finally {
+      if (!_disposed) {
+        loadingMore = false;
+        _changed();
+      }
+    }
+  }
+
+  Future<ControlResult> run(
+    Future<ControlResult> Function(ControlContext context) action,
+  ) async {
+    final context = controlContext, epoch = _loadEpoch;
+    acting = true;
+    error = null;
+    _changed();
+    try {
+      final result = await action(context);
+      if (!valid) throw const ApiException('connection_closed');
+      final next = result.live;
+      if (_current(epoch) &&
+          next?.sessionId == session.id &&
+          next!.revision >= (live?.revision ?? -1)) {
+        live = next;
+      }
+      return result;
+    } catch (e) {
+      if (valid) error = e;
+      rethrow;
+    } finally {
+      if (valid) {
+        try {
+          final next = await client.pendingControls();
+          if (valid) pending = _sessionPending(next);
+        } catch (e) {
+          if (valid) error = e;
+        }
+      }
+      if (!_disposed) {
+        acting = false;
+        _changed();
+        if (valid) unawaited(refreshCapabilities());
+      }
+    }
+  }
+
+  void updateDraft(String text) {
+    if (_draftText != text) {
+      _draftText = text;
+      ++_referenceEpoch;
+    }
+  }
+
+  bool validDraft(String text) =>
+      validMessage(text) &&
+      references.length <= 5 &&
+      (references.isEmpty ||
+          resolvedReferences.length == references.length &&
+              List.generate(
+                references.length,
+                (index) => sameJson(
+                  references[index].json,
+                  resolvedReferences[index].reference.json,
+                ),
+              ).every((value) => value) &&
+              utf8
+                      .encode(
+                        resolvedReferences.map((item) => item.content).join(),
+                      )
+                      .length <=
+                  8192 &&
+              validMessage(_messageWithReferences(text, resolvedReferences)));
+  Future<List<ResolvedHistoryReference>> _resolve(
+    List<HistoryReference> values,
+    String text,
+  ) async {
+    if (!validMessage(text) || values.length > 5) {
+      throw const ApiException(
+        'invalid_message',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (values.isEmpty) return [];
+    if (host.access?.historySearch != true ||
+        host.access?.device?.send != true ||
+        values.any((value) => !_validReference(value))) {
+      throw const ApiException(
+        'invalid_history_reference',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final scope = _historyScope;
+    final result = await client.historyReferences(values);
+    if (!valid ||
+        scope != _historyScope ||
+        host.access?.historySearchScope != scope ||
+        host.access?.historySearch != true ||
+        host.access?.device?.send != true) {
+      throw const ApiException(
+        'history_reference_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final resolved = result.references;
+    if (resolved.length != values.length ||
+        List.generate(
+          values.length,
+          (i) =>
+              !sameJson(values[i].json, resolved[i].reference.json) ||
+              resolved[i].content.length != values[i].end - values[i].start,
+        ).any((value) => value) ||
+        utf8.encode(resolved.map((item) => item.content).join()).length >
+            8192 ||
+        !validMessage(_messageWithReferences(text, resolved))) {
+      throw const ApiException(
+        'history_reference_limit',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    return resolved;
+  }
+
+  Future<void> addReference(HistoryReference reference, {String? text}) async {
+    if (!valid ||
+        _suspended ||
+        acting ||
+        resolvingReferences ||
+        pending.isNotEmpty ||
+        hasUncertainSend) {
+      throw const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (references.any((value) => sameJson(value.json, reference.json))) return;
+    final next = [...references, reference],
+        epoch = _loadEpoch,
+        request = ++_referenceEpoch;
+    final input = text ?? _draftText;
+    final flight = _referenceFlight = Object();
+    resolvingReferences = true;
+    _changed();
+    try {
+      final result = await _resolve(next, input);
+      if (!_current(epoch) || request != _referenceEpoch) {
+        throw const ApiException(
+          'stale_reference',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      references = next;
+      resolvedReferences = result;
+    } finally {
+      if (!_disposed && identical(_referenceFlight, flight)) {
+        resolvingReferences = false;
+        _changed();
+      }
+    }
+  }
+
+  void removeReference(HistoryReference reference) {
+    if (!valid || acting || hasUncertainSend) return;
+    ++_referenceEpoch;
+    references = references
+        .where((value) => !sameJson(value.json, reference.json))
+        .toList();
+    resolvedReferences = resolvedReferences
+        .where((value) => !sameJson(value.reference.json, reference.json))
+        .toList();
+    _changed();
+  }
+
+  Future<ControlResult> send(String text) async {
+    if (!canSend || uploadCancellation != null) {
+      throw const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final draft = _SentDraft(text, [...attachments], [...references], [
+      ...resourceIds,
+    ]);
+    final epoch = _loadEpoch;
+    var dispatched = false;
+    try {
+      final result = await run((context) async {
+        await _resolve(draft.references, text);
+        if (!_current(epoch) ||
+            !connected ||
+            host.access?.device?.send != true ||
+            draft.attachments.isNotEmpty &&
+                (host.access?.device?.attachments != true ||
+                    capabilities?.allows('attachments') != true) ||
+            draft.resources.isNotEmpty &&
+                capabilities?.allows('resources') != true) {
+          throw const ApiException(
+            'operation_unavailable',
+            controlOutcome: 'not-dispatched',
+          );
+        }
+        dispatched = true;
+        return client.send(
+          context,
+          text: text,
+          attachmentIds: draft.attachments.map((value) => value.id).toList(),
+          resourceIds: draft.resources,
+          historyReferences: draft.references,
+        );
+      });
+      if (result.accepted) {
+        _acknowledge(draft);
+      } else {
+        draft.requestId = result.requestId;
+        _uncertainSend = draft;
+        _changed();
+      }
+      return result;
+    } catch (e) {
+      if (valid &&
+          dispatched &&
+          (e is! ApiException || e.controlOutcome != 'not-dispatched')) {
+        draft.requestId = e is ApiException ? e.requestId : null;
+        draft.requestId ??= pending
+            .where(
+              (item) => item.kind == 'send' && item.sessionId == session.id,
+            )
+            .firstOrNull
+            ?.requestId;
+        _uncertainSend = draft;
+        _changed();
+      }
+      rethrow;
+    }
+  }
+
+  void _acknowledge(_SentDraft draft) {
+    if (!valid) return;
+    attachments = attachments
+        .where((value) => !draft.attachments.any((sent) => sent.id == value.id))
+        .toList();
+    references = references
+        .where(
+          (value) =>
+              !draft.references.any((sent) => sameJson(sent.json, value.json)),
+        )
+        .toList();
+    resolvedReferences = resolvedReferences
+        .where(
+          (value) =>
+              references.any((ref) => sameJson(ref.json, value.reference.json)),
+        )
+        .toList();
+    resourceIds = resourceIds
+        .where((value) => !draft.resources.contains(value))
+        .toList();
+    acknowledgedDraft = draft.text;
+    draftAcknowledgement++;
+    _uncertainSend = null;
+    _changed();
+  }
+
+  Future<void> _checkUncertainDraft() async {
+    final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
+    if (draft == null || requestId == null) return;
+    final receipt = await client.receipt(requestId);
+    if (!valid ||
+        !identical(draft, _uncertainSend) ||
+        !receipt.found ||
+        receipt.requestId != requestId) {
+      return;
+    }
+    if (receipt.isLegacyPrepared) {
+      _uncertainSend = null;
+      return;
+    }
+    if (receipt.json['recovery'] != null ||
+        receipt.sessionId != session.id ||
+        receipt.operation != 'send') {
+      return;
+    }
+    if (receipt.status == 'accepted') {
+      _acknowledge(draft);
+    } else if (receipt.status == 'not-dispatched') {
+      _uncertainSend = null;
+    }
+  }
+
+  Future<void> reconcile() async {
+    if (!valid || _suspended || acting || resolvingReferences) return;
+    final epoch = _loadEpoch;
+    acting = true;
+    _changed();
+    try {
+      await _checkUncertainDraft();
+      if (!_current(epoch)) return;
+      final value = await client.reconcilePending();
+      if (!_current(epoch)) return;
+      pending = _sessionPending(value);
+      final state = await client.live(session.id);
+      if (_current(epoch) && state.sessionId == session.id) {
+        if (state.revision >= (live?.revision ?? -1)) live = state;
+        error = null;
+      }
+    } finally {
+      if (!_disposed) {
+        acting = false;
+        _changed();
+      }
+    }
+  }
+
+  bool get _canReconcileManaged =>
+      valid &&
+      !_suspended &&
+      client.supportsControl &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.manage == true &&
+      ['codex', 'claude-code'].contains(session.agent) &&
+      (live?.executionMode == 'codex-managed' ||
+          live?.executionMode == 'claude-managed' &&
+              live?.status != 'released');
+
+  /// Runtime reconciliation is a distinct operation; it never replays a send.
+  Future<ControlResult?> reconcileManaged() async {
+    if (!_canReconcileManaged || acting || resolvingReferences) {
+      throw const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final epoch = _loadEpoch;
+    acting = true;
+    error = null;
+    _changed();
+    try {
+      var entries = await client.pendingControls();
+      if (!_current(epoch) || !_canReconcileManaged) {
+        throw const ApiException(
+          'connection_closed',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      if (_sessionPending(entries).isNotEmpty) {
+        await _checkUncertainDraft();
+        entries = await client.reconcilePending();
+      }
+      if (!_current(epoch) || !_canReconcileManaged) {
+        throw const ApiException(
+          'connection_closed',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      pending = _sessionPending(entries);
+      // The client permits reconciliation of other uncertain operations, but
+      // an uncertain reconciliation itself must be resolved before another one.
+      if (pending.any(
+        (entry) => entry.sessionId == session.id && entry.kind == 'reconcile',
+      )) {
+        throw const ApiException(
+          'control_outcome_unconfirmed',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      final result = await client.managedAction(
+        'reconcile',
+        agent: session.agent,
+        sessionId: session.id,
+      );
+      if (!valid) throw const ApiException('connection_closed');
+      if (_current(epoch)) await initialize();
+      if (valid && result.json['reconciled'] != true) {
+        error = const ApiException('control_outcome_unconfirmed');
+      }
+      return result;
+    } catch (e) {
+      if (valid) error = e;
+      rethrow;
+    } finally {
+      if (valid) {
+        try {
+          final entries = await client.pendingControls();
+          if (valid) pending = _sessionPending(entries);
+        } catch (e) {
+          if (valid) error = e;
+        }
+      }
+      if (!_disposed) {
+        acting = false;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> upload(
+    String name,
+    String mime,
+    Stream<List<int>> data,
+    int size,
+  ) async {
+    if (!canUpload) {
+      throw const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final token = CancellationToken(), epoch = _loadEpoch;
+    uploadCancellation = token;
+    uploadProgress = 0;
+    _changed();
+    try {
+      final result = await client.uploadAttachment(
+        session.id,
+        name: name,
+        mime: mime,
+        stream: data,
+        length: size,
+        cancellation: token,
+        onProgress: (sent, total) {
+          if (_current(epoch) && !token.isCancelled) {
+            uploadProgress = total == 0 ? 1 : sent / total;
+            _changed();
+          }
+        },
+      );
+      if (_current(epoch) &&
+          !token.isCancelled &&
+          host.access?.device?.attachments == true) {
+        attachments = [...attachments, result];
+        _changed();
+      } else {
+        await _cleanupAttachments([result]);
+      }
+    } finally {
+      if (!_disposed && identical(uploadCancellation, token)) {
+        uploadCancellation = null;
+        uploadProgress = null;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> removeAttachment(UploadedAttachment value) async {
+    if (!valid || acting || hasUncertainSend || pending.isNotEmpty) return;
+    await client.deleteAttachment(session.id, value.id, version: value.version);
+    if (valid) {
+      attachments = attachments.where((item) => item.id != value.id).toList();
+      _changed();
+    }
+  }
+
+  Future<void> _cleanupAttachments(List<UploadedAttachment> values) async {
+    for (final value in values) {
+      if (!_sameIdentity || host.access?.device?.attachments != true) return;
+      try {
+        await client.deleteAttachment(
+          session.id,
+          value.id,
+          version: value.version,
+        );
+      } catch (_) {
+        /* Host expiry also cleans abandoned uploads; never retry a write. */
+      }
+    }
+  }
+
+  void toggleResource(String id) {
+    if (!canControl || capabilities?.allows('resources') != true) return;
+    resourceIds = resourceIds.contains(id)
+        ? resourceIds.where((value) => value != id).toList()
+        : [...resourceIds, id];
+    _changed();
+  }
+
+  bool approvalCurrent(Approval value) =>
+      canControl &&
+      host.access?.device?.approve == true &&
+      approvalRenderable(value) &&
+      live!.approvals.any((item) => sameJson(item.json, value.json));
+  bool questionCurrent(UserQuestionRequest value) =>
+      canControl &&
+      host.access?.device?.send == true &&
+      questionRenderable(value) &&
+      live!.questions.any((item) => sameJson(item.json, value.json));
+  Future<ControlResult> approve(
+    Approval value, {
+    String? decision,
+    Object? nativeDecision,
+    bool confirmExtendedScope = false,
+  }) {
+    if (!approvalCurrent(value)) {
+      throw const ApiException(
+        'approval_changed',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    return run(
+      (context) => client.approve(
+        context,
+        approval: value,
+        decision: decision,
+        nativeDecision: nativeDecision,
+        confirmExtendedScope: confirmExtendedScope,
+      ),
+    );
+  }
+
+  Future<ControlResult> answer(
+    UserQuestionRequest value,
+    Map<String, List<String>> answers,
+  ) {
+    if (!questionCurrent(value)) {
+      throw const ApiException(
+        'question_changed',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    return run(
+      (context) => client.answer(context, question: value, answers: answers),
+    );
+  }
+
+  @override
+  void dispose() {
+    final unused = attachments
+        .where((value) => _uncertainSend == null && !acting && pending.isEmpty)
+        .toList();
+    if (valid) unawaited(_cleanupAttachments(unused));
+    _end();
+    _disposed = true;
+    host.removeListener(_hostChanged);
+    super.dispose();
+  }
+}
+
+class _SentDraft {
+  _SentDraft(this.text, this.attachments, this.references, this.resources);
+  final String text;
+  final List<UploadedAttachment> attachments;
+  final List<HistoryReference> references;
+  final List<String> resources;
+  String? requestId;
+}
+
+bool _validReference(HistoryReference value) =>
+    value.json.length == 7 &&
+    value.json.keys.every(
+      {
+        'sessionId',
+        'recordId',
+        'chunkId',
+        'sourceRevision',
+        'start',
+        'end',
+        'contentHash',
+      }.contains,
+    ) &&
+    value.json['start'] is int &&
+    value.json['end'] is int &&
+    value.start >= 0 &&
+    value.end > value.start &&
+    value.end <= 9007199254740991 &&
+    RegExp(r'^[a-f0-9]{64}$').hasMatch(value.contentHash) &&
+    [
+      value.sessionId,
+      value.recordId,
+      value.chunkId,
+      value.sourceRevision,
+    ].every(
+      (part) =>
+          part.isNotEmpty &&
+          part.length <= 256 &&
+          !RegExp(r'[\x00-\x1f]').hasMatch(part),
+    );
+String _messageWithReferences(
+  String text,
+  List<ResolvedHistoryReference> values,
+) => [
+  text.trim(),
+  if (values.isNotEmpty)
+    values
+        .map((item) {
+          final source =
+              [
+                    item.title.isEmpty ? 'Untitled' : item.title,
+                    item.agent,
+                    item.kind,
+                    if (item.toolName != null) item.toolName!,
+                  ]
+                  .where((part) => part.isNotEmpty)
+                  .join(' · ')
+                  .replaceAll(RegExp(r'[\r\n]'), ' ');
+          return '[History reference: $source]\n${item.content}\n[/History reference]';
+        })
+        .join('\n\n'),
+].where((part) => part.isNotEmpty).join('\n\n');
+bool approvalRenderable(Approval value) {
+  try {
+    if (!value.supported ||
+        value.turnId.isEmpty ||
+        !{
+          'item/commandExecution/requestApproval',
+          'item/fileChange/requestApproval',
+          'item/permissions/requestApproval',
+          'claude/can_use_tool',
+          'session/request_permission',
+        }.contains(value.method)) {
+      return false;
+    }
+    if (value.decisionOptions.isNotEmpty) {
+      return value.decisionOptions.every(
+        (option) =>
+            option.id.isNotEmpty &&
+            option.label.isNotEmpty &&
+            _knownDecision(value, option) &&
+            {'once', 'session', 'persistent'}.contains(option.scope),
+      );
+    }
+    final allowed = value.method == 'claude/can_use_tool'
+        ? ['allow', 'deny']
+        : value.method == 'session/request_permission'
+        ? value.options.map((option) => option.optionId).toList()
+        : ['accept', 'decline', 'cancel'];
+    return value.availableDecisions.isNotEmpty &&
+        value.availableDecisions.every(allowed.contains);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool _keys(Object? value, Set<String> allowed) =>
+    value is Map<String, Object?> && value.keys.every(allowed.contains);
+bool _bounded(Object? value, int max) =>
+    value is String && value.isNotEmpty && value.length <= max;
+bool _strings(Object? value) =>
+    value is List &&
+    value.length <= 100 &&
+    value.every((item) => _bounded(item, 4096));
+bool _permissions(Object? value) {
+  if (!_keys(value, {'network', 'fileSystem'})) return false;
+  final permission = jsonObject(value),
+      network = permission['network'],
+      files = permission['fileSystem'];
+  if (network != null &&
+      (!_keys(network, {'enabled'}) ||
+          jsonObject(network)['enabled'] != null &&
+              jsonObject(network)['enabled'] is! bool)) {
+    return false;
+  }
+  if (files == null) return true;
+  if (!_keys(files, {'entries', 'read', 'write', 'globScanMaxDepth'})) {
+    return false;
+  }
+  final fs = jsonObject(files);
+  if (fs['read'] != null && !_strings(fs['read']) ||
+      fs['write'] != null && !_strings(fs['write'])) {
+    return false;
+  }
+  final depth = fs['globScanMaxDepth'];
+  if (depth != null &&
+      (depth is! int || depth <= 0 || depth > 9007199254740991)) {
+    return false;
+  }
+  final entries = fs['entries'];
+  return entries == null ||
+      entries is List &&
+          entries.length <= 100 &&
+          entries.every((entry) {
+            if (!_keys(entry, {'access', 'path'})) return false;
+            final object = jsonObject(entry), path = object['path'];
+            if (!{'read', 'write', 'deny'}.contains(object['access']) ||
+                path is! Map<String, Object?>) {
+              return false;
+            }
+            return path['type'] == 'path' &&
+                    _keys(path, {'type', 'path'}) &&
+                    _bounded(path['path'], 4096) ||
+                path['type'] == 'glob_pattern' &&
+                    _keys(path, {'type', 'pattern'}) &&
+                    _bounded(path['pattern'], 4096);
+          });
+}
+
+bool _knownDecision(Approval approval, DecisionOption option) {
+  final value = option.decision;
+  if (value is String) {
+    return {
+          'accept',
+          'decline',
+          'cancel',
+          'acceptForSession',
+        }.contains(value) &&
+        (value != 'acceptForSession' || option.scope == 'session') &&
+        (!{'decline', 'cancel'}.contains(value) || option.scope == 'once');
+  }
+  final context = jsonObject(approval.json['requestContext'] ?? {});
+  if (approval.method == 'item/permissions/requestApproval' &&
+      _keys(value, {'permissions', 'scope'})) {
+    final decision = jsonObject(value), permission = decision['permissions'];
+    return _permissions(permission) &&
+        (sameJson(permission, context['permissions']) ||
+            (permission as Map).isEmpty) &&
+        (decision['scope'] == 'turn' && option.scope == 'once' ||
+            decision['scope'] == 'session' && option.scope == 'session');
+  }
+  if (approval.method != 'item/commandExecution/requestApproval' ||
+      option.scope != 'persistent') {
+    return false;
+  }
+  if (_keys(value, {'acceptWithExecpolicyAmendment'})) {
+    final object = jsonObject(value)['acceptWithExecpolicyAmendment'];
+    if (!_keys(object, {'execpolicy_amendment'})) return false;
+    final command = jsonObject(object)['execpolicy_amendment'];
+    return _strings(command) &&
+        sameJson(command, context['proposedExecpolicyAmendment']);
+  }
+  if (_keys(value, {'applyNetworkPolicyAmendment'})) {
+    final object = jsonObject(value)['applyNetworkPolicyAmendment'];
+    if (!_keys(object, {'network_policy_amendment'})) return false;
+    final rule = jsonObject(object)['network_policy_amendment'];
+    if (!_keys(rule, {'action', 'host'})) return false;
+    final network = jsonObject(rule),
+        proposed = context['proposedNetworkPolicyAmendments'];
+    return {'allow', 'deny'}.contains(network['action']) &&
+        _bounded(network['host'], 1024) &&
+        proposed is List &&
+        proposed.any((item) => sameJson(item, rule));
+  }
+  return false;
+}
+
+bool questionRenderable(UserQuestionRequest value) {
+  try {
+    final questions = value.questions;
+    return value.supported &&
+        value.turnId.isNotEmpty &&
+        {
+          'item/tool/requestUserInput',
+          'claude/AskUserQuestion',
+        }.contains(value.method) &&
+        questions.isNotEmpty &&
+        questions.map((question) => question.id).toSet().length ==
+            questions.length &&
+        questions.every(
+          (question) =>
+              question.id.isNotEmpty &&
+              question.question.isNotEmpty &&
+              (question.allowCustom || question.options.isNotEmpty) &&
+              question.options.every((option) => option.label.isNotEmpty) &&
+              question.options.map((option) => option.label).toSet().length ==
+                  question.options.length,
+        );
+  } catch (_) {
+    return false;
+  }
+}

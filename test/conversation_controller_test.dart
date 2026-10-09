@@ -1,0 +1,692 @@
+import 'dart:async';
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_mobile/conversations/conversation_controller.dart';
+import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'support/fakes.dart';
+
+void main() {
+  late HostRepository host;
+  late ReviewClient client;
+  late ConversationController controller;
+  setUp(() async {
+    host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) => client = ReviewClient(connection),
+    );
+    await host.connect('https://first.example.test');
+    controller = ConversationController(host, testSession());
+  });
+  tearDown(() {
+    controller.dispose();
+    host.dispose();
+  });
+  test(
+    'reading history alone does not enable controls before session-ready',
+    () async {
+      await controller.initialize();
+      expect(controller.items.single.content, 'Hello');
+      expect(controller.canSend, false);
+      client.ready();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.canSend, true);
+    },
+  );
+  test('host switch clears content and rejects late history', () async {
+    final delayed = Completer<ConversationEventPage>();
+    client.onEvents = (_) => delayed.future;
+    final flight = controller.initialize();
+    await host.connect('https://second.example.test');
+    delayed.complete(
+      ConversationEventPage.fromJson({
+        'events': [
+          {'id': 'secret', 'content': 'Old host'},
+        ],
+      }),
+    );
+    await flight;
+    expect(controller.items, isEmpty);
+    expect(controller.valid, false);
+    expect(controller.canSend, false);
+  });
+  test('unknown send is not resent and keeps pending guard', () async {
+    await controller.initialize();
+    client.ready();
+    await Future<void>.delayed(Duration.zero);
+    client.onSend = () async {
+      client.pending = [
+        const PendingControl(
+          requestId: 'uncertain-1',
+          kind: 'send',
+          sessionId: 'session-test',
+        ),
+      ];
+      throw const ApiException('network_unknown', controlOutcome: 'unknown');
+    };
+    await expectLater(controller.send('once'), throwsA(isA<ApiException>()));
+    expect(controller.pending, hasLength(1));
+    expect(controller.canSend, false);
+    await expectLater(controller.send('once'), throwsA(isA<ApiException>()));
+    expect(client.sends, 1);
+  });
+  test('simultaneous sends dispatch only once', () async {
+    await controller.initialize();
+    client.ready();
+    await Future<void>.delayed(Duration.zero);
+    final delayed = Completer<ControlResult>();
+    client.onSend = () => delayed.future;
+    final flight = controller.send('first');
+    await expectLater(controller.send('second'), throwsA(isA<ApiException>()));
+    delayed.complete(ControlResult.fromJson({'accepted': true}));
+    await flight;
+    expect(client.sends, 1);
+  });
+  test(
+    'legacy host preserves readable history without probing control endpoints',
+    () async {
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'protocolVersion': 1,
+      });
+      host.synchronizeAccess();
+      await controller.initialize();
+      expect(controller.items.single.content, 'Hello');
+      expect(client.liveReads, 0);
+      expect(controller.canSend, false);
+      expect(controller.error, isNull);
+    },
+  );
+  test('revocation clears projections and attachment references', () async {
+    await controller.initialize();
+    client.ready();
+    await Future<void>.delayed(Duration.zero);
+    client.identity = Access.fromJson({'status': 'ended'});
+    host.synchronizeAccess();
+    expect(controller.items, isEmpty);
+    expect(controller.live, isNull);
+    expect(controller.valid, false);
+  });
+  Future<void> ready() async {
+    await controller.initialize();
+    client.ready();
+    await settle();
+  }
+
+  test(
+    'authorization loss permanently ends the page despite same identity reapproval',
+    () async {
+      await ready();
+      client.identity = Access.fromJson({'status': 'ended'});
+      host.synchronizeAccess();
+      client.identity = approvedAccess();
+      host.synchronizeAccess();
+      await controller.initialize();
+      client.ready();
+      await settle();
+      expect(controller.valid, false);
+      expect(controller.items, isEmpty);
+      expect(controller.canSend, false);
+    },
+  );
+  for (final change in ['device', 'boot']) {
+    test('same connection $change replacement cannot reuse old page', () async {
+      await ready();
+      final generation = host.generation;
+      client.identity = change == 'device'
+          ? approvedAccess('replacement')
+          : Access.fromJson({...approvedAccess().json, 'bootId': 'restarted'});
+      host.synchronizeAccess();
+      expect(host.generation, generation);
+      expect(controller.valid, false);
+      expect(controller.items, isEmpty);
+    });
+  }
+  test(
+    'late live initialization cannot replace the resumed snapshot',
+    () async {
+      final delayed = Completer<LiveState>();
+      client.onLive = () => delayed.future;
+      final first = controller.initialize();
+      await settle();
+      controller.suspend();
+      client.state = idleLive(9);
+      client.onLive = () async => idleLive(9);
+      await controller.initialize();
+      client.ready();
+      await settle();
+      delayed.complete(idleLive(1));
+      await first;
+      expect(controller.live!.revision, 9);
+      expect(controller.loading, false);
+      expect(controller.canSend, true);
+    },
+  );
+  test(
+    'pending write for another session does not block this session',
+    () async {
+      client.pending = [
+        const PendingControl(
+          requestId: 'other',
+          kind: 'send',
+          sessionId: 'other-session',
+        ),
+      ];
+      await ready();
+      expect(controller.canSend, true);
+      expect(controller.pending, isEmpty);
+    },
+  );
+  test(
+    'accepted receipt consumes original draft once, without another dispatch',
+    () async {
+      await ready();
+      client.onSend = () async {
+        client.pending = [
+          const PendingControl(
+            requestId: 'unknown',
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: 'unknown',
+        );
+      };
+      await expectLater(
+        controller.send('original'),
+        throwsA(isA<ApiException>()),
+      );
+      expect(controller.hasUncertainSend, true);
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': 'unknown',
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      client.pending = [];
+      await controller.reconcile();
+      expect(controller.draftAcknowledgement, 1);
+      expect(controller.acknowledgedDraft, 'original');
+      expect(controller.hasUncertainSend, false);
+      expect(controller.canSend, true);
+      expect(client.sends, 1);
+      await controller.reconcile();
+      expect(controller.draftAcknowledgement, 1);
+    },
+  );
+  test(
+    'mismatched receipt cannot unlock uncertain draft after pending is cleared elsewhere',
+    () async {
+      await ready();
+      client.onSend = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'unknown',
+      );
+      await expectLater(
+        controller.send('original'),
+        throwsA(isA<ApiException>()),
+      );
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': 'unknown',
+        'sessionId': 'other',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      await controller.reconcile();
+      expect(controller.hasUncertainSend, true);
+      expect(controller.canSend, false);
+      expect(controller.draftAcknowledgement, 0);
+    },
+  );
+  test(
+    'stream text is hidden after native reply for same turn and while idle',
+    () async {
+      await ready();
+      controller.live = LiveState.fromJson({
+        ...idleLive().json,
+        'status': 'running',
+        'turnId': 'turn',
+      });
+      controller.streamText = 'partial';
+      expect(controller.visibleStreamText, 'partial');
+      controller.history.mergePage(eventPage('persisted', turn: 'turn'));
+      expect(controller.visibleStreamText, isEmpty);
+      controller.history.clear();
+      controller.live = idleLive();
+      expect(controller.visibleStreamText, isEmpty);
+    },
+  );
+  test(
+    'concurrent history invalidations discard old page and fetch latest',
+    () async {
+      await ready();
+      final old = Completer<ConversationEventPage>();
+      var reads = 0;
+      client.onEvents = (_) async =>
+          ++reads == 1 ? old.future : eventPage('latest');
+      client.invalidate(1);
+      await settle();
+      client.invalidate(2);
+      await settle();
+      old.complete(eventPage('stale'));
+      await settle();
+      await settle();
+      expect(controller.items.map((item) => item.content), contains('latest'));
+      expect(
+        controller.items.map((item) => item.content),
+        isNot(contains('stale')),
+      );
+      expect(reads, 2);
+    },
+  );
+  test(
+    'reference aggregation enforces count, content bytes and synthesized message size',
+    () async {
+      enableHistory(client, host);
+      await ready();
+      for (var i = 0; i < 5; i++) {
+        await controller.addReference(reference('$i', 1));
+      }
+      await expectLater(
+        controller.addReference(reference('sixth', 1)),
+        throwsA(isA<ApiException>()),
+      );
+      expect(controller.references, hasLength(5));
+      controller.references = [];
+      controller.resolvedReferences = [];
+      await controller.addReference(reference('large', 5000));
+      await expectLater(
+        controller.addReference(reference('overflow', 4000)),
+        throwsA(isA<ApiException>()),
+      );
+      expect(controller.references, hasLength(1));
+      expect(controller.validDraft('x' * 12000), false);
+      await expectLater(
+        controller.send('x' * 12000),
+        throwsA(isA<ApiException>()),
+      );
+      expect(client.sends, 0);
+    },
+  );
+  test(
+    'invalid reference source is rejected before resolve and changed draft discards pending reference',
+    () async {
+      enableHistory(client, host);
+      await ready();
+      await expectLater(
+        controller.addReference(
+          HistoryReference.fromJson({
+            ...reference('bad', 2).json,
+            'contentHash': 'bad',
+          }),
+        ),
+        throwsA(isA<ApiException>()),
+      );
+      expect(client.resolutions, 0);
+      final delayed = Completer<HistoryReferencesResult>();
+      client.onResolve = (_) => delayed.future;
+      final value = reference('pending', 2);
+      final add = controller.addReference(value);
+      final expectation = expectLater(add, throwsA(isA<ApiException>()));
+      controller.updateDraft('new input');
+      delayed.complete(resolution([value]));
+      await expectation;
+      expect(controller.references, isEmpty);
+      expect(controller.resolvingReferences, false);
+    },
+  );
+  test(
+    'history scope revocation rejects late resolver and does not unlock newer resolver',
+    () async {
+      enableHistory(client, host);
+      await ready();
+      final old = Completer<HistoryReferencesResult>(),
+          next = Completer<HistoryReferencesResult>();
+      var call = 0;
+      client.onResolve = (_) => ++call == 1 ? old.future : next.future;
+      final a = reference('a', 1), b = reference('b', 1);
+      final first = expectLater(
+        controller.addReference(a),
+        throwsA(isA<ApiException>()),
+      );
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'historySearchScope': 'scope-two',
+      });
+      host.synchronizeAccess();
+      final second = controller.addReference(b);
+      old.complete(resolution([a]));
+      await first;
+      expect(controller.resolvingReferences, true);
+      next.complete(resolution([b]));
+      await second;
+      expect(controller.references.single.recordId, 'b');
+    },
+  );
+  test('cancelled upload completion cleans unused attachment once', () async {
+    await ready();
+    final delayed = Completer<UploadedAttachment>();
+    client.onUpload = () => delayed.future;
+    final upload = controller.upload(
+      'file.txt',
+      'text/plain',
+      Stream.value([1]),
+      1,
+    );
+    controller.uploadCancellation!.cancel();
+    delayed.complete(uploaded());
+    await upload;
+    expect(controller.attachments, isEmpty);
+    expect(client.deleted, ['upload']);
+  });
+  test(
+    'late upload after identity replacement never deletes under replacement credentials',
+    () async {
+      await ready();
+      final delayed = Completer<UploadedAttachment>();
+      client.onUpload = () => delayed.future;
+      final upload = controller.upload(
+        'file.txt',
+        'text/plain',
+        Stream.value([1]),
+        1,
+      );
+      client.identity = approvedAccess('replacement');
+      host.synchronizeAccess();
+      delayed.complete(uploaded());
+      await upload;
+      expect(controller.attachments, isEmpty);
+      expect(client.deleted, isEmpty);
+    },
+  );
+  test(
+    'managed reconcile allows uncertain sends but cannot replay uncertain reconciliation',
+    () async {
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'executionMode': 'codex-managed',
+        'status': 'unknown',
+      });
+      client.pending = [
+        const PendingControl(
+          requestId: 'send-unknown',
+          kind: 'send',
+          sessionId: 'session-test',
+        ),
+      ];
+      await ready();
+      expect(controller.canControl, false);
+      client.managedResult = ControlResult.fromJson({
+        'accepted': true,
+        'reconciled': false,
+      });
+      final result = await controller.reconcileManaged();
+      expect(result!.reconciled, false);
+      expect(client.managedCalls, 1);
+      expect(controller.error, isA<ApiException>());
+      client.pending = [
+        const PendingControl(
+          requestId: 'reconcile-unknown',
+          kind: 'reconcile',
+          sessionId: 'session-test',
+        ),
+      ];
+      await expectLater(
+        controller.reconcileManaged(),
+        throwsA(isA<ApiException>()),
+      );
+      expect(client.managedCalls, 1);
+      expect(client.sends, 0);
+    },
+  );
+  test(
+    'managed reconcile success refreshes snapshot and rejects missing manage permission',
+    () async {
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'executionMode': 'codex-managed',
+      });
+      await ready();
+      final reads = client.eventReads;
+      final result = await controller.reconcileManaged();
+      expect(result!.reconciled, true);
+      expect(client.eventReads, greaterThan(reads));
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {...client.identity!.device!.json, 'manage': false},
+      });
+      host.synchronizeAccess();
+      await expectLater(
+        controller.reconcileManaged(),
+        throwsA(isA<ApiException>()),
+      );
+      expect(client.managedCalls, 1);
+    },
+  );
+  test(
+    'unknown native approval decision does not execute despite supported flag',
+    () {
+      expect(
+        approvalRenderable(
+          Approval.fromJson({
+            'requestId': 'a',
+            'turnId': 't',
+            'supported': true,
+            'method': 'item/commandExecution/requestApproval',
+            'decisionOptions': [
+              {
+                'id': 'future',
+                'label': 'Future option',
+                'scope': 'once',
+                'decision': {'grantEverything': true},
+              },
+            ],
+          }),
+        ),
+        false,
+      );
+      expect(
+        approvalRenderable(
+          Approval.fromJson({
+            'requestId': 'a',
+            'turnId': 't',
+            'supported': true,
+            'method': 'item/commandExecution/requestApproval',
+            'decisionOptions': [
+              {
+                'id': 'accept',
+                'label': 'Accept',
+                'scope': 'once',
+                'decision': 'accept',
+              },
+            ],
+          }),
+        ),
+        true,
+      );
+    },
+  );
+  test('unknown approval and question formats remain non executable', () {
+    expect(
+      approvalRenderable(
+        Approval.fromJson({
+          'requestId': 'a',
+          'turnId': 't',
+          'supported': true,
+          'method': 'future/action',
+          'availableDecisions': ['accept'],
+        }),
+      ),
+      false,
+    );
+    expect(
+      questionRenderable(
+        UserQuestionRequest.fromJson({
+          'requestId': 'q',
+          'turnId': 't',
+          'supported': true,
+          'questions': [
+            {'id': 'q', 'question': 'Secret', 'allowCustom': true},
+          ],
+        }),
+      ),
+      false,
+    );
+  });
+}
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+void enableHistory(ReviewClient client, HostRepository host) {
+  client.identity = Access.fromJson({
+    ...client.identity!.json,
+    'historySearch': true,
+    'historySearchScope': 'scope-one',
+  });
+  host.synchronizeAccess();
+}
+
+HistoryReference reference(String id, int length) => HistoryReference(
+  location: HistoryLocation(
+    sessionId: 'source',
+    recordId: id,
+    chunkId: 'chunk',
+    sourceRevision: 'revision',
+  ),
+  start: 0,
+  end: length,
+  contentHash: 'a' * 64,
+);
+HistoryReferencesResult resolution(List<HistoryReference> values) =>
+    HistoryReferencesResult.fromJson({
+      'references': [
+        for (final value in values)
+          {
+            'reference': value.json,
+            'content': 'x' * (value.end - value.start),
+            'title': 'Source',
+            'agent': 'codex',
+            'kind': 'agent-message',
+          },
+      ],
+    });
+ConversationEventPage eventPage(String content, {String? turn}) =>
+    ConversationEventPage.fromJson({
+      'events': [
+        {
+          'id': content,
+          'kind': 'agent-message',
+          'content': content,
+          'turn_id': ?turn,
+        },
+      ],
+    });
+UploadedAttachment uploaded() => UploadedAttachment.fromJson({
+  'id': 'upload',
+  'name': 'file.txt',
+  'version': 'v1',
+});
+
+class ReviewClient extends FakeHostClient {
+  ReviewClient(super.connection);
+  Future<LiveState> Function()? onLive;
+  Future<HistoryReferencesResult> Function(List<HistoryReference>)? onResolve;
+  Future<UploadedAttachment> Function()? onUpload;
+  ControlReceipt receiptValue = ControlReceipt.fromJson({'found': false});
+  int managedCalls = 0;
+  ControlResult managedResult = ControlResult.fromJson({
+    'accepted': true,
+    'reconciled': true,
+  });
+  @override
+  Future<ControlResult> managedAction(
+    String operation, {
+    String agent = 'codex',
+    String? sessionId,
+    String? workspaceId,
+    String? name,
+    String? model,
+    String? effort,
+    String? permissionMode,
+    int? expectedRevision,
+    bool? handoffConfirmed,
+    String? handoffFingerprint,
+  }) async {
+    managedCalls++;
+    return managedResult;
+  }
+
+  int resolutions = 0;
+  final deleted = <String>[];
+  @override
+  Future<LiveState> live(String sessionId) =>
+      onLive?.call() ?? super.live(sessionId);
+  @override
+  Future<ControlReceipt> receipt(String requestId) async => receiptValue;
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': {
+      'attachments': {'available': true},
+      'resources': {'available': true},
+    },
+  });
+  @override
+  Future<HistoryReferencesResult> historyReferences(
+    List<HistoryReference> values,
+  ) async {
+    resolutions++;
+    return onResolve != null ? onResolve!(values) : resolution(values);
+  }
+
+  @override
+  Future<UploadedAttachment> uploadAttachment(
+    String sessionId, {
+    required String name,
+    required String mime,
+    List<int>? bytes,
+    Stream<List<int>>? stream,
+    int? length,
+    void Function(int, int)? onProgress,
+    CancellationToken? cancellation,
+  }) async => onUpload != null ? onUpload!() : uploaded();
+  @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String id, {
+    required String version,
+  }) async {
+    deleted.add(id);
+  }
+
+  void invalidate(int seq) => updates.add(
+    ConversationUpdate(
+      state: ConversationState(
+        sessionId: 'session-test',
+        live: state,
+        ready: true,
+        seq: seq,
+        cursor: '$seq',
+      ),
+      event: HostEvent(
+        type: 'session-event',
+        data: {
+          'type': 'invalidate',
+          'sessionId': 'session-test',
+          'seq': seq,
+          'cursor': '$seq',
+          'payload': {
+            'domains': ['history'],
+          },
+        },
+      ),
+    ),
+  );
+}

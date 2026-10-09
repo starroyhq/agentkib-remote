@@ -1,0 +1,499 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/providers.dart';
+import '../core/secret_store.dart';
+
+class SecureHostCredentials implements CredentialStore {
+  SecureHostCredentials(this.store);
+  final SecretStore store;
+  String _key(String host) =>
+      'host.credentials.${sha256.convert(utf8.encode(host))}';
+  @override
+  Future<HostCredentials?> read(String hostKey) async {
+    final value = await store.read(_key(hostKey));
+    return value == null
+        ? null
+        : HostCredentials.fromJson(jsonObject(jsonDecode(value)));
+  }
+
+  @override
+  Future<void> write(String hostKey, HostCredentials? credentials) =>
+      credentials == null
+      ? store.delete(_key(hostKey))
+      : store.write(_key(hostKey), jsonEncode(credentials.toJson()));
+}
+
+class SecurePendingControls implements PendingControlStore {
+  SecurePendingControls(this.store);
+  final SecretStore store;
+  String _key(String scope) =>
+      'host.pending.${sha256.convert(utf8.encode(scope))}';
+  @override
+  Future<List<PendingControl>> read(String scope) async {
+    final value = await store.read(_key(scope));
+    return value == null
+        ? []
+        : (jsonDecode(value) as List<Object?>)
+              .map((v) => PendingControl.fromJson(jsonObject(v)))
+              .toList();
+  }
+
+  @override
+  Future<void> write(String scope, List<PendingControl> entries) => store.write(
+    _key(scope),
+    jsonEncode(entries.map((v) => v.toJson()).toList()),
+  );
+}
+
+class SavedHost {
+  const SavedHost({required this.address, required this.name});
+  final String address, name;
+  JsonMap toJson() => {'address': address, 'name': name};
+}
+
+class HostRepository extends ChangeNotifier {
+  HostRepository(this.store, {this.clientFactory});
+  final SecretStore store;
+  final AgentKibClient Function(
+    HostConnection,
+    CredentialStore,
+    PendingControlStore,
+  )?
+  clientFactory;
+  AgentKibClient? client;
+  SavedHost? current;
+  Access? access;
+  ConversationCatalog? catalog;
+  List<PendingControl> pending = [];
+  List<SavedHost> saved = [];
+  bool busy = false;
+  Object? error;
+  int generation = 0;
+  Timer? _pairTimer;
+  Timer? _catalogDebounce;
+  StreamSubscription<ConversationUpdate>? _catalogSubscription;
+  bool _foreground = true;
+  bool _disposed = false;
+  Future<void> _indexWrites = Future<void>.value();
+  Future<void>? _clientDrain;
+  void _closeClient() {
+    final previous = client;
+    client = null;
+    if (previous == null) return;
+    previous.close();
+    _clientDrain = Future.wait([
+      ?_clientDrain,
+      previous.closeAndWait(),
+    ]).then((_) {});
+  }
+
+  Future<void>? _refreshFlight;
+  int? _refreshGeneration;
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void synchronizeAccess() {
+    if (_disposed) return;
+    access = client?.accessState;
+    if (access?.approved != true) {
+      catalog = null;
+      pending = [];
+    }
+    _changed();
+  }
+
+  void setForeground(bool value) {
+    if (_disposed) return;
+    _foreground = value;
+    if (!value) {
+      _catalogSubscription?.cancel();
+      _catalogSubscription = null;
+      _catalogDebounce?.cancel();
+      _pairTimer?.cancel();
+      _pairTimer = null;
+    } else {
+      _watchCatalog();
+      _watchPairing();
+    }
+  }
+
+  void _watchPairing() {
+    if (_disposed ||
+        !_foreground ||
+        access?.status != 'pending' ||
+        _pairTimer?.isActive == true) {
+      return;
+    }
+    final epoch = generation;
+    _pairTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => unawaited(_pollPair(epoch)),
+    );
+  }
+
+  void _watchCatalog() {
+    final connection = client, epoch = generation;
+    if (!_foreground ||
+        connection == null ||
+        access?.approved != true ||
+        !connection.supportsControl ||
+        _catalogSubscription != null) {
+      return;
+    }
+    _catalogSubscription = connection
+        .watchSession('')
+        .listen(
+          (update) {
+            if (epoch != generation) return;
+            if ([
+              'access-ended',
+              'access-changed',
+            ].contains(update.event.type)) {
+              synchronizeAccess();
+            }
+            if ([
+              'catalog-invalidated',
+              'control-changed',
+              'access-changed',
+            ].contains(update.event.type)) {
+              _catalogDebounce?.cancel();
+              _catalogDebounce = Timer(
+                const Duration(milliseconds: 250),
+                () async {
+                  try {
+                    if (epoch == generation) await refresh();
+                  } catch (_) {
+                    /* surfaced in repository.error */
+                  }
+                },
+              );
+            }
+          },
+          onError: (Object e) {
+            if (epoch == generation) {
+              error = e;
+              _changed();
+            }
+          },
+          onDone: () {
+            if (epoch == generation) {
+              _catalogSubscription = null;
+              synchronizeAccess();
+            }
+          },
+        );
+  }
+
+  Future<void> initialize() async {
+    final epoch = generation;
+    try {
+      final value = await store.read('host.index.v1');
+      if (_disposed || epoch != generation) return;
+      if (value != null) {
+        saved = (jsonDecode(value) as List<Object?>).map((item) {
+          final data = jsonObject(item);
+          return SavedHost(
+            address: data['address'] as String,
+            name: data['name'] as String,
+          );
+        }).toList();
+      }
+    } catch (_) {
+      if (!_disposed && epoch == generation) {
+        error = const FormatException('Invalid saved computers');
+      }
+    }
+    _changed();
+  }
+
+  static HostConnection connection(String value) {
+    final uri = Uri.parse(value.trim());
+    // The desktop QR contains a pairing route, never executable commands.
+    if (uri.hasQuery ||
+        uri.userInfo.isNotEmpty ||
+        !['', '/'].contains(uri.path) ||
+        (uri.hasFragment && !['/pair', ''].contains(uri.fragment))) {
+      throw const FormatException('Invalid computer address');
+    }
+    final origin = Uri.parse(uri.origin);
+    return origin.scheme == 'https'
+        ? HostConnection.https(origin)
+        : HostConnection.lan(origin);
+  }
+
+  Future<void> connect(String address, {String? name}) async {
+    if (_disposed) return;
+    final connection = HostRepository.connection(address);
+    final epoch = ++generation;
+    _pairTimer?.cancel();
+    _catalogDebounce?.cancel();
+    _catalogSubscription?.cancel();
+    _catalogSubscription = null;
+    _closeClient();
+    access = null;
+    catalog = null;
+    pending = [];
+    busy = true;
+    error = null;
+    _changed();
+    if (_clientDrain != null) await _clientDrain;
+    if (_disposed || epoch != generation) return;
+    final credentials = SecureHostCredentials(store),
+        requestStore = SecurePendingControls(store);
+    final next =
+        clientFactory?.call(connection, credentials, requestStore) ??
+        AgentKibClient(
+          connection: connection,
+          credentialStore: credentials,
+          pendingStore: requestStore,
+        );
+    client = next;
+    current = SavedHost(
+      address: connection.baseUri.origin,
+      name: name ?? connection.baseUri.host,
+    );
+    access = null;
+    catalog = null;
+    pending = [];
+    error = null;
+    busy = true;
+    _changed();
+    try {
+      final result = await next.connect();
+      if (epoch != generation) return;
+      access = result;
+      _watchPairing();
+      if (result.approved) {
+        await _remember();
+        if (epoch != generation) return;
+        final data = await next.catalog();
+        if (epoch == generation) {
+          catalog = data;
+          final requests = await next.pendingControls();
+          if (epoch == generation) pending = requests;
+        }
+        if (epoch == generation) _watchCatalog();
+      }
+    } catch (e) {
+      if (epoch == generation) {
+        error = e;
+        synchronizeAccess();
+      }
+      rethrow;
+    } finally {
+      if (epoch == generation) {
+        busy = false;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> pair(String code, String deviceName) async {
+    final connection = client;
+    if (connection == null || busy) return;
+    final epoch = generation;
+    busy = true;
+    error = null;
+    _changed();
+    try {
+      final result = await connection.pair(code: code, deviceName: deviceName);
+      if (epoch != generation) return;
+      access = result;
+      if (result.approved) {
+        await _remember();
+        if (epoch == generation) await refresh();
+      } else if (result.status == 'pending') {
+        _pairTimer?.cancel();
+        _watchPairing();
+      }
+    } catch (e) {
+      if (epoch == generation) {
+        error = e;
+        synchronizeAccess();
+      }
+      rethrow;
+    } finally {
+      if (epoch == generation) {
+        busy = false;
+        _changed();
+      }
+    }
+  }
+
+  bool _polling = false;
+  Future<void> _pollPair(int epoch) async {
+    if (_disposed || !_foreground || _polling || epoch != generation) return;
+    _polling = true;
+    try {
+      await refresh();
+      if (epoch == generation && access?.status != 'pending') {
+        _pairTimer?.cancel();
+      }
+    } catch (_) {
+      /* Reading is safe to repeat; the user can cancel pairing. */
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> refresh() {
+    final connection = client;
+    if (_disposed || connection == null) return Future<void>.value();
+    final epoch = generation;
+    if (_refreshGeneration == epoch && _refreshFlight != null) {
+      return _refreshFlight!;
+    }
+    final operation = _refresh(connection, epoch);
+    _refreshGeneration = epoch;
+    _refreshFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_refreshFlight, operation)) {
+        _refreshFlight = null;
+        _refreshGeneration = null;
+      }
+    });
+  }
+
+  Future<void> _refresh(AgentKibClient connection, int epoch) async {
+    try {
+      final identity = await connection.access();
+      if (epoch != generation) return;
+      access = identity;
+      if (!identity.approved) {
+        catalog = null;
+        pending = [];
+        _watchPairing();
+      } else {
+        await _remember();
+        if (epoch != generation) return;
+        final next = await connection.catalog();
+        if (epoch == generation) {
+          catalog = next;
+          final requests = await connection.pendingControls();
+          if (epoch == generation) pending = requests;
+        }
+        if (epoch == generation) _watchCatalog();
+      }
+      if (epoch == generation) error = null;
+    } catch (e) {
+      if (epoch == generation) {
+        error = e;
+        synchronizeAccess();
+      }
+      rethrow;
+    } finally {
+      if (epoch == generation) _changed();
+    }
+  }
+
+  Future<void> reconcile() async {
+    final connection = client, epoch = generation;
+    if (connection == null) return;
+    final result = await connection.reconcilePending();
+    if (epoch == generation) {
+      pending = result;
+      _changed();
+      await refresh();
+    }
+  }
+
+  Future<void> refreshPending() async {
+    final connection = client, epoch = generation;
+    if (_disposed || connection == null) return;
+    final requests = await connection.pendingControls();
+    if (!_disposed && epoch == generation) {
+      pending = requests;
+      _changed();
+    }
+  }
+
+  Future<void> _remember() async {
+    final host = current;
+    if (host == null) return;
+    saved = [host, ...saved.where((value) => value.address != host.address)];
+    await _saveIndex();
+  }
+
+  Future<void> _saveIndex() {
+    final value = jsonEncode(saved.map((v) => v.toJson()).toList());
+    final operation = _indexWrites.then(
+      (_) => store.write('host.index.v1', value),
+    );
+    _indexWrites = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return operation;
+  }
+
+  Future<void> cancelPairing() async {
+    final connection = client;
+    if (_disposed ||
+        connection == null ||
+        access?.status != 'pending' ||
+        busy) {
+      return;
+    }
+    final epoch = ++generation;
+    _pairTimer?.cancel();
+    _pairTimer = null;
+    busy = true;
+    catalog = null;
+    pending = [];
+    _changed();
+    try {
+      await connection.cancelPairing();
+    } finally {
+      if (epoch == generation) disconnect();
+    }
+  }
+
+  Future<void> endAccess() async {
+    final host = current, connection = client, epoch = generation;
+    if (host == null || connection == null) return;
+    await connection.logout();
+    if (_disposed) return;
+    if (epoch != generation && current?.address == host.address) return;
+    saved = saved.where((v) => v.address != host.address).toList();
+    await _saveIndex();
+    if (epoch == generation) disconnect();
+  }
+
+  void disconnect() {
+    ++generation;
+    _pairTimer?.cancel();
+    _catalogDebounce?.cancel();
+    _catalogSubscription?.cancel();
+    _catalogSubscription = null;
+    _closeClient();
+    current = null;
+    access = null;
+    catalog = null;
+    pending = [];
+    busy = false;
+    error = null;
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    ++generation;
+    _pairTimer?.cancel();
+    _catalogDebounce?.cancel();
+    _catalogSubscription?.cancel();
+    _closeClient();
+    super.dispose();
+  }
+}
+
+final hostProvider = ChangeNotifierProvider((ref) {
+  final repository = HostRepository(ref.watch(secretStoreProvider));
+  unawaited(repository.initialize());
+  return repository;
+});

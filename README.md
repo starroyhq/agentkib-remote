@@ -1,0 +1,62 @@
+# AgentKib Mobile
+
+AgentKib 的 Flutter iOS / Android 客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。账号授权与每台电脑的配对授权相互独立；不登录账号也可手动输入地址或扫码配对。
+
+## 开发
+
+固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
+```
+
+- `dev` 应用标识 `com.agentkib.mobile.dev`；`prod` 为 `com.agentkib.mobile`。本地存储、回调与 Keychain 命名空间隔离。
+- 正式配置使用 `https://api.agentkib.com` / `https://account.agentkib.com`。当前移动账号协议需要先另行部署后端适配，代码完成不代表生产登录已经开放。
+- 独立配对依赖电脑端现有公网 HTTPS 或 LAN HTTP 服务。LAN 限于可信局域网内的 RFC1918 IPv4 与显式端口，不支持公网明文连接，功能受主机限制。
+- API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
+- 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
+
+完整平台命令与限制见 [iOS](ios/README.md)、[Android](android/README.md)。构建使用 `--flavor dev --dart-define=AGENTKIB_DEV=true` 或 `--flavor prod --dart-define=AGENTKIB_DEV=false`，不要混用 flavor 和认证环境。
+
+## 代码结构
+
+- `lib/account/`：PKCE 系统浏览器登录、串行刷新令牌、安全设置和会话管理。
+- `lib/hosts/`：独立电脑凭据、配对、目录、切换与权限撤销。
+- `lib/conversations/`：分页聊天、可靠控制、审批、问答和高级操作。
+- `lib/files/`、`lib/history/`：主机签发的文件引用与预览、历史搜索和上下文引用。
+- `packages/agentkib_client/`：纯 Dart HTTP/SSE 客户端、协议 v2 归约器、历史合并和请求回执。
+- `packages/kib_glass/`：可复用的原生/fallback 玻璃组件与独立示例；业务代码不依赖上游类型。
+
+界面布局参照用户提供的 iOS ChatGPT 示例，采用中性底色、简洁分组列表与悬浮输入区；具体约定见 [界面基准](docs/UI_DIRECTION.md)。iOS 26+ 三页签使用真正 UIKit 标签栏。
+
+本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
+
+## 验证
+
+```sh
+flutter analyze
+flutter test --coverage
+(cd packages/agentkib_client && dart test)
+(cd packages/kib_glass && flutter test)
+flutter build apk --debug --flavor dev --dart-define=AGENTKIB_DEV=true
+```
+
+跨仓库真实服务联调（不触发模型，要求相邻仓库依赖已安装）：
+
+```sh
+AGENTKIB_BACKEND_SOURCE=/absolute/path/to/agentkib-backend flutter test tool/integration_account/account_service_test.dart
+(cd packages/agentkib_client && AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/real_service_test.dart)
+```
+
+测试使用合成数据，不需要生产凭据，不派发真实模型任务。系统浏览器、相机、分享和原生玻璃还需要模拟器/真机检查，参见 [实施与交付记录](docs/IMPLEMENTATION.md)。CI 构建的是调试 APK 与模拟器 App，不是商店发行包。
+
+## 控制与兼容
+
+发送与控制带 `requestId`、`bootId` 和预期 `revision`。请求送达后响应丢失会保存为待核对操作；先查回执，不自动重复执行。HTTP 接收成功与 Agent 完成工作是不同状态。断开 App 不会停止电脑上已运行的任务。
+
+只在主机公开相应能力和权限时提供操作。旧主机保留已支持的历史阅读；未知版本、审批格式或能力不能推断执行。Codex 与 Claude 的设置、队列、目标和接管规则分别由主机决定。
+
+移动账号适配位于相邻 `agentkib-backend` 工作区，只保留本地供审阅，未提交或部署。本仓库不包含生产密钥、签名证书或真实会话数据。

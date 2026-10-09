@@ -1,0 +1,249 @@
+import 'dart:convert' show jsonEncode;
+import 'dart:math';
+import 'models.dart';
+
+class SessionStreamEvent extends WireModel {
+  SessionStreamEvent.fromJson(super.value);
+  int get protocolVersion => integer('protocolVersion');
+  String get subscriptionId => string('subscriptionId');
+  String get sessionId => string('sessionId');
+  String get runtimeBootId => string('runtimeBootId');
+  Object get epoch {
+    final value = json['epoch'];
+    if (value is! String && value is! int) {
+      throw const FormatException('Invalid stream epoch');
+    }
+    return value!;
+  }
+
+  int get seq => integer('seq', -1);
+  String get cursor => string('cursor');
+  String get type => string('type');
+  JsonMap get payload => jsonObject(json['payload']);
+}
+
+class HostEvent {
+  const HostEvent({required this.type, this.data = const {}, this.cursor});
+  final String type;
+  final JsonMap data;
+  final String? cursor;
+  SessionStreamEvent? get sessionEvent =>
+      type == 'session-event' ? SessionStreamEvent.fromJson(data) : null;
+}
+
+class ConversationUpdate {
+  const ConversationUpdate({
+    required this.state,
+    required this.event,
+    this.connected = true,
+  });
+  final ConversationState state;
+  final HostEvent event;
+  final bool connected;
+}
+
+class ConversationState {
+  ConversationState({
+    required this.sessionId,
+    this.subscriptionId,
+    this.runtimeBootId,
+    this.epoch,
+    this.seq = -1,
+    this.cursor,
+    this.live,
+    List<ConversationItem> items = const [],
+    this.streamText = '',
+    this.resyncRequired,
+    List<String> invalidatedDomains = const [],
+    List<String> retiredEpochs = const [],
+    this.ready = false,
+  }) : items = List.unmodifiable(items),
+       invalidatedDomains = List.unmodifiable(invalidatedDomains),
+       retiredEpochs = List.unmodifiable(retiredEpochs);
+  final String sessionId;
+  final String? subscriptionId, runtimeBootId, cursor, resyncRequired;
+  final Object? epoch;
+  final int seq;
+  final LiveState? live;
+  final List<ConversationItem> items;
+  final String streamText;
+  final List<String> invalidatedDomains, retiredEpochs;
+  final bool ready;
+  ConversationState copyWith({
+    String? subscriptionId,
+    String? runtimeBootId,
+    Object? epoch,
+    int? seq,
+    String? cursor,
+    LiveState? live,
+    List<ConversationItem>? items,
+    String? streamText,
+    String? resyncRequired,
+    List<String>? invalidatedDomains,
+    List<String>? retiredEpochs,
+    bool? ready,
+  }) => ConversationState(
+    sessionId: sessionId,
+    subscriptionId: subscriptionId ?? this.subscriptionId,
+    runtimeBootId: runtimeBootId ?? this.runtimeBootId,
+    epoch: epoch ?? this.epoch,
+    seq: seq ?? this.seq,
+    cursor: cursor ?? this.cursor,
+    live: live ?? this.live,
+    items: items ?? this.items,
+    streamText: streamText ?? this.streamText,
+    resyncRequired: resyncRequired ?? this.resyncRequired,
+    invalidatedDomains: invalidatedDomains ?? this.invalidatedDomains,
+    retiredEpochs: retiredEpochs ?? this.retiredEpochs,
+    ready: ready ?? this.ready,
+  );
+}
+
+List<ConversationItem> mergeConversationItems(
+  List<ConversationItem> previous,
+  List<ConversationItem> incoming,
+) {
+  final items = [...previous];
+  final positions = {for (var i = 0; i < items.length; i++) items[i].id: i};
+  for (final item in incoming) {
+    final index = positions[item.id];
+    if (index == null) {
+      positions[item.id] = items.length;
+      items.add(item);
+    } else {
+      items[index] = item;
+    }
+  }
+  return List.unmodifiable(items);
+}
+
+/// Port of conversation-state v2. Delivery sequence and control revision are
+/// independent. Rejected frames never advance the applied cursor.
+ConversationState reduceSessionEvent(
+  ConversationState state,
+  SessionStreamEvent event,
+) {
+  ConversationState resync(String reason) =>
+      state.copyWith(resyncRequired: reason, ready: false);
+  if (event.sessionId != state.sessionId) return state;
+  if (event.protocolVersion != 2) return resync('incompatible-protocol');
+  if (event.seq < 0 || event.seq > 9007199254740991) {
+    return resync('invalid-sequence');
+  }
+  final sameEpoch =
+      state.epoch == event.epoch && state.runtimeBootId == event.runtimeBootId;
+  final epochKey = jsonEncode([event.runtimeBootId, event.epoch]);
+  if (state.retiredEpochs.contains(epochKey)) return state;
+  final payload = event.payload;
+  if (event.type == 'snapshot') {
+    if (sameEpoch && event.seq < state.seq) return state;
+    final live = LiveState.fromJson(jsonObject(payload['live']));
+    if (live.sessionId != state.sessionId) {
+      return resync('snapshot-session-mismatch');
+    }
+    final retired = [
+      ...state.retiredEpochs,
+      if (!sameEpoch && state.epoch != null)
+        jsonEncode([state.runtimeBootId, state.epoch]),
+    ];
+    return ConversationState(
+      sessionId: state.sessionId,
+      subscriptionId: event.subscriptionId,
+      runtimeBootId: event.runtimeBootId,
+      epoch: event.epoch,
+      seq: event.seq,
+      cursor: event.cursor,
+      live: live,
+      items: mergeConversationItems(
+        [],
+        ((payload['items'] as List?) ?? const [])
+            .map((v) => ConversationItem.fromJson(jsonObject(v)))
+            .toList(),
+      ),
+      streamText: live.streamText,
+      retiredEpochs: retired.length > 16
+          ? retired.sublist(retired.length - 16)
+          : retired,
+    );
+  }
+  if (!sameEpoch) return resync('epoch-changed');
+  if (event.seq <= state.seq) return state;
+  if (event.type == 'resync-required') {
+    return resync(payload['reason'] as String? ?? 'snapshot-required');
+  }
+  if (state.resyncRequired != null) return state;
+  if (event.seq != state.seq + 1) return resync('sequence-gap');
+  final next = state.copyWith(
+    subscriptionId: event.subscriptionId,
+    seq: event.seq,
+    cursor: event.cursor,
+  );
+  switch (event.type) {
+    case 'state':
+      if (state.live == null) return resync('snapshot-required');
+      return next.copyWith(
+        live: state.live!.merge(payload),
+        streamText: payload.containsKey('streamText')
+            ? (payload['streamText'] as String? ?? '')
+            : state.streamText,
+      );
+    case 'item-upsert':
+      return next.copyWith(
+        items: mergeConversationItems(state.items, [
+          ConversationItem.fromJson(payload),
+        ]),
+      );
+    case 'invalidate':
+      final domains = payload['domains'];
+      if (domains is! List || domains.any((v) => v is! String)) {
+        return resync('invalid-invalidation');
+      }
+      return next.copyWith(
+        invalidatedDomains: {
+          ...state.invalidatedDomains,
+          ...domains.cast<String>(),
+        }.toList(),
+      );
+    case 'text-delta':
+      final text = payload['text'], offset = payload['offset'];
+      final itemId = payload['itemId'] as String?;
+      ConversationItem? existing;
+      if (itemId != null) {
+        for (final item in state.items) {
+          if (item.id == itemId) {
+            existing = item;
+            break;
+          }
+        }
+      }
+      final previous = itemId != null
+          ? (existing?.content ?? '')
+          : state.streamText;
+      if (text is! String ||
+          offset is! int ||
+          offset < 0 ||
+          offset > previous.length) {
+        return resync('text-offset-gap');
+      }
+      final overlap = min(text.length, previous.length - offset);
+      if (previous.substring(offset, offset + overlap) !=
+          text.substring(0, overlap)) {
+        return resync('text-offset-conflict');
+      }
+      final content = previous + text.substring(overlap);
+      if (itemId == null) return next.copyWith(streamText: content);
+      final item = ConversationItem.fromJson({
+        'id': itemId,
+        'kind': 'agent-message',
+        'attachment_count': 0,
+        'truncated': false,
+        ...?existing?.json,
+        if (payload['turnId'] != null) 'turn_id': payload['turnId'],
+        if (payload.containsKey('ephemeral')) 'ephemeral': payload['ephemeral'],
+        'content': content,
+      });
+      return next.copyWith(items: mergeConversationItems(state.items, [item]));
+    default:
+      return resync('unsupported-event');
+  }
+}
