@@ -5,14 +5,10 @@ on:
 permissions:
   contents: read
 jobs:
-  quality-android:
+  quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.41.9'
@@ -31,12 +27,40 @@ jobs:
         working-directory: packages/agentkib_client
       - run: flutter test
         working-directory: packages/kib_glass
-      - run: flutter build apk --debug --flavor dev --dart-define=AGENTKIB_DEV=true
-      - run: flutter build apk --debug --flavor prod --dart-define=AGENTKIB_DEV=false
+  android:
+    needs: quality
+    runs-on: ubuntu-latest
+    # A cold dual-flavor build exhausted the hosted runner disk on the second
+    # APK. Each flavor gets its own workspace; quality checks still run once.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: dev
+            development: 'true'
+          - flavor: prod
+            development: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: df -h .
+      - run: flutter build apk --debug --flavor ${{ matrix.flavor }} --dart-define=AGENTKIB_DEV=${{ matrix.development }}
+      - if: always()
+        run: df -h .
       - uses: actions/upload-artifact@v4
         with:
-          name: android-debug-apks
-          path: build/app/outputs/flutter-apk/*-debug.apk
+          name: android-${{ matrix.flavor }}-debug-apk
+          path: build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-debug.apk
+          if-no-files-found: error
           retention-days: 14
   ios-simulator:
     runs-on: macos-26
