@@ -19,11 +19,17 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - run: dart pub get --enforce-lockfile
+        working-directory: packages/agentkib_client
+      - run: flutter pub get --enforce-lockfile
+        working-directory: packages/kib_glass
+      - run: flutter pub get --enforce-lockfile
+        working-directory: packages/kib_glass/example
       - run: flutter analyze
       - run: flutter test --coverage
-      - run: dart pub get --enforce-lockfile && dart test
+      - run: dart test
         working-directory: packages/agentkib_client
-      - run: flutter pub get --enforce-lockfile && flutter test
+      - run: flutter test
         working-directory: packages/kib_glass
       - run: flutter build apk --debug --flavor dev --dart-define=AGENTKIB_DEV=true
       - run: flutter build apk --debug --flavor prod --dart-define=AGENTKIB_DEV=false

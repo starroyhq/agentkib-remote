@@ -7,7 +7,10 @@ AgentKib 的 Flutter iOS / Android 客户端，连接你自己的 AgentKib 电�
 固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。
 
 ```sh
-flutter pub get
+flutter pub get --enforce-lockfile
+(cd packages/agentkib_client && dart pub get --enforce-lockfile)
+(cd packages/kib_glass && flutter pub get --enforce-lockfile)
+(cd packages/kib_glass/example && flutter pub get --enforce-lockfile)
 flutter analyze
 flutter test
 flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
@@ -18,6 +21,8 @@ flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
 - 独立配对依赖电脑端现有公网 HTTPS 或 LAN HTTP 服务。LAN 限于可信局域网内的 RFC1918 IPv4 与显式端口，不支持公网明文连接，功能受主机限制。
 - API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
 - 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
+
+首次检出需按上面命令安装各子包自己的开发依赖；根项目的 `pub get` 不会替子包安装测试依赖，而根静态分析会扫描这些目录。
 
 完整平台命令与限制见 [iOS](ios/README.md)、[Android](android/README.md)。构建使用 `--flavor dev --dart-define=AGENTKIB_DEV=true` 或 `--flavor prod --dart-define=AGENTKIB_DEV=false`，不要混用 flavor 和认证环境。
 
