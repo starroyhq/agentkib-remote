@@ -10,7 +10,7 @@ class KibGlassThemeData {
     this.mode = KibGlassMode.auto,
     this.reduceTransparency = false,
     this.reduceMotion = false,
-    this.blurSigma = 20,
+    this.blurSigma = 18,
   }) : assert(blurSigma >= 0 && blurSigma <= 40);
 
   final KibGlassMode mode;

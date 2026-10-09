@@ -68,8 +68,19 @@ override the rendering preference with opaque rendering. Large text switches fix
 native controls to flexible Flutter controls. The caller can forward an explicit
 OS/application reduced-transparency preference through `KibGlassThemeData`.
 
-The fallback uses a clipped blur, translucent tonal gradient, specular border
-and shadow. It approximates glass and does not claim UIKit's physical refraction.
+The fallback uses a single neutral translucent fill, a 0.5 logical-pixel hairline,
+clipped blur and a small contact shadow. There are no decorative gradients or
+painted highlights. `KibGlassSurfaceStyle.floating` is the default for bottom bars
+and floating content; `control` uses a lighter shadow and limits blur to sigma 8.
+The floating default is sigma 18. Buttons and action groups choose `control`
+automatically. Colors come from the host's `ColorScheme`, without a brand tint.
+Opaque/accessibility surfaces have no blur or shadow. Segmented controls use a
+solid tonal track with a contrasting selected thumb. Fallback tabs use a neutral
+selected pill, 20-point icons and 11-point labels; their 60-point base height can
+grow with larger text rather than truncating labels. Every action retains at least
+a 48-point hit target. Press feedback uses a 120ms scale and neutral highlight,
+even in apps that disable Material splashes; reduced motion disables the scale.
+This restrained material does not claim UIKit's physical refraction.
 Keep glass on toolbars/floating controls; use solid reading surfaces for code,
 messages and forms. Text fields remain Flutter widgets inside a surface.
 
@@ -108,7 +119,9 @@ flutter run
 ```
 
 The independent example contains iOS/Android host projects and switches render
-mode, theme and reduced transparency. CI/widget tests verify portable behavior;
+mode, system/light/dark theme and reduced transparency. It uses a neutral canvas
+and plain content rows to inspect controls in an app-like context, not colored
+demo cards. CI/widget tests verify portable behavior;
 iOS 26 Release rendering, VoiceOver, real keyboard/IME, scrolling beneath glass,
 popup occlusion, rapid tab selection, old iOS and Android hardware remain device
 acceptance gates. Do not treat widget tests as native rendering proof.

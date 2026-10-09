@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:native_liquid_glass/native_liquid_glass.dart' as native;
 
 import 'surface.dart';
+import 'fallback_pressable.dart';
 import 'theme.dart';
 import 'native_button_layout.dart';
 import 'native_capsule.dart';
@@ -94,7 +95,7 @@ class KibGlassButton extends StatelessWidget {
     final button = Material(
       color: prominent ? colors.primary : Colors.transparent,
       borderRadius: BorderRadius.circular(24),
-      child: InkWell(
+      child: FallbackPressable(
         borderRadius: BorderRadius.circular(24),
         onTap: callback,
         child: ConstrainedBox(
@@ -128,7 +129,13 @@ class KibGlassButton extends StatelessWidget {
       label: semanticLabel,
       child: Opacity(
         opacity: callback == null && !loading ? .48 : 1,
-        child: prominent ? button : KibGlassSurface(radius: 24, child: button),
+        child: prominent
+            ? button
+            : KibGlassSurface(
+                radius: 24,
+                style: KibGlassSurfaceStyle.control,
+                child: button,
+              ),
       ),
     );
   }
@@ -177,46 +184,89 @@ class KibGlassSegmentedControl<T> extends StatelessWidget {
         },
       );
     }
-    return KibGlassSurface(
-      radius: 24,
-      padding: const EdgeInsets.all(4),
-      child: Row(
-        children: [
-          for (final segment in segments)
-            Expanded(
-              child: Semantics(
-                selected: segment.value == selected,
-                button: true,
-                child: Material(
-                  color: segment.value == selected
-                      ? Theme.of(context).colorScheme.surfaceContainerHighest
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(20),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: onChanged == null
-                        ? null
-                        : () => onChanged!(segment.value),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
+    final colors = Theme.of(context).colorScheme;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(28);
+    // Segments are a solid track and thumb, not nested translucent capsules.
+    return Opacity(
+      opacity: onChanged == null ? .5 : 1,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: radius,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final segment in segments)
+                  Expanded(
+                    child: Semantics(
+                      selected: segment.value == selected,
+                      button: true,
+                      enabled: onChanged != null,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: segment.value == selected
+                              ? (dark
+                                    ? colors.surfaceContainerHighest
+                                    : colors.surface)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(24),
+                          border: segment.value == selected
+                              ? Border.all(
+                                  color: colors.onSurface.withValues(
+                                    alpha: highContrast ? .22 : .06,
+                                  ),
+                                  width: .5,
+                                )
+                              : null,
                         ),
-                        child: Center(
-                          child: Text(
-                            segment.label,
-                            textAlign: TextAlign.center,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: FallbackPressable(
+                            borderRadius: BorderRadius.circular(24),
+                            onTap: onChanged == null
+                                ? null
+                                : () => onChanged!(segment.value),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 8,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    segment.label,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(
+                                          color: segment.value == selected
+                                              ? colors.onSurface
+                                              : colors.onSurfaceVariant,
+                                          fontWeight: segment.value == selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                        ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

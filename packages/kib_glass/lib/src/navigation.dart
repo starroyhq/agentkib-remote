@@ -4,6 +4,7 @@ import 'package:native_liquid_glass/native_liquid_glass.dart' as native;
 import 'controls.dart';
 import 'actions.dart';
 import 'button_group.dart';
+import 'fallback_pressable.dart';
 import 'native_tab_item.dart';
 import 'surface.dart';
 import 'theme.dart';
@@ -75,19 +76,21 @@ class KibGlassTabBar extends StatelessWidget {
       minimum: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: KibGlassSurface(
         radius: 30,
-        padding: const EdgeInsets.all(5),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var index = 0; index < items.length; index++)
-              Expanded(
-                child: _TabItem(
-                  item: items[index],
-                  selected: index == selectedIndex,
-                  onTap: () => onSelected(index),
+        padding: const EdgeInsets.all(4),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var index = 0; index < items.length; index++)
+                Expanded(
+                  child: _TabItem(
+                    item: items[index],
+                    selected: index == selectedIndex,
+                    onTap: () => onSelected(index),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -107,10 +110,11 @@ class _TabItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final color = selected ? colors.primary : colors.onSurfaceVariant;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final color = selected ? colors.onSurface : colors.onSurfaceVariant;
     final icon = Icon(
       selected ? item.selectedIcon ?? item.icon : item.icon,
-      size: 24,
+      size: 20,
       color: color,
     );
     return Semantics(
@@ -121,31 +125,36 @@ class _TabItem extends StatelessWidget {
       onTap: onTap,
       child: Material(
         color: selected
-            ? colors.primary.withValues(alpha: .10)
+            ? colors.onSurface.withValues(alpha: dark ? .10 : .06)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(25),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
+        borderRadius: BorderRadius.circular(26),
+        child: FallbackPressable(
+          borderRadius: BorderRadius.circular(26),
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                item.badge == null
-                    ? icon
-                    : Badge(label: Text(item.badge!), child: icon),
-                const SizedBox(height: 3),
-                Text(
-                  item.label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52, minWidth: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  item.badge == null
+                      ? icon
+                      : Badge(label: Text(item.badge!), child: icon),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 11,
+                      height: 1.1,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

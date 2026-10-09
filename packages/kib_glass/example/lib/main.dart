@@ -12,7 +12,7 @@ class GlassExample extends StatefulWidget {
 class _GlassExampleState extends State<GlassExample> {
   final observer = KibGlassNavigatorObserver();
   KibGlassMode mode = KibGlassMode.auto;
-  bool dark = false;
+  ThemeMode appearance = ThemeMode.system;
   bool reduced = false;
   int index = 0;
 
@@ -25,19 +25,12 @@ class _GlassExampleState extends State<GlassExample> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'kib_glass showcase',
-    theme: ThemeData(
-      colorSchemeSeed: const Color(0xff4769c7),
-      useMaterial3: true,
-    ),
-    darkTheme: ThemeData(
-      colorSchemeSeed: const Color(0xff4769c7),
-      brightness: Brightness.dark,
-      useMaterial3: true,
-    ),
-    themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+    theme: _theme(Brightness.light),
+    darkTheme: _theme(Brightness.dark),
+    themeMode: appearance,
     navigatorObservers: [observer],
     builder: (context, child) => KibGlassAppearance(
-      mode: dark ? ThemeMode.dark : ThemeMode.light,
+      mode: appearance,
       child: KibGlassTheme(
         data: KibGlassThemeData(mode: mode, reduceTransparency: reduced),
         child: child!,
@@ -115,10 +108,15 @@ class _GlassExampleState extends State<GlassExample> {
               selected: mode,
               onChanged: (value) => setState(() => mode = value),
             ),
-            SwitchListTile(
-              title: const Text('Dark appearance'),
-              value: dark,
-              onChanged: (value) => setState(() => dark = value),
+            const SizedBox(height: 12),
+            KibGlassSegmentedControl(
+              segments: const [
+                KibGlassSegment(value: ThemeMode.system, label: 'System'),
+                KibGlassSegment(value: ThemeMode.light, label: 'Light'),
+                KibGlassSegment(value: ThemeMode.dark, label: 'Dark'),
+              ],
+              selected: appearance,
+              onChanged: (value) => setState(() => appearance = value),
             ),
             SwitchListTile(
               title: const Text('Reduce transparency'),
@@ -192,23 +190,85 @@ class _GlassExampleState extends State<GlassExample> {
               ),
             ),
             const SizedBox(height: 24),
-            for (var i = 0; i < 18; i++)
-              Card(
-                color: Color.lerp(
-                  Theme.of(context).colorScheme.surfaceContainer,
-                  Colors.indigo.withValues(alpha: .4),
-                  (i % 4) / 4,
+            Text('Today', style: Theme.of(context).textTheme.labelLarge),
+            for (var i = 0; i < 18; i++) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  [
+                    'Review workspace changes',
+                    'Continue the conversation',
+                    'Check the connected computer',
+                  ][i % 3],
                 ),
-                child: ListTile(
-                  title: Text('Scrollable content $i'),
-                  subtitle: const Text(
-                    'Inspect the backdrop under the floating tab bar.',
-                  ),
+                subtitle: Text('Workspace ${i + 1} · Updated recently'),
+                trailing: Icon(
+                  Icons.chevron_right,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
+              const Divider(height: 1, thickness: .5),
+            ],
           ],
         ),
       ),
     ),
   );
+
+  ThemeData _theme(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final foreground = dark ? Colors.white : Colors.black;
+    final background = dark ? Colors.black : Colors.white;
+    final colors = (dark ? const ColorScheme.dark() : const ColorScheme.light())
+        .copyWith(
+          primary: foreground,
+          onPrimary: background,
+          primaryContainer: dark
+              ? const Color(0xff303030)
+              : const Color(0xffeeeeee),
+          onPrimaryContainer: foreground,
+          secondary: foreground,
+          onSecondary: background,
+          secondaryContainer: dark
+              ? const Color(0xff262626)
+              : const Color(0xfff0f0f0),
+          onSecondaryContainer: foreground,
+          tertiary: foreground,
+          onTertiary: background,
+          tertiaryContainer: dark
+              ? const Color(0xff303030)
+              : const Color(0xffeeeeee),
+          onTertiaryContainer: foreground,
+          surface: background,
+          onSurface: foreground,
+          onSurfaceVariant: dark
+              ? const Color(0xffa3a3a3)
+              : const Color(0xff686868),
+          surfaceContainer: dark
+              ? const Color(0xff1b1b1b)
+              : const Color(0xfff5f5f5),
+          surfaceContainerHigh: dark
+              ? const Color(0xff242424)
+              : const Color(0xffeeeeee),
+          surfaceContainerHighest: dark
+              ? const Color(0xff303030)
+              : const Color(0xffe5e5e5),
+          outline: dark ? const Color(0xff5c5c5c) : const Color(0xffa0a0a0),
+          outlineVariant: dark
+              ? const Color(0xff2b2b2b)
+              : const Color(0xffe7e7e7),
+        );
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colors,
+      scaffoldBackgroundColor: background,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      dividerColor: colors.outlineVariant,
+      appBarTheme: AppBarTheme(
+        backgroundColor: background,
+        surfaceTintColor: Colors.transparent,
+      ),
+    );
+  }
 }

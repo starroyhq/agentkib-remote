@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'actions.dart';
+import 'fallback_pressable.dart';
 import 'native_button_layout.dart';
 import 'native_capsule.dart';
 import 'surface.dart';
@@ -40,6 +41,7 @@ class KibGlassButtonGroup extends StatelessWidget {
     }
     return KibGlassSurface(
       radius: 24,
+      style: KibGlassSurfaceStyle.control,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -55,7 +57,7 @@ class KibGlassButtonGroup extends StatelessWidget {
                 excludeSemantics: true,
                 child: Material(
                   color: Colors.transparent,
-                  child: InkWell(
+                  child: FallbackPressable(
                     key: ValueKey(action.id),
                     borderRadius: BorderRadius.circular(24),
                     onTap: action.onPressed,

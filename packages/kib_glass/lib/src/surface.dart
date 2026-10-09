@@ -5,6 +5,9 @@ import 'package:native_liquid_glass/native_liquid_glass.dart' as native;
 
 import 'theme.dart';
 
+/// Fallback materials differ by placement; native system material is unchanged.
+enum KibGlassSurfaceStyle { floating, control }
+
 /// A bounded glass background. Text, editing and gestures remain in Flutter.
 ///
 /// Keep these surfaces on navigation and floating controls. Large scrolling
@@ -16,12 +19,14 @@ class KibGlassSurface extends StatelessWidget {
     this.radius = 24,
     this.padding = EdgeInsets.zero,
     this.tint,
+    this.style = KibGlassSurfaceStyle.floating,
   }) : assert(radius >= 0);
 
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry padding;
   final Color? tint;
+  final KibGlassSurfaceStyle style;
 
   @override
   Widget build(BuildContext context) {
@@ -40,60 +45,58 @@ class KibGlassSurface extends StatelessWidget {
         child: content,
       );
     }
-    if (mode == KibGlassMode.opaque) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: borderRadius,
-          border: Border.all(color: theme.colorScheme.outline),
+    final opaque = mode == KibGlassMode.opaque;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final control = style == KibGlassSurfaceStyle.control;
+    final colors = theme.colorScheme;
+    // One neutral material, not a painted reflection. Dark surfaces need a
+    // small tonal lift above a black canvas; the host still owns the palette.
+    final base = tint ?? (dark ? colors.surfaceContainer : colors.surface);
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: base.withValues(
+          alpha: opaque
+              ? 1
+              : control
+              ? (dark ? .84 : .82)
+              : (dark ? .90 : .92),
         ),
-        child: content,
-      );
-    }
-    // An intentionally bounded optical approximation: blurred backdrop,
-    // translucent tint and a diagonal highlight. No claim of native refraction.
-    final base = tint ?? theme.colorScheme.surface;
+        borderRadius: borderRadius,
+        border: Border.all(
+          color: colors.onSurface.withValues(
+            alpha: highContrast
+                ? (dark ? .22 : .16)
+                : control
+                ? (dark ? .14 : .06)
+                : (dark ? .12 : .08),
+          ),
+          width: .5,
+        ),
+      ),
+      child: content,
+    );
+    if (opaque) return surface;
+    final requestedBlur = KibGlassTheme.of(context).blurSigma;
+    final blur = control ? requestedBlur.clamp(0.0, 8.0) : requestedBlur;
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .22 : .08),
-            blurRadius: 18,
-            offset: const Offset(0, 5),
+            color: Colors.black.withValues(
+              alpha: control ? (dark ? .12 : .04) : (dark ? .16 : .06),
+            ),
+            blurRadius: control ? 8 : 12,
+            spreadRadius: -3,
+            offset: Offset(0, control ? 2 : 3),
           ),
         ],
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: KibGlassTheme.of(context).blurSigma,
-            sigmaY: KibGlassTheme.of(context).blurSigma,
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.alphaBlend(
-                    Colors.white.withValues(alpha: dark ? .10 : .40),
-                    base.withValues(alpha: .76),
-                  ),
-                  base.withValues(alpha: dark ? .78 : .66),
-                  base.withValues(alpha: .86),
-                ],
-                stops: const [0, .48, 1],
-              ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: dark ? .17 : .70),
-                width: .8,
-              ),
-            ),
-            child: content,
-          ),
+          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: surface,
         ),
       ),
     );
