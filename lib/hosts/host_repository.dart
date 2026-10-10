@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import '../core/secret_store.dart';
+import '../core/development_transport.dart';
+import '../core/diagnostics.dart';
 
 class SecureHostCredentials implements CredentialStore {
   SecureHostCredentials(this.store);
@@ -56,8 +58,10 @@ class SavedHost {
 }
 
 class HostRepository extends ChangeNotifier {
-  HostRepository(this.store, {this.clientFactory});
+  HostRepository(this.store, {this.clientFactory, AppDiagnostics? diagnostics})
+    : diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
+  final AppDiagnostics diagnostics;
   final AgentKibClient Function(
     HostConnection,
     CredentialStore,
@@ -101,6 +105,12 @@ class HostRepository extends ChangeNotifier {
     if (_disposed) return;
     access = client?.accessState;
     if (access?.approved != true) {
+      if (current != null) {
+        diagnostics.recordConnection(
+          hostKey: current!.address,
+          state: DiagnosticConnectionState.accessEnded,
+        );
+      }
       catalog = null;
       pending = [];
     }
@@ -150,6 +160,22 @@ class HostRepository extends ChangeNotifier {
         .listen(
           (update) {
             if (epoch != generation) return;
+            final state = switch (update.event.type) {
+              'connected' => DiagnosticConnectionState.connected,
+              'disconnected' => DiagnosticConnectionState.disconnected,
+              'access-ended' => DiagnosticConnectionState.accessEnded,
+              'access-changed' => DiagnosticConnectionState.accessChanged,
+              _ => null,
+            };
+            if (state != null) {
+              diagnostics.recordConnection(
+                hostKey: connection.connection.baseUri.origin,
+                state: state,
+                reason: DiagnosticDisconnectReason.fromWire(
+                  update.event.data['reason'],
+                ),
+              );
+            }
             if ([
               'access-ended',
               'access-changed',
@@ -229,6 +255,10 @@ class HostRepository extends ChangeNotifier {
   Future<void> connect(String address, {String? name}) async {
     if (_disposed) return;
     final connection = HostRepository.connection(address);
+    diagnostics.recordConnection(
+      hostKey: connection.baseUri.origin,
+      state: DiagnosticConnectionState.connecting,
+    );
     final epoch = ++generation;
     _pairTimer?.cancel();
     _catalogDebounce?.cancel();
@@ -267,6 +297,14 @@ class HostRepository extends ChangeNotifier {
       final result = await next.connect();
       if (epoch != generation) return;
       access = result;
+      diagnostics.recordConnection(
+        hostKey: connection.baseUri.origin,
+        state: result.approved
+            ? DiagnosticConnectionState.ready
+            : DiagnosticConnectionState.unavailable,
+        protocolVersion: result.protocolVersion,
+        capabilities: DiagnosticCapabilities.fromAccess(result),
+      );
       _watchPairing();
       if (result.approved) {
         await _remember();
@@ -493,7 +531,17 @@ class HostRepository extends ChangeNotifier {
 }
 
 final hostProvider = ChangeNotifierProvider((ref) {
-  final repository = HostRepository(ref.watch(secretStoreProvider));
+  final config = ref.watch(configProvider);
+  final repository = HostRepository(
+    ref.watch(secretStoreProvider),
+    diagnostics: ref.read(diagnosticsProvider),
+    clientFactory: (connection, credentials, requests) => AgentKibClient(
+      connection: connection,
+      credentialStore: credentials,
+      pendingStore: requests,
+      httpClient: createDevelopmentHttpClient(development: config.development),
+    ),
+  );
   unawaited(repository.initialize());
   return repository;
 });

@@ -2,6 +2,7 @@
 // ephemeral loopback TLS, and a synthetic runtime that never launches a model.
 import { createRequire } from 'node:module';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer as httpServer, request as httpRequest } from 'node:http';
@@ -10,16 +11,26 @@ import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 const source = resolve(process.argv[2] ?? '');
+// Optional private configuration is only used by the interactive beta harness.
+// The existing integration test remains loopback-only with its own certificate.
+const fixtureConfig = process.argv[3]
+  ? JSON.parse(await readFile(resolve(process.argv[3]), 'utf8')) : {};
 const require = createRequire(join(source, 'apps/desktop/package.json'));
 const { createJiti } = require(join(source, 'node_modules/.pnpm/node_modules/jiti'));
 const jiti = createJiti(import.meta.url, { fsCache: false });
 const { WebAccessService, createWebControlState } = await jiti.import(join(source, 'apps/desktop/electron/main/web/service.ts'));
 const { ConversationHub } = await jiti.import(join(source, 'apps/desktop/electron/main/conversation-hub.ts'));
 const dir = await mkdtemp(join(tmpdir(), 'agentkib-flutter-integration-'));
-const key = join(dir, 'tls-key.pem'), certificate = join(dir, 'tls-cert.pem');
+// Also remove a fixture whose certificate/listener initialization fails before
+// the normal async shutdown hooks have been installed.
+process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+const key = fixtureConfig.tlsKey ?? join(dir, 'tls-key.pem');
+const certificate = fixtureConfig.tlsCertificate ?? join(dir, 'tls-cert.pem');
+if (!fixtureConfig.tlsKey || !fixtureConfig.tlsCertificate) {
 await writeFile(join(dir, 'openssl.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=localhost\n[ext]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\nextendedKeyUsage=serverAuth\n');
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
   '-keyout', key, '-out', certificate, '-config', join(dir, 'openssl.cnf')], { stdio: 'ignore' });
+}
 const reservation = httpServer();
 await new Promise((ok) => reservation.listen(0, '127.0.0.1', ok));
 const backendPort = reservation.address().port;
@@ -35,8 +46,11 @@ const tls = httpsServer({ key: await readFile(key), cert: await readFile(certifi
   res.on('close', () => upstream.destroy());
   req.pipe(upstream);
 });
-await new Promise((ok) => tls.listen(0, '127.0.0.1', ok));
-const origin = `https://127.0.0.1:${tls.address().port}`;
+await new Promise((ok, reject) => {
+  tls.once('error', reject);
+  tls.listen(fixtureConfig.port ?? 0, fixtureConfig.bindHost ?? '127.0.0.1', ok);
+});
+const origin = `https://${fixtureConfig.publicHost ?? '127.0.0.1'}:${tls.address().port}`;
 const sessionId = 'integration-session', workspaceId = 'integration-workspace';
 let revision = 4, seq = 0, subscriptions = 0, sendCount = 0;
 const active = new Set(), receipts = new Map();
@@ -107,7 +121,8 @@ await service.request({ operation: 'configure', enabled: true, port: backendPort
   externalOrigin: origin, experimentalEnabled: true, allowedWorkspaceIds: [workspaceId] });
 const status = await service.request({ operation: 'generate-code', access: 'full' });
 // This stdout pipe is consumed in memory by the Dart test; never print it to a log.
-process.stdout.write(`${JSON.stringify({ event: 'ready', origin, certificate, code: status.code.value })}\n`);
+process.stdout.write(`${JSON.stringify({ event: 'ready', origin,
+  certificate: fixtureConfig.tlsCaCertificate ?? certificate, code: status.code.value })}\n`);
 const lines = createInterface({ input: process.stdin });
 lines.on('line', async (line) => {
   try {

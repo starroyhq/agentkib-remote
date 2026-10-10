@@ -47,13 +47,19 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: df -h .
-      - run: flutter build apk --debug --flavor ${{ matrix.flavor }} --dart-define=AGENTKIB_DEV=${{ matrix.development }}
+      - if: matrix.flavor == 'dev'
+        run: dart run tool/build_metadata.dart --environment dev --output build/metadata/defines.json --extra-defines tool/beta/compile-only-defines.json
+      - if: matrix.flavor == 'prod'
+        run: dart run tool/build_metadata.dart --environment prod --output build/metadata/defines.json
+      - run: flutter build apk --debug --flavor ${{ matrix.flavor }} --dart-define-from-file=build/metadata/defines.json
       - if: always()
         run: df -h .
       - uses: actions/upload-artifact@v4
         with:
           name: android-${{ matrix.flavor }}-debug-apk
-          path: build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-debug.apk
+          path: |
+            build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-debug.apk
+            build/metadata/defines.json
           if-no-files-found: error
           retention-days: 14
   ios-simulator:
@@ -66,7 +72,8 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get --enforce-lockfile
-      - run: flutter build ios --simulator --debug --config-only --flavor dev --dart-define=AGENTKIB_DEV=true
+      - run: dart run tool/build_metadata.dart --environment dev --output build/metadata/defines.json --extra-defines tool/beta/compile-only-defines.json
+      - run: flutter build ios --simulator --debug --config-only --flavor dev --dart-define-from-file=build/metadata/defines.json
       - run: pod install
         working-directory: ios
       - run: xcodebuild -workspace Runner.xcworkspace -scheme dev -configuration Debug-dev -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ../build/ios-ci ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
@@ -74,5 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-app
-          path: build/ios-ci/Build/Products/Debug-dev-iphonesimulator/*.app
+          path: |
+            build/ios-ci/Build/Products/Debug-dev-iphonesimulator/*.app
+            build/metadata/defines.json
           retention-days: 14

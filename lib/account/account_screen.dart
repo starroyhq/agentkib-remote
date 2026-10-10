@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/providers.dart';
+import '../core/diagnostic_strings.dart';
+import '../core/diagnostics_screen.dart';
 import '../core/strings.dart';
 import '../ui/common.dart';
 import 'account_repository.dart';
@@ -177,6 +179,16 @@ class AccountScreen extends ConsumerWidget {
           onChanged: (value) {
             if (value != null) preferences.update(language: value);
           },
+        ),
+        const SizedBox(height: 24),
+        _tile(
+          context,
+          Icons.monitor_heart_outlined,
+          DiagnosticStrings.of(context)('diagnostics'),
+          () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
+          ),
         ),
         if (account.profile != null) ...[
           const SizedBox(height: 32),

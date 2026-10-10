@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -9,6 +10,8 @@ import 'account/account_screen.dart';
 import 'conversations/catalog_screen.dart';
 import 'conversations/conversation_screen.dart';
 import 'core/providers.dart';
+import 'core/diagnostics.dart';
+import 'account/account_repository.dart';
 import 'core/strings.dart';
 import 'hosts/computers_screen.dart';
 import 'hosts/host_repository.dart';
@@ -18,6 +21,16 @@ import 'ui/common.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  final previousFlutterError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    appDiagnostics.recordError(details.exception);
+    (previousFlutterError ?? FlutterError.presentError)(details);
+  };
+  final previousPlatformError = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    appDiagnostics.recordError(error, source: DiagnosticErrorSource.platform);
+    return previousPlatformError?.call(error, stack) ?? false;
+  };
   runApp(const ProviderScope(child: AgentKibApp()));
 }
 
@@ -112,6 +125,9 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    ref
+        .read(diagnosticsProvider)
+        .recordLifecycle(DiagnosticLifecycleState.values.byName(state.name));
     if (state == AppLifecycleState.resumed) {
       unawaited(_restore());
     } else if (state == AppLifecycleState.paused ||
@@ -160,11 +176,25 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           return;
         }
         ref.read(hostProvider).disconnect();
+        ref.read(diagnosticsProvider).clear();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) router.go('/computers');
         });
       },
     );
+    ref.listen(accountProvider.select((account) => account.error), (
+      previous,
+      next,
+    ) {
+      if (next != null && next != previous) {
+        ref
+            .read(diagnosticsProvider)
+            .recordError(
+              AccountException(next),
+              source: DiagnosticErrorSource.account,
+            );
+      }
+    });
     final preferences = ref.watch(preferencesProvider);
     return MaterialApp.router(
       title: 'AgentKib',

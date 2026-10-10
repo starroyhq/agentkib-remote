@@ -1,0 +1,73 @@
+# 隔离本地内测环境
+
+该工具运行真实账号后端、真实四语言账号网页、真实 WebAccessService / ConversationHub 和合成 Agent runtime。它不连接生产数据库、生产 relay 或模型服务，不读取真实工作区，不改写后端源码。账号 API、账号网页、电脑入口各自使用独立 HTTPS 端口。
+
+需要本机已有 Node、OpenSSL，以及相邻 `agentkib-backend`、`agentkib` 源码和后者现有 Node 依赖。Flutter / Dart 版本沿用 App，不安装或升级全局工具链。
+
+## 启动和停止
+
+仅本机访问（默认地址与端口）：
+
+```sh
+node tool/beta/start.mjs --backend ../agentkib-backend --agentkib ../agentkib
+```
+
+手机与电脑位于同一可信局域网时，显式指定电脑实际 LAN IPv4；下面的文档地址需要替换：
+
+```sh
+node tool/beta/start.mjs --backend ../agentkib-backend --agentkib ../agentkib \
+  --bind 0.0.0.0 --host 192.0.2.10 \
+  --account-port 8443 --api-port 8444 --host-port 8445
+```
+
+默认仅监听 `127.0.0.1`；非回环监听必须明确给出 `--host`。也可使用能在手机上正常解析的 DNS 名称。防火墙只需允许当前局域网访问这三个端口，不做公网转发。自动化可将端口设为 `0` 使用随机端口。
+
+启动成功只输出 `ready`、地址和运行目录，不输出密码、配对码、Cookie、令牌或私钥。运行目录为 `.dart_tool/beta/run-*`，由 Git 忽略，目录仅当前用户可访问；内容包括：
+
+| 文件 | 用途 |
+| --- | --- |
+| `credentials.json` | 本轮合成账号密码、电脑地址、八位配对码，仅通过本机编辑器查看 |
+| `build-defines.json` | 显式 dev 身份、API/网页地址及本轮公开测试 CA，供 Flutter 编译使用 |
+| `test-ca.pem` | 可安装到测试设备的公开 CA 证书，不含私钥 |
+| `environment.json` | 自动化读取的服务地址与文件位置 |
+
+用本机编辑器打开 `credentials.json`，不要将它粘贴到聊天、终端日志或 Git。不要分享 `*-key.pem`。`Ctrl+C` 或关闭启动进程标准输入会停止所有服务并删除该运行目录及主机临时数据。强制杀进程或断电无法保证清理；确认没有对应服务进程后手动删除遗留运行目录。测试账号、令牌、配对授权仅本轮有效，重启不会恢复。配对码过期后重启环境生成新码。
+
+## 设备信任与开发构建
+
+每次运行生成独立 CA 与服务器证书，有效期两天；证书 SAN 只覆盖显式 `--host`，不会绕过域名或证书链校验。
+
+1. 保持服务运行，仅将 `test-ca.pem` 安装到专用测试设备或模拟器。
+2. iOS 安装描述文件后，在“关于本机 → 证书信任设置”中显式启用该测试 CA 的完全信任；Android 在安全设置安装为 CA 证书。不同 OS 的具体菜单可能不同。
+3. 在设备系统浏览器访问输出的账号页地址，确认没有证书警告。不要点选忽略证书错误继续。
+4. 从 App 仓库构建，路径替换为启动输出的实际运行目录：
+
+```sh
+flutter run --flavor dev \
+  --dart-define-from-file=.dart_tool/beta/run-REPLACE/build-defines.json
+```
+
+`createDevelopmentHttpClient` 仅在 `development: true` 且显式提供 `AGENTKIB_TEST_CA_PEM_BASE64` 时增加该信任根；正式身份携带测试 CA 会直接拒绝启动该客户端。它不使用 `badCertificateCallback`，正常系统信任及 hostname 验证仍然生效。账号和每台电脑仍使用各自独立客户端及凭据。此工厂用于 Dart 请求；系统认证浏览器必须自行信任设备安装的 CA，不受 Dart 证书配置影响。
+
+不要将测试 CA 放进正式 Android manifest、系统全局 Dart HttpOverrides 或生产网络配置。若某个平台认证浏览器不接受用户安装 CA，应保留失败证据并使用具备受信证书的隔离测试域名，不能关闭校验。结束后从专用测试设备移除临时 CA 和开发 App；不要更改用户其他项目的模拟器。
+
+## 手动验收路径
+
+在 App 选择账号登录，系统浏览器应打开真实账号网页；输入本轮合成账号，选择允许开发 App 登录。覆盖取消授权、正确回调、前后台返回、系统回收后重新登录，以及简中、繁中、英文、日文。
+
+在电脑页使用 `credentials.json` 中的 `hostOrigin` 和八位配对码连接。该电脑只包含合成工作区与会话，支持读取、SSE 和受控的合成发送回复。它没有登记到账号的公网电脑列表，账号列表为空是预期结果；不要用生产设备补齐此测试。当前合成 runtime 未声明的附件、搜索、模型设置等入口应保持不可用。
+
+真机另外验收键盘、中文组合输入、LAN 权限、扫码、文件选择、分享、安全存储、Wi-Fi 切换和锁屏恢复。开发环境证书配置与 API smoke 不能替代这些验收。
+
+## 自动验证
+
+```sh
+node --test tool/beta/smoke.test.mjs
+flutter test tool/beta/development_transport_test.dart
+AGENTKIB_BACKEND_SOURCE=../agentkib-backend \
+  flutter test tool/integration_account/account_service_test.dart
+```
+
+Node smoke 会启动随机 HTTPS 端口，验证真实四语言静态资源与安全响应头、严格 CA/hostname 校验、Cookie/CORS、PKCE 兑换与授权码重放拒绝、refresh 轮换、重新认证、退出、真实主机配对及停机删除。Flutter 测试验证 Dart dev 客户端的信任根选择与正式身份拒绝测试 CA。原账号集成继续覆盖 AccountRepository 与真实后端，但浏览器回调仍由适配器模拟。
+
+这些结果不代表真机系统浏览器 callback、iPhone 签名安装、生产 relay、生产部署或完整高级能力已经验证。后端适配仍只保留本地，部署需另行处理。

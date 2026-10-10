@@ -49,6 +49,8 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
+当前 `0.2.0` 内测的草稿恢复、连接诊断及可复现构建见 [Mobile 内测记录](docs/MOBILE_BETA.md)；隔离账号网页和 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
+
 ## 验证
 
 ```sh
