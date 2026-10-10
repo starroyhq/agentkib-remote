@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/account/auth_screen.dart';
-import 'package:agentkib_mobile/account/auth_strings.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/providers.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/account/auth_screen.dart';
+import 'package:agentkib_remote/account/auth_strings.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -21,7 +21,7 @@ final _codes = List.generate(10, (i) => i.toRadixString(16).padLeft(32, '0'));
 final _config = AppConfig(
   apiOrigin: Uri.parse('https://api.example.test'),
   accountOrigin: Uri.parse('https://account.example.test'),
-  clientId: 'agentkib-mobile-ios',
+  clientId: 'agentkib-remote-ios',
 );
 
 http.Response _response(Object value, [int status = 200]) => http.Response(

@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:agentkib_mobile/core/development_transport.dart';
+import 'package:agentkib_remote/core/development_transport.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';

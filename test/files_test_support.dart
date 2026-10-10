@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/core/secret_store.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_remote/core/secret_store.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:crypto/crypto.dart';
 
 class ContentMemoryStore implements SecretStore {

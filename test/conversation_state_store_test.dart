@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/conversations/conversation_controller.dart';
-import 'package:agentkib_mobile/conversations/conversation_state_store.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';

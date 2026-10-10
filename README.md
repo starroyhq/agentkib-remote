@@ -1,6 +1,10 @@
-# AgentKib Mobile
+# AgentKib
 
-AgentKib 的 Flutter iOS / Android 客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。账号授权与每台电脑的配对授权相互独立；不登录账号也可手动输入地址或扫码配对。
+AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。账号授权与每台电脑的配对授权相互独立；不登录账号也可手动输入地址或扫码配对。
+
+手机桌面与 App 内显示名称统一为 **AgentKib**；远程客户端的 Dart 包名为 `agentkib_remote`，正式应用标识为 `ai.agentkib.remote`，开发版为 `ai.agentkib.remote.dev`。电脑端继续使用现有名称 AgentKib 和标识 `ai.agentkib`。完整映射与安装影响见 [远程客户端身份](docs/REMOTE_IDENTITY.md)。
+
+从旧 `com.agentkib.mobile` 内测版安装此版本，系统会将其视为独立 App；旧版可保留，新版需要重新登录与配对，不自动迁移旧版的安全存储。历史交付记录中的旧包名、产物及校验值仅代表当时构建。本版本使用 `agentkib-remote-ios` / `agentkib-remote-android` 账号客户端标识（开发版加 `-dev`）；后端同时保留旧 `agentkib-mobile-*` 标识，旧版仍可正常登录和刷新。新标识需部署对应后端白名单，App 原生登录不使用浏览器回调。
 
 ## 开发
 
@@ -20,8 +24,8 @@ flutter run --flavor dev --dart-define-from-file=build/metadata/dev.json \
   -t lib/main.dart -d <device-id>
 ```
 
-- `dev` 应用标识 `com.agentkib.mobile.dev`；`prod` 为 `com.agentkib.mobile`。本地存储与 Keychain 命名空间隔离。
-- 正式配置使用 `https://api.agentkib.com` / `https://account.agentkib.com`。原生登录直接调用 API，不打开账号网页；生产仍需另行部署原生账号接口，代码完成不代表生产登录已经开放。
+- `dev` 应用标识 `ai.agentkib.remote.dev`；`prod` 为 `ai.agentkib.remote`。本地存储与 Keychain 命名空间隔离。
+- 正式配置使用 `https://api.agentkib.com` / `https://account.agentkib.com`。原生登录直接调用 API，不打开账号网页；生产服务需支持本版本的 `agentkib-remote-*` 客户端白名单。
 - 独立配对依赖电脑端现有公网 HTTPS 或 LAN HTTP 服务。LAN 限于可信局域网内的 RFC1918 IPv4 与显式端口，不支持公网明文连接，功能受主机限制。
 - API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
 - 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
@@ -57,7 +61,7 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
-当前 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [Mobile 内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
+当前 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
 
 ## 验证
 
@@ -84,4 +88,4 @@ AGENTKIB_BACKEND_SOURCE=/absolute/path/to/agentkib-backend flutter test tool/int
 
 只在主机公开相应能力和权限时提供操作。旧主机保留已支持的历史阅读；未知版本、审批格式或能力不能推断执行。Codex 与 Claude 的设置、队列、目标和接管规则分别由主机决定。
 
-移动账号适配位于相邻 `agentkib-backend` 工作区，只保留本地供审阅，未提交或部署。本仓库不包含生产密钥、签名证书或真实会话数据。
+远程账号适配位于相邻 `agentkib-backend` 仓库；生产部署及回滚以该仓库的部署记录为准。本仓库不包含生产密钥、签名证书或真实会话数据。

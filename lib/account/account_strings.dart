@@ -22,9 +22,14 @@ class AccountStrings {
     'web' => 'web',
     'desktop' => 'desktop',
     'mobile' => switch (value['clientId']) {
-      'agentkib-mobile-ios' || 'agentkib-mobile-ios-dev' => 'mobileIos',
+      'agentkib-remote-ios' ||
+      'agentkib-remote-ios-dev' ||
+      'agentkib-mobile-ios' ||
+      'agentkib-mobile-ios-dev' => 'remoteIos',
+      'agentkib-remote-android' ||
+      'agentkib-remote-android-dev' ||
       'agentkib-mobile-android' ||
-      'agentkib-mobile-android-dev' => 'mobileAndroid',
+      'agentkib-mobile-android-dev' => 'remoteAndroid',
       _ => 'unknown',
     },
     _ => 'unknown',
@@ -34,8 +39,8 @@ class AccountStrings {
   static const _words = <String, List<String>>{
     'web': ['Web browser', '网页浏览器', '網頁瀏覽器', 'ウェブブラウザ'],
     'desktop': ['Desktop app', '桌面 App', '桌面 App', 'デスクトップアプリ'],
-    'mobileIos': ['iOS app', 'iOS App', 'iOS App', 'iOS アプリ'],
-    'mobileAndroid': [
+    'remoteIos': ['iOS app', 'iOS App', 'iOS App', 'iOS アプリ'],
+    'remoteAndroid': [
       'Android app',
       'Android App',
       'Android App',
@@ -50,10 +55,10 @@ class AccountStrings {
       'このログインセッションを取り消しますか？コンピュータのペアリングは別途取り消してください。',
     ],
     'event_mobile_login': [
-      'Mobile app sign-in',
-      '手机 App 登录',
-      '手機 App 登入',
-      'モバイルアプリログイン',
+      'Remote app sign-in',
+      '远程 App 登录',
+      '遠端 App 登入',
+      'リモートアプリログイン',
     ],
     'event_signup': ['Account created', '账号注册', '帳號註冊', 'アカウント作成'],
     'event_login': ['Web sign-in', '网页登录', '網頁登入', 'ウェブログイン'],

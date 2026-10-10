@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/files/artifact_preview_controller.dart';
-import 'package:agentkib_mobile/files/artifact_transport.dart';
-import 'package:agentkib_mobile/files/files_controller.dart';
+import 'package:agentkib_remote/files/artifact_preview_controller.dart';
+import 'package:agentkib_remote/files/artifact_transport.dart';
+import 'package:agentkib_remote/files/files_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

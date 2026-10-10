@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/secret_store.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _MemorySecrets implements SecretStore {
@@ -24,7 +24,7 @@ void main() {
       final source = Platform.environment['AGENTKIB_BACKEND_SOURCE'];
       if (source == null || source.isEmpty) {
         fail(
-          'Set AGENTKIB_BACKEND_SOURCE to the existing backend checkout with its mobile adaptation.',
+          'Set AGENTKIB_BACKEND_SOURCE to the existing backend checkout with its remote adaptation.',
         );
       }
       final process = await Process.start('node', [
@@ -61,7 +61,7 @@ void main() {
         development: true,
         apiOrigin: origin,
         accountOrigin: Uri.parse('https://account.example.test'),
-        clientId: 'agentkib-mobile-ios-dev',
+        clientId: 'agentkib-remote-ios-dev',
       );
       final first = AccountRepository(config: config, store: store);
       addTearDown(first.dispose);

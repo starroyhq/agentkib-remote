@@ -1,8 +1,8 @@
 # Android host
 
 - Minimum API 26. `dev` and `prod` are flavors in the `environment` dimension.
-- `prod`: `com.agentkib.mobile`; native password authentication uses `agentkib-mobile-ios` / `agentkib-mobile-android`.
-- `dev`: `com.agentkib.mobile.dev`; development client IDs add `-dev` and require the backend development switch.
+- `prod`: `ai.agentkib.remote`; native password authentication uses `agentkib-remote-ios` / `agentkib-remote-android`.
+- `dev`: `ai.agentkib.remote.dev`; development client IDs add `-dev` and require the backend development switch.
 - Account login, registration and recovery are Flutter-native. No authentication browser callback activity is registered.
 - Camera is optional hardware and requested at runtime for scanning/capture. System photo selection grants access to chosen images; broad storage/media permissions are not requested.
 - Backups and transfer of app storage are disabled, avoiding encrypted preferences being restored without their Android Keystore key.
@@ -26,6 +26,6 @@ flutter build apk --debug --flavor prod \
   --dart-define-from-file=build/metadata/prod.json -t lib/main.dart
 ```
 
-Build metadata requires a clean checkout and no `pubspec_overrides.yaml`. The compile-only development definitions use explicit loopback HTTPS origins; they do not start an account service. For real local authentication, follow [the isolated environment guide](../docs/BETA_LOCAL.md), use an address reachable from the emulator or device, replace `--extra-defines` with that run's `build-defines.json`, and regenerate metadata before rebuilding. Production metadata excludes test definitions; production mobile login still requires the backend adaptation to be deployed separately.
+Build metadata requires a clean checkout and no `pubspec_overrides.yaml`. The compile-only development definitions use explicit loopback HTTPS origins; they do not start an account service. For real local authentication, follow [the isolated environment guide](../docs/BETA_LOCAL.md), use an address reachable from the emulator or device, replace `--extra-defines` with that run's `build-defines.json`, and regenerate metadata before rebuilding. Production metadata excludes test definitions; production remote login requires the matching remote client allowlist on the backend.
 
 Use an AgentKib-specific AVD for acceptance. Verify camera denial/recovery, selected-photo access, native account forms and recovery, app restart with secure storage, and LAN connect/disconnect on a physical device before release.

@@ -52,7 +52,7 @@ class AppConfig {
           defaultValue: 'https://account.agentkib.com',
         ),
       ),
-      clientId: 'agentkib-mobile-$platform${dev ? '-dev' : ''}',
+      clientId: 'agentkib-remote-$platform${dev ? '-dev' : ''}',
       development: dev,
     );
   }

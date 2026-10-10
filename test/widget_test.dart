@@ -1,6 +1,6 @@
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.agentkib.mobile"
+    namespace = "ai.agentkib.remote"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.agentkib.mobile"
+        applicationId = "ai.agentkib.remote"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/secret_store.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/secret_store.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,7 +34,7 @@ class MemorySecretStore implements SecretStore {
 final config = AppConfig(
   apiOrigin: Uri.parse('https://api.example.test'),
   accountOrigin: Uri.parse('https://account.example.test'),
-  clientId: 'agentkib-mobile-ios',
+  clientId: 'agentkib-remote-ios',
 );
 String get storageKey =>
     'account.v1.${sha256.convert(utf8.encode('${config.apiOrigin}|${config.clientId}'))}';
@@ -133,8 +133,8 @@ void main() {
   test('production repository rejects unknown or development clients', () {
     for (final id in [
       'unknown',
-      'agentkib-mobile-ios-dev',
-      'agentkib-mobile-android-dev',
+      'agentkib-remote-ios-dev',
+      'agentkib-remote-android-dev',
     ]) {
       expect(
         () => AccountRepository(

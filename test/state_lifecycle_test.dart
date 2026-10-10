@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/account/account_scope.dart';
-import 'package:agentkib_mobile/account/account_screen.dart';
-import 'package:agentkib_mobile/account/account_strings.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/ui/common.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/account/account_scope.dart';
+import 'package:agentkib_remote/account/account_screen.dart';
+import 'package:agentkib_remote/account/account_strings.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +21,7 @@ class _Account extends AccountRepository {
         config: AppConfig(
           apiOrigin: Uri.https('api.example.test'),
           accountOrigin: Uri.https('account.example.test'),
-          clientId: 'agentkib-mobile-ios',
+          clientId: 'agentkib-remote-ios',
         ),
         store: MemorySecrets(),
       ) {
@@ -52,7 +52,7 @@ class _Account extends AccountRepository {
         {
           'id': 'session-a',
           'kind': 'mobile',
-          'clientId': 'agentkib-mobile-ios-dev',
+          'clientId': 'agentkib-remote-ios-dev',
           'createdAt': 1000,
           'expiresAt': 2000,
           'current': true,
@@ -247,7 +247,7 @@ void main() {
         expect(
           s.session({
             'kind': 'mobile',
-            'clientId': 'agentkib-mobile-android-dev',
+            'clientId': 'agentkib-remote-android-dev',
           }),
           contains('Android'),
         );

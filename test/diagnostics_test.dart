@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/core/diagnostic_strings.dart';
-import 'package:agentkib_mobile/core/diagnostics.dart';
-import 'package:agentkib_mobile/core/diagnostics_screen.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/diagnostic_strings.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
+import 'package:agentkib_remote/core/diagnostics_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';

@@ -1,14 +1,14 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/conversations/catalog_screen.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/history/history_search_screen.dart';
-import 'package:agentkib_mobile/hosts/computers_screen.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/hosts/onboarding_strings.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/catalog_screen.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/history/history_search_screen.dart';
+import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/hosts/onboarding_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';

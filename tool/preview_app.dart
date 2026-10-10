@@ -1,12 +1,12 @@
 // UI inspection only. Never used by lib/main.dart or production builds.
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

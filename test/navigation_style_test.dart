@@ -2,12 +2,12 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/conversations/catalog_screen.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/computers_screen.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/conversations/catalog_screen.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

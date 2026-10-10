@@ -1,6 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/files/files_screen.dart';
-import 'package:agentkib_mobile/history/history_search_screen.dart';
+import 'package:agentkib_remote/files/files_screen.dart';
+import 'package:agentkib_remote/history/history_search_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';

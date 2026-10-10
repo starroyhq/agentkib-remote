@@ -1,4 +1,4 @@
-package com.agentkib.mobile
+package ai.agentkib.remote
 
 import io.flutter.embedding.android.FlutterActivity
 

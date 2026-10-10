@@ -1,15 +1,15 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/conversations/advanced_screen.dart';
-import 'package:agentkib_mobile/conversations/conversation_controller.dart';
-import 'package:agentkib_mobile/conversations/conversation_screen.dart';
-import 'package:agentkib_mobile/conversations/conversation_state_store.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/ui/common.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/advanced_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

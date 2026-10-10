@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/core/secret_store.dart';
+import 'package:agentkib_remote/core/secret_store.dart';
 
 class MemorySecrets implements SecretStore {
   final values = <String, String>{};

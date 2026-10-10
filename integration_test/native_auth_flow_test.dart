@@ -1,12 +1,12 @@
 import 'dart:convert';
 
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/account/auth_screen.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/account/auth_screen.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,7 +42,7 @@ void main() {
         config: AppConfig(
           apiOrigin: Uri.https('api.example.test'),
           accountOrigin: Uri.https('account.example.test'),
-          clientId: 'agentkib-mobile-ios-dev',
+          clientId: 'agentkib-remote-ios-dev',
           development: true,
         ),
         store: secrets,

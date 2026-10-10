@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/files/files_controller.dart';
-import 'package:agentkib_mobile/files/files_screen.dart';
+import 'package:agentkib_remote/files/files_controller.dart';
+import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'files_test_support.dart';

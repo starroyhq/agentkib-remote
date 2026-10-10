@@ -565,7 +565,7 @@ class _PairForm extends StatefulWidget {
 
 class _PairFormState extends State<_PairForm> {
   final _code = TextEditingController(),
-      _name = TextEditingController(text: 'AgentKib Mobile');
+      _name = TextEditingController(text: 'AgentKib');
   bool get _valid =>
       RegExp(r'^\d{8}$').hasMatch(_code.text) && _name.text.trim().isNotEmpty;
   @override

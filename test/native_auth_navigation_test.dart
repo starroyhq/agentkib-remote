@@ -1,14 +1,14 @@
 import 'dart:convert';
 
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/account/account_screen.dart';
-import 'package:agentkib_mobile/account/auth_screen.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/computers_screen.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/account/account_screen.dart';
+import 'package:agentkib_remote/account/auth_screen.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,7 +51,7 @@ _mount(WidgetTester tester, {bool signedIn = false}) async {
     config: AppConfig(
       apiOrigin: Uri.parse('https://api.example.test'),
       accountOrigin: Uri.parse('https://account.example.test'),
-      clientId: 'agentkib-mobile-ios',
+      clientId: 'agentkib-remote-ios',
     ),
     store: secrets,
     client: MockClient((request) async {

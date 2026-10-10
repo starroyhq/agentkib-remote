@@ -96,10 +96,10 @@ class AccountRepository extends ChangeNotifier {
   }) : _client = client ?? http.Client() {
     final suffix = config.development ? '-dev' : '';
     if (![
-      'agentkib-mobile-ios$suffix',
-      'agentkib-mobile-android$suffix',
+      'agentkib-remote-ios$suffix',
+      'agentkib-remote-android$suffix',
     ].contains(config.clientId)) {
-      throw ArgumentError('Invalid mobile authentication configuration');
+      throw ArgumentError('Invalid remote authentication configuration');
     }
   }
   final AppConfig config;
