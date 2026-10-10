@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../account/account_repository.dart';
 import '../account/account_screen.dart';
@@ -111,9 +111,9 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                   ),
                 ),
               ),
-              KibGlassButtonGroup(
+              LiquidGlassButtonGroup(
                 actions: [
-                  KibGlassAction(
+                  LiquidGlassAction(
                     id: 'computers-scan',
                     label: s('scan'),
                     sfSymbol: 'qrcode.viewfinder',
@@ -130,7 +130,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                           },
                     icon: Icons.qr_code_scanner,
                   ),
-                  KibGlassAction(
+                  LiquidGlassAction(
                     id: 'computers-connect',
                     onPressed: host.busy ? null : _add,
                     icon: Icons.add,
@@ -178,7 +178,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                   ),
                   const SizedBox(height: 16),
                   if (host.access?.approved == true) ...[
-                    KibGlassButton(
+                    LiquidGlassButton(
                       key: const ValueKey('computer-conversations'),
                       prominent: true,
                       onPressed: () => context.go('/sessions'),
@@ -438,7 +438,7 @@ class _PairFormState extends State<_PairForm> {
         autofillHints: const [AutofillHints.oneTimeCode],
       ),
       const SizedBox(height: 16),
-      KibGlassButton(
+      LiquidGlassButton(
         prominent: true,
         loading: widget.busy,
         sfSymbol: 'link',

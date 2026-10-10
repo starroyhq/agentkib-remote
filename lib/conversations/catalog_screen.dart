@@ -2,7 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/common.dart';
@@ -40,9 +40,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             ),
           ),
           if (connected)
-            KibGlassButtonGroup(
+            LiquidGlassButtonGroup(
               actions: [
-                KibGlassAction(
+                LiquidGlassAction(
                   id: 'catalog-search',
                   icon: searching ? Icons.close : Icons.search,
                   sfSymbol: searching ? 'xmark' : 'magnifyingglass',
@@ -55,7 +55,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                 if (host.access?.experimentalEnabled == true &&
                     host.access?.device?.manage == true &&
                     host.client?.supportsControl == true)
-                  KibGlassAction(
+                  LiquidGlassAction(
                     id: 'catalog-create',
                     icon: Icons.edit_square,
                     sfSymbol: 'square.and.pencil',
@@ -176,7 +176,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             child: EmptyState(
               icon: Icons.computer,
               message: s('selectComputer'),
-              action: KibGlassButton(
+              action: LiquidGlassButton(
                 prominent: true,
                 icon: Icons.computer,
                 sfSymbol: 'desktopcomputer',

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../ui/common.dart';
 import 'advanced_strings.dart';
@@ -378,10 +378,10 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     final queueFresh =
         queueRevision != null && queueRevision == c.live?.revision;
     return Scaffold(
-      appBar: KibGlassNavigationBar(
+      appBar: LiquidGlassNavigationBar(
         title: s('controls'),
         leading: [
-          KibGlassAction(
+          LiquidGlassAction(
             id: 'back',
             label: MaterialLocalizations.of(context).backButtonTooltip,
             icon: Icons.arrow_back_ios_new,
@@ -390,7 +390,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
           ),
         ],
         actions: [
-          KibGlassAction(
+          LiquidGlassAction(
             id: 'refresh',
             onPressed: loading || !c.valid ? null : _load,
             label: s('refresh'),

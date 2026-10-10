@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'account/account_screen.dart';
 import 'conversations/catalog_screen.dart';
 import 'conversations/conversation_screen.dart';
@@ -30,8 +30,8 @@ class AgentKibApp extends ConsumerStatefulWidget {
 class _AgentKibAppState extends ConsumerState<AgentKibApp>
     with WidgetsBindingObserver {
   int _lifecycleEpoch = 0;
-  final rootObserver = KibGlassNavigatorObserver(),
-      shellObserver = KibGlassNavigatorObserver();
+  final rootObserver = LiquidGlassNavigatorObserver(),
+      shellObserver = LiquidGlassNavigatorObserver();
   late final GoRouter router = GoRouter(
     initialLocation: '/computers',
     observers: [rootObserver],
@@ -181,10 +181,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
-      builder: (context, child) => KibGlassAppearance(
+      builder: (context, child) => LiquidGlassAppearance(
         mode: preferences.theme,
-        child: KibGlassTheme(
-          data: KibGlassThemeData(
+        child: LiquidGlassTheme(
+          data: LiquidGlassThemeData(
             reduceTransparency: preferences.reduceTransparency,
             reduceMotion:
                 preferences.reduceMotion ||
@@ -311,26 +311,26 @@ class _AppShell extends ConsumerWidget {
         : 0;
     return Scaffold(
       extendBody: true,
-      appBar: index == 2 ? KibGlassNavigationBar(title: s('account')) : null,
+      appBar: index == 2 ? LiquidGlassNavigationBar(title: s('account')) : null,
       body: SafeArea(bottom: false, child: child),
-      bottomNavigationBar: KibGlassTabBar(
+      bottomNavigationBar: LiquidGlassTabBar(
         selectedIndex: index,
         onSelected: (value) =>
             context.go(['/computers', '/sessions', '/account'][value]),
         items: [
-          KibGlassTabItem(
+          LiquidGlassTabItem(
             label: s('computers'),
             icon: Icons.computer_outlined,
             selectedIcon: Icons.computer,
             sfSymbol: 'desktopcomputer',
           ),
-          KibGlassTabItem(
+          LiquidGlassTabItem(
             label: s('sessions'),
             icon: Icons.chat_bubble_outline,
             selectedIcon: Icons.chat_bubble,
             sfSymbol: 'bubble.left.and.bubble.right',
           ),
-          KibGlassTabItem(
+          LiquidGlassTabItem(
             label: s('account'),
             icon: Icons.person_outline,
             selectedIcon: Icons.person,

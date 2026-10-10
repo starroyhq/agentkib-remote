@@ -1,6 +1,6 @@
 # 本地交付
 
-源码分支：`codex/flutter-app`。应用与协议、玻璃组件分别位于 `lib/`、`packages/agentkib_client/`、`packages/kib_glass/`。功能入口见 [功能表](FEATURE_MATRIX.md)，测试证据与未验证边界见 [验收记录](acceptance/2026-10-10-local.md)。
+原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；玻璃组件改为独立仓库的固定 Git SHA 依赖，Dart 包名为 `flutter_adaptive_liquid_glass`，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已推送提交。下列原交付产物不代表新内测版本；新版证据单独记录。
 
 ## 构建产物
 

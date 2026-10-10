@@ -189,6 +189,15 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  flutter_adaptive_liquid_glass:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: d5acda752f4ce291a8353e8a901c8e586004d035
+      resolved-ref: d5acda752f4ce291a8353e8a901c8e586004d035
+      url: "https://github.com/starroyhq/flutter-adaptive-liquid-glass.git"
+    source: git
+    version: "0.1.0"
   flutter_driver:
     dependency: transitive
     description: flutter
@@ -459,13 +468,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.0"
-  kib_glass:
-    dependency: "direct main"
-    description:
-      path: "packages/kib_glass"
-      relative: true
-    source: path
-    version: "0.1.0"
   leak_tracker:
     dependency: transitive
     description:

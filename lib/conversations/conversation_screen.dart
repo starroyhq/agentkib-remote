@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
@@ -250,7 +250,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Row(
               children: [
-                KibGlassButton(
+                LiquidGlassButton(
                   semanticLabel: MaterialLocalizations.of(
                     context,
                   ).backButtonTooltip,
@@ -286,11 +286,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   ),
                 ),
                 const SizedBox(width: 8),
-                KibGlassButtonGroup(
+                LiquidGlassButtonGroup(
                   key: const ValueKey('conversation-actions'),
                   actions: [
                     if (controller.host.access?.historySearch == true)
-                      KibGlassAction(
+                      LiquidGlassAction(
                         id: 'conversation-history',
                         label: s('historySearch'),
                         sfSymbol: 'magnifyingglass',
@@ -298,7 +298,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         onPressed: controller.valid ? _history : null,
                       ),
                     if (access?.files == true)
-                      KibGlassAction(
+                      LiquidGlassAction(
                         id: 'conversation-files',
                         label: s('files'),
                         sfSymbol: 'folder',
@@ -316,7 +316,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                 ),
                               ),
                       ),
-                    KibGlassAction(
+                    LiquidGlassAction(
                       id: 'conversation-controls',
                       label: s('controls'),
                       sfSymbol: 'ellipsis',
@@ -523,7 +523,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: KibGlassSurface(
+                child: LiquidGlassSurface(
                   radius: 28,
                   padding: const EdgeInsets.all(8),
                   child: Column(
@@ -558,11 +558,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           if (access?.attachments == true ||
                               controller.capabilities?.allows('resources') ==
                                   true)
-                            KibGlassButtonGroup(
+                            LiquidGlassButtonGroup(
                               key: const ValueKey('composer-actions'),
                               actions: [
                                 if (access?.attachments == true)
-                                  KibGlassAction(
+                                  LiquidGlassAction(
                                     id: 'composer-attach',
                                     label: s('attach'),
                                     sfSymbol: 'plus',
@@ -573,7 +573,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                       'resources',
                                     ) ==
                                     true)
-                                  KibGlassAction(
+                                  LiquidGlassAction(
                                     id: 'composer-resources',
                                     label: s('resources'),
                                     sfSymbol: 'folder',
@@ -588,7 +588,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           if (controller.canStop)
                             Tooltip(
                               message: s('stop'),
-                              child: KibGlassButton(
+                              child: LiquidGlassButton(
                                 key: const ValueKey('composer-stop'),
                                 semanticLabel: s('stop'),
                                 sfSymbol: 'stop.fill',
@@ -603,7 +603,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           else
                             Tooltip(
                               message: s('send'),
-                              child: KibGlassButton(
+                              child: LiquidGlassButton(
                                 key: const ValueKey('composer-send'),
                                 semanticLabel: s('send'),
                                 sfSymbol: 'arrow.up',

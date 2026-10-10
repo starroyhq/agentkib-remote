@@ -30,8 +30,10 @@ dependencies:
   cupertino_icons: ^1.0.8
   agentkib_client:
     path: packages/agentkib_client
-  kib_glass:
-    path: packages/kib_glass
+  flutter_adaptive_liquid_glass:
+    git:
+      url: https://github.com/starroyhq/flutter-adaptive-liquid-glass.git
+      ref: d5acda752f4ce291a8353e8a901c8e586004d035
 dev_dependencies:
   flutter_test:
     sdk: flutter
