@@ -33,7 +33,7 @@ dependencies:
   flutter_adaptive_liquid_glass:
     git:
       url: https://github.com/starroyhq/flutter-adaptive-liquid-glass.git
-      ref: d5acda752f4ce291a8353e8a901c8e586004d035
+      ref: 0dbd9cc99b86a8abdbb963700d8c335ae53f34df
 dev_dependencies:
   flutter_test:
     sdk: flutter

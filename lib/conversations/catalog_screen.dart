@@ -145,6 +145,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     final epoch = host.generation;
     final chosen = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,

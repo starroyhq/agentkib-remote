@@ -193,8 +193,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: d5acda752f4ce291a8353e8a901c8e586004d035
-      resolved-ref: d5acda752f4ce291a8353e8a901c8e586004d035
+      ref: "0dbd9cc99b86a8abdbb963700d8c335ae53f34df"
+      resolved-ref: "0dbd9cc99b86a8abdbb963700d8c335ae53f34df"
       url: "https://github.com/starroyhq/flutter-adaptive-liquid-glass.git"
     source: git
     version: "0.1.0"
