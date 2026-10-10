@@ -4,7 +4,7 @@
 
 | 模块 | 实现入口 | 对应检查 |
 | --- | --- | --- |
-| 注册、登录、密码恢复 | `AccountRepository.login` 打开 `/#/native`；注册/恢复沿用账号网页 | `account_repository_test`、后端账号/网页测试；真机认证回调待验收 |
+| 注册、登录、密码恢复 | `AccountAuthenticationScreen` 原生表单；`AccountRepository` 调用原生账号 API；同页互斥验证因子、注册恢复码确认 | 账号仓库、原生表单、完整 App 导航测试及真实本地后端集成；系统自动填充／安全存储真机待验收 |
 | 密码、TOTP、恢复码、删除账号 | `SecurityScreen`、近期认证、恢复码一次展示 | 账号仓库测试、`state_lifecycle_test`；不使用生产账号 |
 | 登录会话、活动、电脑撤销 | `AccountListScreen`、`ComputersScreen` | 身份 generation 与确认弹窗隔离测试；后端真实 PostgreSQL 旧桌面兼容 |
 | 多电脑、独立配对、二维码、LAN | `HostRepository`、`ComputersScreen`、`ScannerScreen` | `host_repository_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
@@ -20,7 +20,7 @@
 | PDF | 通过主机票据保存或分享给系统应用 | 与现有Web的打开/下载行为一致；不声称提供内嵌PDF阅读器 |
 | 全文历史、覆盖状态、相邻记录、上下文引用 | `HistorySearchScreen`、`HistoryController` | 哈希、UTF-16边界、8KiB片段、server resolve、撤销与迟到搜索隔离测试 |
 | 四语言、深浅主题、大字号、减少动效/透明度 | `Preferences`、本地文案、`flutter_adaptive_liquid_glass` | 四语言Widget及320宽1.8倍字、偏好持久化竞态；模拟器主题/弹窗实际操作 |
-| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | 相邻 `../flutter-adaptive-liquid-glass`，Dart 包 `flutter_adaptive_liquid_glass` | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
+| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | pub.dev 包 `flutter_adaptive_liquid_glass: ^0.1.1`，锁文件固定实际版本 | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
 | 前后台、断线、切换、系统返回 | App/Conversation lifecycle + router | 模拟器集成、订阅取消、身份与授权切换测试；实体系统键盘组合输入仍需验收 |
 
 下载/导出单文件上限为64MiB，超限明确报错；上传沿用主机100MiB限制。历史引用最多5条，引用与最终消息限制由主机协议校验。后台推送、商店发布、生产部署和公共组件发布不属于本轮范围。

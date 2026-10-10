@@ -10,6 +10,8 @@ import 'package:agentkib_mobile/main.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import '../test/support/fakes.dart';
 
 Future<void> main() async {
@@ -24,7 +26,9 @@ Future<void> main() async {
   final account = AccountRepository(
     config: AppConfig.environment(),
     store: secrets,
-    browser: (_, _) async => throw const AccountException('preview_only'),
+    client: MockClient(
+      (_) async => http.Response('{"error":"native_auth_unavailable"}', 503),
+    ),
   );
   final preferences = Preferences()
     ..theme = ThemeMode.dark

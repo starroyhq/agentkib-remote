@@ -10,6 +10,7 @@ import '../ui/common.dart';
 import 'account_repository.dart';
 import 'account_scope.dart';
 import 'account_strings.dart';
+import 'auth_screen.dart';
 
 Future<bool> verifyAccount(
   BuildContext context,
@@ -91,7 +92,7 @@ class AccountScreen extends ConsumerWidget {
                   loading: account.busy,
                   onPressed: account.busy
                       ? null
-                      : () => perform(context, account.login),
+                      : () => openAccountAuthentication(context),
                   icon: Icons.login,
                   sfSymbol: 'person.crop.circle',
                   label: s('login'),

@@ -2,11 +2,25 @@
 
 日期：2026-10-10。本文记录独立组件新版接入，不替换既有内测产物的构建身份或验收结果。
 
-## 版本与范围
+## 当前 pub.dev 接入
+
+App 通过 `flutter_adaptive_liquid_glass: ^0.1.1` 引用公开包，`pubspec.lock`
+固定实际版本 `0.1.1` 和归档 SHA-256。正常构建不再获取组件 Git 仓库，也不使用本地覆盖。
+`AGENTKIB_GLASS_SHA` / 诊断导出的 `componentSha` 保留原字段名，当前值改为
+pub.dev 锁文件中的包归档 SHA-256；旧产物记录的 Git SHA 保持原样。
+iOS 锁文件同步到组件 pod `0.1.1`。本次变更不修改组件实现，也不重新定义下方历史产物的验收状态。
+
+本次接入验证：`flutter pub get --enforce-lockfile`、`pod install`、
+`flutter analyze --no-pub` 与 `flutter test --no-pub` 全部通过（App 共 260 项测试，
+含新增 8 项构建身份测试）。实际 Dart 缓存与 iOS 插件链接均指向 pub.dev `0.1.1`。
+实际依赖文件在独立临时干净 Git 目录中生成构建元数据成功；保留拒绝脏工作区和
+本地覆盖的检查。本次没有重新生成 APK/IPA，后续交付需在统一提交后重新构建。
+
+## 历史 Git 接入版本与范围
 
 - 旧固定提交：`d5acda752f4ce291a8353e8a901c8e586004d035`。
 - 组件交付提交：`0dbd9cc99b86a8abdbb963700d8c335ae53f34df`。
-- 当前状态：组件 [CI 38035711296](https://github.com/starroyhq/flutter-adaptive-liquid-glass/actions/runs/38035711296) 与 App [CI 38036280047](https://github.com/starroyhq/agentkib-flutter/actions/runs/38036280047) 均成功；App 的 Git ref 与锁文件已更新，实际依赖缓存确认使用目标提交。
+- 当时状态：组件 [CI 38035711296](https://github.com/starroyhq/flutter-adaptive-liquid-glass/actions/runs/38035711296) 与 App [CI 38036280047](https://github.com/starroyhq/agentkib-flutter/actions/runs/38036280047) 均成功；App 的 Git ref 与锁文件已更新，实际依赖缓存确认使用目标提交。
 - 使用已推送的 Git 提交，不使用 sibling path 或本地 dependency override 代替交付验证。
 - App 保持默认中性色和现有深浅主题设置，本轮不新增颜色选择或主题设置页。
 - 自定义颜色由组件公共 `LiquidGlassColors` 接口提供；测试单独向真实聊天页面注入蓝、绿配色，不表示 App 已有用户可选自定义颜色功能。

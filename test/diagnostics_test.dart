@@ -229,12 +229,13 @@ void main() {
       appVersion: '0.2.0',
       buildNumber: '12',
       appSha: 'a' * 40,
-      componentSha: 'b' * 40,
+      componentSha: 'b' * 64,
       system: DiagnosticSystem.ios,
       systemVersion: '27.0',
     );
     expect(build.toJson(), containsPair('appSha', 'a' * 40));
-    expect(build.toJson(), containsPair('componentSha', 'b' * 40));
+    expect(build.toJson(), containsPair('componentSha', 'b' * 64));
+    expect(DiagnosticBuildInfo(componentSha: 'b' * 40).componentSha, 'b' * 40);
     expect(build.toJson(), containsPair('systemVersion', '27.0'));
     expect(
       DiagnosticDisconnectReason.fromWire('stream_idle_timeout'),

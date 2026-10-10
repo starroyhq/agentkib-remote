@@ -177,9 +177,18 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         }
         ref.read(hostProvider).disconnect();
         ref.read(diagnosticsProvider).clear();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) router.go('/computers');
-        });
+        // Initial sign-in owns its route: registration must keep recovery
+        // codes visible, and sign-in returns to the page that opened it.
+        // Only invalidate navigation when an existing identity has ended.
+        if (previous.$2 != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final account = ref.read(accountProvider);
+            if ((account.identityGeneration, account.profile?.id) == next) {
+              router.go('/computers');
+            }
+          });
+        }
       },
     );
     ref.listen(accountProvider.select((account) => account.error), (

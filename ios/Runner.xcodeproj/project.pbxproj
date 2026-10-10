@@ -654,7 +654,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -731,7 +730,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A828C23B3454B11B52FDF1F3 /* Release-prod.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -755,7 +753,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 19823D4F37C460590852DAC0 /* Release-dev.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile.dev;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -831,7 +828,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 88EBD9BA52325CA9F68CF7ED /* Profile-prod.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -1002,7 +998,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -1027,7 +1022,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -1108,7 +1102,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 3A1DAFEC87C8200DBD029289 /* Debug-dev.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile.dev;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -1297,7 +1290,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 08C69B618EEF058B35AE4D75 /* Profile-dev.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile.dev;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
@@ -1321,7 +1313,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = AC897F4E9DB9D23050143DBB /* Debug-prod.xcconfig */;
 			buildSettings = {
-				AGENTKIB_AUTH_SCHEME = com.agentkib.mobile;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;

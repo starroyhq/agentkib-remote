@@ -22,7 +22,6 @@ class _Account extends AccountRepository {
           apiOrigin: Uri.https('api.example.test'),
           accountOrigin: Uri.https('account.example.test'),
           clientId: 'agentkib-mobile-ios',
-          callback: Uri.parse('com.agentkib.mobile://auth/callback'),
         ),
         store: MemorySecrets(),
       ) {

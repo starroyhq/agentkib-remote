@@ -85,6 +85,7 @@ class AppStrings {
     'unknown':['Unknown','未知','未知','不明'],
     'uncertain':['The outcome is unknown. Refresh and verify before making another change.','结果待核对。请先刷新确认，再进行下一次修改。','結果待核對。請先重新整理確認，再進行下一次修改。','結果を確認できません。更新して状態を確認してください。'],
     'request_failed':['The request could not be completed. Try refreshing.','请求未能完成，请刷新后核对状态。','請求未能完成，請重新整理後核對狀態。','リクエストを完了できませんでした。状態を更新してください。'],
+    'secure_storage_unavailable':['Secure storage is unavailable. Unlock your device and try again; saved credentials may not have been cleared.','安全存储暂不可用，请解锁设备后重试；已保存的凭据可能尚未清除。','安全儲存暫不可用，請解鎖裝置後重試；已儲存的憑證可能尚未清除。','安全なストレージを利用できません。端末のロックを解除して再試行してください。保存済みの認証情報が削除されていない可能性があります。'],
     'network_unknown':['Connection interrupted. The operation may have reached the computer; verify its result.','连接中断，操作可能已送达，请核对结果。','連線中斷，操作可能已送達，請核對結果。','接続が切れました。操作が届いた可能性があるため、結果を確認してください。'],
     'response_unknown':['The response could not be verified. Check the current state.','响应无法确认，请核对当前状态。','回應無法確認，請核對目前狀態。','応答を確認できません。現在の状態を確認してください。'],
     'authentication_required':['Please sign in again.','请重新登录。','請重新登入。','再ログインしてください。'],

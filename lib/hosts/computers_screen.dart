@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../account/account_repository.dart';
 import '../account/account_screen.dart';
 import '../account/account_scope.dart';
+import '../account/auth_screen.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../ui/common.dart';
@@ -256,7 +257,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       leading: const Icon(Icons.account_circle_outlined),
                       title: Text(o('findComputers')),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.go('/account'),
+                      onTap: () => openAccountAuthentication(context),
                     ),
                   ListTile(
                     key: const ValueKey('onboarding-scan'),
@@ -406,7 +407,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
               title: Text(s('login')),
               subtitle: Text(s('loginHint')),
               trailing: const Icon(Icons.chevron_right, size: 18),
-              onTap: () => context.go('/account'),
+              onTap: () => openAccountAuthentication(context),
             ),
           if (_devices != null && identity.valid)
             FutureBuilder<List<AccountDevice>>(

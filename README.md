@@ -6,7 +6,7 @@ AgentKib 的 Flutter iOS / Android 客户端，连接你自己的 AgentKib 电�
 
 固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。
 
-玻璃组件通过 Git 完整提交 SHA 固定，Dart 包名为 `flutter_adaptive_liquid_glass`，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要相邻目录。
+玻璃组件通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.1.1`，实际版本与归档 SHA-256 由提交的 `pubspec.lock` 固定，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要组件 Git 仓库、相邻目录或跨仓库访问凭据。构建身份中的 `AGENTKIB_GLASS_SHA` / 诊断导出的 `componentSha` 记录包归档 SHA-256。
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -20,8 +20,8 @@ flutter run --flavor dev --dart-define-from-file=build/metadata/dev.json \
   -t lib/main.dart -d <device-id>
 ```
 
-- `dev` 应用标识 `com.agentkib.mobile.dev`；`prod` 为 `com.agentkib.mobile`。本地存储、回调与 Keychain 命名空间隔离。
-- 正式配置使用 `https://api.agentkib.com` / `https://account.agentkib.com`。当前移动账号协议需要先另行部署后端适配，代码完成不代表生产登录已经开放。
+- `dev` 应用标识 `com.agentkib.mobile.dev`；`prod` 为 `com.agentkib.mobile`。本地存储与 Keychain 命名空间隔离。
+- 正式配置使用 `https://api.agentkib.com` / `https://account.agentkib.com`。原生登录直接调用 API，不打开账号网页；生产仍需另行部署原生账号接口，代码完成不代表生产登录已经开放。
 - 独立配对依赖电脑端现有公网 HTTPS 或 LAN HTTP 服务。LAN 限于可信局域网内的 RFC1918 IPv4 与显式端口，不支持公网明文连接，功能受主机限制。
 - API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
 - 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
@@ -42,9 +42,11 @@ dependency_overrides:
 
 完整平台命令与限制见 [iOS](ios/README.md)、[Android](android/README.md)。`dev` flavor 使用 `--environment dev` 生成的 metadata，`prod` 使用 `--environment prod` 生成的 metadata；不要混用 flavor 和认证环境。正式身份不接受本地测试 CA。
 
+原生账号接口、兼容性和验收记录见 [原生账号改造](docs/NATIVE_AUTH.md)。
+
 ## 代码结构
 
-- `lib/account/`：PKCE 系统浏览器登录、串行刷新令牌、安全设置和会话管理。
+- `lib/account/`：原生登录／注册／密码恢复、串行刷新令牌、安全设置和会话管理。
 - `lib/hosts/`：独立电脑凭据、配对、目录、切换与权限撤销。
 - `lib/conversations/`：分页聊天、可靠控制、审批、问答和高级操作。
 - `lib/files/`、`lib/history/`：主机签发的文件引用与预览、历史搜索和上下文引用。
@@ -55,7 +57,7 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
-当前 `0.2.0` 内测的草稿恢复、连接诊断及可复现构建见 [Mobile 内测记录](docs/MOBILE_BETA.md)；隔离账号网页和 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
+当前 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [Mobile 内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
 
 ## 验证
 
@@ -74,7 +76,7 @@ AGENTKIB_BACKEND_SOURCE=/absolute/path/to/agentkib-backend flutter test tool/int
 (cd packages/agentkib_client && AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/real_service_test.dart)
 ```
 
-测试使用合成数据，不需要生产凭据，不派发真实模型任务。系统浏览器、相机、分享和原生玻璃还需要模拟器/真机检查，参见 [实施与交付记录](docs/IMPLEMENTATION.md)。CI 构建的是调试 APK 与模拟器 App，不是商店发行包。
+测试使用合成数据，不需要生产凭据，不派发真实模型任务。系统自动填充、安全存储、相机、分享和原生玻璃还需要模拟器/真机检查，参见 [原生账号改造](docs/NATIVE_AUTH.md) 与历史 [实施与交付记录](docs/IMPLEMENTATION.md)。CI 构建的是调试 APK 与模拟器 App，不是商店发行包。
 
 ## 控制与兼容
 

@@ -49,13 +49,13 @@ flutter run --flavor dev \
   --dart-define-from-file=.dart_tool/beta/run-REPLACE/build-defines.json
 ```
 
-`createDevelopmentHttpClient` 仅在 `development: true` 且显式提供 `AGENTKIB_TEST_CA_PEM_BASE64` 时增加该信任根；正式身份携带测试 CA 会直接拒绝启动该客户端。它不使用 `badCertificateCallback`，正常系统信任及 hostname 验证仍然生效。账号和每台电脑仍使用各自独立客户端及凭据。此工厂用于 Dart 请求；系统认证浏览器必须自行信任设备安装的 CA，不受 Dart 证书配置影响。
+`createDevelopmentHttpClient` 仅在 `development: true` 且显式提供 `AGENTKIB_TEST_CA_PEM_BASE64` 时增加该信任根；正式身份携带测试 CA 会直接拒绝启动该客户端。它不使用 `badCertificateCallback`，正常系统信任及 hostname 验证仍然生效。账号和每台电脑仍使用各自独立客户端及凭据。原生账号流程使用此 Dart 客户端工厂；账号网页仅用于旧网页／PKCE 兼容验证。
 
-不要将测试 CA 放进正式 Android manifest、系统全局 Dart HttpOverrides 或生产网络配置。若某个平台认证浏览器不接受用户安装 CA，应保留失败证据并使用具备受信证书的隔离测试域名，不能关闭校验。结束后从专用测试设备移除临时 CA 和开发 App；不要更改用户其他项目的模拟器。
+不要将测试 CA 放进正式 Android manifest、系统全局 Dart HttpOverrides 或生产网络配置。证书或 hostname 校验失败应保留失败证据，不能关闭校验。结束后从专用测试设备移除临时 CA 和开发 App；不要更改用户其他项目的模拟器。
 
 ## 手动验收路径
 
-在 App 选择账号登录，系统浏览器应打开真实账号网页；输入本轮合成账号，选择允许开发 App 登录。覆盖取消授权、正确回调、前后台返回、系统回收后重新登录，以及简中、繁中、英文、日文。
+在 App 选择账号登录，应打开 Flutter 原生页面，不打开浏览器。输入本轮合成账号，同页选择验证码或恢复码（未开启时留空）。覆盖登录、恢复密码、取消与迟到响应、前后台返回、进程回收后重新登录，以及简中、繁中、英文、日文。原生注册与恢复码确认通过下方真实账号集成创建新的隔离账号验证，邀请码仍由测试后端生成。
 
 在电脑页使用 `credentials.json` 中的 `hostOrigin` 和八位配对码连接。该电脑只包含合成工作区与会话，支持读取、SSE 和受控的合成发送回复。它没有登记到账号的公网电脑列表，账号列表为空是预期结果；不要用生产设备补齐此测试。当前合成 runtime 未声明的附件、搜索、模型设置等入口应保持不可用。
 
@@ -70,6 +70,6 @@ AGENTKIB_BACKEND_SOURCE=../agentkib-backend \
   flutter test tool/integration_account/account_service_test.dart
 ```
 
-Node smoke 会启动随机 HTTPS 端口，验证真实四语言静态资源与安全响应头、严格 CA/hostname 校验、Cookie/CORS、PKCE 兑换与授权码重放拒绝、refresh 轮换、重新认证、退出、真实主机配对、`pair` 刷新且 CA 不变，以及停机删除。Flutter 测试验证 Dart dev 客户端的信任根选择与正式身份拒绝测试 CA。原账号集成继续覆盖 AccountRepository 与真实后端，但浏览器回调仍由适配器模拟。
+Node smoke 会启动随机 HTTPS 端口，验证真实四语言静态资源与安全响应头、严格 CA/hostname 校验、Cookie/CORS、原生密码登录与旧 PKCE 兑换／授权码重放拒绝、refresh 轮换、重新认证、退出、真实主机配对、`pair` 刷新且 CA 不变，以及停机删除。Flutter 测试验证 Dart dev 客户端的信任根选择与正式身份拒绝测试 CA。Dart 账号集成直接验证 AccountRepository 与真实后端的原生注册、登录、刷新、安全设置、恢复码重置和退出，不再模拟浏览器。
 
-这些结果不代表真机系统浏览器 callback、iPhone 签名安装、生产 relay、生产部署或完整高级能力已经验证。后端适配仍只保留本地，部署需另行处理。
+这些结果不代表真机原生账号交互、iPhone 签名安装、生产 relay、生产部署或完整高级能力已经验证。后端适配仍只保留本地，部署需另行处理。

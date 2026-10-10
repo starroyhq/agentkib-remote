@@ -6,7 +6,6 @@ import 'package:agentkib_mobile/account/account_repository.dart';
 import 'package:agentkib_mobile/core/config.dart';
 import 'package:agentkib_mobile/core/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
 
 class _MemorySecrets implements SecretStore {
   final values = <String, String>{};
@@ -20,7 +19,7 @@ class _MemorySecrets implements SecretStore {
 
 void main() {
   test(
-    'Dart mobile login, refresh, account security and logout against real backend',
+    'native signup, login, rotation, security, recovery reset and logout against real backend',
     () async {
       final source = Platform.environment['AGENTKIB_BACKEND_SOURCE'];
       if (source == null || source.isEmpty) {
@@ -54,69 +53,43 @@ void main() {
       final ready = jsonDecode(output.current) as Map;
       expect(ready['event'], 'ready');
       final origin = Uri.parse(ready['origin'] as String);
-      final browserHttp = http.Client();
-      addTearDown(browserHttp.close);
+      final credentials =
+          jsonDecode(await File(ready['credentials'] as String).readAsString())
+              as Map;
       final store = _MemorySecrets();
       final config = AppConfig(
         development: true,
         apiOrigin: origin,
         accountOrigin: Uri.parse('https://account.example.test'),
         clientId: 'agentkib-mobile-ios-dev',
-        callback: Uri.parse('com.agentkib.mobile.dev://auth/callback'),
       );
-      Future<String> browser(Uri url, String scheme) async {
-        expect(url.origin, config.accountOrigin.origin);
-        expect(scheme, 'com.agentkib.mobile.dev');
-        // Emulate only the system browser handoff. All auth requests use the
-        // real HTTP router, PKCE checks, password hasher and Accounts service.
-        final headers = {
-          'origin': config.accountOrigin.origin,
-          'x-agentkib-request': '1',
-          'content-type': 'application/json',
-        };
-        final login = await browserHttp.post(
-          origin.resolve('/v1/auth/login'),
-          headers: headers,
-          body: jsonEncode({
-            'username': 'synthetic_mobile',
-            'password': 'Synthetic integration phrase 842!',
-          }),
-        );
-        expect(login.statusCode, 200);
-        final cookie = login.headers['set-cookie']!.split(';').first;
-        final params = Uri.splitQueryString(
-          url.fragment.substring('/native?'.length),
-        );
-        final authorize = await browserHttp.post(
-          origin.resolve('/v1/auth/native/authorize'),
-          headers: {...headers, 'cookie': cookie},
-          body: jsonEncode(params),
-        );
-        expect(authorize.statusCode, 200);
-        return (jsonDecode(authorize.body) as Map)['redirectUri'] as String;
-      }
-
-      final first = AccountRepository(
-        config: config,
-        store: store,
-        browser: browser,
-      );
+      final first = AccountRepository(config: config, store: store);
       addTearDown(first.dispose);
-      await first.login();
+      final policy = await first.nativeAuthConfig();
+      expect(policy.signupEnabled, true);
+      expect(policy.signupRequiresCode, true);
+      final recoveryCodes = await first.signup(
+        username: 'synthetic_mobile',
+        password: 'Synthetic integration phrase 842!',
+        signupCode: credentials['signupCode'] as String,
+      );
+      expect(recoveryCodes.length, 10);
       expect(first.profile!.username, 'synthetic_mobile');
       expect(await first.devices(), isEmpty);
       final sessions = await first.sessions();
+      expect(sessions.length, 1);
       expect(
         sessions.where((item) => item['kind'] == 'mobile').single['clientId'],
         config.clientId,
       );
+      await first.logout();
+      await first.login(
+        username: 'synthetic_mobile',
+        password: 'Synthetic integration phrase 842!',
+      );
       final beforeRotation = store.values.values.single;
       // A second repository models process restart and exercises real token rotation.
-      final restored = AccountRepository(
-        config: config,
-        store: store,
-        browser: browser,
-      );
+      final restored = AccountRepository(config: config, store: store);
       addTearDown(restored.dispose);
       await restored.initialize();
       expect(restored.profile!.username, 'synthetic_mobile');
@@ -139,6 +112,21 @@ void main() {
       );
       await restored.logout();
       expect(restored.profile, isNull);
+      expect(store.values, isEmpty);
+      await restored.resetPassword(
+        username: 'synthetic_mobile',
+        password: 'Changed synthetic integration phrase 952!',
+        recoveryCode: recoveryCodes.first,
+      );
+      expect(restored.profile, isNull);
+      await restored.login(
+        username: 'synthetic_mobile',
+        password: 'Changed synthetic integration phrase 952!',
+        recoveryCode: recoveryCodes[1],
+      );
+      final regenerated = await restored.mutate('/v1/account/recovery-codes');
+      expect((regenerated['recoveryCodes'] as List).length, 10);
+      await restored.logout();
       expect(store.values, isEmpty);
     },
     timeout: const Timeout(Duration(seconds: 60)),

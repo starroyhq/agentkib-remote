@@ -1,8 +1,18 @@
 # 本地交付
 
-原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；玻璃组件改为独立仓库的固定 Git SHA 依赖，Dart 包名为 `flutter_adaptive_liquid_glass`，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已推送提交。
+原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.1.1`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 本轮 0.2.0 内测交付
+## 0.2.1 原生账号交付
+
+当前版本为 `0.2.1+3`，账号登录、注册、密码恢复及双重验证已改为 Flutter 原生流程。当前组件锁定 pub.dev `0.1.1`，构建元数据记录包归档 SHA-256；切换依赖前生成的产物仍以各自 manifest 中的身份为准，需重新构建才会采用新身份。具体协议与验收见 [原生账号改造](NATIVE_AUTH.md)。
+
+本机交付目录为 `build/delivery-native-auth/`：Android `AgentKib-0.2.1-prod-release.apk`、iPhone `AgentKib-0.2.1-prod-signed.ipa`，以及 `BUILD_INFO.json`、`SHA256SUMS.txt` 和 `INSTALL.md`。产物使用正式入口、`prod`、生产 API 默认地址；实际 App SHA 以交付 manifest 和二进制嵌入身份为准。
+
+APK 为 Release AOT，使用本机 Android 调试证书供内测安装；IPA 为 Release AOT 开发签名，仅可安装到现有 profile 登记的设备。均不属于商店发布。签名配置与安装包不提交 Git。
+
+后端适配只保留本地，**没有部署生产**；生产原生登录需先部署四个新接口，已不需要账号网页移动授权入口。未升级的服务会显示“账号服务需要更新”。实体设备的系统自动填充、安全存储、中文输入与进程回收未验收；构建、验签和模拟器检查不等于真机通过。
+
+## 历史 0.2.0 内测交付
 
 构建源码为已推送的 `eed52f3e327b71bd33dc508671285340f853b546`，组件仍固定 `d5acda752f4ce291a8353e8a901c8e586004d035`，没有接入另一任务的新 fallback。后续 docs-only 提交不应替换产物实际构建 SHA。运行方式、可复现命令和详细验收见 [Mobile 内测记录](MOBILE_BETA.md)。
 
@@ -45,6 +55,6 @@ Android 输出位于 `build/app/outputs/flutter-apk/`，iOS 模拟器输出位�
 ## 启用条件
 
 - 每台电脑必须开启现有 AgentKib Web 访问并单独配对。账号登录不授予远程控制权。
-- 移动账号授权需要另行部署相邻后端与账号网页的本地适配，详见 [后端交付说明](BACKEND_ADAPTATION.md)。本轮没有生产部署。
-- 实体设备签名、认证浏览器冷/热回调、系统中文输入法、相机/文件选择/分享、LAN权限和安全存储需要继续执行真机验收；不能把模拟器结果当作生产可用结论。
+- 移动账号需要另行部署相邻后端的本地适配，详见 [后端交付说明](BACKEND_ADAPTATION.md)。新版原生流程无需账号网页；本轮没有生产部署。
+- 实体设备安装、系统自动填充／中文输入法、相机/文件选择/分享、LAN权限和安全存储需要继续执行真机验收；不能把模拟器结果当作生产可用结论。
 - 未创建后台推送服务，没有发布商店、公共组件包或签名发行版本。

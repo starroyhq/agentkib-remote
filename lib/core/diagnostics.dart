@@ -139,8 +139,8 @@ enum DiagnosticLifecycleState { resumed, inactive, hidden, paused, detached }
 
 final class DiagnosticBuildInfo {
   DiagnosticBuildInfo({
-    String appVersion = '0.2.0',
-    String buildNumber = '2',
+    String appVersion = '0.2.1',
+    String buildNumber = '3',
     String appSha = '',
     String componentSha = '',
     this.system = DiagnosticSystem.unknown,
@@ -158,11 +158,11 @@ final class DiagnosticBuildInfo {
   factory DiagnosticBuildInfo.environment() => DiagnosticBuildInfo(
     appVersion: const String.fromEnvironment(
       'AGENTKIB_APP_VERSION',
-      defaultValue: '0.2.0',
+      defaultValue: '0.2.1',
     ),
     buildNumber: const String.fromEnvironment(
       'AGENTKIB_BUILD_NUMBER',
-      defaultValue: '2',
+      defaultValue: '3',
     ),
     appSha: const String.fromEnvironment('AGENTKIB_APP_SHA'),
     componentSha: const String.fromEnvironment('AGENTKIB_GLASS_SHA'),

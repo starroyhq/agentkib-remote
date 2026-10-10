@@ -32,11 +32,9 @@ android {
         create("dev") {
             dimension = "environment"
             applicationIdSuffix = ".dev"
-            manifestPlaceholders["authCallbackScheme"] = "com.agentkib.mobile.dev"
         }
         create("prod") {
             dimension = "environment"
-            manifestPlaceholders["authCallbackScheme"] = "com.agentkib.mobile"
         }
     }
 

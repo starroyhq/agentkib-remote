@@ -69,7 +69,7 @@ function request(url, { ca, method = 'GET', headers = {}, body, servername } = {
   });
 }
 
-test('isolated HTTPS site, native PKCE rotation, host pairing and cleanup', { timeout: 60000 }, async t => {
+test('isolated HTTPS site, native password login, legacy PKCE, host pairing and cleanup', { timeout: 60000 }, async t => {
   const child = spawn(process.execPath, [join(app, 'tool/beta/start.mjs'),
     '--backend', process.env.AGENTKIB_BACKEND_SOURCE ?? join(app, '../agentkib-backend'),
     '--agentkib', process.env.AGENTKIB_SOURCE ?? join(app, '../agentkib'),
@@ -147,6 +147,25 @@ test('isolated HTTPS site, native PKCE rotation, host pairing and cleanup', { ti
   assert.equal(reauth.status, 200);
   const logout = await api('/v1/auth/logout', { method: 'POST', headers: { ...nativeHeaders, authorization: `Bearer ${rotated.accessToken}` }, body: {} });
   assert.equal(logout.status, 200);
+  const nativeConfig = await api(`/v1/auth/native/config?clientId=${clientId}`);
+  assert.equal(nativeConfig.status, 200);
+  assert.deepEqual(JSON.parse(nativeConfig.text), {
+    nativePasswordAuth: true, signup: { enabled: true, requiresCode: true },
+  });
+  const passwordLogin = await api('/v1/auth/native/login', {
+    method: 'POST', headers: nativeHeaders,
+    body: { clientId, username: credentials.username, password: credentials.password },
+  });
+  assert.equal(passwordLogin.status, 200);
+  assert.equal(passwordLogin.headers['set-cookie'], undefined);
+  const passwordTokens = JSON.parse(passwordLogin.text);
+  const nativeProfile = await api('/v1/account', {
+    headers: { authorization: `Bearer ${passwordTokens.accessToken}` },
+  });
+  assert.equal(nativeProfile.status, 200);
+  assert.equal((await api('/v1/auth/logout', {
+    method: 'POST', headers: { ...nativeHeaders, authorization: `Bearer ${passwordTokens.accessToken}` }, body: {},
+  })).status, 200);
 
   const hostAccess = await request(`${environment.hostOrigin}/api/web/v1/access`, { ca });
   assert.equal(hostAccess.status, 200);

@@ -1,6 +1,9 @@
 // Loads the existing backend without touching its files, databases or settings.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -25,18 +28,20 @@ const broker = await RelayBroker.open(config, {
 const accounts = new Accounts(broker, config);
 broker.accountsService = accounts;
 const { signupCode } = await accounts.signupCode();
-await accounts.signup({ username: 'synthetic_mobile', password: 'Synthetic integration phrase 842!', signupCode }, '192.0.2.1');
+const directory = await mkdtemp(join(tmpdir(), 'agentkib-native-account-'));
+const credentials = join(directory, 'credentials.json');
+await writeFile(credentials, JSON.stringify({ signupCode }), { mode: 0o600 });
 const handlers = createHandlers(broker, config, new Map(), { trustProxyHeader: false });
 const server = createServer(handlers.api);
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 // Only a loopback endpoint is emitted, never a cookie, token or key.
-process.stdout.write(JSON.stringify({ event: 'ready', origin: `http://127.0.0.1:${server.address().port}` }) + '\n');
+process.stdout.write(JSON.stringify({ event: 'ready', origin: `http://127.0.0.1:${server.address().port}`, credentials }) + '\n');
 let closing = false;
 const close = () => {
   if (closing) return;
   closing = true;
   server.closeAllConnections();
-  server.close(() => process.exit(0));
+  server.close(() => { void rm(directory, { recursive: true, force: true }).then(() => process.exit(0)); });
 };
 process.stdin.resume();
 process.stdin.on('end', close);
