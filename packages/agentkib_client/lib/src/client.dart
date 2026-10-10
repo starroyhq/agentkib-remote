@@ -29,6 +29,7 @@ class AgentKibClient {
     this.requestTimeout = const Duration(seconds: 25),
     this.uploadTimeout = const Duration(minutes: 2),
     this.reconnectDelay = const Duration(seconds: 2),
+    this.streamIdleTimeout = const Duration(seconds: 45),
     DateTime Function()? now,
     String Function()? requestIdFactory,
   }) : _http = httpClient ?? http.Client(),
@@ -41,6 +42,10 @@ class AgentKibClient {
   final CredentialStore _credentialStore;
   final PendingControlStore _pendingStore;
   final Duration requestTimeout, uploadTimeout, reconnectDelay;
+
+  /// Hosts send an SSE comment heartbeat every 15 seconds. Any non-empty raw
+  /// chunk renews this deadline, including comments and partial UTF-8 sequences.
+  final Duration streamIdleTimeout;
   final DateTime Function() _now;
   final String Function() _requestId;
   final CancellationToken _closedToken = CancellationToken();
@@ -1396,6 +1401,9 @@ class AgentKibClient {
     while (!watcher.stopped && !_closed) {
       final token = CancellationToken();
       watcher.connectionToken = token;
+      StreamIterator<String>? chunks;
+      String? disconnectReason;
+      unawaited(token.whenCancelled.then((_) => chunks?.cancel()));
       try {
         if (_access?.approved != true || !supportsControl) {
           throw const ApiException('control_not_ready');
@@ -1426,10 +1434,15 @@ class AgentKibClient {
             .timeout(
               requestTimeout,
               onTimeout: () {
+                disconnectReason = 'stream_connect_timeout';
                 token.cancel();
                 throw TimeoutException('stream_connect_timeout');
               },
             );
+        if (watcher.stopped || _closed || token.isCancelled) {
+          await response.stream.listen(null).cancel();
+          continue;
+        }
         if (response.statusCode == 401 || response.statusCode == 403) {
           await response.stream.listen(null).cancel();
           await _endAccess();
@@ -1442,12 +1455,27 @@ class AgentKibClient {
           await response.stream.listen(null).cancel();
           throw const ApiException('stream_unavailable');
         }
+        watcher.state = watcher.state.copyWith(ready: false);
         watcher.emit(const HostEvent(type: 'connected'));
         final frames = <SseFrame>[];
         final parser = SseParser(frames.add);
-        await for (final chunk in response.stream.transform(utf8.decoder)) {
+        chunks = StreamIterator(
+          response.stream
+              .where((bytes) => bytes.isNotEmpty)
+              .timeout(
+                streamIdleTimeout,
+                onTimeout: (sink) {
+                  disconnectReason = 'stream_idle_timeout';
+                  sink.addError(TimeoutException('stream_idle_timeout'));
+                  sink.close();
+                  token.cancel();
+                },
+              )
+              .transform(utf8.decoder),
+        );
+        while (await chunks.moveNext()) {
           if (watcher.stopped || _closed || token.isCancelled) break;
-          parser.add(chunk);
+          parser.add(chunks.current);
           for (final frame in frames) {
             if (watcher.stopped || _closed || token.isCancelled) break;
             final data = frame.data.isEmpty
@@ -1505,7 +1533,13 @@ class AgentKibClient {
         }
         if (!watcher.stopped && !_closed) {
           watcher.state = watcher.state.copyWith(ready: false);
-          watcher.emit(const HostEvent(type: 'disconnected'), connected: false);
+          watcher.emit(
+            HostEvent(
+              type: 'disconnected',
+              data: {'reason': disconnectReason ?? 'stream_closed'},
+            ),
+            connected: false,
+          );
         }
       } on _Resync {
         // The retained state rejects old epochs; no cursor is sent until a new
@@ -1536,9 +1570,25 @@ class AgentKibClient {
           return;
         }
         watcher.state = watcher.state.copyWith(ready: false);
-        watcher.emit(const HostEvent(type: 'disconnected'), connected: false);
+        watcher.emit(
+          HostEvent(
+            type: 'disconnected',
+            data: {
+              'reason':
+                  disconnectReason ??
+                  (error is FormatException || error is TypeError
+                      ? 'stream_invalid_event'
+                      : error is ApiException &&
+                            error.code == 'stream_unavailable'
+                      ? 'stream_unavailable'
+                      : 'stream_connection_failed'),
+            },
+          ),
+          connected: false,
+        );
       } finally {
         token.cancel();
+        await chunks?.cancel();
       }
       if (!watcher.stopped && !_closed) {
         await Future.any([
