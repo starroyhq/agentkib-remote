@@ -1,0 +1,545 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_mobile/account/account_repository.dart';
+import 'package:agentkib_mobile/conversations/catalog_screen.dart';
+import 'package:agentkib_mobile/core/config.dart';
+import 'package:agentkib_mobile/core/providers.dart';
+import 'package:agentkib_mobile/history/history_search_screen.dart';
+import 'package:agentkib_mobile/hosts/computers_screen.dart';
+import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_mobile/hosts/onboarding_strings.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+
+import 'files_test_support.dart';
+import 'support/fakes.dart';
+
+class _Account extends AccountRepository {
+  _Account() : super(config: AppConfig.environment(), store: MemorySecrets());
+  List<AccountDevice> computers = [];
+  @override
+  Future<List<AccountDevice>> devices() async => computers;
+}
+
+class _PairClient extends FakeHostClient {
+  _PairClient(super.connection) {
+    identity = Access.fromJson({'status': 'unpaired'});
+  }
+  int pairs = 0;
+  Future<Access> Function()? readAccess;
+  Completer<Access>? cancelled;
+  @override
+  Future<Access> pair({
+    required String code,
+    required String deviceName,
+  }) async {
+    pairs++;
+    return identity = Access.fromJson({
+      'status': 'pending',
+      'pending': {'verification': 'SYNTHETIC'},
+    });
+  }
+
+  @override
+  Future<Access> access() async =>
+      readAccess == null ? identity! : readAccess!();
+  @override
+  Future<Access> cancelPairing() async => cancelled == null
+      ? Access.fromJson({'status': 'unpaired'})
+      : cancelled!.future;
+}
+
+class _CatalogClient extends FakeHostClient {
+  _CatalogClient(super.connection);
+  bool empty = false;
+  @override
+  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    'sessions': empty ? [] : [testSession().json],
+    'workspaces': [],
+  });
+}
+
+Future<GoRouter> _mount(
+  WidgetTester tester,
+  HostRepository host, {
+  _Account? account,
+  Locale locale = const Locale('en'),
+  ThemeMode mode = ThemeMode.light,
+  String location = '/computers',
+}) async {
+  final router = GoRouter(
+    initialLocation: location,
+    routes: [
+      GoRoute(
+        path: '/computers',
+        builder: (_, _) => const Scaffold(body: ComputersScreen()),
+      ),
+      GoRoute(
+        path: '/sessions',
+        builder: (_, _) => const Scaffold(body: CatalogScreen()),
+      ),
+      GoRoute(
+        path: '/account',
+        builder: (_, _) => const Scaffold(body: Text('ACCOUNT ROUTE')),
+      ),
+      GoRoute(
+        path: '/history',
+        builder: (_, _) => HistorySearchScreen(host: host),
+      ),
+    ],
+  );
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        hostProvider.overrideWith((_) => host),
+        accountProvider.overrideWith((_) => account ?? _Account()),
+      ],
+      child: MaterialApp.router(
+        routerConfig: router,
+        themeMode: mode,
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        locale: locale,
+        supportedLocales: const [
+          Locale('en'),
+          Locale('zh'),
+          Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+          Locale('ja'),
+        ],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        builder: (_, child) => LiquidGlassTheme(
+          data: const LiquidGlassThemeData(
+            reduceTransparency: true,
+            reduceMotion: true,
+          ),
+          child: child!,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return router;
+}
+
+Future<void> _pair(WidgetTester tester) async {
+  final code = find.byKey(const ValueKey('pair-code'));
+  await tester.ensureVisible(code);
+  await tester.enterText(code, '12345678');
+  await tester.pump();
+  final submit = find.byKey(const ValueKey('pair-submit'));
+  await tester.ensureVisible(submit);
+  await tester.tap(submit);
+  await tester.pumpAndSettle();
+}
+
+Future<(HostRepository, _PairClient)> _pairHost() async {
+  late _PairClient client;
+  final host = HostRepository(
+    MemorySecrets(),
+    clientFactory: (connection, _, _) => client = _PairClient(connection),
+  );
+  await host.connect('https://synthetic.example.test');
+  return (host, client);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final locale in [
+    const Locale('en'),
+    const Locale('zh'),
+    const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+    const Locale('ja'),
+  ]) {
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets(
+        'first-use paths fit ${locale.toLanguageTag()} ${mode.name} with large text',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 760);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final host = HostRepository(MemorySecrets());
+          await _mount(tester, host, locale: locale, mode: mode);
+          for (final key in [
+            'onboarding-login',
+            'onboarding-scan',
+            'onboarding-manual',
+          ]) {
+            await tester.ensureVisible(find.byKey(ValueKey(key)));
+            expect(find.byKey(ValueKey(key)), findsOneWidget);
+          }
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'manual address validates before connection and preserves confirmation',
+    (tester) async {
+      final host = HostRepository(MemorySecrets());
+      await _mount(tester, host);
+      await tester.tap(find.byKey(const ValueKey('onboarding-manual')));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const ValueKey('computer-address'));
+      final submit = find.byKey(const ValueKey('computer-address-submit'));
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      for (final value in [
+        'example.test',
+        'https://synthetic.example.test/?token=test',
+        'http://public.example.test:4222',
+      ]) {
+        await tester.enterText(input, value);
+        await tester.pump();
+        expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+        expect(
+          find.text(OnboardingStrings(const Locale('en'))('invalidAddress')),
+          findsOneWidget,
+        );
+        expect(host.client, isNull);
+      }
+      await tester.enterText(input, 'http://192.168.1.2:4222');
+      await tester.pump();
+      expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(host.client, isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(host.client, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('pair form blocks incomplete code and blank phone name', (
+    tester,
+  ) async {
+    final (host, client) = await _pairHost();
+    await _mount(tester, host);
+    final submit = find.byKey(const ValueKey('pair-submit'));
+    expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
+    await tester.enterText(find.byKey(const ValueKey('pair-code')), '123');
+    await tester.pump();
+    expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
+    await tester.enterText(find.byKey(const ValueKey('pair-code')), '12345678');
+    await tester.enterText(find.byKey(const ValueKey('pair-name')), '  ');
+    await tester.pump();
+    expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
+    expect(
+      find.text(OnboardingStrings(const Locale('en'))('nameRequired')),
+      findsOneWidget,
+    );
+    expect(client.pairs, 0);
+    await tester.enterText(
+      find.byKey(const ValueKey('pair-name')),
+      'Test phone',
+    );
+    await _pair(tester);
+    expect(client.pairs, 1);
+    expect(host.access?.status, 'pending');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'pending approval navigates once only for its active foreground flow',
+    (tester) async {
+      final (host, client) = await _pairHost();
+      final router = await _mount(tester, host);
+      await _pair(tester);
+      client.identity = approvedAccess();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/sessions');
+      router.go('/computers');
+      await tester.pumpAndSettle();
+      await host.refresh();
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'cancelling pending pairing ignores an approval already in flight',
+    (tester) async {
+      final (host, client) = await _pairHost();
+      final router = await _mount(tester, host);
+      await _pair(tester);
+      final lateApproval = Completer<Access>();
+      client.readAccess = () => lateApproval.future;
+      client.cancelled = Completer<Access>();
+      await tester.pump(const Duration(seconds: 3));
+      final cancel = find.byKey(const ValueKey('pair-cancel'));
+      await tester.ensureVisible(cancel);
+      await tester.tap(cancel);
+      await tester.pump();
+      lateApproval.complete(approvedAccess());
+      await tester.pump();
+      client.cancelled!.complete(Access.fromJson({'status': 'unpaired'}));
+      await tester.pumpAndSettle();
+      expect(host.current, isNull);
+      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'leaving the pairing page prevents a later approval stealing the route',
+    (tester) async {
+      final (host, client) = await _pairHost();
+      final router = await _mount(tester, host);
+      await _pair(tester);
+      router.go('/account');
+      await tester.pumpAndSettle();
+      client.identity = approvedAccess();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/account');
+      router.go('/computers');
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'backgrounded flow never auto-navigates on resume after approval',
+    (tester) async {
+      final (host, client) = await _pairHost();
+      final router = await _mount(tester, host);
+      await _pair(tester);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      client.identity = approvedAccess();
+      await host.refresh();
+      await tester.pumpAndSettle();
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('a changed computer cannot complete the previous pairing flow', (
+    tester,
+  ) async {
+    final (host, _) = await _pairHost();
+    final router = await _mount(tester, host);
+    await _pair(tester);
+    await host.connect('https://other.example.test');
+    final replacement = host.client! as _PairClient;
+    replacement.identity = approvedAccess('other-phone');
+    await host.refresh();
+    await tester.pumpAndSettle();
+    expect(host.current?.address, 'https://other.example.test');
+    expect(router.routeInformationProvider.value.uri.path, '/computers');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'explicit connect to an already paired computer opens its conversations',
+    (tester) async {
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) => FakeHostClient(connection),
+      );
+      final router = await _mount(tester, host);
+      await tester.tap(find.byKey(const ValueKey('onboarding-manual')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('computer-address')),
+        'https://synthetic.example.test',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('computer-address-submit')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/sessions');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('account without computers explains desktop setup', (
+    tester,
+  ) async {
+    final account = _Account()
+      ..profile = const AccountProfile(
+        id: 'synthetic',
+        username: 'tester',
+        deviceCount: 0,
+        deviceLimit: 5,
+        totpEnabled: false,
+      );
+    await _mount(tester, HostRepository(MemorySecrets()), account: account);
+    expect(
+      find.text(OnboardingStrings(const Locale('en'))('noAccountDevices')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(OnboardingStrings(const Locale('en'))('linkComputer')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('camera denial and invalid QR retain a manual path', (
+    tester,
+  ) async {
+    const method = MethodChannel(
+      'dev.steenbakker.mobile_scanner/scanner/method',
+    );
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      method,
+      (call) async => switch (call.method) {
+        'state' => 2,
+        'request' => false,
+        _ => null,
+      },
+    );
+    for (final name in ['event', 'deviceOrientation']) {
+      final channel = MethodChannel(
+        'dev.steenbakker.mobile_scanner/scanner/$name',
+      );
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+    addTearDown(() => messenger.setMockMethodCallHandler(method, null));
+    await _mount(tester, HostRepository(MemorySecrets()));
+    await tester.tap(find.byKey(const ValueKey('onboarding-scan')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(OnboardingStrings(const Locale('en'))('cameraUnavailable')),
+      findsOneWidget,
+    );
+    final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
+    scanner.onDetect!(
+      BarcodeCapture(barcodes: [const Barcode(rawValue: 'not-a-computer')]),
+    );
+    await tester.pump();
+    expect(
+      find.text(OnboardingStrings(const Locale('en'))('invalidQr')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('scanner-manual')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('computer-address')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('computer-address')),
+      'https://synthetic.example.test',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('computer-address-submit')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ScannerScreen), findsNothing);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'catalog separates empty, search and filter states with working actions',
+    (tester) async {
+      late _CatalogClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            client = _CatalogClient(connection),
+      );
+      await host.connect('https://synthetic.example.test');
+      await _mount(tester, host, location: '/sessions');
+      final o = OnboardingStrings(const Locale('en'));
+      await tester.tap(find.byKey(const ValueKey('catalog-search')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('catalog-query')),
+        'missing title',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(o('noSearchResults')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
+      await tester.pumpAndSettle();
+      expect(find.text('Synthetic conversation'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('catalog-filters')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Archived'));
+      await tester.pumpAndSettle();
+      expect(find.text(o('noFilterResults')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
+      await tester.pumpAndSettle();
+      expect(find.text('Synthetic conversation'), findsOneWidget);
+      client.empty = true;
+      await host.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text(o('noSessions')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('catalog-empty-create')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'history explains initial search and offers wider retry after no hits',
+    (tester) async {
+      final client = ContentClient();
+      final host = contentHost(client);
+      HistorySearchQuery? lastQuery;
+      client.searchHistory = (query) async {
+        lastQuery = query;
+        return HistorySearchResult.fromJson({
+          'hits': [],
+          'status': contentStatus().json,
+        });
+      };
+      await _mount(tester, host, location: '/history');
+      final o = OnboardingStrings(const Locale('en'));
+      expect(find.text(o('historyStart')), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('history-query')),
+          matching: find.byType(TextField),
+        ),
+        'synthetic',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text(o('noHistoryResults')), findsOneWidget);
+      expect(lastQuery?.archived, false);
+      await tester.ensureVisible(find.text(o('clearFilters')));
+      await tester.tap(find.text(o('clearFilters')));
+      await tester.pumpAndSettle();
+      expect(lastQuery?.archived, isNull);
+      expect(find.text(o('clearSearch')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

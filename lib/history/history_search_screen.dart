@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../core/strings.dart';
 import '../files/content_strings.dart';
 import '../hosts/host_repository.dart';
+import '../hosts/onboarding_strings.dart';
 import '../ui/common.dart';
 import 'history_controller.dart';
 
@@ -25,6 +26,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
   final query = TextEditingController();
   String workspace = '', agent = '', kind = '';
   bool archived = false;
+  bool _hasSearched = false;
   @override
   void initState() {
     super.initState();
@@ -39,6 +41,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
       query.clear();
       workspace = agent = kind = '';
       archived = false;
+      _hasSearched = false;
     }
   }
 
@@ -56,21 +59,31 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
     if (state == AppLifecycleState.resumed) unawaited(model.refreshStatus());
   }
 
-  void _search({bool more = false}) => model.search(
-    HistorySearchQuery(
-      query: query.text,
-      workspaceIds: workspace.isEmpty ? null : [workspace],
-      agents: agent.isEmpty ? null : [agent],
-      kinds: kind.isEmpty ? null : [kind],
-      archived: archived ? null : false,
-    ),
-    more: more,
-  );
+  void _search({bool more = false}) {
+    if (query.text.trim().isEmpty ||
+        !model.current ||
+        model.status?.enabled != true) {
+      return;
+    }
+    setState(() => _hasSearched = true);
+    model.search(
+      HistorySearchQuery(
+        query: query.text,
+        workspaceIds: workspace.isEmpty ? null : [workspace],
+        agents: agent.isEmpty ? null : [agent],
+        kinds: kind.isEmpty ? null : [kind],
+        archived: archived ? null : false,
+      ),
+      more: more,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: model,
     builder: (context, _) {
       final s = context.strings;
+      final o = OnboardingStrings.of(context);
       String c(String key) => contentString(context, key);
       final workspaces =
           widget.host.catalog?.workspaces ?? <WorkspaceSummary>[];
@@ -134,14 +147,18 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                         padding: const EdgeInsets.all(16),
                         children: [
                           SearchBar(
+                            key: const ValueKey('history-query'),
                             controller: query,
                             hintText: s('historySearch'),
                             leading: const Icon(Icons.search),
+                            onChanged: (_) => setState(() {}),
                             onSubmitted: (_) => _search(),
                             trailing: [
                               IconButton(
                                 onPressed:
-                                    model.busy || model.status?.enabled != true
+                                    model.busy ||
+                                        model.status?.enabled != true ||
+                                        query.text.trim().isEmpty
                                     ? null
                                     : () => _search(),
                                 tooltip: s('search'),
@@ -275,10 +292,45 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                             ),
                           if (model.hits.isEmpty &&
                               !model.busy &&
+                              model.error == null &&
                               model.status?.enabled == true)
-                            Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Center(child: Text(s('empty'))),
+                            EmptyState(
+                              icon: Icons.manage_search,
+                              message: o(
+                                _hasSearched
+                                    ? 'noHistoryResults'
+                                    : 'historyStart',
+                              ),
+                              action: !_hasSearched
+                                  ? null
+                                  : TextButton(
+                                      onPressed: () {
+                                        final filtered =
+                                            workspace.isNotEmpty ||
+                                            agent.isNotEmpty ||
+                                            kind.isNotEmpty ||
+                                            !archived;
+                                        setState(() {
+                                          workspace = agent = kind = '';
+                                          archived = true;
+                                          if (!filtered) {
+                                            query.clear();
+                                            _hasSearched = false;
+                                          }
+                                        });
+                                        if (filtered) _search();
+                                      },
+                                      child: Text(
+                                        o(
+                                          workspace.isNotEmpty ||
+                                                  agent.isNotEmpty ||
+                                                  kind.isNotEmpty ||
+                                                  !archived
+                                              ? 'clearFilters'
+                                              : 'clearSearch',
+                                        ),
+                                      ),
+                                    ),
                             ),
                           if (model.cursor != null)
                             OutlinedButton(

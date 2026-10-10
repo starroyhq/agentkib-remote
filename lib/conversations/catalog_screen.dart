@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../hosts/onboarding_strings.dart';
 import '../ui/common.dart';
 
 class CatalogScreen extends ConsumerStatefulWidget {
@@ -19,6 +20,66 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       creating = false,
       searching = false,
       filtering = false;
+
+  Widget _emptyCatalog(HostRepository host) {
+    final o = OnboardingStrings.of(context), s = context.strings;
+    final hasConversations = host.catalog?.sessions.isNotEmpty == true;
+    final canCreate =
+        host.access?.experimentalEnabled == true &&
+        host.access?.device?.manage == true &&
+        host.client?.supportsControl == true;
+    final hasQuery = query.trim().isNotEmpty;
+    return EmptyState(
+      icon: hasQuery ? Icons.search : Icons.chat_bubble_outline,
+      message: o(
+        !hasConversations
+            ? 'noSessions'
+            : hasQuery
+            ? 'noSearchResults'
+            : 'noFilterResults',
+      ),
+      action: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (hasConversations)
+            TextButton.icon(
+              key: const ValueKey('catalog-clear-empty'),
+              onPressed: () => setState(() {
+                query = '';
+                searching = false;
+                if (!hasQuery) {
+                  agent = '';
+                  pendingOnly = false;
+                  archive = 'all';
+                }
+              }),
+              icon: Icon(
+                hasQuery ? Icons.close : Icons.filter_alt_off_outlined,
+              ),
+              label: Text(o(hasQuery ? 'clearSearch' : 'showAll')),
+            )
+          else ...[
+            if (canCreate)
+              TextButton.icon(
+                key: const ValueKey('catalog-empty-create'),
+                onPressed: creating || host.pending.isNotEmpty || host.busy
+                    ? null
+                    : _create,
+                icon: const Icon(Icons.edit_square),
+                label: Text(s('newSession')),
+              ),
+            TextButton.icon(
+              onPressed: host.busy
+                  ? null
+                  : () => perform(context, host.refresh),
+              icon: const Icon(Icons.refresh),
+              label: Text(s('refresh')),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _header(HostRepository host) {
     final s = context.strings;
@@ -193,8 +254,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         (catalog?.sessions ?? [])
             .where(
               (item) =>
-                  (query.isEmpty ||
-                      item.title.toLowerCase().contains(query.toLowerCase())) &&
+                  (query.trim().isEmpty ||
+                      item.title.toLowerCase().contains(
+                        query.trim().toLowerCase(),
+                      )) &&
                   (agent.isEmpty || item.agent == agent) &&
                   (!pendingOnly || item.pendingInteraction) &&
                   (archive == 'all' ||
@@ -354,13 +417,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             const SliverFillRemaining(
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (sessions.isEmpty)
+          else if (catalog != null && sessions.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: EmptyState(
-                icon: Icons.chat_bubble_outline,
-                message: s('empty'),
-              ),
+              child: _emptyCatalog(host),
             ),
           for (final group in groups.entries) ...[
             SliverToBoxAdapter(

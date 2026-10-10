@@ -11,6 +11,7 @@ import '../core/providers.dart';
 import '../core/strings.dart';
 import '../ui/common.dart';
 import 'host_repository.dart';
+import 'onboarding_strings.dart';
 
 class ComputersScreen extends ConsumerStatefulWidget {
   const ComputersScreen({super.key});
@@ -18,16 +19,106 @@ class ComputersScreen extends ConsumerStatefulWidget {
   ConsumerState<ComputersScreen> createState() => _ComputersScreenState();
 }
 
-class _ComputersScreenState extends ConsumerState<ComputersScreen> {
+class _ComputersScreenState extends ConsumerState<ComputersScreen>
+    with WidgetsBindingObserver {
   int? _accountGeneration;
   String? _accountId;
   Future<List<AccountDevice>>? _devices;
+  GoRouter? _router;
+  int? _flowGeneration;
+  int? _flowAccountGeneration;
+  String? _flowAddress;
+  int _flowSerial = 0;
+  bool _navigationScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final router = GoRouter.of(context);
+    if (identical(_router, router)) return;
+    _router?.routerDelegate.removeListener(_routeChanged);
+    _router = router;
+    router.routerDelegate.addListener(_routeChanged);
+  }
+
+  void _routeChanged() {
+    if (_router?.routerDelegate.currentConfiguration.uri.path != '/computers') {
+      _cancelNavigation();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _cancelNavigation();
+  }
+
+  @override
+  void dispose() {
+    _cancelNavigation();
+    _router?.routerDelegate.removeListener(_routeChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _cancelNavigation() {
+    ++_flowSerial;
+    _flowGeneration = null;
+    _flowAddress = null;
+    _navigationScheduled = false;
+  }
+
+  void _startNavigation(HostRepository host, {String? address}) {
+    _cancelNavigation();
+    _flowGeneration = host.generation;
+    _flowAddress = address ?? host.current?.address;
+    _flowAccountGeneration = ref.read(accountProvider).identityGeneration;
+  }
+
+  bool _ownsFlow(HostRepository host) =>
+      mounted &&
+      _flowGeneration == host.generation &&
+      _flowAddress == host.current?.address &&
+      _flowAccountGeneration == ref.read(accountProvider).identityGeneration &&
+      _router?.routerDelegate.currentConfiguration.uri.path == '/computers' &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+
+  void _navigateWhenApproved(HostRepository host) {
+    if (!_ownsFlow(host) ||
+        host.busy ||
+        host.access?.approved != true ||
+        _navigationScheduled) {
+      return;
+    }
+    _navigationScheduled = true;
+    final serial = _flowSerial;
+    // The repository polls pending pairing. Navigation belongs only to the
+    // foreground flow that initiated it, never a restored or cancelled flow.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (serial != _flowSerial) return;
+      _navigationScheduled = false;
+      if (!_ownsFlow(host) || host.busy || host.access?.approved != true) {
+        return;
+      }
+      _cancelNavigation();
+      context.go('/sessions');
+    });
+  }
+
   Future<void> _connect(
     String address, {
     String? name,
     AccountIdentity? identity,
   }) async {
     if (!mounted || identity != null && !identity.valid) return;
+    _cancelNavigation();
     final repository = ref.read(hostProvider);
     final epoch = repository.generation;
     final connection = await perform(
@@ -50,25 +141,27 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
       context,
       () => repository.connect(address, name: name),
     );
-    final connectionGeneration = repository.generation;
+    _startNavigation(repository, address: connection.baseUri.origin);
     await work;
-    if (mounted &&
-        repository.generation == connectionGeneration &&
-        repository.access?.approved == true) {
-      context.go('/sessions');
-    }
+    if (mounted) _navigateWhenApproved(repository);
   }
 
   Future<void> _add() async {
-    final value = await inputDialog(context, context.strings('addComputer'), [
-      InputField(
-        'address',
-        context.strings('address'),
-        required: true,
-        maxLength: 500,
-      ),
-    ]);
-    if (value != null && mounted) await _connect(value['address']!);
+    _cancelNavigation();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddressDialog(),
+    );
+    if (value != null && mounted) await _connect(value);
+  }
+
+  Future<void> _scan() async {
+    _cancelNavigation();
+    final value = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const ScannerScreen()),
+    );
+    if (value != null && mounted) await _connect(value);
   }
 
   Future<void> _refresh() async {
@@ -84,6 +177,8 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
     final host = ref.watch(hostProvider),
         account = ref.watch(accountProvider),
         s = context.strings;
+    final o = OnboardingStrings.of(context);
+    _navigateWhenApproved(host);
     final identity = AccountIdentity(account), hostGeneration = host.generation;
     if (_accountGeneration != account.identityGeneration ||
         _accountId != account.profile?.id) {
@@ -117,17 +212,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                     id: 'computers-scan',
                     label: s('scan'),
                     sfSymbol: 'qrcode.viewfinder',
-                    onPressed: host.busy
-                        ? null
-                        : () async {
-                            final value = await Navigator.push<String>(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const ScannerScreen(),
-                              ),
-                            );
-                            if (value != null && mounted) await _connect(value);
-                          },
+                    onPressed: host.busy ? null : _scan,
                     icon: Icons.qr_code_scanner,
                   ),
                   LiquidGlassAction(
@@ -150,6 +235,51 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
             ErrorNotice(
               host.error!,
               retry: () => perform(context, host.refresh),
+            ),
+          if (host.current == null && host.saved.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 28, bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    o('start'),
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(o('prepare')),
+                  const SizedBox(height: 16),
+                  if (account.profile == null)
+                    ListTile(
+                      key: const ValueKey('onboarding-login'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.account_circle_outlined),
+                      title: Text(o('findComputers')),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.go('/account'),
+                    ),
+                  ListTile(
+                    key: const ValueKey('onboarding-scan'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.qr_code_scanner),
+                    title: Text(s('scan')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: host.busy ? null : _scan,
+                  ),
+                  ListTile(
+                    key: const ValueKey('onboarding-manual'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.link),
+                    title: Text(o('manual')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: host.busy ? null : _add,
+                  ),
+                  Text(
+                    o('independent'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           if (host.current != null)
             Padding(
@@ -194,6 +324,8 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                     ),
                   ] else if (host.access?.status == 'pending') ...[
                     Text(s('pendingPair')),
+                    const SizedBox(height: 8),
+                    Text(o('pendingHint')),
                     const SizedBox(height: 16),
                     SelectableText(
                       host.access?.pending?.verification ?? '',
@@ -205,7 +337,13 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                       label: Text(s('refresh')),
                     ),
                     TextButton(
-                      onPressed: () => perform(context, host.cancelPairing),
+                      key: const ValueKey('pair-cancel'),
+                      onPressed: host.busy
+                          ? null
+                          : () {
+                              _cancelNavigation();
+                              perform(context, host.cancelPairing);
+                            },
                       child: Text(s('cancel')),
                     ),
                   ] else if (host.access != null)
@@ -213,12 +351,9 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                       key: ValueKey(hostGeneration),
                       onPair: (code, name) async {
                         if (host.generation != hostGeneration) return;
+                        _startNavigation(host);
                         await perform(context, () => host.pair(code, name));
-                        if (context.mounted &&
-                            host.generation == hostGeneration &&
-                            host.access?.approved == true) {
-                          context.go('/sessions');
-                        }
+                        if (mounted) _navigateWhenApproved(host);
                       },
                       busy: host.busy,
                     ),
@@ -235,6 +370,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                               ) &&
                               mounted &&
                               host.generation == hostGeneration) {
+                            _cancelNavigation();
                             host.disconnect();
                           }
                         },
@@ -262,7 +398,8 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
               ),
             ),
           const SizedBox(height: 24),
-          if (account.profile == null)
+          if (account.profile == null &&
+              (host.current != null || host.saved.isNotEmpty))
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.account_circle_outlined),
@@ -293,6 +430,19 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    if (snapshot.data!.isEmpty) ...[
+                      Text(
+                        o('noAccountDevices'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(o('linkComputer')),
+                      TextButton.icon(
+                        onPressed: _refresh,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(s('refresh')),
+                      ),
+                    ],
                     for (final device in snapshot.data!)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
@@ -312,9 +462,16 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen> {
                               ? 'revoked'
                               : device.online
                               ? 'online'
-                              : 'offline')} · ${displayTime(device.lastSeenAt)}',
+                              : 'offline')} · ${displayTime(device.lastSeenAt)}${device.revoked
+                              ? '\n${o('revokedHint')}'
+                              : !device.online
+                              ? '\n${o('offlineHint')}'
+                              : ''}',
                         ),
-                        onTap: device.connectionUri == null || host.busy
+                        onTap:
+                            device.revoked ||
+                                device.connectionUri == null ||
+                                host.busy
                             ? null
                             : () => _connect(
                                 device.connectionUri.toString(),
@@ -408,6 +565,8 @@ class _PairForm extends StatefulWidget {
 class _PairFormState extends State<_PairForm> {
   final _code = TextEditingController(),
       _name = TextEditingController(text: 'AgentKib Mobile');
+  bool get _valid =>
+      RegExp(r'^\d{8}$').hasMatch(_code.text) && _name.text.trim().isNotEmpty;
   @override
   void dispose() {
     _code.clear();
@@ -423,13 +582,29 @@ class _PairFormState extends State<_PairForm> {
       Text(context.strings('pairHint')),
       const SizedBox(height: 12),
       TextField(
+        key: const ValueKey('pair-name'),
         controller: _name,
-        decoration: InputDecoration(labelText: context.strings('deviceName')),
+        enabled: !widget.busy,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          labelText: context.strings('deviceName'),
+          errorText: _name.text.trim().isEmpty
+              ? OnboardingStrings.of(context)('nameRequired')
+              : null,
+          errorMaxLines: 3,
+        ),
         maxLength: 80,
       ),
       TextField(
+        key: const ValueKey('pair-code'),
         controller: _code,
-        decoration: InputDecoration(labelText: context.strings('pairCode')),
+        enabled: !widget.busy,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          labelText: context.strings('pairCode'),
+          helperText: OnboardingStrings.of(context)('codeHint'),
+          helperMaxLines: 3,
+        ),
         keyboardType: TextInputType.number,
         inputFormatters: [
           FilteringTextInputFormatter.digitsOnly,
@@ -439,21 +614,98 @@ class _PairFormState extends State<_PairForm> {
       ),
       const SizedBox(height: 16),
       LiquidGlassButton(
+        key: const ValueKey('pair-submit'),
         prominent: true,
         loading: widget.busy,
         sfSymbol: 'link',
         icon: Icons.link,
-        onPressed: widget.busy
+        onPressed: widget.busy || !_valid
             ? null
             : () async {
-                if (_code.text.length != 8 || _name.text.trim().isEmpty) return;
                 await widget.onPair(_code.text, _name.text.trim());
-                if (mounted) _code.clear();
+                if (mounted) setState(_code.clear);
               },
         label: context.strings('pair'),
       ),
     ],
   );
+}
+
+bool _validAddress(String value) {
+  if (value.trim().isEmpty || value.length > 500) return false;
+  try {
+    HostRepository.connection(value);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+class _AddressDialog extends StatefulWidget {
+  const _AddressDialog();
+  @override
+  State<_AddressDialog> createState() => _AddressDialogState();
+}
+
+class _AddressDialogState extends State<_AddressDialog> {
+  final address = TextEditingController();
+  @override
+  void dispose() {
+    address.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = OnboardingStrings.of(context), s = context.strings;
+    final valid = _validAddress(address.text);
+    return AlertDialog(
+      title: Text(o('manual')),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(o('addressHint')),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('computer-address'),
+              controller: address,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: 500,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) {
+                if (valid) Navigator.pop(context, address.text.trim());
+              },
+              decoration: InputDecoration(
+                labelText: s('address'),
+                errorText: address.text.isNotEmpty && !valid
+                    ? o('invalidAddress')
+                    : null,
+                errorMaxLines: 4,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(s('cancel')),
+        ),
+        FilledButton(
+          key: const ValueKey('computer-address-submit'),
+          onPressed: valid
+              ? () => Navigator.pop(context, address.text.trim())
+              : null,
+          child: Text(s('continue')),
+        ),
+      ],
+    );
+  }
 }
 
 class ScannerScreen extends StatefulWidget {
@@ -464,25 +716,80 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen> {
   bool _returned = false;
+  bool _invalidQr = false;
+  bool _enteringAddress = false;
+
+  Future<void> _manual() async {
+    setState(() => _enteringAddress = true);
+    final address = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddressDialog(),
+    );
+    if (!mounted) return;
+    setState(() => _enteringAddress = false);
+    if (address != null && !_returned) {
+      _returned = true;
+      Navigator.pop(context, address);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
+    resizeToAvoidBottomInset: false,
     appBar: AppBar(title: Text(context.strings('scan'))),
-    body: MobileScanner(
-      onDetect: (capture) {
-        if (_returned) return;
-        for (final barcode in capture.barcodes) {
-          final value = barcode.rawValue;
-          if (value == null) continue;
-          try {
-            HostRepository.connection(value);
-          } catch (_) {
-            continue;
-          }
-          _returned = true;
-          Navigator.pop(context, value);
-          break;
-        }
-      },
+    body: Column(
+      children: [
+        Expanded(
+          child: MobileScanner(
+            errorBuilder: (context, _) => SingleChildScrollView(
+              child: EmptyState(
+                icon: Icons.no_photography_outlined,
+                message: OnboardingStrings.of(context)('cameraUnavailable'),
+              ),
+            ),
+            onDetect: (capture) {
+              if (_returned || _enteringAddress) return;
+              for (final barcode in capture.barcodes) {
+                final value = barcode.rawValue;
+                if (value == null) continue;
+                try {
+                  HostRepository.connection(value);
+                } catch (_) {
+                  if (!_invalidQr) setState(() => _invalidQr = true);
+                  continue;
+                }
+                _returned = true;
+                Navigator.pop(context, value);
+                break;
+              }
+            },
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  OnboardingStrings.of(context)(
+                    _invalidQr ? 'invalidQr' : 'scanHint',
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  key: const ValueKey('scanner-manual'),
+                  onPressed: _enteringAddress ? null : _manual,
+                  icon: const Icon(Icons.link),
+                  label: Text(OnboardingStrings.of(context)('manual')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     ),
   );
 }
