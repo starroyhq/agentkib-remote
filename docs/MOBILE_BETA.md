@@ -2,6 +2,8 @@
 
 实施分支 `codex/mobile-beta`，基于拆包提交 `e35c3934cffa7138edc200092d02346d317f66e0`。不合并 `main`，不部署后端，不发布商店。
 
+本轮构建源码提交为 `eed52f3e327b71bd33dc508671285340f853b546`，已推送。后续仅更新文档的提交不改变该构建身份；产物归属和校验值以 `build/delivery-beta/BUILD_INFO.json` 为准。
+
 ## 代码范围
 
 | 项目 | 实现与边界 |
@@ -47,12 +49,13 @@ flutter build ios --simulator --debug --config-only --flavor dev \
 | 检查 | 已确认结果 |
 | --- | --- |
 | App `flutter test` | 213 项通过，包含系统认证浏览器取消后重试与真实错误保留 |
+| 账号针对性回归 | 25 项通过，确认取消登录不再被误报为认证故障；修复后的人工取消操作仍待复测 |
 | 协议包 `dart test` | 71 项通过 |
 | HTTPS 服务 `node --test tool/beta/smoke.test.mjs` | 4 项通过，覆盖真实账号网页／API、合成主机、配对码刷新与停机清理 |
 | TLS `flutter test tool/beta/development_transport_test.dart` | 8 项通过，覆盖证书格式兼容、hostname 校验与正式身份拒绝测试 CA |
 | 真实账号服务集成 | 1 项通过，浏览器回调仍使用测试适配器 |
 | 真实主机服务集成 | 1 项通过，使用合成工作区与 runtime |
-| `integration_test/app_flow_test.dart` | iOS 27、旧版 iOS、Android 三个专用模拟器通过 |
+| `integration_test/app_flow_test.dart` | iOS 27、iOS 18、Android 三个专用模拟器通过 |
 | `integration_test/development_tls_test.dart` | iOS 27 与 iOS 18 实测通过；正确证书可连接，错误 hostname 被拒绝，独立客户端关闭互不影响 |
 
 自动化覆盖静默流／心跳／emoji、延迟旧流、未知发送／插入／入队不重放、跨页面草稿与锚点、附件失效、五会话缓存、权限隔离、四语言空状态、诊断隐私和 HTTPS 登录轮换。TLS 测试直接使用 App 的客户端工厂，保留系统信任根；iOS 先导入 PEM，只有格式导入失败才用新上下文尝试 DER，不放宽网络请求的证书或 hostname 校验。
@@ -82,6 +85,29 @@ flutter test integration_test/development_tls_test.dart -d <dedicated-ios-simula
 
 集成使用合成 300 条历史、持续增量和五次页面进出，记录订阅释放及逐轮 RSS。debug 模拟器数据仅用于重现，不能当作真机性能结论或稳定内存证明。
 
+手工操作已确认 iOS 27 上正式入口 `lib/main.dart` 可正常启动，真实 `ASWebAuthenticationSession` 可以加载隔离环境的本地 HTTPS 账号页面。这尚未覆盖完整的授权、回调和令牌兑换链路。测试期间与另一任务操作同一 App 的 UI 状态发生冲突，因此停止进一步 UI 操作，避免干扰对方状态。
+
+本轮 [CI 38034721477](https://github.com/starroyhq/agentkib-flutter/actions/runs/38034721477) 已全部通过：quality、iOS 模拟器、Android dev 和 Android prod。具体构建身份和产物仍以该运行记录及交付 manifest 为准。
+
+## 本地产物
+
+产物目录为 `build/delivery-beta/`，不提交 Git。当前文件和用途：
+
+| 路径 | 用途与验证边界 |
+| --- | --- |
+| `build/delivery-beta/AgentKib-0.2.0-dev-debug.apk` | Android 开发身份调试包，使用正式 App 入口 |
+| `build/delivery-beta/AgentKib-0.2.0-dev-ios-simulator.zip` | iOS arm64 模拟器 App，不能安装到实体 iPhone |
+| `build/delivery-beta/AgentKib-0.2.0-dev-signed.ipa` | iPhone 开发签名 Release-dev AOT IPA，已完成签名、嵌入 profile 和解包复验；是本轮主 iPhone 安装包，尚未安装到实体设备 |
+| `build/delivery-beta/BUILD_INFO.json` | 动态构建身份、产物与校验记录，以最终汇总为准 |
+| `build/delivery-beta/INSTALL.md` | 本次产物的安装方法与环境限制 |
+| `build/delivery-beta/SIMULATOR_METRICS.json` | 模拟器测量记录，不作为真机性能结论 |
+
+IPA 使用本机已有开发签名材料构建，未上传 TestFlight 或商店。已核对 `com.agentkib.mobile.dev`、`0.2.0+2`、预期签名证书和 profile，并通过 `codesign --verify --deep --strict`。实际二进制为 arm64 AOT，包含 VM／isolate snapshot instructions，不含调试 kernel blob；二进制内的 App／组件 SHA 与本轮构建身份一致，打包后解包复验通过。Release-dev 解决了 Debug 模式依赖 Flutter tooling／Xcode 启动的构建限制，实体设备上的安装和桌面启动仍待验证。
+
+开发证书到期时间为 `2027-05-15T14:53:04Z`，profile 到期时间为 `2027-06-16T04:00:38Z`；现有签名材料按较早的证书到期时间更新。此前 Debug IPA 已另存为 `AgentKib-0.2.0-dev-debug-signed.ipa`，仅用于调试，不能替代主 Release-dev 安装包。
+
 ## 外部验收
 
-实体 iPhone 直装需要匹配应用标识的开发签名与在线设备。相机、系统认证浏览器、中文候选词、文件选择、分享、LAN 权限及安全存储分别保留真机验收；模拟器结果不替代真机。生产移动登录仍需要另行部署本地后端／账号网页适配。
+实体 iPhone 目前离线，尚未执行直装或真机验证。实际 OS 后台／恢复、系统杀进程、相机、中文 IME、文件选择、分享、LAN 权限、安全存储和完整系统认证回调仍未完成验收；自动化中合成的生命周期变化不能替代真实 OS 行为。修复取消登录误报后，人工取消和重试也仍待复测。
+
+App 仍固定组件提交 `d5acda752f4ce291a8353e8a901c8e586004d035`，未接入另一任务正在迭代的新 fallback。生产移动登录需要另行部署本地后端／账号网页适配；本地服务、模拟器通过或 IPA 静态签名有效均不代表生产已启用。

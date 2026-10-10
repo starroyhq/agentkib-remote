@@ -1,8 +1,31 @@
 # 本地交付
 
-原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；玻璃组件改为独立仓库的固定 Git SHA 依赖，Dart 包名为 `flutter_adaptive_liquid_glass`，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已推送提交。下列原交付产物不代表新内测版本；新版证据单独记录。
+原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；玻璃组件改为独立仓库的固定 Git SHA 依赖，Dart 包名为 `flutter_adaptive_liquid_glass`，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已推送提交。
 
-## 构建产物
+## 本轮 0.2.0 内测交付
+
+构建源码为已推送的 `eed52f3e327b71bd33dc508671285340f853b546`，组件仍固定 `d5acda752f4ce291a8353e8a901c8e586004d035`，没有接入另一任务的新 fallback。后续 docs-only 提交不应替换产物实际构建 SHA。运行方式、可复现命令和详细验收见 [Mobile 内测记录](MOBILE_BETA.md)。
+
+本机 `build/delivery-beta/` 保存本轮产物；目录和本机签名配置均不提交 Git：
+
+| 文件 | 用途 |
+| --- | --- |
+| `AgentKib-0.2.0-dev-debug.apk` | Android 开发身份的调试包，正式入口 `lib/main.dart` |
+| `AgentKib-0.2.0-dev-ios-simulator.zip` | iOS arm64 模拟器 App，正式入口 `lib/main.dart`，不能安装到实体 iPhone |
+| `AgentKib-0.2.0-dev-signed.ipa` | iPhone 开发签名 Release-dev AOT 主安装包，已验签并解包复验，尚未安装到实体 iPhone |
+| `BUILD_INFO.json` | 动态构建身份、产物路径和校验记录，以最终汇总为准 |
+| `INSTALL.md` | 本轮安装说明和环境限制 |
+| `SIMULATOR_METRICS.json` | 模拟器测量数据，不代表真机性能 |
+
+已确认 App 213 项、协议 71 项、HTTPS smoke 4 项、TLS 单元 8 项通过，真实账号与主机集成各 1 项通过；iOS 27、iOS 18、Android 专用模拟器的 `app_flow` 通过，iOS 27／18 的真实 TLS 客户端测试通过。账号针对性 25 项回归确认取消登录误报已修复，修复后的人工取消操作未复测。
+
+手工仅确认 iOS 27 正式 App 启动，以及真实系统认证浏览器加载本地 HTTPS 账号页面；完整认证回调没有完成验收。因另一任务同时操作同一 App 的 UI 状态，本轮停止进一步 UI 操作以避免干扰。真实 OS 后台／恢复、进程回收、相机、中文 IME、文件选择、分享、LAN 权限与安全存储仍待设备验证。实体 iPhone 离线，开发 IPA 的静态验签不等同于真机安装或日常可用。
+
+主 IPA 已确认使用 Release-dev、arm64 AOT、正式 `main` 入口，实际二进制嵌入本轮 App／组件 SHA，签名与 embedded profile 匹配并通过深度严格验签。开发证书于 `2027-05-15T14:53:04Z` 到期，profile 于 `2027-06-16T04:00:38Z` 到期，签名材料需在较早的证书到期日前更新。旧 Debug IPA 已明确改名为 `AgentKib-0.2.0-dev-debug-signed.ipa`，仅供需要 Flutter tooling／Xcode 的调试，不作为主安装包。
+
+[CI 38034721477](https://github.com/starroyhq/agentkib-flutter/actions/runs/38034721477) 已全部成功，包括 quality、iOS、Android dev／prod；产物身份与校验值由交付 manifest 确认。生产移动登录仍需另行部署后端／账号网页适配，本轮没有部署、TestFlight 或商店发布。
+
+## 原 0.1.0 构建产物
 
 以下为原 `0.1.0` 交付记录。`0.2.0` 的构建、验收和限制单独记录在 [Mobile 内测记录](MOBILE_BETA.md)，旧产物不得替代本轮验证。
 
@@ -15,14 +38,7 @@
 | `AgentKib-dev-ios-simulator.zip` | iOS arm64 模拟器 `Runner.app`，不能安装到实体 iPhone |
 | `SHA256SUMS.txt` | 三个本机构建文件的校验值 |
 
-复现命令：
-
-```sh
-flutter pub get --enforce-lockfile
-flutter build apk --debug --flavor dev --dart-define=AGENTKIB_DEV=true -t lib/main.dart
-flutter build apk --debug --flavor prod --dart-define=AGENTKIB_DEV=false -t lib/main.dart
-flutter run --debug --no-resident --flavor dev --dart-define=AGENTKIB_DEV=true -t lib/main.dart -d <dedicated-ios-simulator-id>
-```
+以上仅为历史产物，不用于本轮内测；当前复现命令见 [Mobile 内测记录](MOBILE_BETA.md)，使用显式测试地址与构建 metadata。
 
 Android 输出位于 `build/app/outputs/flutter-apk/`，iOS 模拟器输出位于 `build/ios/iphonesimulator/Runner.app`。GitHub Actions 的独立构建产物保留14天；远程执行结果以对应提交的 Actions 记录为准。
 
