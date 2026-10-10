@@ -95,6 +95,8 @@ void main() {
       await tester.tap(find.text('open search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(SearchBar), 'Hello');
+      // Query validation enables the action on the next rendered frame.
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.arrow_forward));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Synthetic conversation'));
@@ -109,6 +111,7 @@ void main() {
       await tester.tap(find.text('open search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(SearchBar), 'Hello');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.arrow_forward));
       await tester.pumpAndSettle();
       expect(find.text('Synthetic conversation'), findsOneWidget);

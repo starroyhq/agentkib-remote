@@ -9,6 +9,27 @@ import '../ui/common.dart';
 import 'advanced_strings.dart';
 import 'conversation_controller.dart';
 
+Future<void> showSessionSettings(
+  BuildContext context,
+  ConversationController c,
+) async {
+  final settings = await perform(
+    context,
+    () => c.client.sessionSettings(c.session.id, agent: c.session.agent),
+  );
+  if (!context.mounted ||
+      !c.valid ||
+      settings == null ||
+      settings.sessionId != c.session.id) {
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _SettingsDialog(controller: c, initial: settings),
+  );
+  if (c.valid) await c.refreshSettings();
+}
+
 /// Every control is evaluated again immediately before dispatch. Read models
 /// carry their own revision; live updates never silently rebase edited forms.
 bool advancedActionAvailable(
@@ -231,15 +252,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
   }
 
   Future<void> _openSettings() async {
-    final settings = await perform(
-      context,
-      () => c.client.sessionSettings(c.session.id, agent: c.session.agent),
-    );
-    if (!mounted || !c.valid || settings == null) return;
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _SettingsDialog(controller: c, initial: settings),
-    );
+    await showSessionSettings(context, c);
     if (mounted) await _load();
   }
 
@@ -467,8 +480,8 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                   ),
                 ]),
                 _section(s('settings'), [
-                  if (c.live?.settings?.current.modelId != null)
-                    Text(c.live!.settings!.current.modelId!),
+                  if (c.effectiveSettings?.current.modelId != null)
+                    Text(c.effectiveSettings!.current.modelId!),
                   if (c.session.agent == 'codex' ||
                       has('settings-state') ||
                       has('settings'))

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
@@ -7,10 +8,112 @@ import 'package:agentkib_mobile/core/providers.dart';
 import 'package:agentkib_mobile/hosts/host_repository.dart';
 import 'package:agentkib_mobile/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import '../test/support/fakes.dart';
+
+class _TrackedHostClient extends FakeHostClient {
+  _TrackedHostClient(super.connection);
+  int conversationListeners = 0, catalogListeners = 0;
+  int peakConversationListeners = 0, conversationStarts = 0;
+
+  @override
+  Stream<ConversationUpdate> watchSession(String sessionId) =>
+      Stream.multi((sink) {
+        final conversation = sessionId.isNotEmpty;
+        if (conversation) {
+          conversationStarts++;
+          conversationListeners++;
+          if (conversationListeners > peakConversationListeners) {
+            peakConversationListeners = conversationListeners;
+          }
+        } else {
+          catalogListeners++;
+        }
+        var released = false;
+        void release() {
+          if (released) return;
+          released = true;
+          if (conversation) {
+            conversationListeners--;
+          } else {
+            catalogListeners--;
+          }
+        }
+
+        final subscription = updates.stream.listen(
+          sink.addSync,
+          onError: sink.addErrorSync,
+          onDone: () {
+            release();
+            sink.closeSync();
+          },
+        );
+        sink.onCancel = () async {
+          await subscription.cancel();
+          release();
+        };
+      });
+}
+
+void _streamUpdate(_TrackedHostClient client, int sequence, String text) {
+  final cursor = 'stream-$sequence';
+  client.updates.add(
+    ConversationUpdate(
+      state: ConversationState(
+        sessionId: 'session-test',
+        cursor: cursor,
+        seq: sequence,
+        live: client.state,
+        streamText: text,
+        ready: true,
+      ),
+      event: HostEvent(
+        type: 'session-event',
+        data: {
+          'protocolVersion': 2,
+          'sessionId': 'session-test',
+          'subscriptionId': 'qa',
+          'runtimeBootId': 'boot-test',
+          'epoch': 'qa',
+          'seq': sequence,
+          'cursor': cursor,
+          'type': 'text-delta',
+          'payload': {'offset': 0, 'text': text},
+        },
+      ),
+    ),
+  );
+}
+
+ScrollPosition _historyPosition(WidgetTester tester) =>
+    tester.widget<ListView>(find.byType(ListView).first).controller!.position;
+
+(String, double) _visibleAnchor(WidgetTester tester) {
+  final viewport = tester.getRect(find.byType(ListView).first);
+  for (final element in find.byType(MessageCard).evaluate()) {
+    final bounds = tester.getRect(find.byWidget(element.widget));
+    if (bounds.overlaps(viewport)) {
+      return (
+        (element.widget as MessageCard).item.id,
+        bounds.top - viewport.top,
+      );
+    }
+  }
+  throw TestFailure('Expected a visible history message');
+}
+
+Future<void> _drainNavigation(WidgetTester tester) async {
+  await tester.pumpAndSettle();
+  // Drain credential-store serialization and stream cancellation as well as
+  // Flutter frames before delivering ready to the replacement subscription.
+  await tester.runAsync(() async {
+    await Future<void>.delayed(Duration.zero);
+  });
+  await tester.pumpAndSettle();
+}
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -18,10 +121,11 @@ void main() {
     tester,
   ) async {
     final secrets = MemorySecrets();
-    late FakeHostClient client;
+    late _TrackedHostClient client;
     final host = HostRepository(
       secrets,
-      clientFactory: (connection, _, _) => client = FakeHostClient(connection),
+      clientFactory: (connection, _, _) =>
+          client = _TrackedHostClient(connection),
     );
     await host.connect('https://synthetic.example.test');
     client.page = ConversationEventPage.fromJson({
@@ -80,34 +184,8 @@ void main() {
     final memoryBefore = ProcessInfo.currentRss;
     final watch = Stopwatch()..start();
     for (var i = 0; i < 100; i++) {
-      final cursor = 'stream-$i';
       final text = List.filled(i + 1, '增量 👋 ').join();
-      client.updates.add(
-        ConversationUpdate(
-          state: ConversationState(
-            sessionId: 'session-test',
-            cursor: cursor,
-            seq: i,
-            live: client.state,
-            streamText: text,
-            ready: true,
-          ),
-          event: HostEvent(
-            type: 'session-event',
-            data: {
-              'protocolVersion': 2,
-              'sessionId': 'session-test',
-              'subscriptionId': 'qa',
-              'runtimeBootId': 'boot-test',
-              'epoch': 'qa',
-              'seq': i,
-              'cursor': cursor,
-              'type': 'text-delta',
-              'payload': {'offset': 0, 'text': text},
-            },
-          ),
-        ),
-      );
+      _streamUpdate(client, i, text);
       await tester.pump(const Duration(milliseconds: 16));
     }
     watch.stop();
@@ -130,6 +208,109 @@ void main() {
     };
     debugPrint('AGENTKIB_QA_METRICS ${jsonEncode(binding.reportData)}');
     expect(tester.takeException(), isNull);
+    final routeSamples = <Map<String, Object?>>[];
+    for (var pass = 0; pass < 5; pass++) {
+      final draft = '未发送草稿 $pass 👩🏽‍💻\nContinue after navigation';
+      await tester.enterText(find.byType(TextField), draft);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      final historyList = find.byType(ListView).first;
+      if (pass == 0) {
+        await tester.fling(historyList, const Offset(0, -1200), 1200);
+      } else {
+        await tester.drag(historyList, const Offset(0, 420));
+      }
+      await tester.pumpAndSettle();
+      final anchor = pass == 0 ? null : _visibleAnchor(tester);
+      if (anchor == null) {
+        expect(_historyPosition(tester).extentAfter, lessThan(3));
+      } else {
+        expect(_historyPosition(tester).extentAfter, greaterThan(100));
+      }
+      expect(client.conversationListeners, 1);
+      final beforeExitRss = ProcessInfo.currentRss;
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is LiquidGlassButton && widget.semanticLabel == 'Back',
+        ),
+      );
+      await _drainNavigation(tester);
+      expect(find.byType(ConversationScreen), findsNothing);
+      expect(find.text('Synthetic conversation'), findsOneWidget);
+      expect(client.conversationListeners, 0);
+      expect(client.catalogListeners, 1);
+      final offPageRss = ProcessInfo.currentRss;
+      await tester.tap(find.text('Synthetic conversation'));
+      await _drainNavigation(tester);
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(client.conversationListeners, 1);
+      expect(client.peakConversationListeners, 1);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        draft,
+      );
+      if (anchor == null) {
+        expect(_historyPosition(tester).extentAfter, lessThan(3));
+      } else {
+        final card = find.byWidgetPredicate(
+          (widget) => widget is MessageCard && widget.item.id == anchor.$1,
+        );
+        expect(card, findsOneWidget);
+        final offset =
+            tester.getTopLeft(card).dy -
+            tester.getTopLeft(find.byType(ListView).first).dy;
+        expect(offset, closeTo(anchor.$2, 3));
+      }
+      for (var tick = 0; tick < 12; tick++) {
+        _streamUpdate(
+          client,
+          100 + pass * 12 + tick,
+          'Continuation $pass: ${List.filled(tick + 1, '增量 👋 ').join()}',
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      if (anchor == null) {
+        expect(_historyPosition(tester).extentAfter, lessThan(3));
+      } else {
+        final card = find.byWidgetPredicate(
+          (widget) => widget is MessageCard && widget.item.id == anchor.$1,
+        );
+        expect(card, findsOneWidget);
+        final offset =
+            tester.getTopLeft(card).dy -
+            tester.getTopLeft(find.byType(ListView).first).dy;
+        expect(offset, closeTo(anchor.$2, 3));
+        expect(find.byTooltip('Latest message'), findsOneWidget);
+      }
+      expect(
+        client.sends,
+        1,
+        reason: 'Route recovery must never submit the draft',
+      );
+      expect(tester.takeException(), isNull);
+      routeSamples.add({
+        'pass': pass + 1,
+        'follows_latest': anchor == null,
+        'rss_before_exit_bytes': beforeExitRss,
+        'rss_off_page_bytes': offPageRss,
+        'rss_after_reentry_and_stream_bytes': ProcessInfo.currentRss,
+        'active_conversation_subscriptions': client.conversationListeners,
+        'peak_conversation_subscriptions': client.peakConversationListeners,
+      });
+    }
+    binding.reportData = {
+      ...?binding.reportData,
+      'route_reentries': 5,
+      'additional_stream_updates': 60,
+      'conversation_subscription_starts': client.conversationStarts,
+      'route_memory_samples': routeSamples,
+      'memory_interpretation':
+          'RSS observations only; no forced GC, no physical-device memory-leak or release-performance claim',
+    };
+    debugPrint('AGENTKIB_BETA_QA_METRICS ${jsonEncode(binding.reportData)}');
     final list = find.byType(ListView).first;
     await tester.drag(list, const Offset(0, 450));
     await tester.pumpAndSettle();
@@ -157,5 +338,7 @@ void main() {
     // Gives canceled stream subscriptions an event-loop turn to drain.
     await Future<void>.delayed(Duration.zero);
     expect(client.updates.hasListener, false);
+    expect(client.conversationListeners, 0);
+    expect(client.catalogListeners, 0);
   });
 }

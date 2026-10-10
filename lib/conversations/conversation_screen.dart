@@ -9,12 +9,13 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/strings.dart';
-import '../hosts/host_repository.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
 import '../ui/common.dart';
 import 'conversation_controller.dart';
 import 'advanced_screen.dart';
+import 'composer_strings.dart';
+import 'conversation_state_store.dart';
 
 class ConversationScreen extends ConsumerStatefulWidget {
   const ConversationScreen({super.key, required this.session});
@@ -26,7 +27,13 @@ class ConversationScreen extends ConsumerStatefulWidget {
 class _ConversationScreenState extends ConsumerState<ConversationScreen>
     with WidgetsBindingObserver {
   late final ConversationController controller;
-  final composer = TextEditingController(), scroll = ScrollController();
+  late final ConversationStateStore stateStore;
+  final composer = TextEditingController();
+  late final ScrollController scroll;
+  final _viewport = GlobalKey();
+  final _messageKeys = <String, GlobalKey>{};
+  bool _restoring = false, _adjustingScroll = false;
+  bool _captureScheduled = false, _bottomScheduled = false;
   bool _nearBottom = true, _hasNewMessages = false;
   int _itemCount = 0;
   int _acknowledgement = 0;
@@ -36,17 +43,125 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    controller = ConversationController(ref.read(hostProvider), widget.session)
-      ..addListener(_changed);
+    stateStore = ref.read(conversationStateProvider);
+    controller = stateStore.acquire(widget.session);
+    scroll = ScrollController(
+      initialScrollOffset: controller.readingPosition.followLatest
+          ? 0
+          : controller.readingPosition.scrollOffset,
+    );
+    composer.text = controller.draftText;
+    _nearBottom = controller.readingPosition.followLatest;
+    _restoring = !_nearBottom && controller.items.isNotEmpty;
+    _itemCount = controller.items.length;
+    _acknowledgement = controller.draftAcknowledgement;
+    final resuming = controller.suspended;
+    controller.addListener(_changed);
     composer.addListener(() => controller.updateDraft(composer.text));
     scroll.addListener(() {
-      if (scroll.hasClients) _nearBottom = scroll.position.extentAfter < 100;
+      if (scroll.hasClients && !_adjustingScroll && !_restoring) {
+        _nearBottom = scroll.position.extentAfter < 100;
+        _scheduleCapture();
+      }
     });
-    unawaited(controller.initialize());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _restoreReading(initial: true);
+      unawaited(resuming ? _resume() : controller.initialize());
+    });
+  }
+
+  void _scheduleCapture() {
+    if (_captureScheduled) return;
+    _captureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _captureScheduled = false;
+      if (mounted) _captureReading();
+    });
+  }
+
+  void _captureReading() {
+    if (!scroll.hasClients ||
+        !controller.valid ||
+        _restoring ||
+        _adjustingScroll) {
+      return;
+    }
+    final position = controller.readingPosition;
+    position.followLatest = _nearBottom;
+    position.scrollOffset = scroll.offset;
+    position.historyCacheEpoch = controller.history.historyCacheEpoch;
+    if (_nearBottom) {
+      position.itemId = null;
+      return;
+    }
+    final viewport = _viewport.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
+      return;
+    }
+    final top = viewport.localToGlobal(Offset.zero).dy;
+    for (final item in controller.items) {
+      final render = _messageKeys[item.id]?.currentContext?.findRenderObject();
+      if (render is! RenderBox || !render.hasSize) continue;
+      final offset = render.localToGlobal(Offset.zero).dy - top;
+      if (offset + render.size.height > 0 && offset < viewport.size.height) {
+        position.itemId = item.id;
+        position.viewportOffset = offset;
+        break;
+      }
+    }
+  }
+
+  void _restoreReading({bool initial = false}) {
+    if (!mounted || !scroll.hasClients || !controller.valid) return;
+    final position = controller.readingPosition;
+    if (position.historyCacheEpoch != null &&
+            position.historyCacheEpoch !=
+                controller.history.historyCacheEpoch ||
+        position.itemId != null &&
+            !controller.items.any((item) => item.id == position.itemId)) {
+      position.reset();
+      _nearBottom = true;
+    }
+    if (position.followLatest) {
+      _restoring = false;
+      _bottom(animated: false);
+      return;
+    }
+    if (initial) {
+      _adjustingScroll = true;
+      scroll.jumpTo(
+        position.scrollOffset.clamp(0, scroll.position.maxScrollExtent),
+      );
+      _adjustingScroll = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreReading());
+      return;
+    }
+    final render = _messageKeys[position.itemId]?.currentContext
+        ?.findRenderObject();
+    final viewport = _viewport.currentContext?.findRenderObject();
+    if (render is RenderBox &&
+        viewport is RenderBox &&
+        render.hasSize &&
+        viewport.hasSize) {
+      final actual =
+          render.localToGlobal(Offset.zero).dy -
+          viewport.localToGlobal(Offset.zero).dy;
+      _adjustingScroll = true;
+      scroll.jumpTo(
+        (scroll.offset + actual - position.viewportOffset).clamp(
+          0,
+          scroll.position.maxScrollExtent,
+        ),
+      );
+      _adjustingScroll = false;
+    }
+    _restoring = false;
   }
 
   void _changed() {
     if (!mounted) return;
+    if (!_nearBottom) _captureReading();
     if (!controller.valid) composer.clear();
     if (_acknowledgement != controller.draftAcknowledgement) {
       _acknowledgement = controller.draftAcknowledgement;
@@ -66,13 +181,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     setState(() {
       if (newContent && !_nearBottom) _hasNewMessages = true;
     });
-    if (newContent && _nearBottom && !controller.loadingMore) {
+    if (newContent && _nearBottom && !_restoring && !controller.loadingMore) {
       _bottom(animated: false);
+    } else if (!_nearBottom) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreReading());
     }
   }
 
   void _bottom({bool animated = true}) {
+    _nearBottom = true;
+    _restoring = false;
+    controller.readingPosition.followLatest = true;
+    if (_bottomScheduled) return;
+    _bottomScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bottomScheduled = false;
       if (!mounted || !scroll.hasClients) return;
       if (animated && !MediaQuery.disableAnimationsOf(context)) {
         scroll.animateTo(
@@ -81,7 +204,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           curve: Curves.easeOut,
         );
       } else {
+        _adjustingScroll = true;
         scroll.jumpTo(scroll.position.maxScrollExtent);
+        _adjustingScroll = false;
       }
       setState(() => _hasNewMessages = false);
     });
@@ -100,8 +225,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     try {
       await controller.host.refresh();
       if (mounted && controller.valid) await controller.initialize();
-    } catch (_) {
-      /* Repository and controller expose failures in the page. */
+    } catch (e) {
+      if (mounted && controller.valid) controller.reportResumeFailure(e);
     }
   }
 
@@ -138,6 +263,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         ),
       );
     }
+  }
+
+  Future<void> _submitAlternative(String operation) async {
+    final text = composer.text;
+    final result = await perform(
+      context,
+      () => controller.submitDraft(operation, text),
+    );
+    if (!mounted || !controller.valid || result == null) return;
+    if (result.accepted && composer.text == text) composer.clear();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          context.strings(result.accepted ? 'accepted' : 'uncertain'),
+        ),
+      ),
+    );
   }
 
   Future<void> _attach() async {
@@ -227,9 +369,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   void dispose() {
+    _captureReading();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_changed);
-    controller.dispose();
+    stateStore.release(controller);
     composer.dispose();
     scroll.dispose();
     super.dispose();
@@ -364,17 +507,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   controller.error!,
                   retry: controller.acting
                       ? null
-                      : () => perform(context, controller.initialize),
-                ),
-              if (!controller.loading &&
-                  !controller.connected &&
-                  controller.client.supportsControl)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(
-                    s('connectionLost'),
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
+                      : () => perform(context, _resume),
                 ),
               if (controller.pending.isNotEmpty || controller.hasUncertainSend)
                 Card(
@@ -413,41 +546,55 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               Expanded(
                 child: Stack(
                   children: [
-                    ListView.builder(
-                      controller: scroll,
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                      itemCount: controller.items.length + 2,
-                      itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return controller.nextCursor == null
-                              ? const SizedBox(height: 8)
-                              : Center(
-                                  child: TextButton(
-                                    onPressed: controller.loadingMore
-                                        ? null
-                                        : _more,
-                                    child: Text(s('loadMore')),
-                                  ),
-                                );
+                    NotificationListener<ScrollMetricsNotification>(
+                      onNotification: (_) {
+                        // A lazy list refines its extent as rows are laid out;
+                        // keyboard and status changes also resize its viewport.
+                        if (_nearBottom && !_restoring) {
+                          _bottom(animated: false);
                         }
-                        if (index == controller.items.length + 1) {
-                          return controller.visibleStreamText.isEmpty
-                              ? const SizedBox.shrink()
-                              : Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 16,
-                                  ),
-                                  child: SafeMarkdown(
-                                    controller.visibleStreamText,
-                                  ),
-                                );
-                        }
-                        return MessageCard(
-                          key: ValueKey(controller.items[index - 1].id),
-                          item: controller.items[index - 1],
-                          controller: controller,
-                        );
+                        return false;
                       },
+                      child: ListView.builder(
+                        key: _viewport,
+                        controller: scroll,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                        itemCount: controller.items.length + 2,
+                        itemBuilder: (context, index) {
+                          if (index == 0) {
+                            return controller.nextCursor == null
+                                ? const SizedBox(height: 8)
+                                : Center(
+                                    child: TextButton(
+                                      onPressed: controller.loadingMore
+                                          ? null
+                                          : _more,
+                                      child: Text(s('loadMore')),
+                                    ),
+                                  );
+                          }
+                          if (index == controller.items.length + 1) {
+                            return controller.visibleStreamText.isEmpty
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 16,
+                                    ),
+                                    child: SafeMarkdown(
+                                      controller.visibleStreamText,
+                                    ),
+                                  );
+                          }
+                          return MessageCard(
+                            key: _messageKeys.putIfAbsent(
+                              controller.items[index - 1].id,
+                              GlobalKey.new,
+                            ),
+                            item: controller.items[index - 1],
+                            controller: controller,
+                          );
+                        },
+                      ),
                     ),
                     if (_hasNewMessages)
                       Positioned(
@@ -463,6 +610,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   ],
                 ),
               ),
+              if (controller.composerAvailability !=
+                      ComposerAvailability.ready &&
+                  controller.composerAvailability !=
+                      ComposerAvailability.verifying)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      ComposerStrings.of(
+                        context,
+                      ).status(controller.composerAvailability),
+                      key: const ValueKey('composer-status'),
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                ),
               if (controller.uploadProgress != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -541,9 +705,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           enabled: !controller.acting,
                           textInputAction: TextInputAction.newline,
                           decoration: InputDecoration(
-                            hintText: controller.canSend
-                                ? s('message')
-                                : s('readOnly'),
+                            hintText: s('message'),
                             counterText: '',
                             filled: false,
                             border: InputBorder.none,
@@ -553,6 +715,25 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           onChanged: (_) => setState(() {}),
                         ),
                       ),
+                      if (controller.capabilities?.features.containsKey(
+                            'settings',
+                          ) ==
+                          true)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            key: const ValueKey('composer-model'),
+                            onPressed: controller.valid && !controller.loading
+                                ? () => showSessionSettings(context, controller)
+                                : null,
+                            icon: const Icon(Icons.expand_more, size: 16),
+                            label: Text(
+                              _modelLabel(context),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
                       Row(
                         children: [
                           if (access?.attachments == true ||
@@ -585,6 +766,39 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ],
                             ),
                           const Spacer(),
+                          if (['steer', 'queue-add'].any(
+                            (action) =>
+                                controller.capabilities?.features.containsKey(
+                                  action,
+                                ) ==
+                                true,
+                          ))
+                            PopupMenuButton<String>(
+                              key: const ValueKey('composer-draft-actions'),
+                              tooltip: ComposerStrings.of(
+                                context,
+                              )['draftActions'],
+                              onSelected: _submitAlternative,
+                              itemBuilder: (_) => [
+                                for (final action in ['steer', 'queue-add'])
+                                  if (controller.capabilities?.features
+                                          .containsKey(action) ==
+                                      true)
+                                    PopupMenuItem(
+                                      value: action,
+                                      enabled:
+                                          controller.canSubmitDraft(action) &&
+                                          controller.validDraft(
+                                            composer.text,
+                                          ) &&
+                                          _hasDraftContent,
+                                      child: Text(
+                                        ComposerStrings.of(context)[action],
+                                      ),
+                                    ),
+                              ],
+                              icon: const Icon(Icons.arrow_drop_down),
+                            ),
                           if (controller.canStop)
                             Tooltip(
                               message: s('stop'),
@@ -632,6 +846,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         ),
       ),
     );
+  }
+
+  bool get _hasDraftContent =>
+      composer.text.trim().isNotEmpty ||
+      controller.attachments.isNotEmpty ||
+      controller.references.isNotEmpty ||
+      controller.resourceIds.isNotEmpty;
+
+  String _modelLabel(BuildContext context) {
+    final s = ComposerStrings.of(context);
+    final settings = controller.effectiveSettings;
+    final current = settings?.current;
+    return [
+      current?.modelId ?? s['unknownModel'],
+      if (current?.effort?.isNotEmpty == true) current!.effort!,
+      if (settings?.applicationStatus == 'pending') s['pendingModel'],
+    ].join(' · ');
   }
 }
 
@@ -746,7 +977,7 @@ class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
       return;
     }
     if (identical(blockedLive, live)) return;
-    final next = live?.usage ?? live?.settings?.usage;
+    final next = widget.controller.effectiveUsage;
     if (next != null) {
       final previous = usage;
       final olderGeneration =

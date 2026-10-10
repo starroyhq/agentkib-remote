@@ -1,0 +1,652 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_mobile/account/account_repository.dart';
+import 'package:agentkib_mobile/conversations/advanced_screen.dart';
+import 'package:agentkib_mobile/conversations/conversation_controller.dart';
+import 'package:agentkib_mobile/conversations/conversation_screen.dart';
+import 'package:agentkib_mobile/conversations/conversation_state_store.dart';
+import 'package:agentkib_mobile/core/config.dart';
+import 'package:agentkib_mobile/core/providers.dart';
+import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_mobile/ui/common.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+class _BetaClient extends FakeHostClient {
+  _BetaClient(super.connection) {
+    identity = Access.fromJson({
+      ...approvedAccess().json,
+      'historySearch': true,
+      'historySearchScope': 'synthetic-history',
+      'device': {
+        ...approvedAccess().device!.json,
+        'settings': true,
+        'advancedControl': true,
+      },
+    });
+  }
+  final features = <String, Object?>{};
+  final actions = <(String, ControlContext, JsonMap)>[];
+  bool offline = false;
+  int accessReads = 0;
+  Completer<HistoryReferencesResult>? pendingReferences;
+  SessionSettings settings = SessionSettings.fromJson({
+    'sessionId': 'session-test',
+    'available': true,
+    'revision': 1,
+    'current': {'modelId': 'effective-model', 'effort': 'medium'},
+    'selected': {'modelId': 'next-model', 'effort': 'high'},
+    'applicationStatus': 'pending',
+    'writable': {
+      'model': {'available': true},
+      'effort': {'available': true},
+    },
+    'options': {
+      'models': [
+        {
+          'id': 'effective-model',
+          'name': 'Effective model',
+          'efforts': ['medium', 'high'],
+        },
+        {
+          'id': 'next-model',
+          'name': 'Next model',
+          'efforts': ['medium', 'high'],
+        },
+      ],
+    },
+  });
+
+  @override
+  Future<Access> access() async {
+    accessReads++;
+    if (offline) throw const ApiException('network_unknown');
+    return identity!;
+  }
+
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': features,
+  });
+
+  @override
+  Future<SessionSettings> sessionSettings(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => settings;
+
+  @override
+  Future<SessionQueue> sessionQueue(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionQueue.fromJson({'sessionId': sessionId, 'data': []});
+
+  @override
+  Future<ControlResult> sessionAction(
+    String action,
+    ControlContext context, {
+    String agent = 'codex',
+    JsonMap parameters = const {},
+  }) async {
+    actions.add((action, context, parameters));
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': 'synthetic-request',
+    });
+  }
+
+  @override
+  Future<HistoryReferencesResult> historyReferences(
+    List<HistoryReference> references,
+  ) async => pendingReferences != null
+      ? pendingReferences!.future
+      : HistoryReferencesResult.fromJson({
+          'references': [
+            for (final reference in references)
+              {'reference': reference.json, 'content': 'quote'},
+          ],
+        });
+
+  @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String attachmentId, {
+    required String version,
+  }) async {}
+
+  void running() {
+    state = LiveState.fromJson({
+      'sessionId': 'session-test',
+      'revision': 2,
+      'status': 'running',
+      'turnId': 'turn-a',
+      'stopEnabled': true,
+    });
+  }
+
+  void publish({bool connected = true, String streamText = ''}) => updates.add(
+    ConversationUpdate(
+      state: ConversationState(
+        sessionId: 'session-test',
+        live: state,
+        ready: connected,
+        streamText: streamText,
+      ),
+      connected: connected,
+      event: HostEvent(type: connected ? 'session-ready' : 'disconnected'),
+    ),
+  );
+}
+
+class _ListPage extends StatelessWidget {
+  const _ListPage();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Conversation list')),
+    body: TextButton(
+      key: const ValueKey('open-conversation'),
+      onPressed: () => Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ConversationScreen(session: testSession()),
+        ),
+      ),
+      child: const Text('Open synthetic conversation'),
+    ),
+  );
+}
+
+Future<void> _mount(WidgetTester tester, HostRepository host) async {
+  final account = AccountRepository(
+    config: AppConfig.environment(),
+    store: MemorySecrets(),
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        hostProvider.overrideWith((_) => host),
+        accountProvider.overrideWith((_) => account),
+      ],
+      child: MaterialApp(
+        builder: (_, child) => LiquidGlassTheme(
+          data: const LiquidGlassThemeData(
+            reduceTransparency: true,
+            reduceMotion: true,
+          ),
+          child: child!,
+        ),
+        home: const _ListPage(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _open(
+  WidgetTester tester,
+  _BetaClient client, {
+  bool ready = true,
+}) async {
+  await tester.tap(find.byKey(const ValueKey('open-conversation')));
+  await tester.pumpAndSettle();
+  // HostRepository serializes remembered-host writes onto a Future created
+  // during async setUp. Drain that real-zone chain before delivering SSE ready.
+  await tester.runAsync(() async {
+    await Future<void>.delayed(Duration.zero);
+  });
+  await tester.pumpAndSettle();
+  if (ready) {
+    client.publish();
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(
+    find.byWidgetPredicate(
+      (widget) => widget is LiquidGlassButton && widget.semanticLabel == 'Back',
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(find.text('Conversation list'), findsOneWidget);
+}
+
+ConversationController _controller(WidgetTester tester) =>
+    ProviderScope.containerOf(
+      tester.element(find.byType(ConversationScreen)),
+    ).read(conversationStateProvider).acquire(testSession());
+TextField _composer(WidgetTester tester) =>
+    tester.widget<TextField>(find.byType(TextField));
+ScrollPosition _position(WidgetTester tester) =>
+    tester.widget<ListView>(find.byType(ListView)).controller!.position;
+
+void main() {
+  late HostRepository host;
+  late _BetaClient client;
+  setUp(() async {
+    host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) => client = _BetaClient(connection),
+    );
+    await host.connect('https://synthetic.example.test');
+  });
+
+  testWidgets(
+    'status remains visible with a draft and distinguishes running, reconnecting and read-only',
+    (tester) async {
+      await _mount(tester, host);
+      await _open(tester, client);
+      await tester.enterText(find.byType(TextField), 'Keep this draft');
+      client.running();
+      client.publish();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Agent is working. You can prepare your next message.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('composer-status')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(_composer(tester).controller!.text, 'Keep this draft');
+      expect(_controller(tester).uploadProgress, isNull);
+      client.publish(connected: false);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Restoring connection… You can keep editing your draft.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Agent is working. You can prepare your next message.'),
+        findsNothing,
+      );
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {...client.identity!.device!.json, 'send': false},
+      });
+
+      host.synchronizeAccess();
+      client.publish();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Read only — this device has no sending permission.'),
+        findsOneWidget,
+      );
+      expect(_composer(tester).controller!.text, 'Keep this draft');
+      expect(_composer(tester).enabled, true);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'returning from the list restores text and follows the latest message',
+    (tester) async {
+      client.page = ConversationEventPage.fromJson({
+        'events': [
+          for (var i = 0; i < 45; i++)
+            {
+              'id': 'message-$i',
+              'kind': 'user-message',
+              'content': 'Message ${i.toString().padLeft(2, '0')}',
+            },
+        ],
+      });
+      await _mount(tester, host);
+      await _open(tester, client);
+      await tester.enterText(
+        find.byType(TextField),
+        '你好 👩🏽‍💻\nContinue later',
+      );
+      await tester.pumpAndSettle();
+      // Move to the end through a real user gesture, then leave the route.
+      await tester.fling(find.byType(ListView), const Offset(0, -6000), 6000);
+      await tester.pumpAndSettle();
+      expect(_position(tester).extentAfter, lessThan(2));
+      await _back(tester);
+      expect(client.eventReads, 1);
+      await _open(tester, client);
+      expect(_composer(tester).controller!.text, '你好 👩🏽‍💻\nContinue later');
+      expect(
+        _position(tester).extentAfter,
+        lessThan(2),
+        reason:
+            'Restored reading: follow=${_controller(tester).readingPosition.followLatest}, item=${_controller(tester).readingPosition.itemId}, offset=${_controller(tester).readingPosition.scrollOffset}, error=${_controller(tester).error}',
+      );
+      expect(find.text('Message 44').hitTestable(), findsOneWidget);
+      expect(client.eventReads, 2);
+      expect(client.sends, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'up-scrolled reading anchor survives route exit and streaming only offers Latest',
+    (tester) async {
+      client.page = ConversationEventPage.fromJson({
+        'events': [
+          for (var i = 0; i < 50; i++)
+            {
+              'id': 'message-$i',
+              'kind': 'user-message',
+              'content': 'Message ${i.toString().padLeft(2, '0')}\nSecond line',
+            },
+        ],
+      });
+      await _mount(tester, host);
+      await _open(tester, client);
+      await tester.fling(find.byType(ListView), const Offset(0, -6000), 6000);
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, 550));
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(find.byType(ListView));
+      final visible = find
+          .byType(MessageCard)
+          .evaluate()
+          .where(
+            (element) => tester
+                .getRect(find.byWidget(element.widget))
+                .overlaps(viewport),
+          )
+          .first;
+      final id = (visible.widget as MessageCard).item.id;
+      final anchor = find.byWidgetPredicate(
+        (widget) => widget is MessageCard && widget.item.id == id,
+      );
+      final before = tester.getTopLeft(anchor).dy;
+      final readingBefore = _controller(tester).readingPosition;
+      final savedBefore =
+          '${readingBefore.itemId}/${readingBefore.scrollOffset}/${readingBefore.viewportOffset}';
+      expect(_position(tester).extentAfter, greaterThan(200));
+      await _back(tester);
+      await _open(tester, client);
+      expect(
+        anchor,
+        findsOneWidget,
+        reason:
+            'Expected $id at $before; before capture=$savedBefore; restored follow=${_controller(tester).readingPosition.followLatest}, item=${_controller(tester).readingPosition.itemId}, offset=${_controller(tester).readingPosition.scrollOffset}, actualOffset=${_position(tester).pixels}, error=${_controller(tester).error}',
+      );
+      expect(tester.getTopLeft(anchor).dy, closeTo(before, 2));
+      expect(_position(tester).extentAfter, greaterThan(200));
+      client.running();
+      client.publish(
+        streamText: 'New assistant text while reading earlier messages',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Latest message'), findsOneWidget);
+      expect(tester.getTopLeft(anchor).dy, closeTo(before, 2));
+      await tester.tap(find.byTooltip('Latest message'));
+      await tester.pumpAndSettle();
+      expect(_position(tester).extentAfter, lessThan(2));
+      expect(find.byTooltip('Latest message'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'offline re-entry retains draft, reports failure and retries host refresh',
+    (tester) async {
+      await _mount(tester, host);
+      await _open(tester, client);
+      await tester.enterText(find.byType(TextField), 'Offline draft');
+      await _back(tester);
+      client.offline = true;
+      await _open(tester, client, ready: false);
+      expect(_composer(tester).controller!.text, 'Offline draft');
+      expect(find.byType(ErrorNotice), findsOneWidget);
+      expect(
+        find.text('Restoring connection… You can keep editing your draft.'),
+        findsOneWidget,
+      );
+      final failedReads = client.accessReads;
+      client.offline = false;
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ErrorNotice),
+          matching: find.byTooltip('Refresh'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pumpAndSettle();
+      client.publish();
+      await tester.pumpAndSettle();
+      expect(client.accessReads, greaterThan(failedReads));
+      expect(
+        find.byType(ErrorNotice),
+        findsNothing,
+        reason:
+            'Resume failure: ${_controller(tester).error}; suspended=${_controller(tester).suspended}, connected=${_controller(tester).connected}, eventReads=${client.eventReads}',
+      );
+      expect(find.byKey(const ValueKey('composer-status')), findsNothing);
+      expect(_composer(tester).controller!.text, 'Offline draft');
+      expect(client.sends, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'composer model entry preserves effective versus pending settings and shares the advanced dialog',
+    (tester) async {
+      client.features['settings'] = {'available': true};
+      await _mount(tester, host);
+      await _open(tester, client);
+      expect(
+        find.text('effective-model · medium · Pending application'),
+        findsOneWidget,
+      );
+      expect(find.text('next-model · high'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      final firstDialogTitle =
+          (tester.widget<AlertDialog>(find.byType(AlertDialog)).title! as Text)
+              .data;
+      expect(
+        find.text(
+          'The host has accepted the settings; application is pending.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Next model').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdvancedScreen), findsOneWidget);
+      final settingsButton = find.widgetWithText(TextButton, firstDialogTitle!);
+      await tester.ensureVisible(settingsButton);
+      await tester.tap(settingsButton);
+      await tester.pumpAndSettle();
+      expect(
+        (tester.widget<AlertDialog>(find.byType(AlertDialog)).title! as Text)
+            .data,
+        firstDialogTitle,
+      );
+      expect(
+        find.text(
+          'The host has accepted the settings; application is pending.',
+        ),
+        findsOneWidget,
+      );
+      expect(client.actions, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'message action entries respect capability, empty draft and active-turn gates',
+    (tester) async {
+      client.features.addAll({
+        'steer': {'available': false},
+        'queue-add': {'available': true},
+      });
+      await _mount(tester, host);
+      await _open(tester, client);
+      await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+      await tester.pumpAndSettle();
+      for (final item in tester.widgetList<PopupMenuItem<String>>(
+        find.byType(PopupMenuItem<String>),
+      )) {
+        expect(item.enabled, false);
+      }
+      await tester.tapAt(const Offset(10, 100));
+      await tester.pumpAndSettle();
+      client.running();
+      client.publish();
+      await tester.enterText(find.byType(TextField), 'Next task');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<PopupMenuItem<String>>(
+              find.widgetWithText(
+                PopupMenuItem<String>,
+                'Insert into current turn',
+              ),
+            )
+            .enabled,
+        false,
+      );
+      expect(
+        tester
+            .widget<PopupMenuItem<String>>(
+              find.widgetWithText(PopupMenuItem<String>, 'Add to queue'),
+            )
+            .enabled,
+        true,
+      );
+      expect(find.byTooltip('Stop'), findsOneWidget);
+      expect(client.actions, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final operation in ['steer', 'queue-add']) {
+    testWidgets(
+      '$operation submits text, attachment, resource and history reference from the composer',
+      (tester) async {
+        client.features.addAll({
+          for (final key in ['steer', 'queue-add', 'attachments', 'resources'])
+            key: {'available': true},
+        });
+        client.running();
+        await _mount(tester, host);
+        await _open(tester, client);
+        final controller = _controller(tester);
+        // Picker/upload behavior has dedicated tests; seed their completed output
+        // here and verify the real composer dispatches every part of the draft.
+        controller.attachments = [
+          UploadedAttachment.fromJson({
+            'id': 'attachment-a',
+            'name': 'review.txt',
+            'version': 'v1',
+            'size': 5,
+          }),
+        ];
+        controller.toggleResource('resource-a');
+        final reference = HistoryReference(
+          location: HistoryLocation(
+            sessionId: 'old-session',
+            recordId: 'old-record',
+            chunkId: 'chunk-a',
+            sourceRevision: 'source-a',
+          ),
+          start: 0,
+          end: 5,
+          contentHash: 'a' * 64,
+        );
+        await controller.addReference(reference);
+        await tester.enterText(
+          find.byType(TextField),
+          'Review the attached text',
+        );
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(InputChip, 'review.txt'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.text(
+            operation == 'steer' ? 'Insert into current turn' : 'Add to queue',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(client.actions, hasLength(1));
+        final (action, context, parameters) = client.actions.single;
+        expect(action, operation);
+        expect(context.expectedRevision, 2);
+        expect(parameters['text'], 'Review the attached text');
+        expect(parameters['attachmentIds'], ['attachment-a']);
+        expect(parameters['resourceIds'], ['resource-a']);
+        expect(parameters['historyReferences'], [reference.json]);
+        expect(parameters['turnId'], operation == 'steer' ? 'turn-a' : isNull);
+        expect(_composer(tester).controller!.text, isEmpty);
+        expect(find.byType(InputChip), findsNothing);
+        expect(client.sends, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'a changed turn during reference validation does not dispatch or erase the draft',
+    (tester) async {
+      client.features['steer'] = {'available': true};
+      client.running();
+      await _mount(tester, host);
+      await _open(tester, client);
+      final controller = _controller(tester);
+      final reference = HistoryReference(
+        location: HistoryLocation(
+          sessionId: 'old-session',
+          recordId: 'old-record',
+          chunkId: 'chunk-a',
+          sourceRevision: 'source-a',
+        ),
+        start: 0,
+        end: 5,
+        contentHash: 'a' * 64,
+      );
+      await controller.addReference(reference);
+      await tester.enterText(find.byType(TextField), 'For the original turn');
+      await tester.pumpAndSettle();
+      client.pendingReferences = Completer<HistoryReferencesResult>();
+      await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Insert into current turn'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(controller.acting, true);
+      client.state = LiveState.fromJson({
+        ...client.state.json,
+        'revision': 3,
+        'turnId': 'turn-b',
+      });
+      client.publish();
+      await tester.pump();
+      client.pendingReferences!.complete(
+        HistoryReferencesResult.fromJson({
+          'references': [
+            {'reference': reference.json, 'content': 'quote'},
+          ],
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(client.actions, isEmpty);
+      expect(_composer(tester).controller!.text, 'For the original turn');
+      expect(find.byType(InputChip), findsOneWidget);
+      expect(controller.hasUncertainSend, false);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}
