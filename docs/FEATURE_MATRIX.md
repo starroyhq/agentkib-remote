@@ -19,8 +19,8 @@
 | 文本、图片、HTML、音视频、下载分享 | `ArtifactPreviewScreen` | HTTPS独立transport、无控制凭据、拒绝redirect、票据/权限撤销测试；系统媒体/分享真机待验收 |
 | PDF | 通过主机票据保存或分享给系统应用 | 与现有Web的打开/下载行为一致；不声称提供内嵌PDF阅读器 |
 | 全文历史、覆盖状态、相邻记录、上下文引用 | `HistorySearchScreen`、`HistoryController` | 哈希、UTF-16边界、8KiB片段、server resolve、撤销与迟到搜索隔离测试 |
-| 四语言、深浅主题、大字号、减少动效/透明度 | `Preferences`、本地文案、`kib_glass` | 四语言Widget及320宽1.8倍字、偏好持久化竞态；模拟器主题/弹窗实际操作 |
-| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | `packages/kib_glass` | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
+| 四语言、深浅主题、大字号、减少动效/透明度 | `Preferences`、本地文案、`flutter_adaptive_liquid_glass` | 四语言Widget及320宽1.8倍字、偏好持久化竞态；模拟器主题/弹窗实际操作 |
+| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | 相邻 `../flutter-adaptive-liquid-glass`，Dart 包 `flutter_adaptive_liquid_glass` | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
 | 前后台、断线、切换、系统返回 | App/Conversation lifecycle + router | 模拟器集成、订阅取消、身份与授权切换测试；实体系统键盘组合输入仍需验收 |
 
 下载/导出单文件上限为64MiB，超限明确报错；上传沿用主机100MiB限制。历史引用最多5条，引用与最终消息限制由主机协议校验。后台推送、商店发布、生产部署和公共组件发布不属于本轮范围。

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../ui/common.dart';
@@ -84,7 +84,7 @@ class AccountScreen extends ConsumerWidget {
                 const SizedBox(height: 8),
                 Text(s('loginHint')),
                 const SizedBox(height: 20),
-                KibGlassButton(
+                LiquidGlassButton(
                   prominent: true,
                   loading: account.busy,
                   onPressed: account.busy
@@ -144,10 +144,10 @@ class AccountScreen extends ConsumerWidget {
         const SizedBox(height: 24),
         Text(s('appearance'), style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 12),
-        KibGlassSegmentedControl<ThemeMode>(
+        LiquidGlassSegmentedControl<ThemeMode>(
           segments: [
             for (final mode in ThemeMode.values)
-              KibGlassSegment(value: mode, label: s(mode.name)),
+              LiquidGlassSegment(value: mode, label: s(mode.name)),
           ],
           selected: preferences.theme,
           onChanged: (value) => preferences.update(theme: value),
@@ -240,10 +240,10 @@ class SecurityScreen extends ConsumerWidget {
     final enabled =
         account.profile != null && !account.busy && !account.uncertain;
     return Scaffold(
-      appBar: KibGlassNavigationBar(
+      appBar: LiquidGlassNavigationBar(
         title: s('security'),
         leading: [
-          KibGlassAction(
+          LiquidGlassAction(
             id: 'back',
             label: MaterialLocalizations.of(context).backButtonTooltip,
             icon: Icons.chevron_left,
@@ -512,10 +512,10 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
   Widget build(BuildContext context) {
     final account = ref.watch(accountProvider), s = AccountStrings.of(context);
     return Scaffold(
-      appBar: KibGlassNavigationBar(
+      appBar: LiquidGlassNavigationBar(
         title: context.strings(widget.sessions ? 'loginSessions' : 'activity'),
         leading: [
-          KibGlassAction(
+          LiquidGlassAction(
             id: 'back',
             label: MaterialLocalizations.of(context).backButtonTooltip,
             icon: Icons.chevron_left,
@@ -524,7 +524,7 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
           ),
         ],
         actions: [
-          KibGlassAction(
+          LiquidGlassAction(
             id: 'refresh',
             label: s('refresh'),
             onPressed: _identity.valid ? () => setState(_load) : null,

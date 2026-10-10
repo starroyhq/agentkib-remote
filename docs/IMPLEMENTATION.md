@@ -26,4 +26,6 @@ Current validation: root unit/widget suite **129 passed**, client package **62 p
 
 The UI follows the supplied iOS ChatGPT light/dark references, with original AgentKib identity and functions. Production remains unchanged. Backend/account-web changes remain local and require a separate reviewed deployment.
 
+The glass package is now the independent repository `https://github.com/starroyhq/flutter-adaptive-liquid-glass`. The App uses the Dart package `flutter_adaptive_liquid_glass` and `LiquidGlass` public types through a Git dependency pinned to a full commit SHA. Its CI does not depend on a sibling checkout. Local path overrides are optional and ignored. Component changes are handled by the separate liquid-glass task; Mobile only integrates published commits.
+
 The delivery branch is `codex/flutter-app`; CI configuration builds Android debug APKs and an iOS simulator App. Physical-device input, system-browser authentication, camera/picker/share, signing and production activation remain explicit external acceptance steps, not implicitly checked by the implementation gates above.

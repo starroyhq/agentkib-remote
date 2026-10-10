@@ -6,11 +6,11 @@ AgentKib 的 Flutter iOS / Android 客户端，连接你自己的 AgentKib 电�
 
 固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。
 
+玻璃组件通过 Git 完整提交 SHA 固定，Dart 包名为 `flutter_adaptive_liquid_glass`，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要相邻目录。
+
 ```sh
 flutter pub get --enforce-lockfile
 (cd packages/agentkib_client && dart pub get --enforce-lockfile)
-(cd packages/kib_glass && flutter pub get --enforce-lockfile)
-(cd packages/kib_glass/example && flutter pub get --enforce-lockfile)
 flutter analyze
 flutter test
 flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
@@ -22,7 +22,17 @@ flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
 - API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
 - 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
 
-首次检出需按上面命令安装各子包自己的开发依赖；根项目的 `pub get` 不会替子包安装测试依赖，而根静态分析会扫描这些目录。
+首次检出需安装 App 和协议包各自的开发依赖。组件自己的分析、测试与示例构建由独立仓库负责。
+
+需要联调本地组件时，可创建已忽略的 `pubspec_overrides.yaml`：
+
+```yaml
+dependency_overrides:
+  flutter_adaptive_liquid_glass:
+    path: ../flutter-adaptive-liquid-glass
+```
+
+正式验收必须移除本地覆盖并重新安装锁文件依赖；不要提交覆盖产生的锁文件变化。
 
 完整平台命令与限制见 [iOS](ios/README.md)、[Android](android/README.md)。构建使用 `--flavor dev --dart-define=AGENTKIB_DEV=true` 或 `--flavor prod --dart-define=AGENTKIB_DEV=false`，不要混用 flavor 和认证环境。
 
@@ -33,7 +43,7 @@ flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
 - `lib/conversations/`：分页聊天、可靠控制、审批、问答和高级操作。
 - `lib/files/`、`lib/history/`：主机签发的文件引用与预览、历史搜索和上下文引用。
 - `packages/agentkib_client/`：纯 Dart HTTP/SSE 客户端、协议 v2 归约器、历史合并和请求回执。
-- `packages/kib_glass/`：可复用的原生/fallback 玻璃组件与独立示例；业务代码不依赖上游类型。
+- `flutter_adaptive_liquid_glass`：独立仓库的原生/fallback 玻璃组件、iOS 桥接、测试与双端示例；业务代码不依赖上游类型。
 
 界面布局参照用户提供的 iOS ChatGPT 示例，采用中性底色、简洁分组列表与悬浮输入区；具体约定见 [界面基准](docs/UI_DIRECTION.md)。iOS 26+ 三页签使用真正 UIKit 标签栏。
 
@@ -45,7 +55,6 @@ flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
 flutter analyze
 flutter test --coverage
 (cd packages/agentkib_client && dart test)
-(cd packages/kib_glass && flutter test)
 flutter build apk --debug --flavor dev --dart-define=AGENTKIB_DEV=true
 ```
 

@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 void main() {
   late HostRepository host;
@@ -80,10 +80,11 @@ void main() {
       expect(find.byTooltip('Verify result'), findsOneWidget);
       expect(
         tester
-            .widget<KibGlassButton>(
+            .widget<LiquidGlassButton>(
               find.byWidgetPredicate(
                 (widget) =>
-                    widget is KibGlassButton && widget.semanticLabel == 'Send',
+                    widget is LiquidGlassButton &&
+                    widget.semanticLabel == 'Send',
               ),
             )
             .onPressed,
@@ -382,25 +383,25 @@ void main() {
       final composer = find.byKey(const ValueKey('composer-actions'));
       expect(
         tester
-            .widget<KibGlassButtonGroup>(header)
+            .widget<LiquidGlassButtonGroup>(header)
             .actions
             .map((action) => action.id),
         ['conversation-files', 'conversation-controls'],
       );
       expect(
         tester
-            .widget<KibGlassButtonGroup>(composer)
+            .widget<LiquidGlassButtonGroup>(composer)
             .actions
             .map((action) => action.id),
         ['composer-attach', 'composer-resources'],
       );
       for (final group in [header, composer]) {
         expect(
-          find.descendant(of: group, matching: find.byType(KibGlassSurface)),
+          find.descendant(of: group, matching: find.byType(LiquidGlassSurface)),
           findsOneWidget,
         );
         expect(
-          find.descendant(of: group, matching: find.byType(KibGlassButton)),
+          find.descendant(of: group, matching: find.byType(LiquidGlassButton)),
           findsNothing,
         );
       }
@@ -440,7 +441,7 @@ void main() {
       host.synchronizeAccess();
       await tester.pumpAndSettle();
       final actions = tester
-          .widget<KibGlassButtonGroup>(
+          .widget<LiquidGlassButtonGroup>(
             find.byKey(const ValueKey('conversation-actions')),
           )
           .actions;

@@ -37,6 +37,8 @@ PODS:
     - DKImagePickerController/PhotoGallery
     - Flutter
   - Flutter (1.0.0)
+  - flutter_adaptive_liquid_glass (0.1.0):
+    - Flutter
   - flutter_secure_storage_darwin (10.0.0):
     - Flutter
     - FlutterMacOS
@@ -45,8 +47,6 @@ PODS:
   - image_picker_ios (0.0.1):
     - Flutter
   - integration_test (0.0.1):
-    - Flutter
-  - kib_glass (0.1.0):
     - Flutter
   - mobile_scanner (7.0.0):
     - Flutter
@@ -77,11 +77,11 @@ PODS:
 DEPENDENCIES:
   - file_picker (from `.symlinks/plugins/file_picker/ios`)
   - Flutter (from `Flutter`)
+  - flutter_adaptive_liquid_glass (from `.symlinks/plugins/flutter_adaptive_liquid_glass/ios`)
   - flutter_secure_storage_darwin (from `.symlinks/plugins/flutter_secure_storage_darwin/darwin`)
   - flutter_web_auth_2 (from `.symlinks/plugins/flutter_web_auth_2/ios`)
   - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
   - integration_test (from `.symlinks/plugins/integration_test/ios`)
-  - kib_glass (from `.symlinks/plugins/kib_glass/ios`)
   - mobile_scanner (from `.symlinks/plugins/mobile_scanner/darwin`)
   - native_liquid_glass (from `.symlinks/plugins/native_liquid_glass/ios`)
   - share_plus (from `.symlinks/plugins/share_plus/ios`)
@@ -104,6 +104,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/file_picker/ios"
   Flutter:
     :path: Flutter
+  flutter_adaptive_liquid_glass:
+    :path: ".symlinks/plugins/flutter_adaptive_liquid_glass/ios"
   flutter_secure_storage_darwin:
     :path: ".symlinks/plugins/flutter_secure_storage_darwin/darwin"
   flutter_web_auth_2:
@@ -112,8 +114,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/image_picker_ios/ios"
   integration_test:
     :path: ".symlinks/plugins/integration_test/ios"
-  kib_glass:
-    :path: ".symlinks/plugins/kib_glass/ios"
   mobile_scanner:
     :path: ".symlinks/plugins/mobile_scanner/darwin"
   native_liquid_glass:
@@ -135,11 +135,11 @@ SPEC CHECKSUMS:
   DKPhotoGallery: b3834fecb755ee09a593d7c9e389d8b5d6deed60
   file_picker: a0560bc09d61de87f12d246fc47d2119e6ef37be
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
+  flutter_adaptive_liquid_glass: 1c4a784d97380d6a742d01dc3cef407547c41e78
   flutter_secure_storage_darwin: acdb3f316ed05a3e68f856e0353b133eec373a23
   flutter_web_auth_2: 646fc9df97a01c59e5eea99b237da2c6360f8439
   image_picker_ios: e0ece4aa2a75771a7de3fa735d26d90817041326
   integration_test: 4a889634ef21a45d28d50d622cf412dc6d9f586e
-  kib_glass: efd4e7ab45b4c04feb27d7cf35c94ac778b9bdde
   mobile_scanner: 9157936403f5a0644ca3779a38ff8404c5434a93
   native_liquid_glass: c77cd74256902cf8afcc6bf6baf0ebdc11bb4fad
   SDWebImage: e9c98383c7572d713c1a0d7dd2783b10599b9838

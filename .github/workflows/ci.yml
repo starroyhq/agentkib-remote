@@ -17,16 +17,10 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: dart pub get --enforce-lockfile
         working-directory: packages/agentkib_client
-      - run: flutter pub get --enforce-lockfile
-        working-directory: packages/kib_glass
-      - run: flutter pub get --enforce-lockfile
-        working-directory: packages/kib_glass/example
       - run: flutter analyze
       - run: flutter test --coverage
       - run: dart test
         working-directory: packages/agentkib_client
-      - run: flutter test
-        working-directory: packages/kib_glass
   android:
     needs: quality
     runs-on: ubuntu-latest

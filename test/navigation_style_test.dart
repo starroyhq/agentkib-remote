@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kib_glass/kib_glass.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'support/fakes.dart';
 
@@ -222,7 +222,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('computer-conversations')));
       await tester.pumpAndSettle();
-      expect(find.byType(KibGlassTabBar), findsOneWidget);
+      expect(find.byType(LiquidGlassTabBar), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byKey(const ValueKey('catalog-filters')));
       await tester.pumpAndSettle();
