@@ -12,11 +12,21 @@
 From the repository root:
 
 ```sh
-flutter pub get
-flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <simulator-id>
-flutter run --flavor prod --dart-define=AGENTKIB_DEV=false -d <simulator-id>
+flutter pub get --enforce-lockfile
+dart run tool/build_metadata.dart --environment dev \
+  --extra-defines tool/beta/compile-only-defines.json \
+  --output build/metadata/dev.json
+flutter run --flavor dev --dart-define-from-file=build/metadata/dev.json \
+  -t lib/main.dart -d <simulator-id>
+
+dart run tool/build_metadata.dart --environment prod \
+  --output build/metadata/prod.json
+flutter run --flavor prod --dart-define-from-file=build/metadata/prod.json \
+  -t lib/main.dart -d <simulator-id>
 ```
 
-For local validation, create a dedicated simulator instead of using another project's active device. With Flutter 3.41.9 and Xcode 27, a generic `flutter build ios --simulator` can misread the combined `arm64 x86_64` architecture list. A device-targeted `flutter run --debug --no-resident -d <simulator-id>` successfully builds only the selected simulator architecture. No global toolchain or cached Flutter source patch is required.
+Build metadata requires a clean checkout and no `pubspec_overrides.yaml`. The compile-only development definitions use explicit loopback HTTPS origins; they do not start an account service. For real local authentication, follow [the isolated environment guide](../docs/BETA_LOCAL.md), replace `--extra-defines` with that run's `build-defines.json`, and regenerate metadata before rebuilding. The system authentication browser must also trust that run's CA. Production metadata excludes test definitions; production mobile login still requires the backend adaptation to be deployed separately.
+
+For local validation, create a dedicated simulator instead of using another project's active device. With Flutter 3.41.9 and Xcode 27, a generic `flutter build ios --simulator` can misread the combined `arm64 x86_64` architecture list. The device-targeted commands above build only the selected simulator architecture; add `--debug --no-resident` for a one-time launch. The generic simulator build procedure is recorded in [Mobile beta](../docs/MOBILE_BETA.md). No global toolchain or cached Flutter source patch is required.
 
 Physical-device acceptance remains necessary for camera/photo selection, LAN permission denial/recovery, Keychain persistence and real browser OAuth return. Simulator compilation alone does not validate those flows.

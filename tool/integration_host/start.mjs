@@ -124,12 +124,29 @@ const status = await service.request({ operation: 'generate-code', access: 'full
 process.stdout.write(`${JSON.stringify({ event: 'ready', origin,
   certificate: fixtureConfig.tlsCaCertificate ?? certificate, code: status.code.value })}\n`);
 const lines = createInterface({ input: process.stdin });
-lines.on('line', async (line) => {
-  try {
-    const command = JSON.parse(line);
-    if (command.operation === 'revoke') await service.request({ operation: 'revoke', id: command.id });
-    else if (command.operation !== 'stats') throw new Error('Unknown fixture command');
-    process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount })}\n`);
-  } catch { process.stderr.write('Fixture admin command failed\n'); }
+let commands = Promise.resolve();
+lines.on('line', (line) => {
+  commands = commands.then(async () => {
+    if (stopping) return;
+    let pairingRequest;
+    try {
+      const command = JSON.parse(line);
+      if (command.operation === 'pair') {
+        if (typeof command.requestId !== 'string' || !/^[a-f0-9]{24}$/.test(command.requestId)) throw new Error('Invalid fixture request');
+        pairingRequest = command.requestId;
+        const next = await service.request({ operation: 'generate-code', access: 'full' });
+        if (typeof next.code?.value !== 'string' || !/^\d{8}$/.test(next.code.value)) throw new Error('Invalid pairing code');
+        // Consumed only by the beta parent's private pipe, never a terminal.
+        process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, code: next.code.value })}\n`);
+        return;
+      }
+      if (command.operation === 'revoke') await service.request({ operation: 'revoke', id: command.id });
+      else if (command.operation !== 'stats') throw new Error('Unknown fixture command');
+      process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount })}\n`);
+    } catch {
+      if (pairingRequest) process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, failed: true })}\n`);
+      process.stderr.write('Fixture admin command failed\n');
+    }
+  });
 });
 lines.on('close', () => void shutdown().finally(() => process.exit(0)));

@@ -13,7 +13,11 @@ flutter pub get --enforce-lockfile
 (cd packages/agentkib_client && dart pub get --enforce-lockfile)
 flutter analyze
 flutter test
-flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
+dart run tool/build_metadata.dart --environment dev \
+  --extra-defines tool/beta/compile-only-defines.json \
+  --output build/metadata/dev.json
+flutter run --flavor dev --dart-define-from-file=build/metadata/dev.json \
+  -t lib/main.dart -d <device-id>
 ```
 
 - `dev` 应用标识 `com.agentkib.mobile.dev`；`prod` 为 `com.agentkib.mobile`。本地存储、回调与 Keychain 命名空间隔离。
@@ -21,6 +25,8 @@ flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <device-id>
 - 独立配对依赖电脑端现有公网 HTTPS 或 LAN HTTP 服务。LAN 限于可信局域网内的 RFC1918 IPv4 与显式端口，不支持公网明文连接，功能受主机限制。
 - API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
 - 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
+
+上述构建身份生成要求工作区干净，且没有 `pubspec_overrides.yaml`。`compile-only-defines.json` 使用显式 HTTPS 回环地址，适合编译、界面检查和独立电脑配对，不提供正在运行的账号服务。验证登录时，按 [本地联调](docs/BETA_LOCAL.md) 启动隔离环境，将 `--extra-defines` 改为该环境的 `build-defines.json`，重新生成 metadata 并构建；不要省略测试地址而让开发身份连接生产账号服务。
 
 首次检出需安装 App 和协议包各自的开发依赖。组件自己的分析、测试与示例构建由独立仓库负责。
 
@@ -34,7 +40,7 @@ dependency_overrides:
 
 正式验收必须移除本地覆盖并重新安装锁文件依赖；不要提交覆盖产生的锁文件变化。
 
-完整平台命令与限制见 [iOS](ios/README.md)、[Android](android/README.md)。构建使用 `--flavor dev --dart-define=AGENTKIB_DEV=true` 或 `--flavor prod --dart-define=AGENTKIB_DEV=false`，不要混用 flavor 和认证环境。
+完整平台命令与限制见 [iOS](ios/README.md)、[Android](android/README.md)。`dev` flavor 使用 `--environment dev` 生成的 metadata，`prod` 使用 `--environment prod` 生成的 metadata；不要混用 flavor 和认证环境。正式身份不接受本地测试 CA。
 
 ## 代码结构
 
@@ -57,7 +63,8 @@ dependency_overrides:
 flutter analyze
 flutter test --coverage
 (cd packages/agentkib_client && dart test)
-flutter build apk --debug --flavor dev --dart-define=AGENTKIB_DEV=true
+flutter build apk --debug --flavor dev \
+  --dart-define-from-file=build/metadata/dev.json -t lib/main.dart
 ```
 
 跨仓库真实服务联调（不触发模型，要求相邻仓库依赖已安装）：

@@ -31,7 +31,9 @@ node tool/beta/start.mjs --backend ../agentkib-backend --agentkib ../agentkib \
 | `test-ca.pem` | 可安装到测试设备的公开 CA 证书，不含私钥 |
 | `environment.json` | 自动化读取的服务地址与文件位置 |
 
-用本机编辑器打开 `credentials.json`，不要将它粘贴到聊天、终端日志或 Git。不要分享 `*-key.pem`。`Ctrl+C` 或关闭启动进程标准输入会停止所有服务并删除该运行目录及主机临时数据。强制杀进程或断电无法保证清理；确认没有对应服务进程后手动删除遗留运行目录。测试账号、令牌、配对授权仅本轮有效，重启不会恢复。配对码过期后重启环境生成新码。
+用本机编辑器打开 `credentials.json`，不要将它粘贴到聊天、终端日志或 Git。不要分享 `*-key.pem`。`Ctrl+C` 或关闭启动进程标准输入会停止所有服务并删除该运行目录及主机临时数据。强制杀进程或断电无法保证清理；确认没有对应服务进程后手动删除遗留运行目录。测试账号、令牌、配对授权仅本轮有效，重启不会恢复。
+
+配对码有效期为五分钟。编译完成后若已过期，在**正在运行本工具的终端**输入 `pair` 并回车。看到 `{"event":"pair-refreshed"}` 后，用编辑器重新打开 `credentials.json` 读取新码。工具将原子更新该文件并保持 `0600` 权限；终端不会输出配对码，旧码立即失效。CA、服务地址、账号和 `build-defines.json` 保持不变，无需重新安装证书或重新编译 App。此命令只刷新测试主机的配对入口，不撤销已经配对的设备。未知命令会被拒绝；无需退出或重启服务。
 
 ## 设备信任与开发构建
 
@@ -68,6 +70,6 @@ AGENTKIB_BACKEND_SOURCE=../agentkib-backend \
   flutter test tool/integration_account/account_service_test.dart
 ```
 
-Node smoke 会启动随机 HTTPS 端口，验证真实四语言静态资源与安全响应头、严格 CA/hostname 校验、Cookie/CORS、PKCE 兑换与授权码重放拒绝、refresh 轮换、重新认证、退出、真实主机配对及停机删除。Flutter 测试验证 Dart dev 客户端的信任根选择与正式身份拒绝测试 CA。原账号集成继续覆盖 AccountRepository 与真实后端，但浏览器回调仍由适配器模拟。
+Node smoke 会启动随机 HTTPS 端口，验证真实四语言静态资源与安全响应头、严格 CA/hostname 校验、Cookie/CORS、PKCE 兑换与授权码重放拒绝、refresh 轮换、重新认证、退出、真实主机配对、`pair` 刷新且 CA 不变，以及停机删除。Flutter 测试验证 Dart dev 客户端的信任根选择与正式身份拒绝测试 CA。原账号集成继续覆盖 AccountRepository 与真实后端，但浏览器回调仍由适配器模拟。
 
 这些结果不代表真机系统浏览器 callback、iPhone 签名安装、生产 relay、生产部署或完整高级能力已经验证。后端适配仍只保留本地，部署需另行处理。

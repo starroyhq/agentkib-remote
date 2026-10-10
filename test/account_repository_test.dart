@@ -5,6 +5,7 @@ import 'package:agentkib_mobile/account/account_repository.dart';
 import 'package:agentkib_mobile/core/config.dart';
 import 'package:agentkib_mobile/core/secret_store.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -143,6 +144,72 @@ void main() {
         repo.login(),
         throwsA(failure('account_already_signed_in')),
       );
+    },
+  );
+
+  test(
+    'canceling the authentication browser leaves no error and permits another login',
+    () async {
+      final store = MemorySecretStore();
+      final canceled = Completer<String>();
+      var browserCalls = 0, requests = 0;
+      final repo = repository(
+        store,
+        (_) {
+          requests++;
+          return response(tokens());
+        },
+        openBrowser: (uri, _) {
+          browserCalls++;
+          return browserCalls == 1
+              ? canceled.future
+              : Future.value(callback(uri));
+        },
+      );
+
+      final firstLogin = repo.login();
+      expect(repo.busy, isTrue);
+      canceled.completeError(
+        PlatformException(code: 'CANCELED', message: 'User canceled login'),
+      );
+      await firstLogin;
+
+      expect(repo.busy, isFalse);
+      expect(repo.error, isNull);
+      expect(repo.uncertain, isFalse);
+      expect(repo.profile, isNull);
+      expect(store.values, isEmpty);
+      expect(requests, 0);
+
+      await repo.login();
+      expect(browserCalls, 2);
+      expect(requests, 1);
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.error, isNull);
+    },
+  );
+
+  test(
+    'other browser failures remain errors even with cancellation text',
+    () async {
+      for (final browserError in [
+        PlatformException(code: 'AUTH_FAILED', message: 'User canceled login'),
+        StateError('browser cancelled'),
+      ]) {
+        final store = MemorySecretStore();
+        var requests = 0;
+        final repo = repository(store, (_) {
+          requests++;
+          return response(tokens());
+        }, openBrowser: (_, _) async => throw browserError);
+
+        await expectLater(repo.login(), throwsA(same(browserError)));
+        expect(repo.busy, isFalse);
+        expect(repo.error, 'request_failed');
+        expect(repo.profile, isNull);
+        expect(store.values, isEmpty);
+        expect(requests, 0);
+      }
     },
   );
 
@@ -738,7 +805,7 @@ void main() {
       );
       await opened.future;
       await repo.forgetLocalLogin();
-      result.completeError(StateError('browser cancelled'));
+      result.completeError(PlatformException(code: 'CANCELED'));
       await assertion;
       expect(repo.error, isNull);
       expect(repo.profile, isNull);

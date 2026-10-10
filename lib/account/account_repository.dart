@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:http/http.dart' as http;
 import '../core/config.dart';
@@ -216,8 +217,11 @@ class AccountRepository extends ChangeNotifier {
         config.accountOrigin.replace(fragment: '/native?$query'),
         config.callback.scheme,
       );
-    } catch (_) {
+    } catch (error) {
       _checkIdentity(generation);
+      // The authentication browser has not returned a code to exchange yet.
+      // Its explicit user-cancel result can finish without an account error.
+      if (error is PlatformException && error.code == 'CANCELED') return;
       rethrow;
     }
     _checkIdentity(generation);

@@ -13,9 +13,19 @@
 From the repository root:
 
 ```sh
-flutter pub get
-flutter run --flavor dev --dart-define=AGENTKIB_DEV=true -d <emulator-id>
-flutter build apk --debug --flavor prod --dart-define=AGENTKIB_DEV=false
+flutter pub get --enforce-lockfile
+dart run tool/build_metadata.dart --environment dev \
+  --extra-defines tool/beta/compile-only-defines.json \
+  --output build/metadata/dev.json
+flutter run --flavor dev --dart-define-from-file=build/metadata/dev.json \
+  -t lib/main.dart -d <emulator-id>
+
+dart run tool/build_metadata.dart --environment prod \
+  --output build/metadata/prod.json
+flutter build apk --debug --flavor prod \
+  --dart-define-from-file=build/metadata/prod.json -t lib/main.dart
 ```
+
+Build metadata requires a clean checkout and no `pubspec_overrides.yaml`. The compile-only development definitions use explicit loopback HTTPS origins; they do not start an account service. For real local authentication, follow [the isolated environment guide](../docs/BETA_LOCAL.md), use an address reachable from the emulator or device, replace `--extra-defines` with that run's `build-defines.json`, and regenerate metadata before rebuilding. Production metadata excludes test definitions; production mobile login still requires the backend adaptation to be deployed separately.
 
 Use an AgentKib-specific AVD for acceptance. Verify camera denial/recovery, selected-photo access, browser OAuth callback, app restart with secure storage, and LAN connect/disconnect on a physical device before release.

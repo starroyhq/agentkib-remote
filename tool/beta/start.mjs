@@ -2,7 +2,7 @@
 // environment files, a real workspace, or a model runtime.
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { isIP } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -38,6 +38,13 @@ const agentkib = resolve(options.agentkib ?? join(app, '../agentkib'));
 await mkdir(join(app, '.dart_tool/beta'), { recursive: true });
 const directory = await mkdtemp(join(app, '.dart_tool/beta/run-'));
 const privateFile = (name, value) => writeFile(join(directory, name), value, { mode: 0o600 });
+const replacePrivateFile = async (name, value) => {
+  const temporary = join(directory, `.${name}-${randomBytes(12).toString('hex')}.tmp`);
+  try {
+    await writeFile(temporary, value, { mode: 0o600, flag: 'wx' });
+    await rename(temporary, join(directory, name));
+  } finally { await rm(temporary, { force: true }); }
+};
 const servers = [];
 let hostProcess, stopping = false, shutdownPromise;
 let hostClosed = Promise.resolve();
@@ -177,7 +184,8 @@ try {
     });
   });
   hostProcess.once('exit', () => { if (!stopping) stop(1); });
-  await privateFile('credentials.json', JSON.stringify({ username, password, hostOrigin: host.origin, pairingCode: host.code }, null, 2));
+  const credentials = { username, password, hostOrigin: host.origin, pairingCode: host.code };
+  await privateFile('credentials.json', JSON.stringify(credentials, null, 2));
   await privateFile('build-defines.json', JSON.stringify({ AGENTKIB_DEV: true,
     AGENTKIB_API_ORIGIN: apiOrigin, AGENTKIB_ACCOUNT_ORIGIN: accountOrigin,
     AGENTKIB_TEST_CA_PEM_BASE64: (await readFile(ca)).toString('base64'),
@@ -185,9 +193,55 @@ try {
   await privateFile('environment.json', JSON.stringify({ accountOrigin, apiOrigin, hostOrigin: host.origin, hostPid: hostProcess.pid,
     ca, credentials: join(directory, 'credentials.json'), defines: join(directory, 'build-defines.json'),
   }, null, 2));
+  const refreshPairing = () => new Promise((resolve, reject) => {
+    const requestId = randomBytes(12).toString('hex');
+    const cleanup = () => {
+      clearTimeout(timer);
+      hostLines.removeListener('line', received);
+      hostProcess.removeListener('close', failed);
+    };
+    const failed = () => { cleanup(); reject(new Error('Pairing refresh failed')); };
+    const received = line => {
+      let response;
+      try { response = JSON.parse(line); } catch { failed(); return; }
+      // A late response from a timed-out request cannot satisfy another one.
+      if (response.event !== 'pair' || response.requestId !== requestId) return;
+      if (typeof response.code !== 'string' || !/^\d{8}$/.test(response.code)) { failed(); return; }
+      cleanup();
+      resolve(response.code);
+    };
+    const timer = setTimeout(failed, 10000);
+    hostLines.on('line', received);
+    hostProcess.once('close', failed);
+    hostProcess.stdin.write(`${JSON.stringify({ operation: 'pair', requestId })}\n`, error => {
+      if (error) failed();
+    });
+  });
+  let refreshingPair = false;
+  const commands = createInterface({ input: process.stdin });
+  commands.on('line', async line => {
+    if (stopping || !line.trim()) return;
+    if (line.trim() !== 'pair') {
+      process.stderr.write('Unknown command. Use pair to refresh the test pairing code.\n');
+      return;
+    }
+    if (refreshingPair) {
+      process.stderr.write('Pairing refresh is already in progress.\n');
+      return;
+    }
+    refreshingPair = true;
+    try {
+      const pairingCode = await refreshPairing();
+      if (stopping) return;
+      await replacePrivateFile('credentials.json', JSON.stringify({ ...credentials, pairingCode }, null, 2));
+      credentials.pairingCode = pairingCode;
+      if (!stopping) process.stdout.write(`${JSON.stringify({ event: 'pair-refreshed' })}\n`);
+    } catch {
+      if (!stopping) process.stderr.write('Pairing refresh failed. The service remains running; retry pair.\n');
+    } finally { refreshingPair = false; }
+  });
+  commands.on('close', () => stop(0));
   process.stdout.write(`${JSON.stringify({ event: 'ready', directory, accountOrigin, apiOrigin, hostOrigin: host.origin })}\n`);
-  process.stdin.resume();
-  process.stdin.on('end', () => stop(0));
 } catch {
   // Errors from HTTP/password/runtime dependencies may contain request data.
   process.stderr.write('Isolated beta startup failed. Check source dependencies, OpenSSL and requested ports.\n');

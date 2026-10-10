@@ -5,7 +5,103 @@ import 'dart:io';
 import 'package:agentkib_mobile/core/development_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _ImportContext {
+  _ImportContext({this.failure});
+  final context = SecurityContext();
+  final Object? failure;
+  final imports = <List<int>>[];
+
+  void setTrustedCertificatesBytes(List<int> certBytes, {String? password}) {
+    imports.add([...certBytes]);
+    if (failure != null) throw failure!;
+  }
+}
+
 void main() {
+  final syntheticPem = utf8.encode(
+    '-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n',
+  );
+  test('current iOS runtime uses PEM without attempting DER', () {
+    final context = _ImportContext();
+    var creations = 0;
+    final result = createDevelopmentSecurityContext(
+      syntheticPem,
+      isIOS: true,
+      contextFactory: () {
+        creations++;
+        return context.context;
+      },
+      certificateImporter: (_, bytes) =>
+          context.setTrustedCertificatesBytes(bytes),
+    );
+    expect(result, same(context.context));
+    expect(creations, 1);
+    expect(context.imports, [syntheticPem]);
+  });
+
+  test('legacy iOS PEM rejection imports DER into a fresh context', () {
+    final rejected = _ImportContext(
+      failure: const TlsException('PEM rejected'),
+    );
+    final accepted = _ImportContext();
+    final contexts = [rejected, accepted];
+    var creations = 0;
+    final result = createDevelopmentSecurityContext(
+      syntheticPem,
+      isIOS: true,
+      contextFactory: () => contexts[creations++].context,
+      certificateImporter: (context, bytes) => contexts
+          .firstWhere((entry) => identical(entry.context, context))
+          .setTrustedCertificatesBytes(bytes),
+    );
+    expect(result, same(accepted.context));
+    expect(creations, 2);
+    expect(rejected.imports, [syntheticPem]);
+    expect(accepted.imports, [developmentCaPemToDer(syntheticPem)]);
+  });
+
+  test('non-iOS TLS rejection and non-TLS errors do not trigger fallback', () {
+    for (final (ios, failure) in <(bool, Object)>[
+      (false, const TlsException('Import rejected')),
+      (true, StateError('Import unavailable')),
+    ]) {
+      var creations = 0;
+      expect(
+        () => createDevelopmentSecurityContext(
+          syntheticPem,
+          isIOS: ios,
+          contextFactory: () {
+            creations++;
+            return SecurityContext();
+          },
+          certificateImporter: (_, _) => throw failure,
+        ),
+        throwsA(same(failure)),
+      );
+      expect(creations, 1);
+    }
+  });
+
+  test('failed iOS DER fallback propagates without further attempts', () {
+    var creations = 0;
+    const rejectedDer = TlsException('DER rejected');
+    expect(
+      () => createDevelopmentSecurityContext(
+        syntheticPem,
+        isIOS: true,
+        contextFactory: () {
+          creations++;
+          return SecurityContext();
+        },
+        certificateImporter: (_, _) => throw creations == 1
+            ? const TlsException('PEM rejected')
+            : rejectedDer,
+      ),
+      throwsA(same(rejectedDer)),
+    );
+    expect(creations, 2);
+  });
+
   test('single PEM converts to DER with LF, CRLF and surrounding whitespace', () {
     final der = [0x30, 0x03, 0x02, 0x01, 0x00];
     for (final separator in ['\n', '\r\n']) {

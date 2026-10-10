@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
-/// iOS SecurityContext accepts exactly one DER-encoded X509 certificate per
-/// call. The local beta harness supplies one PEM CA; do not silently trust any
+/// Some iOS Dart runtimes require one DER-encoded X509 certificate per call.
+/// The local beta harness supplies one PEM CA; do not silently trust any
 /// additional certificates or material appended to that file.
 List<int> developmentCaPemToDer(List<int> pemBytes) {
   if (pemBytes.isEmpty || pemBytes.length > 64 * 1024) {
@@ -25,6 +25,38 @@ List<int> developmentCaPemToDer(List<int> pemBytes) {
   return der;
 }
 
+/// Dart 3.11.5's security_context.cc imports PEM/PKCS12, despite the SDK's
+/// iOS DER-only note; the Flutter iOS runtime confirms this PEM behavior.
+/// Keep PEM first and use a fresh context for older iOS runtimes that reject it.
+/// The optional factory/platform arguments isolate this format compatibility
+/// decision in tests; application callers use the actual platform and roots.
+SecurityContext createDevelopmentSecurityContext(
+  List<int> pemBytes, {
+  bool? isIOS,
+  SecurityContext Function()? contextFactory,
+  void Function(SecurityContext, List<int>)? certificateImporter,
+}) {
+  final derBytes = developmentCaPemToDer(pemBytes);
+  final createContext =
+      contextFactory ?? () => SecurityContext(withTrustedRoots: true);
+  final importCertificate =
+      certificateImporter ??
+      (SecurityContext context, List<int> bytes) =>
+          context.setTrustedCertificatesBytes(bytes);
+  final context = createContext();
+  try {
+    importCertificate(context, pemBytes);
+    return context;
+  } on TlsException {
+    if (!(isIOS ?? Platform.isIOS)) rethrow;
+    // A failed import may have partially mutated its context. Never reuse it,
+    // and do not catch errors from the DER attempt or TLS request itself.
+    final legacyContext = createContext();
+    importCertificate(legacyContext, derBytes);
+    return legacyContext;
+  }
+}
+
 /// A build must explicitly opt into both the development identity and this
 /// ephemeral test CA. Normal chain and hostname verification remain enabled.
 http.Client createDevelopmentHttpClient({
@@ -38,9 +70,6 @@ http.Client createDevelopmentHttpClient({
     throw StateError('A test CA is only permitted in a development build.');
   }
   final pemBytes = base64Decode(testCaPemBase64);
-  final context = SecurityContext(withTrustedRoots: true)
-    ..setTrustedCertificatesBytes(
-      Platform.isIOS ? developmentCaPemToDer(pemBytes) : pemBytes,
-    );
+  final context = createDevelopmentSecurityContext(pemBytes);
   return IOClient(HttpClient(context: context));
 }

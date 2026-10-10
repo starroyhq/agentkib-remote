@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { access, readFile, rm, stat } from 'node:fs/promises';
+import { access, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -46,7 +46,7 @@ async function launchForShutdown(t) {
   assert.equal(ready.event, 'ready');
   environment = JSON.parse(await readFile(join(ready.directory, 'environment.json'), 'utf8'));
   assert.ok(Number.isSafeInteger(environment.hostPid));
-  return { child, closed, ready, environment, ca: await readFile(environment.ca) };
+  return { child, closed, lines, ready, environment, ca: await readFile(environment.ca) };
 }
 
 async function assertStopped(harness) {
@@ -168,6 +168,59 @@ test('unexpected host signal exit closes every listener and deletes private stat
   process.kill(harness.environment.hostPid, 'SIGKILL');
   const result = await within(harness.closed, 8000);
   assert.deepEqual(result, { code: 1, signal: null });
+  await assertStopped(harness);
+});
+
+test('pair command atomically rotates private credentials without replacing CA or service', { timeout: 60000 }, async t => {
+  const harness = await launchForShutdown(t);
+  const { child, lines, environment, ca } = harness;
+  const before = JSON.parse(await readFile(environment.credentials, 'utf8'));
+  const defines = await readFile(environment.defines);
+  const output = [];
+  lines.on('line', line => output.push(line));
+
+  const confirmation = within(new Promise(resolve => lines.once('line', resolve)), 15000);
+  child.stdin.write('pair\n');
+  assert.ok(await confirmation === '{"event":"pair-refreshed"}', 'Only a safe pairing confirmation may reach stdout');
+  const after = JSON.parse(await readFile(environment.credentials, 'utf8'));
+  assert.ok(/^\d{8}$/.test(after.pairingCode), 'Expected a private eight-digit pairing code');
+  assert.ok(after.pairingCode !== before.pairingCode, 'Expected the pairing code to rotate');
+  assert.ok(after.username === before.username && after.password === before.password && after.hostOrigin === before.hostOrigin,
+    'Refresh must preserve account identity and service origin');
+  assert.equal((await stat(environment.credentials)).mode & 0o777, 0o600);
+  assert.ok((await readFile(environment.ca)).equals(ca), 'Refresh must preserve the trusted CA');
+  assert.ok((await readFile(environment.defines)).equals(defines), 'Refresh must not require an App rebuild');
+  assert.ok(!(await readdir(harness.ready.directory)).some(name => name.startsWith('.credentials.json-')),
+    'No temporary credential copy may remain');
+
+  const hostAccess = await request(`${environment.hostOrigin}/api/web/v1/access`, { ca });
+  const hostState = JSON.parse(hostAccess.text);
+  const headers = { origin: environment.hostOrigin, 'content-type': 'application/json',
+    cookie: hostAccess.headers['set-cookie'][0].split(';')[0], 'x-csrf-token': hostState.csrfToken };
+  const pairWith = code => request(`${environment.hostOrigin}/api/web/v1/pair`, { ca, method: 'POST', headers,
+    body: { code, name: 'Synthetic refresh smoke' } });
+  assert.notEqual((await pairWith(before.pairingCode)).status, 200, 'Previous pairing code must be invalid');
+  const paired = await pairWith(after.pairingCode);
+  assert.equal(paired.status, 200);
+  const approvedCookie = paired.headers['set-cookie']?.[0]?.split(';')[0] ?? headers.cookie;
+  const secondConfirmation = within(new Promise(resolve => lines.once('line', resolve)), 15000);
+  child.stdin.write('pair\n');
+  assert.ok(await secondConfirmation === '{"event":"pair-refreshed"}', 'Repeated refresh must emit only safe confirmation');
+  const refreshedAgain = JSON.parse(await readFile(environment.credentials, 'utf8'));
+  assert.ok(refreshedAgain.pairingCode !== after.pairingCode, 'Every successful refresh must update private credentials');
+  const retainedAccess = await request(`${environment.hostOrigin}/api/web/v1/access`, { ca, headers: { cookie: approvedCookie } });
+  assert.equal(JSON.parse(retainedAccess.text).status, 'approved');
+
+  // Only literal pair reaches the child; arbitrary input is never reflected.
+  const rejected = within(new Promise(resolve => child.stderr.once('data', resolve)), 5000);
+  child.stdin.write('pair do-not-echo-this-input\n');
+  assert.ok(String(await rejected).includes('Unknown command.'), 'Expected a controlled command rejection');
+  const unchanged = JSON.parse(await readFile(environment.credentials, 'utf8'));
+  assert.ok(unchanged.pairingCode === refreshedAgain.pairingCode, 'Invalid commands must not rotate credentials');
+  assert.ok(output.every(line => line === '{"event":"pair-refreshed"}'), 'No private child output may reach stdout');
+
+  child.stdin.end();
+  assert.deepEqual(await within(harness.closed, 8000), { code: 0, signal: null });
   await assertStopped(harness);
 });
 
