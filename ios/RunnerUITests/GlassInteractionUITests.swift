@@ -173,8 +173,8 @@ final class GlassInteractionUITests: XCTestCase {
     tap("Second segment")
     expectText("Segment: 1")
     let toggle = app.switches["Enable sample"]
-    requireHittable(toggle)
-    toggle.tap()
+    reveal(toggle)
+    tapVisible(toggle)
     expectText("Enabled: true")
     let stepper = app.steppers["Sample count"]
     reveal(stepper)
@@ -207,11 +207,19 @@ final class GlassInteractionUITests: XCTestCase {
     tap("Cancel")
     selectTab("Popups")
     selectTab("Controls")
-    let retained = app.textFields["Search acceptance controls"]
+    let retained = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "value == %@", "draft query")).firstMatch
+    XCTAssertTrue(retained.waitForExistence(timeout: 15), "Search value must survive tab navigation")
     XCTAssertEqual(retained.value as? String, "draft query")
-    retained.tap()
+    tapVisible(retained)
     tap("Delete")
-    XCTAssertEqual(retained.value as? String, "Search acceptance controls")
+    // The filled-field locator no longer exists after clearing; resolve the
+    // empty field again using the hint observed in the initial AX hierarchy.
+    let empty = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Search acceptance controls")).firstMatch
+    XCTAssertTrue(empty.waitForExistence(timeout: 15), "Cleared search must restore its hint")
+    XCTAssertTrue((empty.value as? String ?? "").isEmpty,
+                  "Clearing search must remove the value; the hint remains its accessibility label")
     tap("Cancel")
     selectTab("Pickers")
     expectText("Date edits: 0")
@@ -246,7 +254,6 @@ final class GlassInteractionUITests: XCTestCase {
     for _ in 0..<5 {
       let viewport = scrollViewport()
       if element.exists && viewport.contains(element.frame.insetBy(dx: 1, dy: 1)) {
-        waitForStableFrame(element)
         return
       }
       guard viewport.height > 100 else { break }
@@ -266,16 +273,7 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func visibleAppFrame() -> CGRect {
-    var frame = app.frame
-    // Include the input assistant above the keyboard in the occluded region.
-    let keyboardFrames = app.keyboards.allElementsBoundByIndex.map(\.frame)
-      + app.otherElements.matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
-                                              "inputView", "SystemInputAssistantView"))
-        .allElementsBoundByIndex.map(\.frame)
-    for keyboard in keyboardFrames where !keyboard.isEmpty && keyboard.intersects(frame) {
-      frame.size.height = max(0, min(frame.maxY, keyboard.minY) - frame.minY)
-    }
-    return frame
+    app.frameAboveKeyboard
   }
 
   private func scrollViewport() -> CGRect {
@@ -293,20 +291,20 @@ final class GlassInteractionUITests: XCTestCase {
       .withOffset(CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY))
   }
 
-  private func tapVisible(_ element: XCUIElement) {
+  private func tapVisible(_ element: XCUIElement, useMeasuredCenter: Bool = false) {
     XCTAssertTrue(element.waitForExistence(timeout: 10), "Missing touch target: \(element)")
     waitForStableFrame(element)
     XCTAssertTrue(element.isEnabled, "Disabled touch target: \(element)")
     XCTAssertTrue(visibleAppFrame().contains(element.frame.insetBy(dx: 1, dy: 1)),
                   "Touch target is obscured or outside the screen: \(element)")
-    if element.isHittable {
+    if !useMeasuredCenter && element.isHittable {
       element.tap()
     } else {
       // Mixed Flutter/UIKit sheets can report false even for a visible native
       // control. This remains one system touch at its measured center, not an
       // accessibility activation/bridge callback. The following state assertion
       // must prove that the intended action was actually received.
-      capture("Visible target reports non-hittable: \(element.label)")
+      capture("Measured-center system touch: \(element.label)")
       element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
   }
@@ -345,11 +343,13 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func closeNativeColorPicker() {
-    // UIKit's public accessibility label varies between runtime revisions.
-    // No screen-coordinate guess or private selector is used for dismissal.
-    let close = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "Done")).firstMatch
-    requireHittable(close)
-    close.tap()
+    // The iOS 26 system palette uses lowercase "close"; other revisions expose
+    // Close/Done. Match the actual public accessibility labels case-insensitively.
+    let close = app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@", "close", "done")).firstMatch
+    tapVisible(close)
+    let dismissed = NSPredicate { _, _ in !close.exists }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: 15), .completed,
+                   "The system color palette must actually dismiss")
   }
 
   private func openNativeColorPicker() {
@@ -358,7 +358,7 @@ final class GlassInteractionUITests: XCTestCase {
     let well = app.colorWells.firstMatch
     let target = well.exists ? well : app.buttons["Color"].firstMatch
     reveal(target)
-    tapVisible(target)
+    tapVisible(target, useMeasuredCenter: true)
   }
 
   private func capture(_ name: String) {
@@ -412,7 +412,7 @@ final class RemotePageUITests: XCTestCase {
     // Open/cancel the real attachment chooser with a draft and keyboard active.
     tap("添加附件")
     tap("取消")
-    XCTAssertEqual(editor.value as? String, "Remote page draft")
+    expectDraft("Remote page draft")
     tap("返回")
     tab("我的")
     tap("浅色")
@@ -420,7 +420,7 @@ final class RemotePageUITests: XCTestCase {
     record("Actual App light account page")
     tab("会话")
     openConversation()
-    XCTAssertEqual(app.textFields["消息"].firstMatch.value as? String, "Remote page draft")
+    expectDraft("Remote page draft")
     tap("添加附件")
     tap("取消")
     tap("返回")
@@ -429,7 +429,7 @@ final class RemotePageUITests: XCTestCase {
     XCTAssertTrue(app.buttons["深色"].firstMatch.isSelected)
     tab("会话")
     openConversation()
-    XCTAssertEqual(app.textFields["消息"].firstMatch.value as? String, "Remote page draft")
+    expectDraft("Remote page draft")
     record("Actual App dark conversation and retained draft")
     tap("返回")
     tab("电脑")
@@ -443,27 +443,62 @@ final class RemotePageUITests: XCTestCase {
     let title = "检查移动端导航与输入"
     let conversation = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@",
                                                        title, title + "\n")).firstMatch
-    ready(conversation)
-    conversation.tap()
-    ready(app.textFields["消息"].firstMatch)
+    touch(conversation)
+    ready(app.buttons["composer-attach"].firstMatch)
+  }
+
+  private func expectDraft(_ value: String) {
+    // Flutter removes the hint label after text is entered, and iOS 26 may
+    // classify the same editable node as Other in its modern AX attributes.
+    // Its actual value is stable through chooser dismissal and route restores.
+    let draft = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", value)).firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 15), "Missing retained editor value: \(value)")
+    XCTAssertEqual(draft.value as? String, value)
+    XCTAssertFalse(draft.frame.isEmpty, "The retained editor must be visible")
   }
 
   private func tap(_ label: String) {
-    let item = app.buttons[label].firstMatch
-    ready(item)
-    item.tap()
+    // The localized back tooltip is an outer Other node; the native button
+    // keeps its public SF Symbol identifier in the captured iOS 26 hierarchy.
+    let item = label == "返回" ? app.buttons.matching(identifier: "chevron.left").firstMatch
+      : app.buttons[label].firstMatch
+    touch(item)
   }
 
   private func tab(_ label: String) {
     let item = app.tabBars.buttons[label].firstMatch
-    ready(item)
-    item.tap()
+    touch(item)
+    XCTAssertTrue(item.isSelected, "The actual native tab must change selection")
   }
 
   private func ready(_ item: XCUIElement) {
-    let predicate = NSPredicate { _, _ in item.exists && item.isHittable }
+    let predicate = NSPredicate { [self] _, _ in
+      item.exists && item.isEnabled && !item.frame.isEmpty
+        && app.frameAboveKeyboard.contains(item.frame.insetBy(dx: 1, dy: 1))
+    }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 25), .completed,
-                   "Actual App element not hittable: \(item)")
+                   "Actual App element missing, disabled or obscured: \(item)")
+  }
+
+  private func touch(_ item: XCUIElement) {
+    ready(item)
+    var previous = CGRect.null
+    var stable = 0
+    let settled = NSPredicate { _, _ in
+      let frame = item.frame
+      stable = !frame.isEmpty && frame == previous ? stable + 1 : 0
+      previous = frame
+      return stable >= 2
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 15), .completed)
+    if item.isHittable {
+      item.tap()
+    } else {
+      record("Actual App measured-center touch: \(item.label)")
+      // As in the component tests, perform exactly one system touch. The next
+      // page, native tab selection, or state assertion verifies its real result.
+      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
   }
 
   private func record(_ name: String) {
@@ -475,5 +510,20 @@ final class RemotePageUITests: XCTestCase {
     tree.name = "\(name) accessibility tree"
     tree.lifetime = .keepAlways
     add(tree)
+  }
+}
+
+private extension XCUIApplication {
+  var frameAboveKeyboard: CGRect {
+    var visible = frame
+    // Include the input assistant above the keyboard in the occluded region.
+    let keyboardFrames = keyboards.allElementsBoundByIndex.map(\.frame)
+      + otherElements.matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
+                                          "inputView", "SystemInputAssistantView"))
+        .allElementsBoundByIndex.map(\.frame)
+    for keyboard in keyboardFrames where !keyboard.isEmpty && keyboard.intersects(visible) {
+      visible.size.height = max(0, min(visible.maxY, keyboard.minY) - visible.minY)
+    }
+    return visible
   }
 }
