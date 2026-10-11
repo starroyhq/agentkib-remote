@@ -43,8 +43,8 @@ Future<void> _waitForInsets(
     tester.view.viewInsets.bottom > 0,
     visible,
     reason: visible
-        ? 'The Android system keyboard must be visible after tapping input.'
-        : 'The Android system keyboard must close without leaving the chat.',
+        ? 'The system keyboard must be visible after tapping input.'
+        : 'The system keyboard must close without leaving the chat.',
   );
   await _settle(tester);
 }
@@ -83,10 +83,14 @@ Future<void> _backToCatalog(WidgetTester tester) async {
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('Android fallback actual pages retain draft across themes', (
+  testWidgets('Fallback actual pages retain draft across themes', (
     tester,
   ) async {
-    expect(Platform.isAndroid, isTrue, reason: 'Android fallback acceptance');
+    expect(
+      Platform.isAndroid || Platform.isIOS,
+      isTrue,
+      reason: 'Mobile fallback acceptance; native iOS uses XCTest.',
+    );
     SharedPreferences.setMockInitialValues({});
     final screenshots = <String>[];
     final steps = <String>[];
@@ -161,7 +165,7 @@ void main() {
       expect(
         tester.getRect(find.byType(TextField)).bottom,
         lessThanOrEqualTo(keyboardTop),
-        reason: 'The composer remains above the Android keyboard.',
+        reason: 'The composer remains above the system keyboard.',
       );
       await capture('glass-app-flow-dark-keyboard');
       // Use the platform text-input channel to close the real IME; navigation
@@ -206,7 +210,7 @@ void main() {
       expect(client.sends, 0);
       expect(host.current?.address, 'https://preview.example.test');
       final result = <String, Object?>{
-        'platform': 'Android; debug',
+        'platform': '${Platform.operatingSystem}; debug',
         'material': 'fallback; reduceTransparency=false; reduceMotion=false',
         'screenshot_surface_conversion': _captureScreenshots,
         'source': 'tool/preview_app.dart synthetic account and host',

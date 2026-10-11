@@ -62,6 +62,7 @@
 | Android API 35 模拟器 | `integration_test/app_flow_test.dart` `1` 项通过；300 条历史、100 次流更新、5 次离页重入和额外 60 次更新，活跃订阅峰值为 1 |
 | Android 实际页面 | `integration_test/glass_app_flow_test.dart` 正常渲染模式下 `1` 项通过（16 秒）：新建／附件弹层取消、系统键盘避让、返回、浅深主题切换与重入草稿保留，控制派发为 0。正常 fallback 材质另有系统截图验证 |
 | iOS 18.6 fallback | `integration_test/app_flow_test.dart` `1` 项通过，使用合成状态和减少透明度；不作为原生控件命中证据 |
+| iOS 18.6 正常材质实际页面 | 跨平台适配后的 `glass_app_flow_test.dart` `1` 项通过（15 秒），保留全部材质、键盘、返回、主题与草稿断言，控制派发为 0。实际 runtime `18.6 (22G86)`、编译 SDK `27.0` 分别记录；合成数据、未转换截图 surface |
 | iOS 26 原生交互 | `53456f1` 的 [CI 38109213119](https://github.com/starroyhq/agentkib-flutter/actions/runs/38109213119) 组件 `6` 项、实际页面 `1` 项全部通过，无失败或跳过；含 compact／inline 日期。真实 iOS `26.5 (23F77)`，iPhone 17 Pro arm64，SDK `iphonesimulator26.5` |
 | iOS 27 原生交互 | `glass-components-2.xcresult` 公共 helpers、浅深色嵌套弹层与 tab 恢复、连续菜单与长按通过；`glass-date-probe.xcresult` controls 完整用例、`glass-pages-4.xcresult` 实际页面、`glass-date-styles-1.xcresult` compact／inline 日期用例分别通过。颜色剩余项目见下文 |
 | 独立 checkout CI | 新增 Android 回归后的 `1c0247c` [CI 38112863767](https://github.com/starroyhq/agentkib-flutter/actions/runs/38112863767) quality、Android dev／prod、iOS 模拟器构建全部通过；先前 `53456f1` 的 CI 同样通过 |
@@ -81,6 +82,8 @@
 Android 与 iOS 18.6 的 `app_flow` 使用合成账号、主机和会话，并采用减少透明度以稳定 Flutter 自动化输入。这些结果验证状态与订阅，不作为原生 UIKit 玻璃合成、原生控件命中或真机性能证据。订阅峰值也不代表已经完成内存泄漏诊断。
 
 Android 的新增 `glass_app_flow` 使用正常 fallback，未开启减少透明度或减少动效。普通运行模式的系统截图证明浅深色新建弹层、附件弹层和系统键盘避让正常。Flutter 的 `convertFlutterSurfaceToImage` 会改变截图合成，导致底部标签看似透过弹层，且截图不包含系统键盘；因此该模式仅作辅助证据，不据此判断模糊效果，默认回归不转换 surface。所有设备数据仍为合成数据，没有登录生产账号。
+
+同一页面测试已适配 Android／旧 iOS，仍断言实际使用 fallback；iOS 26+ 原生控件继续使用 XCTest。iOS 18.6 正常材质证据位于 `build/glass-0.2-delivery/ios18-normal-page-flow/`，源码基线为干净 `1c0247c` 加最小平台／报告命名适配，依赖与锁文件未变。该项验证实际交互和键盘避让，没有额外宣称独立截图视觉验收或真机读屏通过。
 
 iOS 27 原生专项已实际编辑并保留日期选择器的三种 wheel 模式值；公开 0.2.0 在切换 tab 后点击颜色控件仍未打开面板，已交给组件任务修复。Switch、stepper、slider、搜索输入／清空／恢复与主题切换已完整通过。日期 compact／inline 正式用例验证了系统弹出、单次选值回调、精确日期及切换主题／标签后的选中态。先前用于定位的 skipped 结构探针未提交、不计通过；正式用例没有跳过项。
 
@@ -126,7 +129,7 @@ dart run tool/build_metadata.dart --environment dev --output build/glass-0.2/def
 flutter test --no-pub integration_test/app_flow_test.dart --flavor dev --dart-define-from-file=build/glass-0.2/defines.json -d "$APP_TEST_DEVICE_ID"
 ```
 
-Android 实际页面回归使用现有隔离预览主机，无需账号服务或电脑；先执行 `flutter pub get --enforce-lockfile` 更新集成测试插件注册，再运行：
+Android／旧 iOS 实际页面回归使用现有隔离预览主机，无需账号服务或电脑；先执行 `flutter pub get --enforce-lockfile` 更新集成测试插件注册，再运行：
 
 ```sh
 flutter test integration_test/glass_app_flow_test.dart --flavor dev --dart-define-from-file=tool/beta/compile-only-defines.json -d "$APP_TEST_DEVICE_ID"

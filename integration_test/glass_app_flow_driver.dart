@@ -27,7 +27,7 @@ Future<void> main() async {
       // Screenshot bytes are already saved above; keep the report readable.
       final report = <String, dynamic>{...?data}..remove('screenshots');
       await File(
-        '${output.path}/android-fallback-page-flow-report.json',
+        '${output.path}/glass-app-flow-report.json',
       ).writeAsString(
         '${const JsonEncoder.withIndent('  ').convert(report)}\n',
       );
