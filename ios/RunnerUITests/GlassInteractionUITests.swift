@@ -15,7 +15,7 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   override func tearDownWithError() throws {
-    if let run = testRun, !run.hasSucceeded { capture("Failure state") }
+    if let run = testRun, run.totalFailureCount > 0 { capture("Failure state") }
     app.terminate()
   }
 
@@ -118,6 +118,69 @@ final class GlassInteractionUITests: XCTestCase {
     selectTab("Pickers")
     expectText("Date edits: 0")
     capture("App helpers and action sheet")
+  }
+
+  func testNativeCompactAndInlineDateRoundTrip() throws {
+    selectTab("Pickers")
+    tap("Compact")
+    XCTAssertTrue(button("Compact").isSelected)
+    let compact = app.datePickers["Sample date"].firstMatch
+    XCTAssertTrue(compact.waitForExistence(timeout: 15))
+    let dateButton = try XCTUnwrap(compact.buttons.allElementsBoundByIndex.first(where: {
+      $0.isEnabled && !$0.frame.isEmpty && app.frameAboveKeyboard.contains($0.frame)
+    }), "The compact native date picker must expose an actual visible button")
+    // The compact button's AX frame spans the full control, while the observed
+    // UIKit date chip is trailing-aligned. A center tap lands in blank space.
+    waitForStableFrame(dateButton)
+    dateButton.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+    let compactDay = app.buttons["Friday, January 16"].firstMatch
+    XCTAssertTrue(compactDay.waitForExistence(timeout: 15),
+                  "The compact native calendar must actually expand")
+    tapVisible(compactDay)
+    expectText("Date value: 2026-01-16T10:30:00.000")
+    expectText("Date edits: 1")
+    // Some UIKit versions keep a date-only calendar open after selection. Tap
+    // its actual backdrop above the measured popup, not a root control through
+    // the presentation. This is one dismissal touch, never a retry of selection.
+    let backdrop = app.buttons["PopoverDismissRegion"].firstMatch
+    if backdrop.exists {
+      let calendar = try XCTUnwrap(app.datePickers.allElementsBoundByIndex.first(where: {
+        $0.label != "Sample date" && !$0.frame.isEmpty
+      }), "The expanded native calendar must expose its frame")
+      let frame = calendar.frame
+      let screen = visibleAppFrame()
+      XCTAssertGreaterThan(frame.minY, screen.minY + 1, "Calendar backdrop must have an exposed touch area")
+      coordinate(CGPoint(x: frame.midX, y: (screen.minY + frame.minY) / 2)).tap()
+      let dismissed = NSPredicate { _, _ in !backdrop.exists }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: 15), .completed,
+                     "The compact calendar must actually dismiss")
+    }
+    selectTab("Controls")
+    selectTab("Pickers")
+    tap("Toggle theme")
+    expectText("Appearance: dark")
+    expectText("Date value: 2026-01-16T10:30:00.000")
+    expectText("Date edits: 1")
+    XCTAssertTrue(button("Compact").isSelected)
+    XCTAssertEqual(app.datePickers["Sample date"].buttons["Date Picker"].firstMatch.value as? String, "Jan 16, 2026")
+    capture("Compact date survives navigation and dark theme")
+
+    tap("Inline")
+    XCTAssertTrue(button("Inline").isSelected)
+    let inlineDay = app.datePickers["Sample date"].buttons["Saturday, January 17"].firstMatch
+    tapVisible(inlineDay)
+    expectText("Date value: 2026-01-17T10:30:00.000")
+    expectText("Date edits: 2")
+    XCTAssertTrue(inlineDay.isSelected)
+    selectTab("Controls")
+    selectTab("Pickers")
+    tap("Toggle theme")
+    expectText("Appearance: light")
+    expectText("Date value: 2026-01-17T10:30:00.000")
+    expectText("Date edits: 2")
+    XCTAssertTrue(button("Inline").isSelected)
+    XCTAssertTrue(app.datePickers["Sample date"].buttons["Saturday, January 17"].firstMatch.isSelected)
+    capture("Inline date survives navigation and light theme")
   }
 
   func testNativeDateModesAndColorRoundTrip() {
@@ -388,7 +451,7 @@ final class RemotePageUITests: XCTestCase {
   }
 
   override func tearDownWithError() throws {
-    if let run = testRun, !run.hasSucceeded { record("Actual App failure") }
+    if let run = testRun, run.totalFailureCount > 0 { record("Actual App failure") }
     app.terminate()
   }
 

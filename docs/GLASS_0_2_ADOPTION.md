@@ -2,6 +2,8 @@
 
 日期：2026-10-11。本文件记录本轮接入及验收状态；旧文档、旧 APK、旧 IPA 和组件示例的结果不作为本轮 App 交付证据。
 
+当前已完成页面接入、自动测试、双端正式入口构建，以及 iOS 26 原生组件／实际页面回归。iOS 27 已通过实际页面、controls 和日期样式；组件 0.2.1 修复仍待公开发布后接入复验，因此本轮尚未收尾。
+
 ## 构建身份
 
 | 项目 | 本轮值 |
@@ -12,7 +14,8 @@
 | 组件归档 SHA-256 | `040832aa31d42382d0c43044d23ae22e0bb2b79ee9e854691b2026a9ba422783` |
 | 工具链基线 | Flutter `3.41.9` / Dart `3.11.5` |
 | 正式／开发身份 | `ai.agentkib.remote` / `ai.agentkib.remote.dev` |
-| 最终 App SHA、产物校验值 | 待最终提交与正式入口构建完成后记录 |
+| 当前已推送 App SHA | `02de2aec1d3377d8c9e445aa211aa1e9577b7d84` |
+| Android 产物身份 | 上述提交的正式入口 Release APK，详见下文；后续修改需重新记录产物身份 |
 
 交付验证使用提交的 `pubspec.lock`，不使用 sibling path、`pubspec_overrides.yaml` 或组件 Git checkout。`componentSha` / `AGENTKIB_GLASS_SHA` 继续表示锁文件中的 pub.dev 归档 SHA-256。
 
@@ -21,7 +24,7 @@
 | 页面或公共入口 | 改动 |
 | --- | --- |
 | 公共确认操作 `lib/ui/common.dart` | 使用 `showLiquidGlassAlert`；取消、返回、点遮罩均保持未确认语义，危险操作继续标记 destructive |
-| 公共输入操作 `lib/ui/common.dart` | 使用 `showLiquidGlassSheet`，保留 Flutter 表单、校验和文本编辑链路 |
+| 公共输入操作 `lib/ui/common.dart` | 使用 `showLiquidGlassSheet`，保留 Flutter 表单、校验和文本编辑链路；初始 large detent，使用 `LayoutBuilder` 将操作区限制在可用高度的一半以内，表单与操作区分别滚动，避免键盘或收缩弹层遮挡确认按钮 |
 | 会话列表新建入口 | Codex／Claude 选择改为玻璃 action sheet；后续复杂新建表单保留原业务流程 |
 | 聊天附件入口 | 文件／图片选择改为玻璃 action sheet；只调用现有系统选择器与上传流程 |
 | 聊天输入区 | 插入／入队改为玻璃菜单，支持点击和长按，与发送／停止按钮组成同一连续胶囊 |
@@ -42,6 +45,8 @@
 
 历史筛选的无障碍标签已修复为完整的“类别：当前值”，选值变化后同步更新。回归同时检查 Flutter 语义树及传入原生按钮的标签。组件 `0.2.0` 的 fallback 语义树会合并显式标签与子文字，可能包含重复文本；当前检查证明当前值可获得，不等同于 VoiceOver／TalkBack 实际朗读验收。
 
+组件的 label 缺陷由独立组件任务处理；本轮仍锁定公开 `0.2.0`，尚未发布或接入 `0.2.1`。
+
 ## 已执行验证
 
 以下是本轮已经执行的检查；待完成项目不计入通过数量。
@@ -49,19 +54,43 @@
 | 检查 | 当前结果与范围 |
 | --- | --- |
 | App `flutter analyze` | 无问题 |
-| App 全量单元／Widget 测试 | 最近一轮 `272` 项通过；最终工作区如继续修改，交付前需再记录最终运行结果 |
+| App 全量单元／Widget 测试 | `272` 项通过；继续修改后需记录最终复验结果 |
+| 协议包测试 | `packages/agentkib_client` 的 `71` 项测试通过 |
 | 页面接入针对性测试 | `beta_conversation_screen_test.dart`、`files_history_screen_test.dart`、`conversation_screen_test.dart` 共 `32` 项通过 |
 | 无障碍修复后回归 | `files_history_screen_test.dart` `8` 项通过；相关 `dart analyze` 和 `git diff --check` 通过 |
+| 公共输入弹层修复 | 四语言、键盘、拖小／展开与组合输入保留回归 `5/5` 通过；独立审查通过 |
 | Android API 35 模拟器 | `integration_test/app_flow_test.dart` `1` 项通过；300 条历史、100 次流更新、5 次离页重入和额外 60 次更新，活跃订阅峰值为 1 |
-| iOS 26 原生全组件交互 | 新增专项宿主、XCUITest 和 CI 正在验证，结果待回填 |
-| iOS 27 原生交互／实际页面 | 待完成本轮验证 |
-| iOS 18 fallback／实际页面 | 待完成本轮验证 |
-| Android／iOS 正式入口构建 | 待本轮构建完成、核对身份并记录产物校验值 |
+| iOS 18.6 fallback | `integration_test/app_flow_test.dart` `1` 项通过，使用合成状态和减少透明度；不作为原生控件命中证据 |
+| iOS 26 原生交互 | [CI 38108296720](https://github.com/starroyhq/agentkib-flutter/actions/runs/38108296720) 组件 `5` 项、实际页面 `1` 项全部通过；新增 compact／inline 日期用例待后续 CI 复验 |
+| iOS 27 原生交互 | `glass-components-2.xcresult` 公共 helpers、浅深色嵌套弹层与 tab 恢复、连续菜单与长按通过；`glass-date-probe.xcresult` controls 完整用例、`glass-pages-4.xcresult` 实际页面、`glass-date-styles-1.xcresult` compact／inline 日期用例分别通过。颜色剩余项目见下文 |
+| 独立 checkout CI | [CI 38108296682](https://github.com/starroyhq/agentkib-flutter/actions/runs/38108296682) quality、Android dev／prod、iOS 模拟器构建全部通过 |
+| Android 正式入口构建 | `prod` Release APK 已构建，v2／v3 签名核验通过，并在专用 API 35 模拟器安装、冷启动 |
+| iOS 正式入口构建 | `Debug-prod` arm64 模拟器包通过；Xcode 生成模拟器临时签名、Mach-O Keychain entitlement，iOS 18.6／27 安装和冷启动通过，未出现未签名产物的 Keychain 启动错误 |
 | iPhone／Android 真机 | 未执行；输入法、触感、声音、读屏、帧率与内存需另行验收 |
 
 页面回归覆盖了连续菜单、长按、取消与重开、打开菜单期间换轮／撤权、保留草稿、完整附件与历史引用派发，以及历史筛选撤权关闭。现有中文／emoji 注入测试继续通过，但测试注入不代替系统输入法候选词操作。
 
-Android `app_flow` 使用合成账号、主机和会话，并采用减少透明度以稳定 Flutter 自动化输入。这项结果验证状态与订阅，不作为原生 UIKit 玻璃合成或真机性能证据。订阅峰值也不代表已经完成内存泄漏诊断。
+Android 与 iOS 18.6 的 `app_flow` 使用合成账号、主机和会话，并采用减少透明度以稳定 Flutter 自动化输入。这些结果验证状态与订阅，不作为原生 UIKit 玻璃合成、原生控件命中或真机性能证据。订阅峰值也不代表已经完成内存泄漏诊断。
+
+iOS 27 原生专项已实际编辑并保留日期选择器的三种 wheel 模式值；公开 0.2.0 在切换 tab 后点击颜色控件仍未打开面板，已交给组件任务修复。Switch、stepper、slider、搜索输入／清空／恢复与主题切换已完整通过。日期 compact／inline 正式用例验证了系统弹出、单次选值回调、精确日期及切换主题／标签后的选中态。先前用于定位的 skipped 结构探针未提交、不计通过；正式用例没有跳过项。
+
+真实页面用例使用合成主机运行正式页面和路由：电脑→会话列表→聊天输入→附件菜单取消→返回→浅深色切换→重进会话，保留草稿并恢复原生标签栏。原生与 Flutter 混合页面的部分控件会报告 `isHittable=false`；测试只在控件存在、启用且实际 frame 位于可见区域内时发送一次中心坐标系统触摸，再断言实际状态变化，不调用组件回调、不重复派发点击。
+
+## 本轮 Android 安装包
+
+构建入口为 `lib/main.dart`，环境为 `prod`，版本 `0.3.0+4`，applicationId 为 `ai.agentkib.remote`。使用本机 Debug 证书签署 Release 构建，供内测直装，不是商店发布签名。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `build/glass-0.2-delivery/AgentKib-0.3.0-prod-release.apk` | `8f5a3fbe78bafee36f4c024dab5a58c1ab9c7c1f1d1552b8564d106363349845` |
+
+同目录 `BUILD_INFO.json` 与 `SHA256SUMS.txt` 记录 App／组件身份、工具链、签名方式及校验值。APK 已在专用 Android API 35 模拟器安装并冷启动；这不代表真机登录、生产会话或完整设备功能已经验收。
+
+## 本轮 iOS 模拟器包
+
+`build/glass-0.2-delivery/AgentKib-0.3.0-prod-ios-simulator.zip` 为正式入口的 `Debug-prod` arm64 模拟器包，不能安装到实体 iPhone。SHA-256：`1938c57253db7e4af3e895862f66e957b3cfc120acd3de38827f72f00fde2aa9`。源码和组件身份与上表一致，已验证二进制中的身份、模拟器权限段及签名。
+
+运行产物使用 `CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-`，由 Xcode 生成模拟器 Keychain entitlement；`CODE_SIGNING_ALLOWED=NO` 仅适合编译检查或使用内存存储的测试宿主，不能作为正式入口可正常访问 Keychain 的证明。安装步骤见同目录 `INSTALL.md`。
 
 ## 可复现命令
 
@@ -73,6 +102,8 @@ flutter analyze --no-pub
 flutter test --no-pub
 flutter test --no-pub test/beta_conversation_screen_test.dart test/files_history_screen_test.dart test/conversation_screen_test.dart
 ```
+
+协议检查在 `packages/agentkib_client` 目录执行 `dart test`。
 
 设备集成测试使用已提交的干净 checkout 生成构建身份；开发地址只来自现有合成测试配置：
 
@@ -92,7 +123,7 @@ pod install --deployment
 xcodebuild -workspace Runner.xcworkspace -scheme GlassAcceptance -configuration Debug-dev -sdk iphonesimulator -destination "platform=iOS Simulator,id=$APP_TEST_DEVICE_ID" -derivedDataPath ../build/glass-native -resultBundlePath ../build/glass-native-components.xcresult -only-testing:RunnerUITests/GlassInteractionUITests -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 -collect-test-diagnostics never FLUTTER_TARGET=tool/glass_acceptance_app.dart ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
 ```
 
-实际页面模式重新执行配置步骤，使用 `GLASS_ACCEPTANCE_PAGES=true`，测试类改为 `RunnerUITests/RemotePageUITests`，并使用不同的 result bundle 路径。`.github/workflows/glass-native.yml` 为两种模式分别创建专用 iOS 26 模拟器，检查实际运行时主版本，并保留 `.xcresult`；新增 CI 配置本身不代表 CI 已运行成功。
+实际页面模式重新执行配置步骤，使用 `GLASS_ACCEPTANCE_PAGES=true`，测试类改为 `RunnerUITests/RemotePageUITests`，并使用不同的 result bundle 路径。`.github/workflows/glass-native.yml` 为两种模式分别创建专用 iOS 26 模拟器，检查实际运行时主版本，并保留 `.xcresult`；当前运行尚未全部成功，不能仅凭配置存在宣称原生验收通过。
 
 ## 测试宿主与正式包隔离
 
