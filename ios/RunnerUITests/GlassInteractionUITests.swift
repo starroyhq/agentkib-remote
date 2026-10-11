@@ -102,7 +102,12 @@ final class GlassInteractionUITests: XCTestCase {
     requireHittable(field)
     field.tap()
     field.typeText("Acceptance session")
-    tap("Confirm")
+    let confirm = app.buttons["input-confirm"].firstMatch
+    waitForStableFrame(confirm)
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "Submit is exercised with the keyboard open")
+    XCTAssertLessThanOrEqual(confirm.frame.maxY, visibleAppFrame().maxY,
+                             "The pinned submit action must remain above the keyboard")
+    tapVisible(confirm)
     expectText("Input: Acceptance session")
     tap("Open action sheet")
     tap("Cancel action")
@@ -132,7 +137,7 @@ final class GlassInteractionUITests: XCTestCase {
     selectTab("Pickers")
     expectText(previous)
     let oldColor = textStarting("Color value:").label
-    tap("Sample color")
+    openNativeColorPicker()
     let sliders = app.buttons["Sliders"]
     requireHittable(sliders)
     sliders.tap()
@@ -145,7 +150,7 @@ final class GlassInteractionUITests: XCTestCase {
     closeNativeColorPicker()
     expectChanged(prefix: "Color value:", from: oldColor)
     let chosenColor = textStarting("Color value:").label
-    tap("Sample color")
+    openNativeColorPicker()
     closeNativeColorPicker()
     expectText(chosenColor)
     tap("Toggle theme")
@@ -172,10 +177,11 @@ final class GlassInteractionUITests: XCTestCase {
     toggle.tap()
     expectText("Enabled: true")
     let stepper = app.steppers["Sample count"]
-    requireHittable(stepper)
-    let increment = stepper.buttons["Increment"]
-    requireHittable(increment)
-    increment.tap()
+    reveal(stepper)
+    // The published stepper deliberately exposes one adjustable accessibility
+    // element, not separate Increment/Decrement children. Touch its visible
+    // right-hand segment and verify the Flutter-controlled result below.
+    stepper.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
     expectText("Count: 2")
     let level = app.sliders["Sample level"]
     reveal(level)
@@ -212,12 +218,16 @@ final class GlassInteractionUITests: XCTestCase {
     capture("Controls, search and theme state")
   }
 
-  private func button(_ title: String) -> XCUIElement { app.buttons[title].firstMatch }
+  private func button(_ title: String) -> XCUIElement {
+    // UIBarButtonItem exposes its SF Symbol description as its label on iOS 27;
+    // the public accessibility identifier still identifies the intended action.
+    app.buttons[title == "Toggle theme" ? "theme" : title].firstMatch
+  }
 
   private func tap(_ title: String) {
     let item = button(title)
-    reveal(item)
-    item.tap()
+    if title != "Toggle theme" { reveal(item) }
+    tapVisible(item)
   }
 
   private func selectTab(_ title: String) {
@@ -233,21 +243,83 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func reveal(_ element: XCUIElement) {
-    for _ in 0..<4 {
-      if element.exists && element.isHittable { break }
-      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.74))
-      let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.44))
+    for _ in 0..<5 {
+      let viewport = scrollViewport()
+      if element.exists && viewport.contains(element.frame.insetBy(dx: 1, dy: 1)) {
+        waitForStableFrame(element)
+        return
+      }
+      guard viewport.height > 100 else { break }
+      // Flutter's scroll semantics and its platform-view children are siblings
+      // in XCTest, so use the actual ScrollView frame. Keep the gesture in its
+      // padding rail and above the keyboard, never at fixed screen fractions.
+      let downward = element.exists && element.frame.midY < viewport.minY
+      let high = viewport.minY + viewport.height * 0.25
+      let low = viewport.minY + viewport.height * 0.78
+      let x = viewport.maxX - 10
+      let start = coordinate(CGPoint(x: x, y: downward ? high : low))
+      let end = coordinate(CGPoint(x: x, y: downward ? low : high))
       start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
-    requireHittable(element)
+    XCTAssertTrue(element.exists && scrollViewport().contains(element.frame.insetBy(dx: 1, dy: 1)),
+                  "Element is outside the visible scroll/sheet region: \(element)")
+  }
+
+  private func visibleAppFrame() -> CGRect {
+    var frame = app.frame
+    // Include the input assistant above the keyboard in the occluded region.
+    let keyboardFrames = app.keyboards.allElementsBoundByIndex.map(\.frame)
+      + app.otherElements.matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
+                                              "inputView", "SystemInputAssistantView"))
+        .allElementsBoundByIndex.map(\.frame)
+    for keyboard in keyboardFrames where !keyboard.isEmpty && keyboard.intersects(frame) {
+      frame.size.height = max(0, min(frame.maxY, keyboard.minY) - frame.minY)
+    }
+    return frame
+  }
+
+  private func scrollViewport() -> CGRect {
+    var frame = visibleAppFrame()
+    if let tabs = app.tabBars.allElementsBoundByIndex.first, !tabs.frame.isEmpty {
+      frame.size.height = max(0, min(frame.maxY, tabs.frame.minY) - frame.minY)
+    }
+    let scrolls = app.scrollViews.allElementsBoundByIndex.map { $0.frame.intersection(frame) }
+      .filter { !$0.isNull && $0.width > frame.width / 2 && $0.height > 100 }
+    return scrolls.max(by: { $0.width * $0.height < $1.width * $1.height }) ?? frame
+  }
+
+  private func coordinate(_ point: CGPoint) -> XCUICoordinate {
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY))
+  }
+
+  private func tapVisible(_ element: XCUIElement) {
+    XCTAssertTrue(element.waitForExistence(timeout: 10), "Missing touch target: \(element)")
+    waitForStableFrame(element)
+    XCTAssertTrue(element.isEnabled, "Disabled touch target: \(element)")
+    XCTAssertTrue(visibleAppFrame().contains(element.frame.insetBy(dx: 1, dy: 1)),
+                  "Touch target is obscured or outside the screen: \(element)")
+    if element.isHittable {
+      element.tap()
+    } else {
+      // Mixed Flutter/UIKit sheets can report false even for a visible native
+      // control. This remains one system touch at its measured center, not an
+      // accessibility activation/bridge callback. The following state assertion
+      // must prove that the intended action was actually received.
+      capture("Visible target reports non-hittable: \(element.label)")
+      element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
   }
 
   private func textStarting(_ prefix: String) -> XCUIElement {
-    app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
   }
 
   private func expectText(_ label: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertTrue(app.staticTexts[label].firstMatch.waitForExistence(timeout: timeout), "Missing text: \(label)", file: file, line: line)
+    // Flutter merges text next to platform views into an Other semantics node.
+    // Match its exact observable label rather than assuming StaticText type.
+    let text = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    XCTAssertTrue(text.waitForExistence(timeout: timeout), "Missing text: \(label)", file: file, line: line)
   }
 
   private func expectChanged(prefix: String, from previous: String) {
@@ -278,6 +350,15 @@ final class GlassInteractionUITests: XCTestCase {
     let close = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "Done")).firstMatch
     requireHittable(close)
     close.tap()
+  }
+
+  private func openNativeColorPicker() {
+    // UIColorWell is exposed differently across system releases. iOS 27's
+    // captured hierarchy exposes Button("Color"), despite the configured label.
+    let well = app.colorWells.firstMatch
+    let target = well.exists ? well : app.buttons["Color"].firstMatch
+    reveal(target)
+    tapVisible(target)
   }
 
   private func capture(_ name: String) {
@@ -357,7 +438,11 @@ final class RemotePageUITests: XCTestCase {
   }
 
   private func openConversation() {
-    let conversation = app.staticTexts["检查移动端导航与输入"].firstMatch
+    // The real ListTile is a single accessibility button with title, status and
+    // subtitle joined by newlines (verified in the iOS 26 CI hierarchy).
+    let title = "检查移动端导航与输入"
+    let conversation = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@",
+                                                       title, title + "\n")).firstMatch
     ready(conversation)
     conversation.tap()
     ready(app.textFields["消息"].firstMatch)

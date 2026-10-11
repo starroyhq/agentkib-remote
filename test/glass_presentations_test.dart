@@ -128,9 +128,21 @@ void main() {
           same(editor),
         );
         expect(editor.value.composing, const TextRange(start: 0, end: 2));
-        final confirm = find.byKey(const ValueKey('input-confirm'));
-        await tester.ensureVisible(confirm);
+        final handle = find.byKey(const ValueKey('liquid-glass-sheet-handle'));
+        final gesture = await tester.startGesture(tester.getCenter(handle));
+        await gesture.moveBy(const Offset(0, 24));
+        await tester.pump();
+        await gesture.moveBy(const Offset(0, 370));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(handle, findsOneWidget);
+        await gesture.moveBy(const Offset(0, -394));
+        await gesture.up();
         await tester.pumpAndSettle();
+        expect(editor.value.composing, const TextRange(start: 0, end: 2));
+        final confirm = find.byKey(const ValueKey('input-confirm'));
+        expect(confirm.hitTestable(), findsOneWidget);
+        expect(tester.getBottomRight(confirm).dy, lessThanOrEqualTo(844 - 280));
         await tester.tap(confirm);
         await tester.pumpAndSettle();
         expect(result, {'text': draft});
