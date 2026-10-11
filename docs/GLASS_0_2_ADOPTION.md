@@ -64,9 +64,10 @@
 | iOS 18.6 fallback | `integration_test/app_flow_test.dart` `1` 项通过，使用合成状态和减少透明度；不作为原生控件命中证据 |
 | iOS 26 原生交互 | `53456f1` 的 [CI 38109213119](https://github.com/starroyhq/agentkib-flutter/actions/runs/38109213119) 组件 `6` 项、实际页面 `1` 项全部通过，无失败或跳过；含 compact／inline 日期。真实 iOS `26.5 (23F77)`，iPhone 17 Pro arm64，SDK `iphonesimulator26.5` |
 | iOS 27 原生交互 | `glass-components-2.xcresult` 公共 helpers、浅深色嵌套弹层与 tab 恢复、连续菜单与长按通过；`glass-date-probe.xcresult` controls 完整用例、`glass-pages-4.xcresult` 实际页面、`glass-date-styles-1.xcresult` compact／inline 日期用例分别通过。颜色剩余项目见下文 |
-| 独立 checkout CI | `53456f1` 的 [CI 38109213110](https://github.com/starroyhq/agentkib-flutter/actions/runs/38109213110) quality、Android dev／prod、iOS 模拟器构建全部通过 |
+| 独立 checkout CI | 新增 Android 回归后的 `1c0247c` [CI 38112863767](https://github.com/starroyhq/agentkib-flutter/actions/runs/38112863767) quality、Android dev／prod、iOS 模拟器构建全部通过；先前 `53456f1` 的 CI 同样通过 |
 | Android 正式入口构建 | `prod` Release APK 已构建，v2／v3 签名核验通过，并在专用 API 35 模拟器安装、冷启动 |
 | iOS 正式入口构建 | `Debug-prod` arm64 模拟器包通过；Xcode 生成模拟器临时签名、Mach-O Keychain entitlement，iOS 18.6／27 安装和冷启动通过，未出现未签名产物的 Keychain 启动错误 |
+| iPhone Release 编译 | 干净 `1c0247c` checkout、公开组件 `0.2.0` 的设备端 `Release-prod` 编译通过（Xcode 58.2 秒）；`ai.agentkib.remote`、`0.3.0+4`、arm64 AOT、App 最低 iOS 16 及二进制构建身份已核对。未签名、未生成 IPA、未安装 |
 | iPhone／Android 真机 | 未执行；输入法、触感、声音、读屏、帧率与内存需另行验收 |
 
 页面回归覆盖了连续菜单、长按、取消与重开、打开菜单期间换轮／撤权、保留草稿、完整附件与历史引用派发，以及历史筛选撤权关闭。现有中文／emoji 注入测试继续通过，但测试注入不代替系统输入法候选词操作。
@@ -74,6 +75,8 @@
 从 `367b1ba` 到 `53456f1` 的独立只读集成复查未发现新的行为缺陷；范围包括输入弹层生命周期、旧轮次菜单选择、未知结果、附件选择和历史过滤的离页／撤权／主机隔离。组件未发布候选的临时副本诊断与公开包验收分别记录，不将候选结果或旧构建计入最终交付。
 
 隔离候选诊断已用固定组件提交 `259404bcaef81db748a5fdbe5536895622a58d44` 在 iOS 27 完成 `6` 项组件交互和 `1` 项实际页面回归。副本位于临时目录，未改变主 App 的公开依赖；证据归档在 ignored `build/glass-candidate-021`。独立审查后加强的颜色单例另行复验通过：无障碍描述必须在选色后变化，并在取消、主题与标签恢复后保持新值，不依赖固定的颜色名称或系统语言。这些候选结果不替代公开 `0.2.1` 发布后的正式复验。
+
+组件候选 `6730b45` 的 [iOS 26.5 发布前检查](https://github.com/starroyhq/flutter-adaptive-liquid-glass/actions/runs/38113680500) 仍出现 catalog 色盘未呈现：日志记录了原生按钮完整的 `touchDown`、`touchUpInside` 和 `primaryActionTriggered`，因此该次失败不能归因为点击未投递。问题继续由组件任务处理；App 不通过重复点击、放宽断言或依赖未发布源码绕过此项。
 
 Android 与 iOS 18.6 的 `app_flow` 使用合成账号、主机和会话，并采用减少透明度以稳定 Flutter 自动化输入。这些结果验证状态与订阅，不作为原生 UIKit 玻璃合成、原生控件命中或真机性能证据。订阅峰值也不代表已经完成内存泄漏诊断。
 
@@ -100,6 +103,8 @@ iOS 27 原生专项已实际编辑并保留日期选择器的三种 wheel 模式
 运行产物使用 `CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-`，由 Xcode 生成模拟器 Keychain entitlement；`CODE_SIGNING_ALLOWED=NO` 仅适合编译检查或使用内存存储的测试宿主，不能作为正式入口可正常访问 Keychain 的证明。安装步骤见同目录 `INSTALL.md`。
 
 此修正已于 `cdd4418` 接入 App CI，并用 [CI 38110484350](https://github.com/starroyhq/agentkib-flutter/actions/runs/38110484350) 实际下载的 `Debug-dev` 包独立验证：深度严格验签通过，Mach-O 含 Keychain 权限及 DER 段；在专用 iOS 18.6 模拟器安装、冷启动后显示正常电脑页，无 Keychain 启动错误。来源、签名日志、二进制检查和截图位于交付目录的 `ci-signed-simulator-*`。
+
+设备端无签名 Release 编译记录位于 `build/glass-0.2-delivery/ios-device-release-baseline/`，用于验证正式入口的 AOT 构建，不能直接安装到 iPhone。旧签名 IPA 使用 `com.agentkib.mobile`，不能作为当前 `ai.agentkib.remote` 的签名或安装证明。
 
 ## 可复现命令
 
