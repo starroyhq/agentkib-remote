@@ -1,18 +1,22 @@
 # 本地交付
 
-原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.0`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
+原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.1`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 0.3.0 页面接入与回归
+## 0.3.0+5 公开组件补丁接入
 
-当前源码版本为 `0.3.0+4`，组件为 pub.dev `0.2.0`，应用显示名仍为 AgentKib，应用标识使用 `ai.agentkib.remote` / `ai.agentkib.remote.dev`。本轮菜单、确认弹窗、输入弹层及系统输入回归记录见 [0.2.0 组件接入](GLASS_0_2_ADOPTION.md)。构建和设备验收分别记录，不能用下方旧安装包替代本轮交付。
+源码接入 pub.dev `0.2.1`，锁文件固定公开包归档，沿用生产地址与 Remote 身份。正式回归及本轮重新打包记录见 [0.2.1 接入](GLASS_0_2_1_ADOPTION.md)。旧安装包不代表本轮构建；已知系统色盘首次呈现限制和真机未验收范围也在该记录中说明。
 
-最新公开依赖基线位于本机 `build/remote-0.3.0-public-baseline/`，三份产物均由干净提交 `e16105adcbbafb00d22b7057eccd3e8c692c7ad1`、正式入口 `lib/main.dart`、生产地址构建，无本地组件覆盖：
+## 历史 0.3.0+4 页面接入与回归
+
+当时源码版本为 `0.3.0+4`，组件为 pub.dev `0.2.0`，应用显示名仍为 AgentKib，应用标识使用 `ai.agentkib.remote` / `ai.agentkib.remote.dev`。本轮菜单、确认弹窗、输入弹层及系统输入回归记录见 [0.2.0 组件接入](GLASS_0_2_ADOPTION.md)。构建和设备验收分别记录，不能用下方旧安装包替代本轮交付。
+
+历史公开依赖基线位于本机 `build/remote-0.3.0-public-baseline/`，三份产物均由干净提交 `e16105adcbbafb00d22b7057eccd3e8c692c7ad1`、正式入口 `lib/main.dart`、生产地址构建，无本地组件覆盖：
 
 - `AgentKib-0.3.0-e16105a-public-0.2.0-prod-release.apk`：Android Release，本机 Debug 证书供内测安装，API 35 冷启动通过。
 - `AgentKib-0.3.0-e16105a-public-0.2.0-prod-ios-simulator.zip`：arm64 `Debug-prod`，Xcode 临时签名；iOS 18.6／26.5 冷启动通过。
 - `AgentKib-0.3.0-e16105a-public-0.2.0-prod-ios-device-unsigned.zip`：arm64 `Release-prod` AOT 无签名 App；编译通过，不能直装 iPhone。
 
-完整身份、校验值和安装说明保存在同目录 `BUILD_INFO.json`、`SHA256SUMS.txt`、`INSTALL.md`，摘要也记录在 [产物表](GLASS_0_2_ADOPTION.md#可用基线产物与校验值)。**组件 `0.2.1` 尚未发布，颜色面板专项问题仍由组件任务排查；本轮尚未完成补丁接入和真机验收。** 私有仓库最新 CI 因账单／额度限制未启动，不能把本地构建当作云端检查通过。后续仅文档提交不改变产物的实际源码身份。
+完整身份、校验值和安装说明保存在同目录 `BUILD_INFO.json`、`SHA256SUMS.txt`、`INSTALL.md`，摘要也记录在 [产物表](GLASS_0_2_ADOPTION.md#可用基线产物与校验值)。**此段保留 `0.2.0` 基线交付时的状态；公开 `0.2.1` 已于后续发布，接入结果见上方新记录。** 私有仓库最新 CI 因账单／额度限制未启动，不能把本地构建当作云端检查通过。后续仅文档提交不改变产物的实际源码身份。
 
 以下 0.2.1 及更早章节是对应版本交付时的历史状态。后续原生账号服务部署与 Remote 身份变更见 [Remote 命名与迁移](REMOTE_IDENTITY.md)；本轮组件接入不改动服务器，也不创建生产账号。
 

@@ -91,6 +91,7 @@ class _AcceptanceHomeState extends State<_AcceptanceHome> {
   int _tab = 0, _taps = 0, _holds = 0, _undo = 0, _redo = 0, _segment = 0;
   int _sliderStarts = 0, _sliderEnds = 0;
   double _level = .4, _count = 1;
+  double? _sliderEnd;
   bool _enabled = false, _searchActive = false;
   String _submitted = '', _confirmation = 'none', _input = 'none';
   final _menus = <String, int>{'A': 0, 'B': 0, 'C': 0};
@@ -231,11 +232,15 @@ class _AcceptanceHomeState extends State<_AcceptanceHome> {
       semanticLabel: 'Sample level',
       onChanged: (value) => setState(() => _level = value),
       onChangeStart: (_) => setState(() => _sliderStarts++),
-      onChangeEnd: (_) => setState(() => _sliderEnds++),
+      onChangeEnd: (value) => setState(() {
+        _sliderEnds++;
+        _sliderEnd = value;
+      }),
     ),
     Text(
       'Level: ${_level.toStringAsFixed(1)}; cycles: $_sliderStarts / $_sliderEnds',
     ),
+    Text('Slider end: ${_sliderEnd?.toStringAsFixed(1) ?? 'none'}'),
     LiquidGlassProgressView(progress: _level, semanticLabel: 'Sample progress'),
     LiquidGlassActivityIndicator(
       animating: _enabled,
@@ -339,6 +344,7 @@ class _AcceptanceHomeState extends State<_AcceptanceHome> {
 
   List<Widget> _pickers() => [
     Text('Date edits: $_dateEdits'),
+    Text('Date mode: ${_dateMode.name}'),
     Text('Date value: ${_date.toIso8601String()}'),
     LiquidGlassSegmentedControl<LiquidGlassDatePickerMode>(
       segments: const [

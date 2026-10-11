@@ -11,6 +11,7 @@ final class GlassInteractionUITests: XCTestCase {
     app.launch()
     expectText("Renderer: native", timeout: 30)
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "An actual UIKit tab bar is required")
+    expectThemeBusinessLabel()
     capture("Native host initial state")
   }
 
@@ -186,8 +187,14 @@ final class GlassInteractionUITests: XCTestCase {
   func testNativeDateModesAndColorRoundTrip() {
     selectTab("Pickers")
     var previous = textStarting("Date value:").label
-    for mode in ["Date only", "Time only", "Date and time"] {
+    for (mode, value) in [("Date only", "date"), ("Time only", "time"), ("Date and time", "dateAndTime")] {
       if mode != "Date only" { tap(mode) }
+      // Confirm Dart accepted the selected mode before touching its wheels.
+      // Merely observing a date change could exercise the old mode again.
+      expectText("Date mode: \(value)")
+      let selectedMode = button(mode)
+      let selected = NSPredicate { _, _ in selectedMode.exists && selectedMode.isSelected }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)], timeout: 15), .completed)
       let wheel = app.pickerWheels.firstMatch
       requireHittable(wheel)
       wheel.swipeUp(velocity: .slow)
@@ -200,11 +207,14 @@ final class GlassInteractionUITests: XCTestCase {
     selectTab("Pickers")
     expectText(previous)
     let oldColor = textStarting("Color value:").label
-    openNativeColorPicker()
-    let sliders = app.buttons["Sliders"]
+    let oldColorDescription = openNativeColorPicker()
+    // System palette localization follows the device, independently of the
+    // host's en_US locale. Both labels below were observed in sealed runs.
+    let sliders = app.otherElements.matching(identifier: "UIColorPickerView").buttons
+      .matching(NSPredicate(format: "label IN %@", ["Sliders", "滑桿"])).firstMatch
     requireHittable(sliders)
     sliders.tap()
-    let slider = app.sliders.firstMatch
+    let slider = app.otherElements.matching(identifier: "UIColorPickerView").sliders["sliderRed"].firstMatch
     requireHittable(slider)
     let start = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     let finish = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
@@ -213,16 +223,40 @@ final class GlassInteractionUITests: XCTestCase {
     closeNativeColorPicker()
     expectChanged(prefix: "Color value:", from: oldColor)
     let chosenColor = textStarting("Color value:").label
+    let chosenColorDescription = expectColorBusinessLabel(differentFrom: oldColorDescription)
+    // A drag may yield several valid continuous changes. Canceling a reopened
+    // palette or rebuilding its owner must not manufacture any more callbacks.
+    let acceptedColorEdits = textStarting("Color edits:").label
     openNativeColorPicker()
     closeNativeColorPicker()
     expectText(chosenColor)
+    expectText(acceptedColorEdits)
+    XCTAssertEqual(expectColorBusinessLabel(), chosenColorDescription)
     tap("Toggle theme")
     expectText("Appearance: dark")
     expectText(previous)
     expectText(chosenColor)
+    expectText(acceptedColorEdits)
+    XCTAssertEqual(expectColorBusinessLabel(), chosenColorDescription)
+    // Rebuilding for appearance must preserve presentation, not only the value.
+    // Each helper performs one physical touch; no callback activation or retry.
+    openNativeColorPicker()
+    closeNativeColorPicker()
+    expectText(chosenColor)
+    expectText(acceptedColorEdits)
+    XCTAssertEqual(expectColorBusinessLabel(), chosenColorDescription)
     selectTab("Controls")
     selectTab("Pickers")
     expectText(chosenColor)
+    expectText(acceptedColorEdits)
+    XCTAssertEqual(expectColorBusinessLabel(), chosenColorDescription)
+    // The recreated platform view must still open and dismiss its system picker
+    // without emitting changes for an untouched selection.
+    openNativeColorPicker()
+    closeNativeColorPicker()
+    expectText(chosenColor)
+    expectText(acceptedColorEdits)
+    XCTAssertEqual(expectColorBusinessLabel(), chosenColorDescription)
     capture("Picker values retained after theme and navigation")
   }
 
@@ -254,6 +288,16 @@ final class GlassInteractionUITests: XCTestCase {
              thenDragTo: level.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
              withVelocity: .slow, thenHoldForDuration: 0.2)
     expectText("Level: 0.8; cycles: 1 / 1")
+    expectText("Slider end: 0.8")
+    // Reverse direction with one new system drag. A stale or adjacent value
+    // must fail, as must a missing or duplicated start/end callback.
+    waitForStableFrame(level)
+    level.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+      .press(forDuration: 0.2,
+             thenDragTo: level.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)),
+             withVelocity: .slow, thenHoldForDuration: 0.2)
+    expectText("Level: 0.2; cycles: 2 / 2")
+    expectText("Slider end: 0.2")
     // Return to the top via an actual tab transition; no synthetic scroll or
     // callback injection is needed to reach the search field.
     selectTab("Popups")
@@ -262,6 +306,14 @@ final class GlassInteractionUITests: XCTestCase {
     expectText("Appearance: dark")
     expectText("Actions: 1 / 1; toolbar: 1 / 1")
     expectText("Enabled: true")
+    // The tab and theme rebuilds above must retain the accepted reverse value
+    // without manufacturing another slider gesture cycle.
+    reveal(level)
+    expectText("Level: 0.2; cycles: 2 / 2")
+    expectText("Slider end: 0.2")
+    // Restore the actual scroll position before exercising the search field.
+    selectTab("Popups")
+    selectTab("Controls")
     let search = app.textFields["Search acceptance controls"]
     requireHittable(search)
     search.tap()
@@ -290,21 +342,41 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func button(_ title: String) -> XCUIElement {
-    // UIBarButtonItem exposes its SF Symbol description as its label on iOS 27;
-    // the public accessibility identifier still identifies the intended action.
+    // Keep the public action ID for identity, and separately require its business
+    // label. Resolving the ID alone must not hide an SF Symbol label regression.
     app.buttons[title == "Toggle theme" ? "theme" : title].firstMatch
   }
 
   private func tap(_ title: String) {
     let item = button(title)
-    if title != "Toggle theme" { reveal(item) }
+    if title == "Toggle theme" { expectThemeBusinessLabel() } else { reveal(item) }
     tapVisible(item)
+    if title == "Toggle theme" { expectThemeBusinessLabel() }
+  }
+
+  private func expectThemeBusinessLabel() {
+    let theme = app.buttons["theme"].firstMatch
+    XCTAssertTrue(theme.waitForExistence(timeout: 10))
+    XCTAssertEqual(theme.label, "Toggle theme", "Native navigation must announce the supplied action label")
   }
 
   private func selectTab(_ title: String) {
     let item = app.tabBars.buttons[title].firstMatch
     requireHittable(item)
     item.tap()
+    // Check UIKit selection and Flutter content independently. Merely tapping
+    // away and back can pass while a lost navigation callback leaves the old
+    // platform view mounted throughout.
+    let prefixes = ["Controls": "Actions:", "Popups": "Menus:", "Pickers": "Date edits:"]
+    guard let prefix = prefixes[title] else {
+      XCTFail("Unknown acceptance tab: \(title)")
+      return
+    }
+    let arrived = NSPredicate { [self] _, _ in
+      item.exists && item.isSelected && textStarting(prefix).exists
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 15), .completed,
+                   "Tab selection and content did not both change to \(title)")
   }
 
   private func requireHittable(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -406,22 +478,65 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func closeNativeColorPicker() {
+    let palette = nativeColorPalette()
     // The iOS 26 system palette uses lowercase "close"; other revisions expose
     // Close/Done. Match the actual public accessibility labels case-insensitively.
-    let close = app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@", "close", "done")).firstMatch
+    let close = palette.buttons.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@ OR label == %@", "close", "done", "關閉")).firstMatch
     tapVisible(close)
-    let dismissed = NSPredicate { _, _ in !close.exists }
+    let dismissed = NSPredicate { [self] _, _ in
+      !palette.exists && !app.navigationBars["Sample color"].firstMatch.exists
+        && !app.otherElements.matching(identifier: "UIColorPickerView").firstMatch.exists
+    }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: 15), .completed,
                    "The system color palette must actually dismiss")
+    expectColorBusinessLabel()
   }
 
-  private func openNativeColorPicker() {
-    // UIColorWell is exposed differently across system releases. iOS 27's
-    // captured hierarchy exposes Button("Color"), despite the configured label.
-    let well = app.colorWells.firstMatch
-    let target = well.exists ? well : app.buttons["Color"].firstMatch
+  @discardableResult
+  private func openNativeColorPicker() -> String {
+    // 0.2.1 exposes the supplied semantic label on the public color well. Do not
+    // fall back to an arbitrary well or UIKit's former default "Color" label.
+    let target = app.buttons["Sample color"].firstMatch
     reveal(target)
+    let colorDescription = expectColorBusinessLabel()
     tapVisible(target, useMeasuredCenter: true)
+    _ = nativeColorPalette()
+    return colorDescription
+  }
+
+  private func nativeColorPalette() -> XCUIElement {
+    let navigation = app.navigationBars["Sample color"].firstMatch
+    // The observed iOS 26 floating palette has no UINavigationBar. Its system
+    // container and exact title identify the presentation without accepting an
+    // arbitrary Other element or a similarly named button behind the palette.
+    let floating = app.otherElements.matching(identifier: "UIColorPickerView").firstMatch
+    let title = floating.staticTexts.matching(NSPredicate(format: "label == %@", "Sample color")).firstMatch
+    let presented = NSPredicate { _, _ in
+      navigation.exists || (floating.exists && title.exists)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: presented, object: nil)], timeout: 15), .completed,
+                   "A physical touch must open the system palette with the exact supplied title")
+    return navigation.exists ? navigation : floating
+  }
+
+  @discardableResult
+  private func expectColorBusinessLabel(differentFrom previous: String? = nil) -> String {
+    let well = app.buttons["Sample color"].firstMatch
+    XCTAssertTrue(well.waitForExistence(timeout: 10), "Missing color well business label")
+    XCTAssertEqual(well.label, "Sample color")
+    XCTAssertFalse((well.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   "The color well must expose UIKit's localized color value")
+    if let previous {
+      // Compare observable values instead of hard-coding UIKit's localized
+      // color names. A stale but nonempty description must fail this test.
+      let changed = NSPredicate { _, _ in
+        guard let value = well.value as? String else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value != previous
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: 15), .completed,
+                     "The accessible color description must change after selecting a different color")
+    }
+    return well.value as? String ?? ""
   }
 
   private func capture(_ name: String) {
