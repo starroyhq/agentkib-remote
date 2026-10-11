@@ -495,10 +495,20 @@ void main() {
       await _open(tester, client);
       await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
       await tester.pumpAndSettle();
-      for (final item in tester.widgetList<PopupMenuItem<String>>(
-        find.byType(PopupMenuItem<String>),
-      )) {
-        expect(item.enabled, false);
+      for (final label in ['Insert into current turn', 'Add to queue']) {
+        expect(
+          tester
+              .widget<InkWell>(
+                find
+                    .ancestor(
+                      of: find.text(label),
+                      matching: find.byType(InkWell),
+                    )
+                    .first,
+              )
+              .onTap,
+          isNull,
+        );
       }
       await tester.tapAt(const Offset(10, 100));
       await tester.pumpAndSettle();
@@ -510,28 +520,111 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<PopupMenuItem<String>>(
-              find.widgetWithText(
-                PopupMenuItem<String>,
-                'Insert into current turn',
-              ),
+            .widget<InkWell>(
+              find
+                  .ancestor(
+                    of: find.text('Insert into current turn'),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
             )
-            .enabled,
-        false,
+            .onTap,
+        isNull,
       );
       expect(
         tester
-            .widget<PopupMenuItem<String>>(
-              find.widgetWithText(PopupMenuItem<String>, 'Add to queue'),
+            .widget<InkWell>(
+              find
+                  .ancestor(
+                    of: find.text('Add to queue'),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
             )
-            .enabled,
-        true,
+            .onTap,
+        isNotNull,
       );
       expect(find.byTooltip('Stop'), findsOneWidget);
       expect(client.actions, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final change in ['turn', 'permission']) {
+    testWidgets(
+      'an open draft menu refuses a changed $change and preserves the draft',
+      (tester) async {
+        client.features['steer'] = {'available': true};
+        client.running();
+        await _mount(tester, host);
+        await _open(tester, client);
+        await tester.enterText(find.byType(TextField), 'Original execution');
+        await tester.pumpAndSettle();
+        await tester.longPress(
+          find.byKey(const ValueKey('composer-draft-actions')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Insert into current turn'), findsOneWidget);
+        if (change == 'turn') {
+          client.state = LiveState.fromJson({
+            ...client.state.json,
+            'revision': 3,
+            'turnId': 'turn-b',
+          });
+          client.publish();
+        } else {
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            'device': {
+              ...client.identity!.device!.json,
+              'advancedControl': false,
+            },
+          });
+          host.synchronizeAccess();
+        }
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Insert into current turn'));
+        await tester.pumpAndSettle();
+        expect(client.actions, isEmpty);
+        expect(_composer(tester).controller!.text, 'Original execution');
+        expect(_controller(tester).hasUncertainSend, false);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('draft menu long press cancels and reopens without dispatch', (
+    tester,
+  ) async {
+    client.features['queue-add'] = {'available': true};
+    client.running();
+    await _mount(tester, host);
+    await _open(tester, client);
+    await tester.enterText(find.byType(TextField), 'Keep this draft');
+    await tester.pumpAndSettle();
+    await tester.longPress(
+      find.byKey(const ValueKey('composer-draft-actions')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Add to queue'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 100));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to queue'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to queue'), findsOneWidget);
+    expect(client.actions, isEmpty);
+    expect(_composer(tester).controller!.text, 'Keep this draft');
+    final group = tester.widget<LiquidGlassButtonGroup>(
+      find.byKey(const ValueKey('composer-submit-actions')),
+    );
+    expect(group.actions.map((action) => action.id), [
+      'composer-draft-actions',
+      'composer-stop',
+    ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final operation in ['steer', 'queue-add']) {
     testWidgets(

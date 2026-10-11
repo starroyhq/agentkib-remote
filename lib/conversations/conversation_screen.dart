@@ -39,6 +39,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   int _acknowledgement = 0;
   Map<String, String> _content = {};
   String _stream = '';
+  (int, int?, String?)? _draftMenuSnapshot;
   @override
   void initState() {
     super.initState();
@@ -267,10 +268,26 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Future<void> _submitAlternative(String operation) async {
     final text = composer.text;
-    final result = await perform(
-      context,
-      () => controller.submitDraft(operation, text),
-    );
+    final snapshot = _draftMenuSnapshot;
+    _draftMenuSnapshot = null;
+    if (!mounted || !controller.valid) return;
+    final result = await perform(context, () {
+      // A menu selection belongs to the turn/revision shown when it opened.
+      // Never silently apply a stale choice to a newer execution state.
+      if (snapshot == null ||
+          snapshot.$1 != controller.host.generation ||
+          snapshot.$2 != controller.live?.revision ||
+          snapshot.$3 != controller.live?.turnId ||
+          !controller.canSubmitDraft(operation) ||
+          !controller.validDraft(text) ||
+          !_hasDraftContent) {
+        throw const ApiException(
+          'operation_unavailable',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      return controller.submitDraft(operation, text);
+    });
     if (!mounted || !controller.valid || result == null) return;
     if (result.accepted && composer.text == text) composer.clear();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -283,27 +300,31 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   Future<void> _attach() async {
-    final action = await showModalBottomSheet<String>(
+    if (!controller.valid || !controller.canUpload) return;
+    final action = await showLiquidGlassAlert<String>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.insert_drive_file_outlined),
-              title: Text(ctx.strings('attach')),
-              onTap: () => Navigator.pop(ctx, 'files'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_outlined),
-              title: Text(ctx.strings('photo')),
-              onTap: () => Navigator.pop(ctx, 'photo'),
-            ),
-          ],
+      useRootNavigator: true,
+      style: LiquidGlassAlertStyle.actionSheet,
+      title: Text(context.strings('attach')),
+      actions: [
+        LiquidGlassAlertAction(
+          icon: Icons.insert_drive_file_outlined,
+          label: context.strings('attach'),
+          value: 'files',
         ),
-      ),
+        LiquidGlassAlertAction(
+          icon: Icons.photo_outlined,
+          label: context.strings('photo'),
+          value: 'photo',
+        ),
+        LiquidGlassAlertAction(
+          label: context.strings('cancel'),
+          value: 'cancel',
+          cancel: true,
+        ),
+      ],
     );
-    if (!mounted || !controller.valid) return;
+    if (!mounted || !controller.valid || !controller.canUpload) return;
     if (action == 'files') {
       final result = await perform(
         context,
@@ -773,33 +794,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                 ) ==
                                 true,
                           ))
-                            PopupMenuButton<String>(
-                              key: const ValueKey('composer-draft-actions'),
-                              tooltip: ComposerStrings.of(
-                                context,
-                              )['draftActions'],
-                              onSelected: _submitAlternative,
-                              itemBuilder: (_) => [
-                                for (final action in ['steer', 'queue-add'])
-                                  if (controller.capabilities?.features
-                                          .containsKey(action) ==
-                                      true)
-                                    PopupMenuItem(
-                                      value: action,
-                                      enabled:
-                                          controller.canSubmitDraft(action) &&
-                                          controller.validDraft(
-                                            composer.text,
-                                          ) &&
-                                          _hasDraftContent,
-                                      child: Text(
-                                        ComposerStrings.of(context)[action],
-                                      ),
-                                    ),
-                              ],
-                              icon: const Icon(Icons.arrow_drop_down),
-                            ),
-                          if (controller.canStop)
+                            _draftActions()
+                          else if (controller.canStop)
                             Tooltip(
                               message: s('stop'),
                               child: LiquidGlassButton(
@@ -853,6 +849,82 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       controller.attachments.isNotEmpty ||
       controller.references.isNotEmpty ||
       controller.resourceIds.isNotEmpty;
+
+  Widget _draftActions() {
+    final s = context.strings;
+    final label = ComposerStrings.of(context)['draftActions'];
+    return LiquidGlassMenuButton<String>(
+      key: const ValueKey('composer-submit-menu'),
+      semanticLabel: label,
+      useRootNavigator: true,
+      enabled: controller.valid,
+      onSelected: _submitAlternative,
+      onCanceled: () => _draftMenuSnapshot = null,
+      items: [
+        for (final action in ['steer', 'queue-add'])
+          if (controller.capabilities?.features.containsKey(action) == true)
+            LiquidGlassMenuItem(
+              value: action,
+              label: ComposerStrings.of(context)[action],
+              enabled:
+                  controller.canSubmitDraft(action) &&
+                  controller.validDraft(composer.text) &&
+                  _hasDraftContent,
+            ),
+      ],
+      builder: (_, open) {
+        void openMenu() {
+          if (open == null || !controller.valid) return;
+          _draftMenuSnapshot = (
+            controller.host.generation,
+            controller.live?.revision,
+            controller.live?.turnId,
+          );
+          open();
+        }
+
+        return LiquidGlassButtonGroup(
+          key: const ValueKey('composer-submit-actions'),
+          actions: [
+            LiquidGlassAction(
+              id: 'composer-draft-actions',
+              label: label,
+              icon: Icons.expand_more,
+              sfSymbol: 'chevron.down',
+              onPressed: open == null ? null : openMenu,
+              onLongPress: open == null ? null : openMenu,
+              longPressSemanticLabel: label,
+            ),
+            if (controller.canStop)
+              LiquidGlassAction(
+                id: 'composer-stop',
+                label: s('stop'),
+                icon: Icons.stop,
+                sfSymbol: 'stop.fill',
+                onPressed: () => perform(
+                  context,
+                  () => controller.run(controller.client.stop),
+                ),
+              )
+            else
+              LiquidGlassAction(
+                id: 'composer-send',
+                label: s('send'),
+                icon: Icons.arrow_upward,
+                sfSymbol: 'arrow.up',
+                onPressed:
+                    controller.canSend &&
+                        controller.uploadCancellation == null &&
+                        controller.validDraft(composer.text) &&
+                        _hasDraftContent
+                    ? _send
+                    : null,
+              ),
+          ],
+        );
+      },
+    );
+  }
 
   String _modelLabel(BuildContext context) {
     final s = ComposerStrings.of(context);

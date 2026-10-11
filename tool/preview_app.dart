@@ -76,6 +76,21 @@ class _PreviewClient extends FakeHostClient {
       ],
     });
   }
+  // Match the real attachment chooser's capability gate. Acceptance only opens
+  // and cancels that chooser; it does not select or upload a real device file.
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': {
+      'attachments': {
+        'available': sessionId == 'session-test' && agent == 'codex',
+      },
+    },
+  });
+
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) async* {
     if (sessionId.isNotEmpty) {

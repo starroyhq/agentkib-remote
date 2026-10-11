@@ -1,10 +1,16 @@
 # 本地交付
 
-原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.1.1`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
+原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.0`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 0.2.1 原生账号交付
+## 0.3.0 页面接入与回归
 
-当前版本为 `0.2.1+3`，账号登录、注册、密码恢复及双重验证已改为 Flutter 原生流程。当前组件锁定 pub.dev `0.1.1`，构建元数据记录包归档 SHA-256；切换依赖前生成的产物仍以各自 manifest 中的身份为准，需重新构建才会采用新身份。具体协议与验收见 [原生账号改造](NATIVE_AUTH.md)。
+当前源码版本为 `0.3.0+4`，组件为 pub.dev `0.2.0`，应用显示名仍为 AgentKib，应用标识使用 `ai.agentkib.remote` / `ai.agentkib.remote.dev`。本轮菜单、确认弹窗、输入弹层及系统输入回归记录见 [0.2.0 组件接入](GLASS_0_2_ADOPTION.md)。构建和设备验收分别记录，不能用下方旧安装包替代本轮交付。
+
+以下 0.2.1 及更早章节是对应版本交付时的历史状态。后续原生账号服务部署与 Remote 身份变更见 [Remote 命名与迁移](REMOTE_IDENTITY.md)；本轮组件接入不改动服务器，也不创建生产账号。
+
+## 历史 0.2.1 原生账号交付
+
+当时版本为 `0.2.1+3`，账号登录、注册、密码恢复及双重验证已改为 Flutter 原生流程。当时组件锁定 pub.dev `0.1.1`，构建元数据记录包归档 SHA-256；切换依赖前生成的产物仍以各自 manifest 中的身份为准，需重新构建才会采用新身份。具体协议与验收见 [原生账号改造](NATIVE_AUTH.md)。
 
 本机交付目录为 `build/delivery-native-auth/`：Android `AgentKib-0.2.1-prod-release.apk`、iPhone `AgentKib-0.2.1-prod-signed.ipa`，以及 `BUILD_INFO.json`、`SHA256SUMS.txt` 和 `INSTALL.md`。产物使用正式入口、`prod`、生产 API 默认地址；实际 App SHA 以交付 manifest 和二进制嵌入身份为准。
 

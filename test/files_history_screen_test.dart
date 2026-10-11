@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:agentkib_remote/history/history_search_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'files_test_support.dart';
@@ -64,6 +65,72 @@ void main() {
       host.dispose();
     });
   }
+  testWidgets('history glass filters support consecutive tap and long press', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    void expectFilterLabel(String label) {
+      expect(
+        find.bySemanticsLabel(RegExp(RegExp.escape(label))),
+        findsOneWidget,
+      );
+      // The same complete label is forwarded to the native capsule, where it
+      // replaces UIKit's accessibility label rather than merging with text.
+      final button = tester.widget<LiquidGlassButton>(
+        find.byWidgetPredicate(
+          (widget) => widget is LiquidGlassButton && widget.label == label,
+        ),
+      );
+      expect(button.semanticLabel, label);
+    }
+
+    final client = ContentClient();
+    final host = contentHost(client);
+    await tester.pumpWidget(shell(HistorySearchScreen(host: host)));
+    await tester.pumpAndSettle();
+    expectFilterLabel('Workspace: All');
+    await tester.longPress(find.text('Workspace: All'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Workspace').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Workspace: Workspace'), findsOneWidget);
+    expectFilterLabel('Workspace: Workspace');
+    await tester.tap(find.text('Agent: All'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('codex'));
+    await tester.pumpAndSettle();
+    expect(find.text('Agent: codex'), findsOneWidget);
+    expectFilterLabel('Agent: codex');
+    await tester.longPress(find.text('Workspace: Workspace'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    expect(find.text('Workspace: All'), findsOneWidget);
+    expectFilterLabel('Workspace: All');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    host.dispose();
+    semantics.dispose();
+  });
+
+  testWidgets('history filter closes when its host is revoked', (tester) async {
+    final client = ContentClient();
+    final host = contentHost(client);
+    await tester.pumpWidget(shell(HistorySearchScreen(host: host)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Agent: All'));
+    await tester.pumpAndSettle();
+    expect(find.text('codex'), findsOneWidget);
+    client.identity = contentAccess(approved: false);
+    host.synchronizeAccess();
+    await tester.pumpAndSettle();
+    expect(find.text('codex'), findsNothing);
+    expect(find.byType(SearchBar), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    host.dispose();
+  });
+
   testWidgets(
     'history selection returns only a verified reference and clears on revocation',
     (tester) async {

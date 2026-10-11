@@ -215,7 +215,7 @@ void main() {
       expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
       await tester.tap(submit);
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('Confirm'), findsOneWidget);
       expect(host.client, isNull);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
@@ -458,7 +458,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('computer-address-submit')));
     await tester.pumpAndSettle();
     expect(find.byType(ScannerScreen), findsNothing);
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Confirm'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());

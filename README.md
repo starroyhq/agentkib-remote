@@ -10,7 +10,7 @@ AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib
 
 固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。
 
-玻璃组件通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.1.1`，实际版本与归档 SHA-256 由提交的 `pubspec.lock` 固定，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要组件 Git 仓库、相邻目录或跨仓库访问凭据。构建身份中的 `AGENTKIB_GLASS_SHA` / 诊断导出的 `componentSha` 记录包归档 SHA-256。
+玻璃组件通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.0`，实际版本与归档 SHA-256 由提交的 `pubspec.lock` 固定，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要组件 Git 仓库、相邻目录或跨仓库访问凭据。构建身份中的 `AGENTKIB_GLASS_SHA` / 诊断导出的 `componentSha` 记录包归档 SHA-256。
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -61,7 +61,7 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
-当前 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
+当前 `0.3.0+4` 接入组件 `0.2.0`，页面接入与原生交互验收见 [玻璃升级记录](docs/GLASS_0_2_ADOPTION.md)。原 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
 
 ## 验证
 

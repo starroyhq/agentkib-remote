@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../files/content_strings.dart';
 import '../hosts/host_repository.dart';
@@ -178,8 +179,11 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                   '': s('all'),
                                   for (final v in workspaces) v.id: v.name,
                                 },
-                                changed: (value) =>
-                                    setState(() => workspace = value),
+                                changed: (value) {
+                                  if (mounted && model.current) {
+                                    setState(() => workspace = value);
+                                  }
+                                },
                               ),
                               _Filter(
                                 label: s('agent'),
@@ -188,8 +192,11 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                   '': s('all'),
                                   for (final v in agents) v: v,
                                 },
-                                changed: (value) =>
-                                    setState(() => agent = value),
+                                changed: (value) {
+                                  if (mounted && model.current) {
+                                    setState(() => agent = value);
+                                  }
+                                },
                               ),
                               _Filter(
                                 label: s('message'),
@@ -204,8 +211,11 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                   ])
                                     v: c(v),
                                 },
-                                changed: (value) =>
-                                    setState(() => kind = value),
+                                changed: (value) {
+                                  if (mounted && model.current) {
+                                    setState(() => kind = value);
+                                  }
+                                },
                               ),
                               FilterChip(
                                 label: Text(c('includeArchived')),
@@ -360,17 +370,20 @@ class _Filter extends StatelessWidget {
   final Map<String, String> values;
   final ValueChanged<String> changed;
   @override
-  Widget build(BuildContext context) => PopupMenuButton<String>(
-    initialValue: value,
+  Widget build(BuildContext context) => LiquidGlassMenuButton<String>(
+    label: '$label: ${values[value] ?? value}',
+    icon: Icons.expand_more,
+    sfSymbol: 'chevron.down',
+    useRootNavigator: true,
     onSelected: changed,
-    itemBuilder: (_) => [
+    items: [
       for (final entry in values.entries)
-        PopupMenuItem(value: entry.key, child: Text(entry.value)),
+        LiquidGlassMenuItem(
+          value: entry.key,
+          label: entry.value,
+          selected: entry.key == value,
+        ),
     ],
-    child: Chip(
-      label: Text('$label: ${values[value] ?? value}'),
-      avatar: const Icon(Icons.expand_more, size: 18),
-    ),
   );
 }
 

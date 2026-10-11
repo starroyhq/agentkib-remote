@@ -143,21 +143,23 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       return;
     }
     final epoch = host.generation;
-    final chosen = await showModalBottomSheet<String>(
+    final chosen = await showLiquidGlassAlert<String>(
       context: context,
       useRootNavigator: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final name in ['codex', 'claude-code'])
-              ListTile(
-                title: Text(name == 'codex' ? 'Codex' : 'Claude'),
-                onTap: () => Navigator.pop(ctx, name),
-              ),
-          ],
+      style: LiquidGlassAlertStyle.actionSheet,
+      title: Text(context.strings('newSession')),
+      actions: [
+        for (final name in ['codex', 'claude-code'])
+          LiquidGlassAlertAction(
+            label: name == 'codex' ? 'Codex' : 'Claude',
+            value: name,
+          ),
+        LiquidGlassAlertAction(
+          label: context.strings('cancel'),
+          value: 'cancel',
+          cancel: true,
         ),
-      ),
+      ],
     );
     if (chosen == null || !mounted || host.generation != epoch) return;
     setState(() => creating = true);

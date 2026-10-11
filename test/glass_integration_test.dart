@@ -115,7 +115,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('catalog-create')));
     await tester.pumpAndSettle();
     final sheetRoute = ModalRoute.of(tester.element(find.text('Codex')))!;
-    expect(sheetRoute, isA<ModalBottomSheetRoute<String>>());
+    expect(sheetRoute, isA<PopupRoute<String>>());
     expect(sheetRoute.navigator, same(rootNavigator));
     expect(rootRoute.isCurrent, isFalse);
     expect(find.text('Claude'), findsOneWidget);
