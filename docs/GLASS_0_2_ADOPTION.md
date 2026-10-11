@@ -13,7 +13,7 @@
 尚未完成：
 
 - **组件补丁：**`0.2.1` 未公开；公开 `0.2.0` 在 iOS 27 特定标签切换后颜色面板打开仍有问题。候选通过不能计作修复交付，需公开发布、固定锁文件、复验并重建最终产物。
-- **最新云端验收：**私有仓库 Actions 因付款失败或消费额度限制未启动全部作业。`f303ac0` / [38114473350](https://github.com/starroyhq/agentkib-flutter/actions/runs/38114473350) 的 quality、iOS 通过，Android 未启动；`d4c7704` / [38115497876](https://github.com/starroyhq/agentkib-flutter/actions/runs/38115497876) 未启动作业。check-run annotation 指向账单／额度，未分配 runner，**不是已执行测试失败**。未修改账单，也未将私有 App 源码上传到公开组件仓库。
+- **最新云端验收：**私有仓库 Actions 因付款失败或消费额度限制未启动全部作业。`f303ac0` / [38114473350](https://github.com/starroyhq/agentkib-flutter/actions/runs/38114473350) 的 quality、iOS 通过，Android 未启动；`d4c7704` / [38115497876](https://github.com/starroyhq/agentkib-flutter/actions/runs/38115497876) 及最新构建源码 `e16105a` / [38122054567](https://github.com/starroyhq/agentkib-flutter/actions/runs/38122054567) 未启动作业。check-run annotation 指向账单／额度，未分配 runner，**不是已执行测试失败**。未修改账单，也未将私有 App 源码上传到公开组件仓库。
 - **真机：**iPhone／Android 实体设备均未验收，没有对应 `ai.agentkib.remote` 的本轮已安装签名 IPA。中文候选词、触感、声音、VoiceOver／TalkBack、帧率与稳定内存仍待实机验证。
 
 最后完整通过的常规云端检查为 **`1c0247c` / [38112863767](https://github.com/starroyhq/agentkib-flutter/actions/runs/38112863767)**；最后完整通过的公开基线 iOS 26 原生检查为 **`53456f1` / [38109213119](https://github.com/starroyhq/agentkib-flutter/actions/runs/38109213119)**。它们不代表后续未启动作业已通过。
@@ -27,8 +27,8 @@
 | 组件归档 SHA-256 | `040832aa31d42382d0c43044d23ae22e0bb2b79ee9e854691b2026a9ba422783` |
 | 工具链 | Flutter `3.41.9` / Dart `3.11.5`；SDK 与实际系统运行时分别记录 |
 | 正式／开发身份 | `ai.agentkib.remote` / `ai.agentkib.remote.dev` |
-| 下列 APK／模拟器 ZIP 的 App SHA | `02de2aec1d3377d8c9e445aa211aa1e9577b7d84` |
-| 常规 CI／设备 Release 编译基线 | `1c0247c0433dfc2fdc74414a829147de8a2bc143` |
+| 下列三份最新本地产物的 App SHA | `e16105adcbbafb00d22b7057eccd3e8c692c7ad1` |
+| 最近完整常规 CI 基线 | `1c0247c0433dfc2fdc74414a829147de8a2bc143` |
 | iOS 26 原生 CI 基线 | `53456f17a8dbb3d03dd4858645a6a8c247442251` |
 
 正式验收按提交的 `pubspec.lock` 安装，不使用 sibling path、`pubspec_overrides.yaml` 或组件 Git checkout。`componentSha` / `AGENTKIB_GLASS_SHA` 表示锁文件中的 pub.dev 归档 SHA-256；源码或组件变化后重新记录产物身份。
@@ -69,8 +69,8 @@
 | iOS 27 原生检查 | helpers、嵌套弹层／tab 恢复、连续菜单／长按、controls、三种 wheel 日期、compact／inline 日期及实际页面分别通过；颜色剩余问题未计为通过，证据见附录 |
 | 独立 checkout CI | `1c0247c` / CI `38112863767`：quality、Android dev／prod、iOS 模拟器构建全部通过 |
 | Android 正式入口 | `prod` Release APK v2／v3 验签通过，专用 API 35 安装、冷启动通过 |
-| iOS 正式入口 | `Debug-prod` arm64 模拟器包，Xcode 临时签名与 Mach-O Keychain 权限核验通过；iOS 18.6／27 安装、冷启动，无 Keychain 启动错误 |
-| iPhone Release 编译 | 干净 `1c0247c`、公开 `0.2.0`、`Release-prod` 编译通过（58.2 秒），arm64 AOT、身份、最低 iOS 16 已核对；未签名、无 IPA、未安装 |
+| iOS 正式入口 | 最新 `e16105a` 的 `Debug-prod` arm64 模拟器包，Xcode 临时签名与 Mach-O Keychain 权限核验通过；iOS 18.6／26.5 安装、冷启动，无 Keychain 启动错误。旧 `02de2ae` 基线另有 iOS 27 冷启动记录 |
+| iPhone Release 编译 | 干净 `e16105a`、公开 `0.2.0`、`Release-prod` 编译通过（62.7 秒），arm64 AOT、身份、最低 iOS 16 已核对；未签名、无 IPA、未安装 |
 | 真实 iPhone／Android | 未执行 |
 
 页面回归还覆盖旧轮次选择、菜单打开时撤权、附件／历史引用保留、取消与重开。`367b1ba` 至 `53456f1` 的独立只读复查未发现新增行为缺陷。中文／emoji 注入不替代系统候选词；模拟器结果和订阅峰值不替代实机性能结论。
@@ -81,14 +81,17 @@ Android 可选 `convertFlutterSurfaceToImage` 截图会改变合成，曾出现 
 
 ## 可用基线产物与校验值
 
-文件位于 ignored `build/glass-0.2-delivery/`，入口 `lib/main.dart`，`prod`、生产地址、`0.3.0+4`，源码为上表 `02de2ae…`，组件为公开 `0.2.0`。**它们不是待发布 `0.2.1` 的最终产物。**
+最新文件位于 ignored `build/remote-0.3.0-public-baseline/`，入口 `lib/main.dart`，`prod`、生产地址、`0.3.0+4`，从干净 `e16105a…` checkout 构建，组件为公开 `0.2.0`，没有本地依赖覆盖。三份二进制均核对嵌入的 App／组件身份。**它们不是待发布 `0.2.1` 的最终产物。**
 
 | 文件 | 构建／签名与用途 | SHA-256 |
 | --- | --- | --- |
-| `AgentKib-0.3.0-prod-release.apk` | `ai.agentkib.remote`，Release；本机 Debug 证书内测直装，非商店签名 | `8f5a3fbe78bafee36f4c024dab5a58c1ab9c7c1f1d1552b8564d106363349845` |
-| `AgentKib-0.3.0-prod-ios-simulator.zip` | `ai.agentkib.remote`，`Debug-prod` arm64 模拟器包；不能安装到实体 iPhone | `1938c57253db7e4af3e895862f66e957b3cfc120acd3de38827f72f00fde2aa9` |
+| `AgentKib-0.3.0-e16105a-public-0.2.0-prod-release.apk` | `ai.agentkib.remote`，Release；本机 Debug 证书内测直装，非商店签名 | `8594a47065ac637ecef6f9ae9a18a1fe291d6cbab96ac415c36565285eb8319d` |
+| `AgentKib-0.3.0-e16105a-public-0.2.0-prod-ios-simulator.zip` | `ai.agentkib.remote`，`Debug-prod` arm64 模拟器包；不能安装到实体 iPhone | `539f86487b9f3e0aeae61e9fdb55010d045e95ba085cdd8224f54ad21a11da57` |
+| `AgentKib-0.3.0-e16105a-public-0.2.0-prod-ios-device-unsigned.zip` | `Release-prod` arm64 AOT、无签名 `Runner.app`；编译产物，不能直接安装 | `2d6cde506144055d374354c25ff6057bf2d87b66b0c7ab80d2b86ae765370b53` |
 
-同目录 `BUILD_INFO.json`、`SHA256SUMS.txt`、`INSTALL.md` 保存完整身份、核验及安装说明。iPhone 无签名编译证据在 `ios-device-release-baseline/`；旧 `com.agentkib.mobile` IPA 不证明当前身份的签名或安装。
+同目录 `BUILD_INFO.json`、`SHA256SUMS.txt`、`INSTALL.md` 保存完整身份、核验及安装说明。Android API 35、iOS 18.6／26.5 的冷启动日志和系统截图也保存在此目录；启动核验没有登录或修改生产账号。后续文档提交不改变这些产物的源码 SHA。
+
+旧 `02de2ae` 安装包和此前验收证据仍保留在 `build/glass-0.2-delivery/`，不覆盖、不作为最新下载入口；其中 `ios-device-release-baseline/` 是旧 `1c0247c` 编译记录。旧 `com.agentkib.mobile` IPA 不证明当前身份的签名或安装。
 
 正式入口模拟器包用 `CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-` 让 Xcode 写入应用／Keychain entitlement；关闭签名仅适合编译或内存测试宿主。CI 修正 `cdd4418` / [38110484350](https://github.com/starroyhq/agentkib-flutter/actions/runs/38110484350) 实际下载的 `Debug-dev` 包也已独立验签，核对 Mach-O 权限／DER 段，并在 iOS 18.6 冷启动通过，证据为 `ci-signed-simulator-*`。
 
@@ -144,15 +147,16 @@ iOS 命令只验证编译，不生成可直装 IPA；模拟器正式入口签名
 
 ## 附录：证据索引与候选诊断
 
-公开基线的 ignored 证据：
+公开基线的 ignored 证据（下表“原交付目录”指 `build/glass-0.2-delivery/`）：
 
 | 内容 | 路径 |
 | --- | --- |
-| iOS 26 的 6 组件＋1 页面 | `build/glass-ci-components-4/`、`build/glass-ci-pages-4/`；交付目录 `baseline-0.2.0-*` |
-| Android 正常页面、身份与系统截图 | 交付目录 `android-fallback-page-flow-*`、`android-normal-surface-*.png` |
-| iOS 18.6 正常页面 | 交付目录 `ios18-normal-page-flow/` |
+| iOS 26 的 6 组件＋1 页面 | `build/glass-ci-components-4/`、`build/glass-ci-pages-4/`；原交付目录 `baseline-0.2.0-*` |
+| Android 正常页面、身份与系统截图 | 原交付目录 `android-fallback-page-flow-*`、`android-normal-surface-*.png` |
+| iOS 18.6 正常页面 | 原交付目录 `ios18-normal-page-flow/` |
 | iOS 27 已通过子项 | `build/` 下的 `glass-components-2.xcresult`、`glass-date-probe.xcresult`、`glass-pages-4.xcresult`、`glass-date-styles-1.xcresult` |
-| 签名与设备编译 | 交付目录 `ci-signed-simulator-*`、`ios-device-release-baseline/` |
+| 历史签名与设备编译 | 原交付目录 `ci-signed-simulator-*`、`ios-device-release-baseline/` |
+| 最新三份构建与冷启动 | `build/remote-0.3.0-public-baseline/` |
 
 以下只用于诊断，**没有改动主 App 的公开依赖，不是正式补丁接入或最终产物**：
 
@@ -162,5 +166,9 @@ iOS 命令只验证编译，不生成可直装 IPA；模拟器正式入口签名
 | `6730b45`，组件 catalog 云端 iOS 26.5 | [38113680500](https://github.com/starroyhq/flutter-adaptive-liquid-glass/actions/runs/38113680500) 色盘未呈现，已有完整 touchDown／touchUpInside／primaryActionTriggered，不能归因为未点击；未靠重复点击或放宽断言绕过 |
 | 固定 `e07b64ce37940acecf06d742f8a0416cb2319cb6`，App 专项宿主、iOS 27 | 严格日期／颜色／标签往返单项通过，121.387 秒；`build/glass-candidate-021-e07b64c/` |
 | 同一 `e07b64c`，App 专用 iOS `26.5 (23F73)`、SDK `27.0` | 严格单项通过，119.357 秒；`GLASS_ACCEPTANCE_PAGES=false` 合成专项宿主，**不是实际页面回归**；`build/glass-candidate-021-e07b64c-ios26/` |
+| 固定 `e142e8c939adb3cd3682cff92fc6361f423e1527`，App 专项宿主、iOS `26.5 (23F73)`、SDK `27.0` | 严格日期／颜色／标签单项通过，117.656 秒；组件候选的云端 catalog 仍失败，未发布。`build/glass-candidate-021-e142e8c-ios26/` |
+| 同一 `e142e8c` 的云端 SDK 26.5 示例 App，原始二进制安装到全新本地 iOS `26.5 (23F73)` 设备，UI runner 使用 SDK 27 | 原严格 catalog 单项 `1/1` 通过，34.886 秒；首次打开、关闭、tab 重建后重开均通过。归档、构建目录和安装目录的文件摘要一致。仅说明 SDK 26.5 App 加首次设备状态不足以解释云端失败；云端 runtime／runner／环境仍不同。`build/glass-cloud-sdk-cold-e142e8c/` |
 
 两次 e07 的 App 宿主基线为 `cdd4418128ca265362e5efa6c7ed5c3c24649548`，未改变定位器、增加触摸重试或放宽断言；日期三模式、首次开颜色面板、真实拖动、关闭／取消、主题和标签恢复均验证，颜色名称及回调次数不硬编码。本机 iOS 26.5 构建 `23F73` 与云端 `23F77`、App 专项宿主与组件 catalog 都不同，不能用本机候选通过覆盖云端失败或代替公开包复验。
+
+面向补丁版本的强化 Swift 回归已保存到 ignored `build/pending-glass-0.2.1/strict-native-regression.patch`，源文件摘要为 `ed241d9412997cffc8df9d2b62a320e745bef6eafa109464e6f7b8105616b800`。App 主工作区保留公开 `0.2.0` 的已提交测试；待组件公开发布后应用补丁、更新锁文件、执行完整回归并重建，不把未发布候选要求混入当前公开基线。

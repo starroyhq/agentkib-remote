@@ -6,6 +6,14 @@
 
 当前源码版本为 `0.3.0+4`，组件为 pub.dev `0.2.0`，应用显示名仍为 AgentKib，应用标识使用 `ai.agentkib.remote` / `ai.agentkib.remote.dev`。本轮菜单、确认弹窗、输入弹层及系统输入回归记录见 [0.2.0 组件接入](GLASS_0_2_ADOPTION.md)。构建和设备验收分别记录，不能用下方旧安装包替代本轮交付。
 
+最新公开依赖基线位于本机 `build/remote-0.3.0-public-baseline/`，三份产物均由干净提交 `e16105adcbbafb00d22b7057eccd3e8c692c7ad1`、正式入口 `lib/main.dart`、生产地址构建，无本地组件覆盖：
+
+- `AgentKib-0.3.0-e16105a-public-0.2.0-prod-release.apk`：Android Release，本机 Debug 证书供内测安装，API 35 冷启动通过。
+- `AgentKib-0.3.0-e16105a-public-0.2.0-prod-ios-simulator.zip`：arm64 `Debug-prod`，Xcode 临时签名；iOS 18.6／26.5 冷启动通过。
+- `AgentKib-0.3.0-e16105a-public-0.2.0-prod-ios-device-unsigned.zip`：arm64 `Release-prod` AOT 无签名 App；编译通过，不能直装 iPhone。
+
+完整身份、校验值和安装说明保存在同目录 `BUILD_INFO.json`、`SHA256SUMS.txt`、`INSTALL.md`，摘要也记录在 [产物表](GLASS_0_2_ADOPTION.md#可用基线产物与校验值)。**组件 `0.2.1` 尚未发布，颜色面板专项问题仍由组件任务排查；本轮尚未完成补丁接入和真机验收。** 私有仓库最新 CI 因账单／额度限制未启动，不能把本地构建当作云端检查通过。后续仅文档提交不改变产物的实际源码身份。
+
 以下 0.2.1 及更早章节是对应版本交付时的历史状态。后续原生账号服务部署与 Remote 身份变更见 [Remote 命名与迁移](REMOTE_IDENTITY.md)；本轮组件接入不改动服务器，也不创建生产账号。
 
 ## 历史 0.2.1 原生账号交付
