@@ -2,7 +2,13 @@
 
 原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.1`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 0.3.0+6 主标签切换修复
+## 0.3.0+7 界面文案标点
+
+源码 `1fdc08fafeff2147fd77a71d38df69f893176bd9`，组件继续固定公开 `0.2.1`。452 条四语言界面提示及 15 条 iOS 权限说明移除最末句号；多句说明中间的断句、问号、省略号及用户／Agent 正文不变。未引入全局文本过滤或业务逻辑变更。已有 21 处精确文案断言同步更新；`flutter analyze`、278 项 App 测试、Swift 测试语法与五份 iOS 本地化配置校验通过，独立差异复核确认只改文案末尾。
+
+本机 Release 产物目录为 `build/ui-copy-0.3.0+7/`，Android APK 与开发签名 iOS IPA 均从独立干净 checkout、正式入口、生产地址构建通过；准确文件名、SHA-256、签名及安装状态保存在各平台子目录的 `BUILD_INFO.json` 和 `SHA256SUMS.txt`。iOS 严格深度验签、AOT 身份及 15 条编译后权限文案校验通过，已向现有 iPhone 原地安装，安装命令返回成功；设备锁屏拒绝启动，尚未复核设备内版本和运行状态。Android 未安装实体设备。本次纯文案调整未重新执行完整原生交互套件，不复用旧结果宣称本轮设备交互通过。
+
+## 历史 0.3.0+6 主标签切换修复
 
 三个主标签改为即时切换并提供独立主题背景，详情页仍保留原有转场。源码 `44994fb693b2a730813084bd2d144bda551dfc43`，组件继续固定公开 `0.2.1`；本轮测试与安装记录见 [标签切换修复](TAB_NAVIGATION_FIX.md)。下方旧包不包含此修复。
 
