@@ -2,7 +2,22 @@
 
 原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.1`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 0.3.0+8 会话目录过滤修复
+## 0.3.0+9 Agent 来源图标
+
+源码 `defa645d1aabfa0cda110a72278e1610eb964e4f`，组件仍为公开 `0.2.1`，未新增依赖。复用 Web 的 9 种 Agent 图标与规范名称，补齐会话列表、来源筛选、会话页头和历史搜索；未知来源保留原名称及通用图标，筛选和请求继续使用原始 Agent ID。素材及 MIT 许可见 `assets/agents/`，使用系统 WebKit 从原 SVG 生成三档透明 PNG，避免 CoreSVG 路径错误及低分辨率滤镜栅格化。
+
+`flutter analyze --no-pub` 无问题；`flutter test --no-pub --reporter expanded` 全部 299 项通过。最终资产另通过资源解码/主题/语义测试与实际目录 Widget 截图检查，独立浏览器对照确认全部来源图标正常。这些检查不代替完整原生交互回归。
+
+iPhone 产物来自独立干净 checkout、正式入口和生产地址，沿用已有开发签名和登记设备 profile：
+
+- `build/agent-identity-0.3.0+9/ios/AgentKib-0.3.0+9-defa645-glass-0.2.1-prod-development-signed.ipa`
+- SHA-256：`e7bcfee3bdadae51f030a99fe2001b1c91b8dd19ae7d33c54246b5a2e00ed4a1`
+- arm64 Release AOT、27 个打包图标、许可、嵌入身份、严格深度签名和归档完整性核对通过
+- 已原地安装用户 iPhone 并成功启动，设备查询确认为 `0.3.0` / 构建号 `9`；原应用数据保留
+
+同目录保存构建、签名、安装和启动日志、`BUILD_INFO.json`、`SHA256SUMS.txt`、Widget 截图。本轮未重新生成 Android 包、未执行完整真机交互回归，未部署服务器或发布商店。
+
+## 历史 0.3.0+8 会话目录过滤修复
 
 源码 `af49af3aa0bc55e3a264c786d799d9f9799d6a68`，包含 `6ae61a7` 的目录与访问隔离修复，组件继续锁定公开 `0.2.1`。按 Web 规则从列表、搜索、分组、筛选和空状态排除 `auxiliary` / `execution`，保留来源未知与普通分叉会话；旧链接不能绕过，目录刷新后关闭已被排除的会话，不停止或重放任务，未决回执身份继续保留。修复代码通过 `flutter analyze` 和 294 项 App 测试；本次随后只递增构建号。
 
@@ -11,7 +26,7 @@
 - `android/AgentKib-0.3.0+8-af49af3-glass-0.2.1-prod-release.apk`：Release AOT，沿用本机内测签名；实际包名和构建号、三架构 AOT、16 KiB 对齐、签名及嵌入的源码/组件身份、生产地址均通过核对
 - `ios/AgentKib-0.3.0+8-af49af3-glass-0.2.1-prod-development-signed.ipa`：arm64 Release AOT，沿用已有开发签名与登记设备 profile；21 个嵌套项签名、严格深度验签、归档完整性、版本和嵌入身份核对通过，仅供登记设备直装
 
-各平台子目录保存 `BUILD_INFO.json`、`SHA256SUMS.txt`、metadata 与构建日志。本轮只构建和静态验包，**尚未安装到 iPhone 或 Android，也未执行本轮真机回归**；没有部署服务器、发布 TestFlight 或商店。
+各平台子目录保存 `BUILD_INFO.json`、`SHA256SUMS.txt`、metadata 与构建日志。首轮完成构建和静态验包，随后按用户要求已原地安装 iPhone、成功启动并确认设备版本 `0.3.0+8`；Android 未安装，也未执行本轮完整真机回归。没有部署服务器、发布 TestFlight 或商店。
 
 ## 历史 0.3.0+7 界面文案标点
 
