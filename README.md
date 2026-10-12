@@ -61,7 +61,7 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
-当前 `0.3.0+5` 接入公开组件 `0.2.1`，正式回归与新产物记录见 [组件补丁接入](docs/GLASS_0_2_1_ADOPTION.md)。此前 `0.2.0` 的页面迁移见 [历史玻璃升级记录](docs/GLASS_0_2_ADOPTION.md)。原 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
+当前 `0.3.0+6` 修复主标签切换残留旧页面，记录见 [标签切换修复](docs/TAB_NAVIGATION_FIX.md)。公开组件仍为 `0.2.1`，此前完整回归见 [组件补丁接入](docs/GLASS_0_2_1_ADOPTION.md)。此前 `0.2.0` 的页面迁移见 [历史玻璃升级记录](docs/GLASS_0_2_ADOPTION.md)。原 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
 
 ## 验证
 

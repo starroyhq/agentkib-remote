@@ -2,7 +2,11 @@
 
 原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.2.1`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 0.3.0+5 公开组件补丁接入
+## 0.3.0+6 主标签切换修复
+
+三个主标签改为即时切换并提供独立主题背景，详情页仍保留原有转场。源码 `44994fb693b2a730813084bd2d144bda551dfc43`，组件继续固定公开 `0.2.1`；本轮测试与安装记录见 [标签切换修复](TAB_NAVIGATION_FIX.md)。下方旧包不包含此修复。
+
+## 历史 0.3.0+5 公开组件补丁接入
 
 源码接入 pub.dev `0.2.1`，锁文件固定公开包归档，沿用生产地址与 Remote 身份。干净提交 `e6f0fc3706255be01191047d688fc9cc58abce45` 的新 APK、模拟器 App 与无签名设备 AOT ZIP 已保存到本机 `build/remote-0.3.0-glass-0.2.1/`；272 项 App 测试、71 项协议测试、四项 fallback 回归及 Android／iOS 18／iOS 26 正式入口冷启动通过。
 
