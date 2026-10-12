@@ -297,7 +297,7 @@ void main() {
       expect(calls, 1);
       expect((jsonDecode(shared!) as Map)['eventLimit'], 200);
       expect(log.length, 1);
-      expect(find.text('Share action completed.'), findsNothing);
+      expect(find.text('Share action completed'), findsNothing);
       await tester.tap(find.byKey(const Key('export-diagnostics')));
       await tester.pumpAndSettle();
       expect(calls, 2);
@@ -330,7 +330,7 @@ void main() {
       pending.complete(DiagnosticShareOutcome.completed);
       await tester.pumpAndSettle();
       expect(log.length, 0);
-      expect(find.text('Share action completed.'), findsNothing);
+      expect(find.text('Share action completed'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -354,7 +354,7 @@ void main() {
       expect(events(log).single['category'], 'platform');
       expect(events(log).single['source'], 'export');
       expect(log.exportJson(), isNot(contains('secret-token')));
-      expect(find.text('Unable to open sharing. Try again.'), findsOneWidget);
+      expect(find.text('Unable to open sharing. Try again'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

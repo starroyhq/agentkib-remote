@@ -250,7 +250,7 @@ void main() {
       client.publish();
       await tester.pumpAndSettle();
       expect(
-        find.text('Agent is working. You can prepare your next message.'),
+        find.text('Agent is working. You can prepare your next message'),
         findsOneWidget,
       );
       expect(
@@ -262,11 +262,11 @@ void main() {
       client.publish(connected: false);
       await tester.pumpAndSettle();
       expect(
-        find.text('Restoring connection… You can keep editing your draft.'),
+        find.text('Restoring connection… You can keep editing your draft'),
         findsOneWidget,
       );
       expect(
-        find.text('Agent is working. You can prepare your next message.'),
+        find.text('Agent is working. You can prepare your next message'),
         findsNothing,
       );
       client.identity = Access.fromJson({
@@ -278,7 +278,7 @@ void main() {
       client.publish();
       await tester.pumpAndSettle();
       expect(
-        find.text('Read only — this device has no sending permission.'),
+        find.text('Read only — this device has no sending permission'),
         findsOneWidget,
       );
       expect(_composer(tester).controller!.text, 'Keep this draft');
@@ -403,7 +403,7 @@ void main() {
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(find.byType(ErrorNotice), findsOneWidget);
       expect(
-        find.text('Restoring connection… You can keep editing your draft.'),
+        find.text('Restoring connection… You can keep editing your draft'),
         findsOneWidget,
       );
       final failedReads = client.accessReads;
@@ -454,7 +454,7 @@ void main() {
               .data;
       expect(
         find.text(
-          'The host has accepted the settings; application is pending.',
+          'The host has accepted the settings; application is pending',
         ),
         findsOneWidget,
       );
@@ -475,7 +475,7 @@ void main() {
       );
       expect(
         find.text(
-          'The host has accepted the settings; application is pending.',
+          'The host has accepted the settings; application is pending',
         ),
         findsOneWidget,
       );

@@ -29,11 +29,11 @@
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>扫描电脑连接二维码，或拍摄需要发送到会话的图片。</string>
+	<string>扫描电脑连接二维码，或拍摄需要发送到会话的图片</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>选择需要发送到电脑会话的图片。</string>
+	<string>选择需要发送到电脑会话的图片</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>在你确认后连接同一局域网内的 AgentKib 电脑。</string>
+	<string>在你确认后连接同一局域网内的 AgentKib 电脑</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key><false/>

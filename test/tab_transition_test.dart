@@ -17,7 +17,7 @@ import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
 
-const _selectComputer = 'Choose a computer to view conversations.';
+const _selectComputer = 'Choose a computer to view conversations';
 const _firstComputer = 'Connect your first computer';
 const _login = 'Sign in / Create account';
 

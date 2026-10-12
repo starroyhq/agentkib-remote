@@ -1123,10 +1123,10 @@ class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
       'unavailable': ['Unavailable', '不可用', '不可用', '利用不可'],
       'compacting': ['Compacting', '正在压缩上下文', '正在壓縮上下文', 'コンテキストを圧縮中'],
       'offline': [
-        'Disconnected. These values are from an earlier report.',
-        '连接已断开，以下数值来自历史报告。',
-        '連線已中斷，以下數值來自歷史報告。',
-        '切断されています。値は以前のレポートです。',
+        'Disconnected. These values are from an earlier report',
+        '连接已断开，以下数值来自历史报告',
+        '連線已中斷，以下數值來自歷史報告',
+        '切断されています。値は以前のレポートです',
       ],
       'tokens': [
         'Tokens used / context window',

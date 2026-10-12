@@ -698,8 +698,8 @@ final class RemotePageUITests: XCTestCase {
 final class RemoteEmptyTabUITests: XCTestCase {
   private let app = XCUIApplication()
   private let computerPrompt = "连接你的第一台电脑"
-  private let sessionPrompt = "选择电脑以查看会话。"
-  private let accountPrompt = "登录以查找你的电脑。每台电脑仍需独立配对授权。"
+  private let sessionPrompt = "选择电脑以查看会话"
+  private let accountPrompt = "登录以查找你的电脑。每台电脑仍需独立配对授权"
   private let computerActions = ["computers-scan", "computers-connect"]
 
   override func setUpWithError() throws {

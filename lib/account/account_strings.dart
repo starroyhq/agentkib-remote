@@ -49,10 +49,10 @@ class AccountStrings {
     'created': ['Created', '创建时间', '建立時間', '作成日時'],
     'expires': ['Expires', '到期时间', '到期時間', '有効期限'],
     'sessionHint': [
-      'Revoke this sign-in session? Remote computer pairing must be revoked separately.',
-      '撤销此登录会话？电脑远控配对仍需单独撤销。',
-      '撤銷此登入工作階段？電腦遠端配對仍需個別撤銷。',
-      'このログインセッションを取り消しますか？コンピュータのペアリングは別途取り消してください。',
+      'Revoke this sign-in session? Remote computer pairing must be revoked separately',
+      '撤销此登录会话？电脑远控配对仍需单独撤销',
+      '撤銷此登入工作階段？電腦遠端配對仍需個別撤銷',
+      'このログインセッションを取り消しますか？コンピュータのペアリングは別途取り消してください',
     ],
     'event_mobile_login': [
       'Remote app sign-in',

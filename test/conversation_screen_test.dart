@@ -104,7 +104,7 @@ void main() {
     expect(find.byType(MessageCard), findsNothing);
     expect(
       find.text(
-        'Computer disconnected or changed. Return to the conversation list.',
+        'Computer disconnected or changed. Return to the conversation list',
       ),
       findsOneWidget,
     );
@@ -301,7 +301,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('Disconnected. These values are from an earlier report.'),
+        find.text('Disconnected. These values are from an earlier report'),
         findsOneWidget,
       );
       expect(find.text('Latest report'), findsNothing);

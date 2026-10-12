@@ -271,7 +271,7 @@ void main() {
       account.change('account_b');
       await tester.pump();
       expect(find.text('iOS app · Current'), findsNothing);
-      expect(find.text('Please sign in again.'), findsOneWidget);
+      expect(find.text('Please sign in again'), findsOneWidget);
       expect(find.byIcon(Icons.logout), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -305,7 +305,7 @@ void main() {
     account.change(null);
     await tester.pumpAndSettle();
     expect(find.text('synthetic-setup-key'), findsNothing);
-    expect(find.text('Please sign in again.'), findsOneWidget);
+    expect(find.text('Please sign in again'), findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

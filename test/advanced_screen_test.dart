@@ -243,18 +243,18 @@ void main() {
       verifyNever(() => controller.run(any()));
       expect(
         find.text(
-          'The host cannot confirm the previous execution yet. Do not resend it.',
+          'The host cannot confirm the previous execution yet. Do not resend it',
         ),
         findsOneWidget,
       );
-      expect(find.text('Execution state verified.'), findsNothing);
+      expect(find.text('Execution state verified'), findsNothing);
       when(
         () => controller.reconcileManaged(),
       ).thenAnswer((_) async => ControlResult.fromJson({'reconciled': true}));
       await tester.ensureVisible(reconcile);
       await tester.tap(reconcile);
       await tester.pumpAndSettle();
-      expect(find.text('Execution state verified.'), findsOneWidget);
+      expect(find.text('Execution state verified'), findsOneWidget);
       access = Access.fromJson({
         'status': 'approved',
         'experimentalEnabled': true,
@@ -291,7 +291,7 @@ void main() {
       await tester.pump();
       expect(
         find.text(
-          'The conversation changed. Reload this form before submitting.',
+          'The conversation changed. Reload this form before submitting',
         ),
         findsWidgets,
       );
