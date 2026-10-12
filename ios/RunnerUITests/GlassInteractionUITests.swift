@@ -691,6 +691,123 @@ final class RemotePageUITests: XCTestCase {
   }
 }
 
+/// Real signed-out, unpaired App pages. Compile the Debug-dev host with both
+/// GLASS_ACCEPTANCE_PAGES and GLASS_ACCEPTANCE_EMPTY enabled. XCTest waits for
+/// system idle, so this verifies settled UIKit/Flutter composition, not the
+/// first transition frame (which is covered by the Widget regression test).
+final class RemoteEmptyTabUITests: XCTestCase {
+  private let app = XCUIApplication()
+  private let computerPrompt = "连接你的第一台电脑"
+  private let sessionPrompt = "选择电脑以查看会话。"
+  private let accountPrompt = "登录以查找你的电脑。每台电脑仍需独立配对授权。"
+  private let computerActions = ["computers-scan", "computers-connect"]
+
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    app.launch()
+    expectPage("电脑")
+    record("Empty App initial computer page")
+  }
+
+  override func tearDownWithError() throws {
+    if let run = testRun, run.totalFailureCount > 0 {
+      record("Empty App tab failure")
+    }
+    app.terminate()
+  }
+
+  func testUnpairedTabsReplacePreviousContentInBothThemes() {
+    for appearance in ["浅色", "深色"] {
+      selectTab("我的")
+      touch(app.buttons[appearance].firstMatch)
+      let theme = app.buttons[appearance].firstMatch
+      let selected = NSPredicate { _, _ in theme.exists && theme.isSelected }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)], timeout: 15), .completed,
+                     "The requested App appearance must be applied")
+      expectPage("我的")
+      selectTab("电脑")
+      record("Empty App \(appearance) computer page")
+      for cycle in 1...2 {
+        for destination in ["会话", "我的", "会话", "电脑"] {
+          selectTab(destination)
+          record("Empty App \(appearance) cycle \(cycle) \(destination)")
+        }
+      }
+    }
+  }
+
+  private func text(_ label: String) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+  }
+
+  private func expectPage(_ label: String) {
+    let expected = ["电脑": computerPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
+    let tab = app.tabBars.buttons[label].firstMatch
+    let current = text(expected)
+    let arrived = NSPredicate { [self] _, _ in
+      tab.exists && tab.isSelected && current.exists && !current.frame.isEmpty
+        && app.frameAboveKeyboard.contains(current.frame.insetBy(dx: 1, dy: 1))
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 25), .completed,
+                   "Native tab selection and actual page content must both be \(label)")
+    for oldPrompt in [computerPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected {
+      XCTAssertFalse(text(oldPrompt).exists, "A previous page's Flutter text remains after selecting \(label): \(oldPrompt)")
+    }
+    for identifier in computerActions {
+      let action = app.buttons.matching(identifier: identifier).firstMatch
+      if label == "电脑" {
+        XCTAssertTrue(action.exists && action.isEnabled && !action.frame.isEmpty,
+                      "The computer page must own its actual native action: \(identifier)")
+      } else {
+        XCTAssertFalse(action.exists, "A previous computer page's native action remains on \(label): \(identifier)")
+      }
+    }
+    XCTAssertEqual(text("外观").exists, label == "我的", "Account-only content must not remain on another tab")
+    XCTAssertEqual(app.buttons["登录"].firstMatch.exists, label == "我的", "Only the current unpaired account page has its native sign-in button")
+    // The EmptyState icon is decorative and has no accessibility element. Its
+    // disappearance is reviewed in these actual screenshots; the Widget test
+    // separately asserts removal of the icon subtree on the first frame.
+  }
+
+  private func selectTab(_ label: String) {
+    touch(app.tabBars.buttons[label].firstMatch)
+    expectPage(label)
+  }
+
+  private func touch(_ item: XCUIElement) {
+    var previous = CGRect.null
+    var stable = 0
+    let ready = NSPredicate { [self] _, _ in
+      guard item.exists && item.isEnabled else { return false }
+      let frame = item.frame
+      guard !frame.isEmpty && app.frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1)) else { return false }
+      stable = frame == previous ? stable + 1 : 0
+      previous = frame
+      return stable >= 2
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 25), .completed,
+                   "A visible stable system-input target is required: \(item)")
+    if item.isHittable {
+      item.tap()
+    } else {
+      record("Empty App measured-center touch: \(item.label)")
+      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+  }
+
+  private func record(_ name: String) {
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    let tree = XCTAttachment(string: app.debugDescription)
+    tree.name = "\(name) accessibility tree"
+    tree.lifetime = .keepAlways
+    add(tree)
+  }
+}
+
 private extension XCUIApplication {
   var frameAboveKeyboard: CGRect {
     var visible = frame

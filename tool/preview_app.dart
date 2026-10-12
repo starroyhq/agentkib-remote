@@ -22,7 +22,11 @@ Future<void> main() async {
     secrets,
     clientFactory: (connection, _, _) => _PreviewClient(connection),
   );
-  await host.connect('https://preview.example.test', name: 'MacBook · 合成工作区');
+  // Exercise the actual signed-out, unpaired pages without credentials or a
+  // connection. This compile-time fixture flag is confined to this Debug host.
+  if (!const bool.fromEnvironment('GLASS_ACCEPTANCE_EMPTY')) {
+    await host.connect('https://preview.example.test', name: 'MacBook · 合成工作区');
+  }
   final account = AccountRepository(
     config: AppConfig.environment(),
     store: secrets,

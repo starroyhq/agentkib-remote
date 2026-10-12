@@ -17,6 +17,9 @@ Future<void> main() async {
     await pages.main();
     return;
   }
+  if (const bool.fromEnvironment('GLASS_ACCEPTANCE_EMPTY')) {
+    throw StateError('Empty-page acceptance requires the actual pages host.');
+  }
   runApp(const GlassAcceptanceApp());
 }
 

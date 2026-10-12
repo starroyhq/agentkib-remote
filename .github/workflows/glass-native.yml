@@ -38,10 +38,16 @@ jobs:
         include:
           - scope: components
             pages: 'false'
+            empty: 'false'
             test_class: GlassInteractionUITests
           - scope: pages
             pages: 'true'
+            empty: 'false'
             test_class: RemotePageUITests
+          - scope: empty-tabs
+            pages: 'true'
+            empty: 'true'
+            test_class: RemoteEmptyTabUITests
     steps:
       - uses: actions/checkout@v4
       - name: Require arm64
@@ -57,6 +63,7 @@ jobs:
           flutter build ios --simulator --debug --config-only --no-pub
           --flavor dev --dart-define=AGENTKIB_DEV=true
           --dart-define=GLASS_ACCEPTANCE_PAGES=${{ matrix.pages }}
+          --dart-define=GLASS_ACCEPTANCE_EMPTY=${{ matrix.empty }}
           -t tool/glass_acceptance_app.dart
       - run: pod install --deployment
         working-directory: ios

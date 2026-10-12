@@ -56,10 +56,16 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         routes: [
           GoRoute(
             path: '/computers',
-            builder: (_, _) => const ComputersScreen(),
+            pageBuilder: (_, state) => _tabPage(state, const ComputersScreen()),
           ),
-          GoRoute(path: '/sessions', builder: (_, _) => const CatalogScreen()),
-          GoRoute(path: '/account', builder: (_, _) => const AccountScreen()),
+          GoRoute(
+            path: '/sessions',
+            pageBuilder: (_, state) => _tabPage(state, const CatalogScreen()),
+          ),
+          GoRoute(
+            path: '/account',
+            pageBuilder: (_, state) => _tabPage(state, const AccountScreen()),
+          ),
         ],
       ),
       GoRoute(
@@ -117,6 +123,22 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       ),
     ),
   );
+
+  // Peer tabs replace one another atomically. A detail-page transition would
+  // keep the previous tab painting behind the new tab during its animation.
+  NoTransitionPage<void> _tabPage(GoRouterState state, Widget child) =>
+      NoTransitionPage<void>(
+        key: state.pageKey,
+        name: state.name ?? state.path,
+        restorationId: state.pageKey.value,
+        child: Builder(
+          builder: (context) => ColoredBox(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: child,
+          ),
+        ),
+      );
+
   @override
   void initState() {
     super.initState();
