@@ -8,6 +8,7 @@ import '../core/providers.dart';
 import '../core/secret_store.dart';
 import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
+import '../core/session_visibility.dart';
 
 class SecureHostCredentials implements CredentialStore {
   SecureHostCredentials(this.store);
@@ -71,7 +72,20 @@ class HostRepository extends ChangeNotifier {
   AgentKibClient? client;
   SavedHost? current;
   Access? access;
-  ConversationCatalog? catalog;
+  ConversationCatalog? _catalog;
+  Set<String> _excludedSessionIds = {};
+  ConversationCatalog? get catalog => _catalog;
+  set catalog(ConversationCatalog? value) {
+    // Publish the selection guard with the new catalog, before listeners can
+    // reuse a previous row or resume a previously open conversation.
+    _excludedSessionIds = {
+      for (final session in value?.sessions ?? <SessionSummary>[])
+        if (!isSessionVisible(session)) session.id,
+    };
+    _catalog = value;
+  }
+
+  bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
   List<PendingControl> pending = [];
   List<SavedHost> saved = [];
   bool busy = false;

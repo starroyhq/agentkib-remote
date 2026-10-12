@@ -8,7 +8,7 @@
 | 密码、TOTP、恢复码、删除账号 | `SecurityScreen`、近期认证、恢复码一次展示 | 账号仓库测试、`state_lifecycle_test`；不使用生产账号 |
 | 登录会话、活动、电脑撤销 | `AccountListScreen`、`ComputersScreen` | 身份 generation 与确认弹窗隔离测试；后端真实 PostgreSQL 旧桌面兼容 |
 | 多电脑、独立配对、二维码、LAN | `HostRepository`、`ComputersScreen`、`ScannerScreen` | `host_repository_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
-| 工作区、筛选、搜索标题、归档、待处理中心 | `CatalogScreen`；主机 catalog invalidation 更新 | Widget/模拟器集成；待处理项跳入实时审批/问答列表 |
+| 工作区、筛选、搜索标题、归档、待处理中心 | `CatalogScreen`；主机 catalog invalidation 更新；按 Web 规则排除 `auxiliary` / `execution` | `catalog_visibility_test` 覆盖列表、搜索、分组、筛选和空状态；`catalog_selection_test` 覆盖旧链接和刷新后的读取/控制隔离；待处理回执仍可核对 |
 | 历史分页、流式文本、Markdown/代码、工具活动、用量 | `ConversationController/Screen`、`ConversationHistory` | UTF-16、重复/乱序/缺口/墓碑/缓存epoch、历史与实时覆盖测试；300条消息模拟器流程 |
 | 发送、停止、审批、问答、回执 | `ConversationController.run`、`InteractionScreen`、客户端持久 pending store | 未知响应不重发、并发发送、过期问答/审批、精确回执、权限撤销测试；真实服务合成send/SSE/receipt |
 | 托管新建、检查、接管、释放、核对 | 新建会话表单、`AdvancedScreen`、独立 `reconcileManaged` | Agent路由契约；Claude fingerprint+显式确认；未知核对不重发，`reconciled:false`保留未确认状态；无真实付费模型任务 |

@@ -13,6 +13,7 @@ import 'core/providers.dart';
 import 'core/diagnostics.dart';
 import 'account/account_repository.dart';
 import 'core/strings.dart';
+import 'core/session_visibility.dart';
 import 'hosts/computers_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
@@ -70,12 +71,18 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       ),
       GoRoute(
         path: '/conversation/:id',
+        redirect: (_, state) {
+          final host = ref.read(hostProvider);
+          final session = _routeSession(state);
+          if (host.isSessionExcluded(state.pathParameters['id']!) ||
+              session != null && !isSessionVisible(session)) {
+            return '/sessions';
+          }
+          return null;
+        },
         builder: (context, state) {
           final host = ref.read(hostProvider);
-          final id = state.pathParameters['id'];
-          final session = state.extra is SessionSummary
-              ? state.extra as SessionSummary
-              : host.catalog?.sessions.where((v) => v.id == id).firstOrNull;
+          final session = _routeSession(state);
           if (session == null ||
               host.client == null ||
               host.access?.approved != true) {
@@ -123,6 +130,19 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       ),
     ),
   );
+
+  SessionSummary? _routeSession(GoRouterState state) {
+    final id = state.pathParameters['id'];
+    // A refreshed catalog takes precedence over a row saved in an old link.
+    final latest = ref
+        .read(hostProvider)
+        .catalog
+        ?.sessions
+        .where((session) => session.id == id)
+        .firstOrNull;
+    final extra = state.extra;
+    return latest ?? (extra is SessionSummary && extra.id == id ? extra : null);
+  }
 
   // Peer tabs replace one another atomically. A detail-page transition would
   // keep the previous tab painting behind the new tab during its animation.
@@ -187,6 +207,14 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(hostProvider.select((host) => host.catalog), (_, next) {
+      final path = router.routeInformationProvider.value.uri.pathSegments;
+      if (path.length == 2 &&
+          path.first == 'conversation' &&
+          ref.read(hostProvider).isSessionExcluded(path.last)) {
+        router.refresh();
+      }
+    });
     ref.listen(
       accountProvider.select(
         (account) => (account.identityGeneration, account.profile?.id),

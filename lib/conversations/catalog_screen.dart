@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import '../core/session_visibility.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/onboarding_strings.dart';
 import '../ui/common.dart';
@@ -21,9 +22,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       searching = false,
       filtering = false;
 
-  Widget _emptyCatalog(HostRepository host) {
+  Widget _emptyCatalog(HostRepository host, {required bool hasConversations}) {
     final o = OnboardingStrings.of(context), s = context.strings;
-    final hasConversations = host.catalog?.sessions.isNotEmpty == true;
     final canCreate =
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
@@ -253,8 +253,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       );
     }
     final catalog = host.catalog;
+    final visibleSessions = (catalog?.sessions ?? [])
+        .where(isSessionVisible)
+        .toList();
     final sessions =
-        (catalog?.sessions ?? [])
+        visibleSessions
             .where(
               (item) =>
                   (query.trim().isEmpty ||
@@ -273,7 +276,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             ),
           );
     final agents =
-        (catalog?.sessions ?? [])
+        visibleSessions
             .map((v) => v.agent)
             .where((v) => v.isNotEmpty)
             .toSet()
@@ -423,7 +426,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
           else if (catalog != null && sessions.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: _emptyCatalog(host),
+              child: _emptyCatalog(
+                host,
+                hasConversations: visibleSessions.isNotEmpty,
+              ),
             ),
           for (final group in groups.entries) ...[
             SliverToBoxAdapter(

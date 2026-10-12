@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
+import '../core/session_visibility.dart';
 
 enum ComposerAvailability {
   ended,
@@ -259,7 +260,12 @@ class ConversationController extends ChangeNotifier {
       !client.isClosed &&
       _matches(host.access) &&
       _matches(client.accessState);
-  bool get valid => !_disposed && !_ended && _sameIdentity;
+  bool get valid =>
+      !_disposed &&
+      !_ended &&
+      _sameIdentity &&
+      isSessionVisible(session) &&
+      !host.isSessionExcluded(session.id);
   void reportResumeFailure(Object failure) {
     if (!valid) return;
     error = failure;
@@ -396,6 +402,7 @@ class ConversationController extends ChangeNotifier {
     _subscription = null;
     await previous?.cancel();
     try {
+      if (!_current(epoch)) return;
       final page = await client.events(session.id);
       if (!_current(epoch)) return;
       history.mergePage(page);
