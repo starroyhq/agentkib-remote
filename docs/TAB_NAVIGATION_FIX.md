@@ -33,6 +33,6 @@ iOS 26.5 专用模拟器（iPhone 17 Pro，Xcode 27 编译）执行 `xcodebuild 
 
 独立核对浅深色会话→电脑／我的截图和 AX：会话中央的灰电脑图标及非 TabBar 的“电脑”胶囊随页面退出，电脑页显示正确标题和扫码／连接工具栏，账号页没有旧空状态。底部原生标签栏保留，深色未选中标签也正常显示。
 
-实体 iPhone Air（iOS 27.0.1）使用原 bundle、签名身份和 Keychain 前缀覆盖更新，未卸载。`devicectl device install app` 已返回成功；启动被系统以 `Locked` 拒绝，锁屏时按 bundle 过滤的 App 清单也未返回条目，因此 **设备内版本复核及启动验证等待解锁**，不能记为真机交互通过。请求解锁已发出；本机 `ios/INSTALLATION.json` 保留实际安装状态。
+实体 iPhone Air（iOS 27.0.1）使用原 bundle、签名身份和 Keychain 前缀覆盖更新，未卸载。`devicectl device install app` 已返回成功；首次启动因锁屏被拒绝。用户解锁后，已在设备 App 清单确认 `ai.agentkib.remote` 为 **0.3.0+6**，启动成功，并在后续进程查询中确认仍在运行。本机 `ios/INSTALLATION.json` 保留安装、解锁后的版本与启动核验结果；这不等同于真机快速切换和完整交互验收。
 
 本次没有登录生产账号、派发模型任务或修改服务端。真机快速切换、性能、输入法和系统权限未作为本次通过项；组件此前嵌套弹层的独立偶发问题也未据此宣称修复。
