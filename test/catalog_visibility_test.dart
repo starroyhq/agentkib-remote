@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/hosts/onboarding_strings.dart';
+import 'package:agentkib_remote/ui/agent_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -123,8 +124,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('catalog-filters')));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(ChoiceChip, 'codex'), findsOneWidget);
-    expect(find.widgetWithText(ChoiceChip, 'claude-code'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'Codex'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'Claude Code'), findsOneWidget);
     expect(
       find.widgetWithText(ChoiceChip, 'auxiliary-only-agent'),
       findsNothing,
@@ -133,6 +134,48 @@ void main() {
       find.widgetWithText(ChoiceChip, 'execution-only-agent'),
       findsNothing,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('agent identity stays visible while filters use host agent IDs', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      _session('Codex conversation'),
+      _session('Claude conversation', agent: 'claude-code'),
+      _session('Future conversation', agent: 'future-agent'),
+    ]);
+    for (final entry in {
+      'Codex conversation': ('codex', 'Codex'),
+      'Claude conversation': ('claude-code', 'Claude Code'),
+      'Future conversation': ('future-agent', 'future-agent'),
+    }.entries) {
+      final tile = tester.widget<ListTile>(
+        find.widgetWithText(ListTile, entry.key),
+      );
+      expect(tile.leading, isA<AgentMark>());
+      expect((tile.leading! as AgentMark).agent, entry.value.$1);
+      expect((tile.subtitle! as Text).data, startsWith(entry.value.$2));
+    }
+
+    await tester.tap(find.byKey(const ValueKey('catalog-filters')));
+    await tester.pumpAndSettle();
+    final claudeFilter = find.widgetWithText(ChoiceChip, 'Claude Code');
+    final chip = tester.widget<ChoiceChip>(claudeFilter);
+    expect(chip.avatar, isA<AgentMark>());
+    expect((chip.avatar! as AgentMark).agent, 'claude-code');
+
+    await tester.tap(claudeFilter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(claudeFilter).selected, isTrue);
+    expect(find.text('Claude conversation'), findsOneWidget);
+    expect(find.text('Codex conversation'), findsNothing);
+    expect(find.text('Future conversation'), findsNothing);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'future-agent'));
+    await tester.pumpAndSettle();
+    expect(find.text('Future conversation'), findsOneWidget);
+    expect(find.text('Claude conversation'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

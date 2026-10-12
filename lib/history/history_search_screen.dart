@@ -7,6 +7,7 @@ import '../files/content_strings.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/onboarding_strings.dart';
 import '../ui/common.dart';
+import '../ui/agent_identity.dart';
 import 'history_controller.dart';
 
 class HistorySearchScreen extends StatefulWidget {
@@ -190,7 +191,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                 value: agent,
                                 values: {
                                   '': s('all'),
-                                  for (final v in agents) v: v,
+                                  for (final v in agents) v: agentName(v),
                                 },
                                 changed: (value) {
                                   if (mounted && model.current) {
@@ -275,17 +276,25 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        hit.title.isEmpty
-                                            ? hit.agent
-                                            : hit.title,
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.titleSmall,
+                                      Row(
+                                        children: [
+                                          AgentMark(agent: hit.agent, size: 20),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              hit.title.isEmpty
+                                                  ? agentName(hit.agent)
+                                                  : hit.title,
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.titleSmall,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        '${hit.agent} · ${c(hit.kind)}${hit.toolName == null ? '' : ' · ${hit.toolName}'}${hit.stale ? ' · ${c('stale')}' : ''}',
+                                        '${agentName(hit.agent)} · ${c(hit.kind)}${hit.toolName == null ? '' : ' · ${hit.toolName}'}${hit.stale ? ' · ${c('stale')}' : ''}',
                                         style: Theme.of(
                                           context,
                                         ).textTheme.labelSmall,
@@ -475,12 +484,17 @@ class _LocatedRecordState extends State<_LocatedRecord> {
         ),
         Padding(
           padding: const EdgeInsets.all(16),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              '${record.title} · ${record.agent} · ${c(record.kind)}',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
+          child: Row(
+            children: [
+              AgentMark(agent: record.agent, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${record.title} · ${agentName(record.agent)} · ${c(record.kind)}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+            ],
           ),
         ),
         if (widget.canReference)

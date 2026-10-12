@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -22,6 +23,11 @@ import 'ui/common.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const [
+      'AgentKib agent icons',
+    ], await rootBundle.loadString('assets/agents/NOTICE.txt'));
+  });
   final previousFlutterError = FlutterError.onError;
   FlutterError.onError = (details) {
     appDiagnostics.recordError(details.exception);

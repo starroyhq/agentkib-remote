@@ -8,6 +8,7 @@ import '../core/session_visibility.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/onboarding_strings.dart';
 import '../ui/common.dart';
+import '../ui/agent_identity.dart';
 
 class CatalogScreen extends ConsumerStatefulWidget {
   const CatalogScreen({super.key});
@@ -150,10 +151,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       title: Text(context.strings('newSession')),
       actions: [
         for (final name in ['codex', 'claude-code'])
-          LiquidGlassAlertAction(
-            label: name == 'codex' ? 'Codex' : 'Claude',
-            value: name,
-          ),
+          LiquidGlassAlertAction(label: agentName(name), value: name),
         LiquidGlassAlertAction(
           label: context.strings('cancel'),
           value: 'cancel',
@@ -407,7 +405,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
                               child: ChoiceChip(
-                                label: Text(name.isEmpty ? s('all') : name),
+                                avatar: name.isEmpty
+                                    ? null
+                                    : AgentMark(agent: name, size: 18),
+                                label: Text(
+                                  name.isEmpty ? s('all') : agentName(name),
+                                ),
                                 selected: agent == name,
                                 onSelected: (_) => setState(() => agent = name),
                               ),
@@ -462,6 +465,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
               itemBuilder: (context, index) {
                 final item = group.value[index];
                 return ListTile(
+                  leading: AgentMark(agent: item.agent),
+                  minLeadingWidth: 24,
+                  horizontalTitleGap: 12,
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 24,
                     vertical: 2,
@@ -476,7 +482,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     ),
                   ),
                   subtitle: Text(
-                    '${item.agent} · ${displayTime(item.updatedAt?.toIso8601String())}${item.gitBranch == null ? '' : ' · ${item.gitBranch}'}',
+                    '${agentName(item.agent)} · ${displayTime(item.updatedAt?.toIso8601String())}${item.gitBranch == null ? '' : ' · ${item.gitBranch}'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

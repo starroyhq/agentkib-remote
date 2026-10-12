@@ -130,11 +130,11 @@ void main() {
       await _settle(tester);
       expect(find.text('新建会话'), findsWidgets);
       expect(find.text('Codex'), findsWidgets);
-      expect(find.text('Claude'), findsOneWidget);
+      expect(find.text('Claude Code'), findsOneWidget);
       await capture('glass-app-flow-dark-create');
       await tester.tap(find.text('取消'));
       await _settle(tester);
-      expect(find.text('Claude'), findsNothing);
+      expect(find.text('Claude Code'), findsNothing);
       expect(find.text(_sessionTitle), findsOneWidget);
       steps.add('new-conversation action sheet opened and cancelled');
 

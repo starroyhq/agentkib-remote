@@ -12,6 +12,7 @@ import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
 import '../ui/common.dart';
+import '../ui/agent_identity.dart';
 import 'conversation_controller.dart';
 import 'advanced_screen.dart';
 import 'composer_strings.dart';
@@ -438,13 +439,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                             ?.copyWith(fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 3),
-                      Text(
-                        '${controller.host.current?.name ?? ''} · ${widget.session.agent}${live?.model == null ? '' : ' · ${live!.model}'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
+                      Row(
+                        children: [
+                          AgentMark(agent: widget.session.agent, size: 16),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              '${agentName(widget.session.agent)} · ${controller.host.current?.name ?? ''}${live?.model == null ? '' : ' · ${live!.model}'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

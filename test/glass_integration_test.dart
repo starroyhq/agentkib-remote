@@ -118,12 +118,12 @@ void main() {
     expect(sheetRoute, isA<PopupRoute<String>>());
     expect(sheetRoute.navigator, same(rootNavigator));
     expect(rootRoute.isCurrent, isFalse);
-    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
     // Cancel before choosing an agent: no managed session or model invocation.
     rootNavigator.pop();
     await tester.pumpAndSettle();
     expect(rootRoute.isCurrent, isTrue);
-    expect(find.text('Claude'), findsNothing);
+    expect(find.text('Claude Code'), findsNothing);
     expect(client.sends, 0);
     await tester.tap(find.text('Synthetic conversation'));
     await tester.pumpAndSettle();

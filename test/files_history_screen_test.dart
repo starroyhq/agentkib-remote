@@ -97,10 +97,10 @@ void main() {
     expectFilterLabel('Workspace: Workspace');
     await tester.tap(find.text('Agent: All'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('codex'));
+    await tester.tap(find.text('Codex'));
     await tester.pumpAndSettle();
-    expect(find.text('Agent: codex'), findsOneWidget);
-    expectFilterLabel('Agent: codex');
+    expect(find.text('Agent: Codex'), findsOneWidget);
+    expectFilterLabel('Agent: Codex');
     await tester.longPress(find.text('Workspace: Workspace'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('All'));
@@ -120,11 +120,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Agent: All'));
     await tester.pumpAndSettle();
-    expect(find.text('codex'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
     client.identity = contentAccess(approved: false);
     host.synchronizeAccess();
     await tester.pumpAndSettle();
-    expect(find.text('codex'), findsNothing);
+    expect(find.text('Codex'), findsNothing);
     expect(find.byType(SearchBar), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
