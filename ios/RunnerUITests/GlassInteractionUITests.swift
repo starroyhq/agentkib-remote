@@ -769,7 +769,7 @@ final class RemoteEmptyTabUITests: XCTestCase {
       }
     }
     XCTAssertEqual(text("外观").exists, label == "我的", "Account-only content must not remain on another tab")
-    XCTAssertEqual(app.buttons["登录"].firstMatch.exists, label == "我的", "Only the current unpaired account page has its native sign-in button")
+    XCTAssertEqual(app.buttons["登录 / 注册"].firstMatch.exists, label == "我的", "Only the current unpaired account page has its native sign-in button")
     // The EmptyState icon is decorative and has no accessibility element. Its
     // disappearance is reviewed in these actual screenshots; the Widget test
     // separately asserts removal of the icon subtree on the first frame.
