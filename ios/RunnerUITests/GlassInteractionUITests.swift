@@ -740,10 +740,10 @@ final class RemoteEmptyTabUITests: XCTestCase {
   private func text(_ label: String) -> XCUIElement {
     // Flutter can merge a heading and adjacent copy into one AX label. Match a
     // complete semantic line so a merged node remains evidence of stale text.
-    app.descendants(matching: .any).matching(NSPredicate { value, _ in
-      guard let element = value as? XCUIElement else { return false }
-      return element.label.components(separatedBy: "\n").contains(label)
-    }).firstMatch
+    app.descendants(matching: .any).matching(NSPredicate(
+      format: "label == %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
+      label, label + "\n", "\n" + label, "\n" + label + "\n"
+    )).firstMatch
   }
 
   private func expectPage(_ label: String) {
