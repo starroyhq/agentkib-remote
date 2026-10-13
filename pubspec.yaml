@@ -29,7 +29,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   agentkib_client:
     path: packages/agentkib_client
-  flutter_adaptive_liquid_glass: ^0.2.1
+  flutter_adaptive_liquid_glass: ^0.3.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
