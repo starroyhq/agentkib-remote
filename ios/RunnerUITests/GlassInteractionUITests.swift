@@ -110,12 +110,19 @@ final class GlassInteractionUITests: XCTestCase {
                              "The pinned submit action must remain above the keyboard")
     tapVisible(confirm)
     expectText("Input: Acceptance session")
-    tap("Open action sheet")
-    tap("Cancel action")
-    expectText("Confirmation: canceled")
-    tap("Open action sheet")
-    tap("Delete sample")
-    expectText("Confirmation: deleted")
+    for appearance in ["light", "dark"] {
+      if appearance == "dark" { tap("Toggle theme") }
+      expectText("Appearance: \(appearance)")
+      tap("Open action sheet")
+      // The cancel group may sit below the action list as a separate surface.
+      // Check its screen/keyboard bounds, not membership in the list's viewport.
+      capture("Action sheet before cancel in \(appearance)")
+      tapVisible(button("Cancel action"))
+      expectText("Confirmation: canceled")
+      tap("Open action sheet")
+      tap("Delete sample")
+      expectText("Confirmation: deleted")
+    }
     selectTab("Pickers")
     expectText("Date edits: 0")
     capture("App helpers and action sheet")
