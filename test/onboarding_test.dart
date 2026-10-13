@@ -20,6 +20,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'files_test_support.dart';
 import 'support/fakes.dart';
+import 'support/sheet_actions.dart';
 
 class _Account extends AccountRepository {
   _Account() : super(config: AppConfig.environment(), store: MemorySecrets());
@@ -195,7 +196,7 @@ void main() {
       await tester.pumpAndSettle();
       final input = find.byKey(const ValueKey('computer-address'));
       final submit = find.byKey(const ValueKey('computer-address-submit'));
-      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      expect(sheetActionEnabled(tester, 'computer-address-submit'), isFalse);
       for (final value in [
         'example.test',
         'https://synthetic.example.test/?token=test',
@@ -203,7 +204,7 @@ void main() {
       ]) {
         await tester.enterText(input, value);
         await tester.pump();
-        expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+        expect(sheetActionEnabled(tester, 'computer-address-submit'), isFalse);
         expect(
           find.text(OnboardingStrings(const Locale('en'))('invalidAddress')),
           findsOneWidget,
@@ -212,7 +213,7 @@ void main() {
       }
       await tester.enterText(input, 'http://192.168.1.2:4222');
       await tester.pump();
-      expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+      expect(sheetActionEnabled(tester, 'computer-address-submit'), isTrue);
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(find.text('Confirm'), findsOneWidget);
@@ -489,7 +490,12 @@ void main() {
       expect(find.text('Synthetic conversation'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('catalog-filters')));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Archived'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassSegmentedControl<String>),
+          matching: find.text('Archived'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text(o('noFilterResults')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));

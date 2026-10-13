@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import 'sheets.dart';
+import 'tokens.dart';
 
 Future<T?> perform<T>(
   BuildContext context,
@@ -73,26 +75,29 @@ Future<Map<String, String>?> inputDialog(
   String title,
   List<InputField> fields, {
   String? message,
-}) async {
-  return showLiquidGlassSheet<Map<String, String>>(
-    context: context,
-    semanticLabel: title,
-    initialDetent: LiquidGlassSheetDetent.large,
-    builder: (_) =>
-        _InputDialog(title: title, fields: fields, message: message),
-  );
-}
+}) => showAppSheet<Map<String, String>>(
+  context,
+  title: title,
+  builder: (_) => InputSheet(title: title, fields: fields, message: message),
+);
 
-class _InputDialog extends StatefulWidget {
-  const _InputDialog({required this.title, required this.fields, this.message});
+/// Plain text fields in a sheet. Public so callers can wrap it, for example in
+/// an identity guard.
+class InputSheet extends StatefulWidget {
+  const InputSheet({
+    super.key,
+    required this.title,
+    required this.fields,
+    this.message,
+  });
   final String title;
   final List<InputField> fields;
   final String? message;
   @override
-  State<_InputDialog> createState() => _InputDialogState();
+  State<InputSheet> createState() => _InputSheetState();
 }
 
-class _InputDialogState extends State<_InputDialog> {
+class _InputSheetState extends State<InputSheet> {
   final _form = GlobalKey<FormState>();
   late final controllers = {
     for (final field in widget.fields)
@@ -108,93 +113,58 @@ class _InputDialogState extends State<_InputDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => Form(
-    key: _form,
-    child: LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          Expanded(
-            child: ListView(
-              primary: true,
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    widget.title,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                if (widget.message != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: SelectableText(widget.message!),
-                  ),
-                for (final field in widget.fields)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: TextFormField(
-                      controller: controllers[field.key],
-                      decoration: InputDecoration(labelText: field.label),
-                      obscureText: field.secret,
-                      autocorrect: !field.secret,
-                      enableSuggestions: !field.secret,
-                      keyboardType: field.numeric
-                          ? TextInputType.number
-                          : field.lines > 1
-                          ? TextInputType.multiline
-                          : TextInputType.text,
-                      minLines: field.lines,
-                      maxLines: field.lines,
-                      maxLength: field.maxLength,
-                      validator: (value) =>
-                          field.required && (value?.trim().isEmpty ?? true)
-                          ? field.label
-                          : null,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // Keep the submit controls above the keyboard even when fields scroll.
-          ConstrainedBox(
-            // A drag can temporarily shrink the sheet below its resting detents.
-            // Keep space for the field and let the footer scroll at that size.
-            constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
-            child: SingleChildScrollView(
-              primary: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                child: LiquidGlassToolbar(
-                  groups: [
-                    [
-                      LiquidGlassAction(
-                        id: 'input-cancel',
-                        label: context.strings('cancel'),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      LiquidGlassAction(
-                        id: 'input-confirm',
-                        label: context.strings('confirm'),
-                        onPressed: () {
-                          if (_form.currentState!.validate()) {
-                            Navigator.pop(context, {
-                              for (final entry in controllers.entries)
-                                entry.key: entry.value.text,
-                            });
-                          }
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) => AppSheetPage(
+    title: widget.title,
+    formKey: _form,
+    actions: [
+      LiquidGlassAction(
+        id: 'input-cancel',
+        label: context.strings('cancel'),
+        onPressed: () => Navigator.pop(context),
       ),
-    ),
+      LiquidGlassAction(
+        id: 'input-confirm',
+        label: context.strings('confirm'),
+        onPressed: () {
+          if (_form.currentState!.validate()) {
+            Navigator.pop(context, {
+              for (final entry in controllers.entries)
+                entry.key: entry.value.text,
+            });
+          }
+        },
+      ),
+    ],
+    children: [
+      if (widget.message != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: SelectableText(widget.message!),
+        ),
+      for (final field in widget.fields)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextFormField(
+            controller: controllers[field.key],
+            decoration: InputDecoration(labelText: field.label),
+            obscureText: field.secret,
+            autocorrect: !field.secret,
+            enableSuggestions: !field.secret,
+            keyboardType: field.numeric
+                ? TextInputType.number
+                : field.lines > 1
+                ? TextInputType.multiline
+                : TextInputType.text,
+            minLines: field.lines,
+            maxLines: field.lines,
+            maxLength: field.maxLength,
+            validator: (value) =>
+                field.required && (value?.trim().isEmpty ?? true)
+                ? field.label
+                : null,
+          ),
+        ),
+    ],
   );
 }
 
@@ -229,41 +199,104 @@ class EmptyState extends StatelessWidget {
   );
 }
 
+/// A full-width notice row: an icon, a title, optional detail and an action.
+class AppBanner extends StatelessWidget {
+  const AppBanner({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+  });
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+    child: Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsetsDirectional.only(start: 16, end: 8),
+        leading: Icon(icon, size: AppIconSize.small),
+        title: Text(title),
+        subtitle: subtitle == null ? null : Text(subtitle!),
+        trailing: trailing,
+        onTap: onTap,
+      ),
+    ),
+  );
+}
+
 class ErrorNotice extends StatelessWidget {
   const ErrorNotice(this.error, {super.key, this.retry});
   final Object error;
   final VoidCallback? retry;
   @override
-  Widget build(BuildContext context) => Card(
-    color: Theme.of(context).colorScheme.errorContainer,
-    child: Padding(
-      padding: const EdgeInsets.all(16),
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    // Neutral surface; only the icon carries the error colour.
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
       child: Row(
         children: [
+          Icon(
+            Icons.error_outline,
+            size: AppIconSize.small,
+            color: colors.error,
+          ),
+          const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              context.strings.error(error),
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onErrorContainer,
-              ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(context.strings.error(error)),
             ),
           ),
           if (retry != null)
             IconButton(
               onPressed: retry,
               tooltip: context.strings('refresh'),
-              color: Theme.of(context).colorScheme.onErrorContainer,
               icon: const Icon(Icons.refresh),
             ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
-String displayTime(Object? value) {
-  final time = value is num
-      ? DateTime.fromMillisecondsSinceEpoch(value.toInt())
-      : DateTime.tryParse(value?.toString() ?? '');
-  return time?.toLocal().toString().split('.').first ?? '—';
+/// A short, locale-aware time: "Today 16:00", "Yesterday 08:30", then a date
+/// without the year until the year changes. [now] exists for tests.
+String displayTime(BuildContext context, Object? value, {DateTime? now}) {
+  final time =
+      (value is num
+              ? DateTime.fromMillisecondsSinceEpoch(value.toInt())
+              : DateTime.tryParse(value?.toString() ?? ''))
+          ?.toLocal();
+  if (time == null) return '—';
+  final l10n = MaterialLocalizations.of(context), s = context.strings;
+  final current = now ?? DateTime.now();
+  final days = DateTime(
+    current.year,
+    current.month,
+    current.day,
+  ).difference(DateTime(time.year, time.month, time.day)).inDays;
+  final clock = l10n.formatTimeOfDay(
+    TimeOfDay.fromDateTime(time),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+  if (days == 0) return '${s('today')} $clock';
+  if (days == 1) return '${s('yesterday')} $clock';
+  return time.year == current.year
+      ? l10n.formatShortMonthDay(time)
+      : l10n.formatShortDate(time);
 }

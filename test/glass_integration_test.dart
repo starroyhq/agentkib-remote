@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/glass_back.dart';
 
 // These tests validate the app's real screens with synthetic state. Widget
 // tests use the Flutter renderer; UIKit composition is a separate device check.
@@ -152,7 +153,7 @@ void main() {
     expect(find.text('Synthetic tool result'), findsOneWidget);
     preferences.show(ThemeMode.dark);
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tapGlassBack(tester);
     await tester.pumpAndSettle();
     expect(_composer(tester), same(editor));
     expect(editor.text, '未发送 👩🏽‍💻 draft');
@@ -254,7 +255,7 @@ void main() {
     palette.value = (Brightness.light, const Color(0xff2459b7));
     await tester.pumpAndSettle();
     expect(find.text('Synthetic tool result'), findsOneWidget);
-    await tester.pageBack();
+    await tapGlassBack(tester);
     await tester.pumpAndSettle();
     expect(_composer(tester), same(editor));
     expect(editor.text, '颜色切换保留草稿 👩🏽‍💻');

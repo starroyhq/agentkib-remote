@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'support/fakes.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 
 class _CatalogClient extends FakeHostClient {
   _CatalogClient(super.connection);
@@ -162,7 +163,12 @@ void main() {
       expect(find.text('Review the connection flow'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('catalog-filters')));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Archived'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassSegmentedControl<String>),
+          matching: find.text('Archived'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Archived notes'), findsOneWidget);
       expect(find.text('Build a quieter mobile interface'), findsNothing);
@@ -173,10 +179,10 @@ void main() {
       // The creation workflow keeps an indeterminate progress indicator behind
       // the dialog; settling all animation frames cannot finish while it is open.
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(AppSheetPage), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(AppSheetPage),
           matching: find.byType(TextField),
         ),
         findsNothing,

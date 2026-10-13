@@ -14,3 +14,30 @@
 - 无障碍：最小触摸目标 48dp；图标操作有四语言语义标签；布局允许大字号与窄屏，减少动效与透明度偏好可用。
 
 原生控件的组成、命中、弹窗与路由切换须通过模拟器实际交互检查；Widget 测试不替代原生合成验收。示例与合成数据不包含用户截图里的真实聊天内容。
+
+## 组件约定
+
+页面不直接使用 Material 的对话框、`AppBar`、分段按钮、开关、下拉框、搜索栏和悬浮按钮；`test/ui_consistency_test.dart` 在发现时失败。圆角、颜色和等宽字体同样只能来自下表的令牌与组件。
+
+| 场景 | 使用 | 位置 |
+| --- | --- | --- |
+| 标签页标题 | `AppLargeTitle`：28pt 内联大标题，可带玻璃操作胶囊；三个标签页共用，切换时位置不跳动 | `lib/ui/chrome.dart` |
+| 推入页顶栏 | `appNavigationBar`：玻璃返回键、标题与玻璃操作。推入页压在根导航器上，覆盖标签栏 | `lib/ui/chrome.dart` |
+| 确认、提示 | `confirmAction`、`showLiquidGlassAlert` | `lib/ui/common.dart` |
+| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：标题、可滚动内容、底部玻璃工具栏，确认动作放最后；`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
+| 从几项里选一项 | `AppPickerField`：与填充输入框同形，玻璃菜单弹出 | `lib/ui/pickers.dart` |
+| 互斥范围 | `LiquidGlassSegmentedControl` | 玻璃包 |
+| 开关 | `LiquidGlassSwitch` | 玻璃包 |
+| 搜索 | `LiquidGlassSearchField` | 玻璃包 |
+| 页内通知 | `AppBanner`；错误用 `ErrorNotice`，中性底，只有图标带错误色 | `lib/ui/common.dart` |
+| 等宽文字 | `appMono`：iOS 没有 `monospace` 字体族，直接写会静默退回比例字体 | `lib/ui/tokens.dart` |
+| Markdown | `appMarkdownStyle`：聊天与文件预览共用，代码文字与代码块同一底色，避免逐行色条 | `lib/ui/markdown.dart` |
+| 间距、圆角、图标 | `AppSpace`（页面边距 20）、`AppRadius`（8 / 16 / 24 / 28）、`AppIconSize`（16 / 20 / 24） | `lib/ui/tokens.dart` |
+| 按钮、芯片、输入框、提示条 | 由 `lib/ui/app_theme.dart` 统一：胶囊按钮 48 高，填充输入框带内置标签，提示条浮动且为中性底 | `lib/ui/app_theme.dart` |
+
+约定中的取舍：
+
+- 页内主按钮可用 `LiquidGlassButton(prominent: true)`，也可用主题化的 `FilledButton`；两者同为 48 高的反色胶囊，不再各自设定尺寸和字重。
+- 历史搜索的筛选继续使用玻璃菜单按钮，它们的无障碍标签与连续点按行为有专门测试；目录页的范围用分段控件，智能体筛选用芯片，因为需要显示智能体图标。
+- 智能体图标按 `assets/agents/README.md` 与 AgentKib Web 保持一致，不在 App 内统一底板。
+- 审批页必须完整展示请求内容。`approvalSummary` 只把命令或文件路径提到最前，不会隐藏其余字段。

@@ -163,6 +163,8 @@ class AppStrings {
     'lanWarning':['LAN HTTP is unencrypted and has limited controls. Use only on a trusted network','局域网 HTTP 未加密且功能受限，请仅在可信网络使用','區域網路 HTTP 未加密且功能受限，請僅在可信網路使用','LAN HTTPは暗号化されず機能が制限されます。信頼できるネットワークのみで使用してください'],
     'forgetPairing':['End this device’s access','结束本机访问','結束本機存取','この端末のアクセスを終了'],
     'noStopHint':['Disconnecting does not stop tasks running on your computer','断开连接不会停止电脑上的任务','中斷連線不會停止電腦上的任務','切断してもコンピュータのタスクは停止しません'],
+    'today':['Today','今天','今天','今日'],
+    'yesterday':['Yesterday','昨天','昨天','昨日'],
   };
 }
 

@@ -10,7 +10,10 @@ import '../account/account_scope.dart';
 import '../account/auth_screen.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/sheets.dart';
+import '../ui/tokens.dart';
 import 'host_repository.dart';
 import 'onboarding_strings.dart';
 
@@ -149,19 +152,16 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
 
   Future<void> _add() async {
     _cancelNavigation();
-    final value = await showDialog<String>(
-      context: context,
-      builder: (_) => const _AddressDialog(),
-    );
+    final value = await showAddressSheet(context);
     if (value != null && mounted) await _connect(value);
   }
 
   Future<void> _scan() async {
     _cancelNavigation();
-    final value = await Navigator.push<String>(
+    final value = await Navigator.of(
       context,
-      MaterialPageRoute(builder: (_) => const ScannerScreen()),
-    );
+      rootNavigator: true,
+    ).push<String>(MaterialPageRoute(builder: (_) => const ScannerScreen()));
     if (value != null && mounted) await _connect(value);
   }
 
@@ -181,6 +181,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
     final o = OnboardingStrings.of(context);
     _navigateWhenApproved(host);
     final identity = AccountIdentity(account), hostGeneration = host.generation;
+    // The connected computer has its own card above; list only the others.
+    final others = host.saved
+        .where((saved) => saved.address != host.current?.address)
+        .toList();
     if (_accountGeneration != account.identityGeneration ||
         _accountId != account.profile?.id) {
       _accountGeneration = account.identityGeneration;
@@ -191,39 +195,30 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.gutter,
+          0,
+          AppSpace.gutter,
+          120,
+        ),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  s('computers'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -.7,
-                  ),
-                ),
+          AppLargeTitle(
+            s('computers'),
+            padding: const EdgeInsets.only(top: 12, bottom: 8),
+            actions: [
+              LiquidGlassAction(
+                id: 'computers-scan',
+                label: s('scan'),
+                sfSymbol: 'qrcode.viewfinder',
+                onPressed: host.busy ? null : _scan,
+                icon: Icons.qr_code_scanner,
               ),
-              LiquidGlassButtonGroup(
-                actions: [
-                  LiquidGlassAction(
-                    id: 'computers-scan',
-                    label: s('scan'),
-                    sfSymbol: 'qrcode.viewfinder',
-                    onPressed: host.busy ? null : _scan,
-                    icon: Icons.qr_code_scanner,
-                  ),
-                  LiquidGlassAction(
-                    id: 'computers-connect',
-                    onPressed: host.busy ? null : _add,
-                    icon: Icons.add,
-                    sfSymbol: 'plus',
-                    label: s('addComputer'),
-                  ),
-                ],
+              LiquidGlassAction(
+                id: 'computers-connect',
+                onPressed: host.busy ? null : _add,
+                icon: Icons.add,
+                sfSymbol: 'plus',
+                label: s('addComputer'),
               ),
             ],
           ),
@@ -256,7 +251,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.account_circle_outlined),
                       title: Text(o('findComputers')),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: const Icon(
+                        Icons.chevron_right,
+                        size: AppIconSize.small,
+                      ),
                       onTap: () => openAccountAuthentication(context),
                     ),
                   ListTile(
@@ -264,7 +262,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.qr_code_scanner),
                     title: Text(s('scan')),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(
+                      Icons.chevron_right,
+                      size: AppIconSize.small,
+                    ),
                     onTap: host.busy ? null : _scan,
                   ),
                   ListTile(
@@ -272,7 +273,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.link),
                     title: Text(o('manual')),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(
+                      Icons.chevron_right,
+                      size: AppIconSize.small,
+                    ),
                     onTap: host.busy ? null : _add,
                   ),
                   Text(
@@ -290,7 +294,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.computer_outlined, size: 22),
+                      const Icon(
+                        Icons.computer_outlined,
+                        size: AppIconSize.small,
+                      ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
@@ -332,20 +339,27 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       host.access?.pending?.verification ?? '',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
-                    TextButton.icon(
-                      onPressed: () => perform(context, host.refresh),
-                      icon: const Icon(Icons.refresh),
-                      label: Text(s('refresh')),
-                    ),
-                    TextButton(
-                      key: const ValueKey('pair-cancel'),
-                      onPressed: host.busy
-                          ? null
-                          : () {
-                              _cancelNavigation();
-                              perform(context, host.cancelPairing);
-                            },
-                      child: Text(s('cancel')),
+                    AlignToGutter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => perform(context, host.refresh),
+                            icon: const Icon(Icons.refresh),
+                            label: Text(s('refresh')),
+                          ),
+                          TextButton(
+                            key: const ValueKey('pair-cancel'),
+                            onPressed: host.busy
+                                ? null
+                                : () {
+                                    _cancelNavigation();
+                                    perform(context, host.cancelPairing);
+                                  },
+                            child: Text(s('cancel')),
+                          ),
+                        ],
+                      ),
                     ),
                   ] else if (host.access != null)
                     _PairForm(
@@ -359,41 +373,43 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       busy: host.busy,
                     ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: () async {
-                          if (await confirmAction(
-                                context,
-                                s('disconnect'),
-                                s('noStopHint'),
-                              ) &&
-                              mounted &&
-                              host.generation == hostGeneration) {
-                            _cancelNavigation();
-                            host.disconnect();
-                          }
-                        },
-                        child: Text(s('disconnect')),
-                      ),
-                      if (host.access?.approved == true)
+                  AlignToGutter(
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
                         TextButton(
                           onPressed: () async {
                             if (await confirmAction(
                                   context,
-                                  s('forgetPairing'),
+                                  s('disconnect'),
                                   s('noStopHint'),
-                                  destructive: true,
                                 ) &&
-                                context.mounted &&
+                                mounted &&
                                 host.generation == hostGeneration) {
-                              await perform(context, host.endAccess);
+                              _cancelNavigation();
+                              host.disconnect();
                             }
                           },
-                          child: Text(s('forgetPairing')),
+                          child: Text(s('disconnect')),
                         ),
-                    ],
+                        if (host.access?.approved == true)
+                          TextButton(
+                            onPressed: () async {
+                              if (await confirmAction(
+                                    context,
+                                    s('forgetPairing'),
+                                    s('noStopHint'),
+                                    destructive: true,
+                                  ) &&
+                                  context.mounted &&
+                                  host.generation == hostGeneration) {
+                                await perform(context, host.endAccess);
+                              }
+                            },
+                            child: Text(s('forgetPairing')),
+                          ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -406,7 +422,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
               leading: const Icon(Icons.account_circle_outlined),
               title: Text(s('login')),
               subtitle: Text(s('loginHint')),
-              trailing: const Icon(Icons.chevron_right, size: 18),
+              trailing: const Icon(
+                Icons.chevron_right,
+                size: AppIconSize.small,
+              ),
               onTap: () => openAccountAuthentication(context),
             ),
           if (_devices != null && identity.valid)
@@ -463,7 +482,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                               ? 'revoked'
                               : device.online
                               ? 'online'
-                              : 'offline')} · ${displayTime(device.lastSeenAt)}${device.revoked
+                              : 'offline')} · ${displayTime(context, device.lastSeenAt)}${device.revoked
                               ? '\n${o('revokedHint')}'
                               : !device.online
                               ? '\n${o('offlineHint')}'
@@ -528,7 +547,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                 );
               },
             ),
-          if (host.saved.isNotEmpty) ...[
+          if (others.isNotEmpty) ...[
             const SizedBox(height: 20),
             Text(
               s('paired'),
@@ -537,13 +556,16 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
               ),
             ),
             const SizedBox(height: 8),
-            for (final saved in host.saved)
+            for (final saved in others)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.computer_outlined),
                 title: Text(saved.name),
                 subtitle: Text(saved.address),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: AppIconSize.small,
+                ),
                 onTap: host.busy
                     ? null
                     : () => _connect(saved.address, name: saved.name),
@@ -642,13 +664,20 @@ bool _validAddress(String value) {
   }
 }
 
-class _AddressDialog extends StatefulWidget {
-  const _AddressDialog();
+/// Asks for a computer address typed by hand. Returns the trimmed address.
+Future<String?> showAddressSheet(BuildContext context) => showAppSheet<String>(
+  context,
+  title: OnboardingStrings.of(context)('manual'),
+  builder: (_) => const _AddressSheet(),
+);
+
+class _AddressSheet extends StatefulWidget {
+  const _AddressSheet();
   @override
-  State<_AddressDialog> createState() => _AddressDialogState();
+  State<_AddressSheet> createState() => _AddressSheetState();
 }
 
-class _AddressDialogState extends State<_AddressDialog> {
+class _AddressSheetState extends State<_AddressSheet> {
   final address = TextEditingController();
   @override
   void dispose() {
@@ -660,49 +689,44 @@ class _AddressDialogState extends State<_AddressDialog> {
   Widget build(BuildContext context) {
     final o = OnboardingStrings.of(context), s = context.strings;
     final valid = _validAddress(address.text);
-    return AlertDialog(
-      title: Text(o('manual')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(o('addressHint')),
-            const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('computer-address'),
-              controller: address,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              maxLength: 500,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) {
-                if (valid) Navigator.pop(context, address.text.trim());
-              },
-              decoration: InputDecoration(
-                labelText: s('address'),
-                errorText: address.text.isNotEmpty && !valid
-                    ? o('invalidAddress')
-                    : null,
-                errorMaxLines: 4,
-              ),
-            ),
-          ],
-        ),
-      ),
+    return AppSheetPage(
+      title: o('manual'),
       actions: [
-        TextButton(
+        LiquidGlassAction(
+          id: 'computer-address-cancel',
+          label: s('cancel'),
           onPressed: () => Navigator.pop(context),
-          child: Text(s('cancel')),
         ),
-        FilledButton(
-          key: const ValueKey('computer-address-submit'),
+        LiquidGlassAction(
+          id: 'computer-address-submit',
+          label: s('continue'),
           onPressed: valid
               ? () => Navigator.pop(context, address.text.trim())
               : null,
-          child: Text(s('continue')),
+        ),
+      ],
+      children: [
+        Text(o('addressHint')),
+        const SizedBox(height: 16),
+        TextField(
+          key: const ValueKey('computer-address'),
+          controller: address,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          enableSuggestions: false,
+          maxLength: 500,
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) {
+            if (valid) Navigator.pop(context, address.text.trim());
+          },
+          decoration: InputDecoration(
+            labelText: s('address'),
+            errorText: address.text.isNotEmpty && !valid
+                ? o('invalidAddress')
+                : null,
+            errorMaxLines: 4,
+          ),
         ),
       ],
     );
@@ -722,10 +746,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
 
   Future<void> _manual() async {
     setState(() => _enteringAddress = true);
-    final address = await showDialog<String>(
-      context: context,
-      builder: (_) => const _AddressDialog(),
-    );
+    final address = await showAddressSheet(context);
     if (!mounted) return;
     setState(() => _enteringAddress = false);
     if (address != null && !_returned) {
@@ -737,7 +758,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     resizeToAvoidBottomInset: false,
-    appBar: AppBar(title: Text(context.strings('scan'))),
+    appBar: appNavigationBar(context, title: context.strings('scan')),
     body: Column(
       children: [
         Expanded(

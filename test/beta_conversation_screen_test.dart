@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 
 class _BetaClient extends FakeHostClient {
   _BetaClient(super.connection) {
@@ -448,14 +449,12 @@ void main() {
       expect(find.text('next-model · high'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      final firstDialogTitle =
-          (tester.widget<AlertDialog>(find.byType(AlertDialog)).title! as Text)
-              .data;
+      expect(find.byType(AppSheetPage), findsOneWidget);
+      final firstDialogTitle = tester
+          .widget<AppSheetPage>(find.byType(AppSheetPage))
+          .title;
       expect(
-        find.text(
-          'The host has accepted the settings; application is pending',
-        ),
+        find.text('The host has accepted the settings; application is pending'),
         findsOneWidget,
       );
       expect(find.text('Next model').hitTestable(), findsOneWidget);
@@ -469,14 +468,11 @@ void main() {
       await tester.tap(settingsButton);
       await tester.pumpAndSettle();
       expect(
-        (tester.widget<AlertDialog>(find.byType(AlertDialog)).title! as Text)
-            .data,
+        tester.widget<AppSheetPage>(find.byType(AppSheetPage)).title,
         firstDialogTitle,
       );
       expect(
-        find.text(
-          'The host has accepted the settings; application is pending',
-        ),
+        find.text('The host has accepted the settings; application is pending'),
         findsOneWidget,
       );
       expect(client.actions, isEmpty);

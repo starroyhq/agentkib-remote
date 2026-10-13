@@ -6,11 +6,15 @@ import '../core/providers.dart';
 import '../core/diagnostic_strings.dart';
 import '../core/diagnostics_screen.dart';
 import '../core/strings.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/pickers.dart';
+import '../ui/sheets.dart';
 import 'account_repository.dart';
 import 'account_scope.dart';
 import 'account_strings.dart';
 import 'auth_screen.dart';
+import '../ui/tokens.dart';
 
 Future<bool> verifyAccount(
   BuildContext context,
@@ -54,8 +58,17 @@ class AccountScreen extends ConsumerWidget {
         s = context.strings;
     final identity = AccountIdentity(account);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 120),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.gutter,
+        0,
+        AppSpace.gutter,
+        120,
+      ),
       children: [
+        AppLargeTitle(
+          s('account'),
+          padding: const EdgeInsets.only(top: 12, bottom: 8),
+        ),
         if (account.busy) const LinearProgressIndicator(),
         if (account.error != null)
           ErrorNotice(
@@ -114,8 +127,7 @@ class AccountScreen extends ConsumerWidget {
             context,
             Icons.shield_outlined,
             s('security'),
-            () => Navigator.push(
-              context,
+            () => Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute<void>(
                 builder: (_) => SecurityScreen(identity: identity),
               ),
@@ -125,8 +137,7 @@ class AccountScreen extends ConsumerWidget {
             context,
             Icons.devices,
             s('loginSessions'),
-            () => Navigator.push(
-              context,
+            () => Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute<void>(
                 builder: (_) => const AccountListScreen(sessions: true),
               ),
@@ -136,8 +147,7 @@ class AccountScreen extends ConsumerWidget {
             context,
             Icons.history,
             s('activity'),
-            () => Navigator.push(
-              context,
+            () => Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute<void>(
                 builder: (_) => const AccountListScreen(sessions: false),
               ),
@@ -155,39 +165,35 @@ class AccountScreen extends ConsumerWidget {
           selected: preferences.theme,
           onChanged: (value) => preferences.update(theme: value),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(s('opaque')),
+        _SwitchRow(
+          label: s('opaque'),
           value: preferences.reduceTransparency,
           onChanged: (value) => preferences.update(opaque: value),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(s('reduceMotion')),
+        _SwitchRow(
+          label: s('reduceMotion'),
           value: preferences.reduceMotion,
           onChanged: (value) => preferences.update(motion: value),
         ),
-        DropdownButtonFormField<String>(
-          initialValue: preferences.locale?.toLanguageTag() ?? 'system',
-          decoration: InputDecoration(labelText: s('language')),
-          items: [
-            DropdownMenuItem(value: 'system', child: Text(s('system'))),
-            const DropdownMenuItem(value: 'zh-Hans', child: Text('简体中文')),
-            const DropdownMenuItem(value: 'zh-Hant', child: Text('繁體中文')),
-            const DropdownMenuItem(value: 'en', child: Text('English')),
-            const DropdownMenuItem(value: 'ja', child: Text('日本語')),
-          ],
-          onChanged: (value) {
-            if (value != null) preferences.update(language: value);
+        const SizedBox(height: 12),
+        AppPickerField<String>(
+          label: s('language'),
+          value: preferences.locale?.toLanguageTag() ?? 'system',
+          choices: {
+            'system': s('system'),
+            'zh-Hans': '简体中文',
+            'zh-Hant': '繁體中文',
+            'en': 'English',
+            'ja': '日本語',
           },
+          onChanged: (value) => preferences.update(language: value),
         ),
         const SizedBox(height: 24),
         _tile(
           context,
           Icons.monitor_heart_outlined,
           DiagnosticStrings.of(context)('diagnostics'),
-          () => Navigator.push(
-            context,
+          () => Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
           ),
         ),
@@ -221,11 +227,39 @@ class AccountScreen extends ConsumerWidget {
     String title,
     VoidCallback onTap,
   ) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+    contentPadding: EdgeInsets.zero,
     leading: Icon(icon),
     title: Text(title),
-    trailing: const Icon(Icons.chevron_right),
+    trailing: const Icon(Icons.chevron_right, size: AppIconSize.small),
     onTap: onTap,
+  );
+}
+
+/// A settings row with a glass switch at its trailing edge.
+class _SwitchRow extends StatelessWidget {
+  const _SwitchRow({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 56),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
+        ),
+        LiquidGlassSwitch(
+          value: value,
+          onChanged: onChanged,
+          semanticLabel: label,
+        ),
+      ],
+    ),
   );
 }
 
@@ -253,22 +287,11 @@ class SecurityScreen extends ConsumerWidget {
     final enabled =
         account.profile != null && !account.busy && !account.uncertain;
     return Scaffold(
-      appBar: LiquidGlassNavigationBar(
-        title: s('security'),
-        leading: [
-          LiquidGlassAction(
-            id: 'back',
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: Icons.chevron_left,
-            sfSymbol: 'chevron.left',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ],
-      ),
+      appBar: appNavigationBar(context, title: s('security')),
       body: AccountIdentityGuard(
         identity: identity,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpace.gutter),
           children: [
             if (account.busy) const LinearProgressIndicator(),
             if (account.uncertain)
@@ -277,6 +300,7 @@ class SecurityScreen extends ConsumerWidget {
                 retry: () => perform(context, account.refresh),
               ),
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.password),
               title: Text(s('changePassword')),
               onTap: !enabled
@@ -310,6 +334,7 @@ class SecurityScreen extends ConsumerWidget {
                     },
             ),
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.phonelink_lock),
               title: Text(
                 s(
@@ -369,6 +394,7 @@ class SecurityScreen extends ConsumerWidget {
                     },
             ),
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.key),
               title: Text(s('regenerate')),
               onTap: !enabled
@@ -391,9 +417,10 @@ class SecurityScreen extends ConsumerWidget {
                         final codes = (result['recoveryCodes'] as List<Object?>)
                             .cast<String>()
                             .toList();
-                        await showDialog<void>(
-                          context: context,
-                          barrierDismissible: false,
+                        await showAppSheet<void>(
+                          context,
+                          title: s('recoveryCodes'),
+                          dismissible: false,
                           builder: (_) => AccountIdentityGuard(
                             identity: identity,
                             dialog: true,
@@ -407,6 +434,7 @@ class SecurityScreen extends ConsumerWidget {
             ),
             const Divider(),
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: Icon(
                 Icons.delete_forever,
                 color: Theme.of(context).colorScheme.error,
@@ -457,38 +485,33 @@ class _RecoveryCodesState extends State<_RecoveryCodes> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: saved,
-    child: AlertDialog(
-      title: Text(context.strings('recoveryCodes')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(context.strings('recoveryHint')),
-            const SizedBox(height: 16),
-            SelectableText(
-              widget.codes.join('\n'),
-              style: const TextStyle(fontFamily: 'monospace'),
-            ),
-            TextButton.icon(
-              onPressed: () => Clipboard.setData(
-                ClipboardData(text: widget.codes.join('\n')),
-              ),
-              icon: const Icon(Icons.copy),
-              label: Text(context.strings('copy')),
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: saved,
-              onChanged: (value) => setState(() => saved = value ?? false),
-              title: Text(context.strings('savedCodes')),
-            ),
-          ],
-        ),
-      ),
+    child: AppSheetPage(
+      title: context.strings('recoveryCodes'),
       actions: [
-        FilledButton(
+        LiquidGlassAction(
+          id: 'recovery-continue',
+          label: context.strings('continue'),
           onPressed: saved ? () => Navigator.pop(context) : null,
-          child: Text(context.strings('continue')),
+        ),
+      ],
+      children: [
+        Text(context.strings('recoveryHint')),
+        const SizedBox(height: 16),
+        SelectableText(widget.codes.join('\n'), style: appMono),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: () =>
+                Clipboard.setData(ClipboardData(text: widget.codes.join('\n'))),
+            icon: const Icon(Icons.copy),
+            label: Text(context.strings('copy')),
+          ),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: saved,
+          onChanged: (value) => setState(() => saved = value ?? false),
+          title: Text(context.strings('savedCodes')),
         ),
       ],
     ),
@@ -525,17 +548,9 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
   Widget build(BuildContext context) {
     final account = ref.watch(accountProvider), s = AccountStrings.of(context);
     return Scaffold(
-      appBar: LiquidGlassNavigationBar(
+      appBar: appNavigationBar(
+        context,
         title: context.strings(widget.sessions ? 'loginSessions' : 'activity'),
-        leading: [
-          LiquidGlassAction(
-            id: 'back',
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: Icons.chevron_left,
-            sfSymbol: 'chevron.left',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ],
         actions: [
           LiquidGlassAction(
             id: 'refresh',
@@ -552,7 +567,13 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
           future: _data,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return ErrorNotice(snapshot.error!, retry: () => setState(_load));
+              return Padding(
+                padding: const EdgeInsets.all(AppSpace.gutter),
+                child: ErrorNotice(
+                  snapshot.error!,
+                  retry: () => setState(_load),
+                ),
+              );
             }
             if (snapshot.connectionState != ConnectionState.done ||
                 !snapshot.hasData) {
@@ -572,8 +593,8 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
                     ? '${s.session(item)}${item['current'] == true ? ' · ${context.strings('current')}' : ''}'
                     : s.event(item['type']);
                 final detail = widget.sessions
-                    ? '${s('created')}: ${displayTime(item['createdAt'])}\n${s('expires')}: ${displayTime(item['expiresAt'])}'
-                    : '${displayTime(item['at'])}${item['deviceId'] is String ? '\n${item['deviceId']}' : ''}';
+                    ? '${s('created')}: ${displayTime(context, item['createdAt'])}\n${s('expires')}: ${displayTime(context, item['expiresAt'])}'
+                    : '${displayTime(context, item['at'])}${item['deviceId'] is String ? '\n${item['deviceId']}' : ''}';
                 return ListTile(
                   title: Text(label),
                   subtitle: Text(detail),

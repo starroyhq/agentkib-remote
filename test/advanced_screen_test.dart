@@ -6,6 +6,7 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'support/sheet_actions.dart';
 
 class _Host extends Mock implements HostRepository {}
 
@@ -280,12 +281,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model Two').last);
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
-            .onPressed,
-        isNotNull,
-      );
+      expect(sheetActionEnabled(tester, 'settings-save'), isTrue);
       live = live.merge({'revision': 2});
       controller.changes.notifyListeners();
       await tester.pump();
@@ -295,12 +291,7 @@ void main() {
         ),
         findsWidgets,
       );
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
-            .onPressed,
-        isNull,
-      );
+      expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

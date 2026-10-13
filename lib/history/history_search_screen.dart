@@ -6,9 +6,11 @@ import '../core/strings.dart';
 import '../files/content_strings.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/onboarding_strings.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/agent_identity.dart';
 import 'history_controller.dart';
+import '../ui/tokens.dart';
 
 class HistorySearchScreen extends StatefulWidget {
   const HistorySearchScreen({
@@ -96,13 +98,16 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
               .toList()
             ..sort();
       return Scaffold(
-        appBar: AppBar(
-          title: Text(s('historySearch')),
+        appBar: appNavigationBar(
+          context,
+          title: s('historySearch'),
           actions: [
-            IconButton(
+            LiquidGlassAction(
+              id: 'history-refresh',
               onPressed: model.current ? model.refreshStatus : null,
-              tooltip: s('refresh'),
-              icon: const Icon(Icons.refresh),
+              label: s('refresh'),
+              icon: Icons.refresh,
+              sfSymbol: 'arrow.clockwise',
             ),
           ],
         ),
@@ -146,27 +151,14 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                   else
                     Expanded(
                       child: ListView(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(AppSpace.gutter),
                         children: [
-                          SearchBar(
+                          LiquidGlassSearchField(
                             key: const ValueKey('history-query'),
                             controller: query,
                             hintText: s('historySearch'),
-                            leading: const Icon(Icons.search),
                             onChanged: (_) => setState(() {}),
                             onSubmitted: (_) => _search(),
-                            trailing: [
-                              IconButton(
-                                onPressed:
-                                    model.busy ||
-                                        model.status?.enabled != true ||
-                                        query.text.trim().isEmpty
-                                    ? null
-                                    : () => _search(),
-                                tooltip: s('search'),
-                                icon: const Icon(Icons.arrow_forward),
-                              ),
-                            ],
                           ),
                           const SizedBox(height: 12),
                           Wrap(
@@ -218,11 +210,14 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                   }
                                 },
                               ),
-                              FilterChip(
-                                label: Text(c('includeArchived')),
-                                selected: archived,
-                                onSelected: (value) =>
-                                    setState(() => archived = value),
+                              Semantics(
+                                toggled: archived,
+                                child: LiquidGlassButton(
+                                  label: c('includeArchived'),
+                                  prominent: archived,
+                                  onPressed: () =>
+                                      setState(() => archived = !archived),
+                                ),
                               ),
                             ],
                           ),
@@ -477,13 +472,13 @@ class _LocatedRecordState extends State<_LocatedRecord> {
                     ? null
                     : () => widget.locate(record.after!),
                 tooltip: c('after'),
-                icon: const Icon(Icons.chevron_right),
+                icon: const Icon(Icons.chevron_right, size: AppIconSize.small),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpace.gutter),
           child: Row(
             children: [
               AgentMark(agent: record.agent, size: 20),
@@ -507,7 +502,7 @@ class _LocatedRecordState extends State<_LocatedRecord> {
           ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(AppSpace.gutter),
             child: SizedBox(
               width: double.infinity,
               child: SelectableText(
@@ -516,7 +511,7 @@ class _LocatedRecordState extends State<_LocatedRecord> {
                   selection = next;
                   all = false;
                 }),
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+                style: appMono.copyWith(fontSize: 14),
               ),
             ),
           ),

@@ -19,6 +19,8 @@ import 'hosts/computers_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
 import 'history/history_search_screen.dart';
+import 'ui/app_theme.dart';
+import 'ui/chrome.dart';
 import 'ui/common.dart';
 
 void main() {
@@ -93,7 +95,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
               host.client == null ||
               host.access?.approved != true) {
             return Scaffold(
-              appBar: AppBar(),
+              appBar: appNavigationBar(context, title: ''),
               body: EmptyState(
                 icon: Icons.computer,
                 message: context.strings('selectComputer'),
@@ -125,7 +127,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       ),
     ],
     errorBuilder: (context, _) => Scaffold(
-      appBar: AppBar(),
+      appBar: appNavigationBar(context, title: ''),
       body: EmptyState(
         icon: Icons.error_outline,
         message: context.strings('request_failed'),
@@ -274,8 +276,8 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         Locale('ja'),
       ],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
+      theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
       builder: (context, child) => LiquidGlassAppearance(
         mode: preferences.theme,
         child: LiquidGlassTheme(
@@ -287,106 +289,6 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           ),
           child: child!,
         ),
-      ),
-    );
-  }
-
-  ThemeData _theme(Brightness brightness) {
-    final dark = brightness == Brightness.dark;
-    final foreground = dark ? Colors.white : Colors.black;
-    final background = dark ? Colors.black : Colors.white;
-    final colors = (dark ? const ColorScheme.dark() : const ColorScheme.light())
-        .copyWith(
-          primary: foreground,
-          onPrimary: background,
-          primaryContainer: dark
-              ? const Color(0xff303030)
-              : const Color(0xffeeeeee),
-          onPrimaryContainer: foreground,
-          secondary: foreground,
-          onSecondary: background,
-          secondaryContainer: dark
-              ? const Color(0xff262626)
-              : const Color(0xfff0f0f0),
-          onSecondaryContainer: foreground,
-          tertiary: foreground,
-          onTertiary: background,
-          tertiaryContainer: dark
-              ? const Color(0xff303030)
-              : const Color(0xffeeeeee),
-          onTertiaryContainer: foreground,
-          surface: background,
-          onSurface: foreground,
-          onSurfaceVariant: dark
-              ? const Color(0xffa3a3a3)
-              : const Color(0xff686868),
-          surfaceDim: dark ? Colors.black : const Color(0xffe9e9e9),
-          surfaceBright: dark ? const Color(0xff303030) : Colors.white,
-          surfaceContainerLowest: background,
-          surfaceContainerLow: dark
-              ? const Color(0xff111111)
-              : const Color(0xfffafafa),
-          surfaceContainer: dark
-              ? const Color(0xff1b1b1b)
-              : const Color(0xfff5f5f5),
-          surfaceContainerHigh: dark
-              ? const Color(0xff242424)
-              : const Color(0xffeeeeee),
-          surfaceContainerHighest: dark
-              ? const Color(0xff303030)
-              : const Color(0xffe5e5e5),
-          outline: dark ? const Color(0xff5c5c5c) : const Color(0xffa0a0a0),
-          outlineVariant: dark
-              ? const Color(0xff2b2b2b)
-              : const Color(0xffe7e7e7),
-          inverseSurface: foreground,
-          onInverseSurface: background,
-          inversePrimary: background,
-          primaryFixed: foreground,
-          primaryFixedDim: foreground,
-          onPrimaryFixed: background,
-          onPrimaryFixedVariant: background,
-          secondaryFixed: foreground,
-          secondaryFixedDim: foreground,
-          onSecondaryFixed: background,
-          onSecondaryFixedVariant: background,
-          tertiaryFixed: foreground,
-          tertiaryFixedDim: foreground,
-          onTertiaryFixed: background,
-          onTertiaryFixedVariant: background,
-          surfaceTint: Colors.transparent,
-        );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: colors,
-      scaffoldBackgroundColor: background,
-      dividerColor: colors.outlineVariant,
-      splashFactory: NoSplash.splashFactory,
-      inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-        filled: true,
-        fillColor: colors.surfaceContainer,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: colors.surfaceContainer,
-        surfaceTintColor: Colors.transparent,
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      ),
-      appBarTheme: AppBarTheme(
-        backgroundColor: background,
-        foregroundColor: foreground,
-        surfaceTintColor: Colors.transparent,
-        centerTitle: false,
-        scrolledUnderElevation: 0,
       ),
     );
   }
@@ -406,7 +308,6 @@ class _AppShell extends ConsumerWidget {
         : 0;
     return Scaffold(
       extendBody: true,
-      appBar: index == 2 ? LiquidGlassNavigationBar(title: s('account')) : null,
       body: SafeArea(bottom: false, child: child),
       bottomNavigationBar: LiquidGlassTabBar(
         selectedIndex: index,

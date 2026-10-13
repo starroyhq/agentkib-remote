@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import 'account_repository.dart';
 import 'auth_strings.dart';
+import '../ui/chrome.dart';
+import '../ui/tokens.dart';
 
 Future<void> openAccountAuthentication(BuildContext context) =>
     Navigator.of(context, rootNavigator: true).push<void>(
@@ -224,19 +226,7 @@ class _AccountAuthenticationScreenState
         }
       },
       child: Scaffold(
-        appBar: LiquidGlassNavigationBar(
-          title: 'AgentKib',
-          leading: [
-            if (!codesValid)
-              LiquidGlassAction(
-                id: 'auth-back',
-                icon: Icons.chevron_left,
-                sfSymbol: 'chevron.left',
-                label: MaterialLocalizations.of(context).backButtonTooltip,
-                onPressed: () => Navigator.maybePop(context),
-              ),
-          ],
-        ),
+        appBar: appNavigationBar(context, title: 'AgentKib', back: !codesValid),
         body: SafeArea(
           top: false,
           child: Align(
@@ -526,7 +516,7 @@ class _AccountAuthenticationScreenState
         key: const ValueKey('auth-recovery-codes'),
         style: Theme.of(
           context,
-        ).textTheme.titleMedium?.copyWith(fontFamily: 'monospace', height: 1.8),
+        ).textTheme.titleMedium?.merge(appMono).copyWith(height: 1.8),
       ),
       const SizedBox(height: 16),
       OutlinedButton.icon(

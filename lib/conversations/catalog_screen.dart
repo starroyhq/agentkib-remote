@@ -7,7 +7,11 @@ import '../core/strings.dart';
 import '../core/session_visibility.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/onboarding_strings.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/pickers.dart';
+import '../ui/sheets.dart';
+import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
 
 class CatalogScreen extends ConsumerStatefulWidget {
@@ -85,51 +89,34 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   Widget _header(HostRepository host) {
     final s = context.strings;
     final connected = host.access?.approved == true;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 16, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              s('sessions'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -.7,
+    return AppLargeTitle(
+      s('sessions'),
+      actions: connected
+          ? [
+              LiquidGlassAction(
+                id: 'catalog-search',
+                icon: searching ? Icons.close : Icons.search,
+                sfSymbol: searching ? 'xmark' : 'magnifyingglass',
+                label: s(searching ? 'close' : 'search'),
+                onPressed: () => setState(() {
+                  searching = !searching;
+                  if (!searching) query = '';
+                }),
               ),
-            ),
-          ),
-          if (connected)
-            LiquidGlassButtonGroup(
-              actions: [
+              if (host.access?.experimentalEnabled == true &&
+                  host.access?.device?.manage == true &&
+                  host.client?.supportsControl == true)
                 LiquidGlassAction(
-                  id: 'catalog-search',
-                  icon: searching ? Icons.close : Icons.search,
-                  sfSymbol: searching ? 'xmark' : 'magnifyingglass',
-                  label: s(searching ? 'close' : 'search'),
-                  onPressed: () => setState(() {
-                    searching = !searching;
-                    if (!searching) query = '';
-                  }),
+                  id: 'catalog-create',
+                  icon: Icons.edit_square,
+                  sfSymbol: 'square.and.pencil',
+                  label: s('newSession'),
+                  onPressed: creating || host.pending.isNotEmpty || host.busy
+                      ? null
+                      : _create,
                 ),
-                if (host.access?.experimentalEnabled == true &&
-                    host.access?.device?.manage == true &&
-                    host.client?.supportsControl == true)
-                  LiquidGlassAction(
-                    id: 'catalog-create',
-                    icon: Icons.edit_square,
-                    sfSymbol: 'square.and.pencil',
-                    label: s('newSession'),
-                    onPressed: creating || host.pending.isNotEmpty || host.busy
-                        ? null
-                        : _create,
-                  ),
-              ],
-            ),
-        ],
-      ),
+            ]
+          : const [],
     );
   }
 
@@ -175,9 +162,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         );
         return;
       }
-      final values = await showDialog<_NewConversation>(
-        context: context,
-        builder: (_) => _CreateDialog(options: options),
+      final values = await showAppSheet<_NewConversation>(
+        context,
+        title: context.strings('newSession'),
+        builder: (_) => _CreateSheet(options: options),
       );
       if (values == null ||
           !mounted ||
@@ -320,7 +308,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                   children: [
                     Flexible(
                       child: ActionChip(
-                        avatar: const Icon(Icons.computer_outlined, size: 16),
+                        avatar: const Icon(
+                          Icons.computer_outlined,
+                          size: AppIconSize.tiny,
+                        ),
                         label: Text(
                           host.current?.name ?? s('computers'),
                           maxLines: 1,
@@ -342,20 +333,26 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                           archive != 'active' ||
                           pendingOnly ||
                           agent.isNotEmpty,
-                      icon: const Icon(Icons.tune, size: 20),
+                      icon: const Icon(Icons.tune, size: AppIconSize.small),
                       onPressed: () => setState(() => filtering = !filtering),
                     ),
                     if (host.access?.historySearch == true)
                       IconButton(
                         tooltip: s('historySearch'),
-                        icon: const Icon(Icons.manage_search, size: 22),
+                        icon: const Icon(
+                          Icons.manage_search,
+                          size: AppIconSize.small,
+                        ),
                         onPressed: () => context.push('/history'),
                       ),
                     if (host.access?.device?.files == true)
                       IconButton(
                         key: const ValueKey('catalog-files'),
                         tooltip: s('files'),
-                        icon: const Icon(Icons.folder_open_outlined, size: 21),
+                        icon: const Icon(
+                          Icons.folder_open_outlined,
+                          size: AppIconSize.small,
+                        ),
                         onPressed: () => context.push('/files'),
                       ),
                   ],
@@ -363,61 +360,48 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                 if (searching)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: TextField(
+                    child: LiquidGlassSearchField(
                       key: const ValueKey('catalog-query'),
                       autofocus: true,
-                      decoration: InputDecoration(
-                        hintText: s('search'),
-                        prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
+                      hintText: s('search'),
                       onChanged: (v) => setState(() => query = v),
                     ),
                   ),
                 if (filtering) ...[
                   const SizedBox(height: 8),
+                  LiquidGlassSegmentedControl<String>(
+                    segments: [
+                      for (final name in ['active', 'archived', 'all'])
+                        LiquidGlassSegment(value: name, label: s(name)),
+                    ],
+                    selected: archive,
+                    onChanged: (value) => setState(() => archive = value),
+                  ),
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final name in ['active', 'archived', 'all'])
-                        ChoiceChip(
-                          label: Text(s(name)),
-                          selected: archive == name,
-                          onSelected: (_) => setState(() => archive = name),
-                        ),
                       FilterChip(
                         label: Text(s('approvals')),
                         selected: pendingOnly,
                         onSelected: (v) => setState(() => pendingOnly = v),
                       ),
+                      if (agents.length > 1)
+                        for (final name in ['', ...agents])
+                          ChoiceChip(
+                            avatar: name.isEmpty
+                                ? null
+                                : AgentMark(agent: name, size: 18),
+                            label: Text(
+                              name.isEmpty ? s('all') : agentName(name),
+                            ),
+                            selected: agent == name,
+                            onSelected: (_) => setState(() => agent = name),
+                          ),
                     ],
                   ),
-                  if (agents.length > 1)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final name in ['', ...agents])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                avatar: name.isEmpty
-                                    ? null
-                                    : AgentMark(agent: name, size: 18),
-                                label: Text(
-                                  name.isEmpty ? s('all') : agentName(name),
-                                ),
-                                selected: agent == name,
-                                onSelected: (_) => setState(() => agent = name),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                  const SizedBox(height: 8),
                 ],
               ],
             ),
@@ -437,7 +421,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
           for (final group in groups.entries) ...[
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 18, 16, 0),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.gutter,
+                  18,
+                  AppSpace.gutter - 14,
+                  0,
+                ),
                 child: Row(
                   children: [
                     Expanded(
@@ -451,7 +440,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     if (host.access?.device?.files == true)
                       IconButton(
                         tooltip: s('files'),
-                        icon: const Icon(Icons.folder_open_outlined),
+                        icon: const Icon(
+                          Icons.folder_open_outlined,
+                          size: AppIconSize.small,
+                        ),
                         onPressed: () => context.push(
                           '/workspace/${Uri.encodeComponent(group.key)}/files',
                         ),
@@ -469,36 +461,38 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                   minLeadingWidth: 24,
                   horizontalTitleGap: 12,
                   contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 24,
+                    horizontal: AppSpace.gutter,
                     vertical: 2,
                   ),
                   title: Text(
                     item.title.isEmpty ? item.id : item.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
                   subtitle: Text(
-                    '${agentName(item.agent)} · ${displayTime(item.updatedAt?.toIso8601String())}${item.gitBranch == null ? '' : ' · ${item.gitBranch}'}',
+                    '${agentName(item.agent)} · ${displayTime(context, item.updatedAt?.toIso8601String())}${item.gitBranch == null ? '' : ' · ${item.gitBranch}'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                   trailing: item.pendingInteraction
                       ? Tooltip(
                           message: s('approvals'),
-                          child: const Icon(Icons.pending_actions, size: 20),
+                          child: const Icon(
+                            Icons.pending_actions,
+                            size: AppIconSize.small,
+                          ),
                         )
                       : item.archived
                       ? Tooltip(
                           message: s('archived'),
-                          child: const Icon(Icons.archive_outlined, size: 18),
+                          child: const Icon(
+                            Icons.archive_outlined,
+                            size: AppIconSize.small,
+                          ),
                         )
                       : null,
                   onTap: () {
@@ -543,14 +537,14 @@ class _NewConversation {
   final String? model, effort, permission;
 }
 
-class _CreateDialog extends StatefulWidget {
-  const _CreateDialog({required this.options});
+class _CreateSheet extends StatefulWidget {
+  const _CreateSheet({required this.options});
   final ManagedOptions options;
   @override
-  State<_CreateDialog> createState() => _CreateDialogState();
+  State<_CreateSheet> createState() => _CreateSheetState();
 }
 
-class _CreateDialogState extends State<_CreateDialog> {
+class _CreateSheetState extends State<_CreateSheet> {
   String? workspace, model, effort, permission;
   @override
   void initState() {
@@ -559,6 +553,9 @@ class _CreateDialogState extends State<_CreateDialog> {
       workspace = widget.options.workspaces.first.id;
     }
   }
+
+  Widget _field(Widget child) =>
+      Padding(padding: const EdgeInsets.only(bottom: 12), child: child);
 
   @override
   Widget build(BuildContext context) {
@@ -569,86 +566,73 @@ class _CreateDialogState extends State<_CreateDialog> {
             .firstOrNull
             ?.efforts ??
         <String>[];
-    return AlertDialog(
-      title: Text(s('newSession')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: workspace,
-              isExpanded: true,
-              decoration: InputDecoration(labelText: s('workspace')),
-              items: [
-                for (final v in widget.options.workspaces)
-                  DropdownMenuItem(
-                    value: v.id,
-                    child: Text(v.name, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: (v) => setState(() => workspace = v),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              decoration: InputDecoration(labelText: s('model')),
-              items: [
-                DropdownMenuItem(value: '', child: Text(s('inherit'))),
-                for (final v in widget.options.models)
-                  DropdownMenuItem(
-                    value: v.id,
-                    child: Text(v.name, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: (v) => setState(() {
-                model = v == '' ? null : v;
-                effort = null;
-              }),
-            ),
-            if (efforts.isNotEmpty)
-              DropdownButtonFormField<String>(
-                key: ValueKey(model),
-                decoration: InputDecoration(labelText: s('effort')),
-                items: [
-                  for (final v in efforts)
-                    DropdownMenuItem(value: v, child: Text(v)),
-                ],
-                onChanged: (v) => setState(() => effort = v),
-              ),
-            if (widget.options.permissionModes.isNotEmpty)
-              DropdownButtonFormField<String>(
-                isExpanded: true,
-                decoration: InputDecoration(labelText: s('permission')),
-                items: [
-                  DropdownMenuItem(value: '', child: Text(s('inherit'))),
-                  for (final v in widget.options.permissionModes.where(
-                    (v) => {'default', 'plan', 'acceptEdits'}.contains(v.id),
-                  ))
-                    DropdownMenuItem(
-                      value: v.id,
-                      child: Text(v.name, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: (v) =>
-                    setState(() => permission = v == '' ? null : v),
-              ),
-          ],
-        ),
-      ),
+    return AppSheetPage(
+      title: s('newSession'),
       actions: [
-        TextButton(
+        LiquidGlassAction(
+          id: 'create-cancel',
+          label: s('cancel'),
           onPressed: () => Navigator.pop(context),
-          child: Text(s('cancel')),
         ),
-        FilledButton(
+        LiquidGlassAction(
+          id: 'create-submit',
+          label: s('newSession'),
           onPressed: workspace == null
               ? null
               : () => Navigator.pop(
                   context,
                   _NewConversation(workspace!, model, effort, permission),
                 ),
-          child: Text(s('newSession')),
         ),
+      ],
+      children: [
+        _field(
+          AppPickerField<String>(
+            label: s('workspace'),
+            value: workspace,
+            choices: {for (final v in widget.options.workspaces) v.id: v.name},
+            onChanged: (v) => setState(() => workspace = v),
+          ),
+        ),
+        _field(
+          AppPickerField<String>(
+            label: s('model'),
+            value: model ?? '',
+            choices: {
+              '': s('inherit'),
+              for (final v in widget.options.models) v.id: v.name,
+            },
+            onChanged: (v) => setState(() {
+              model = v == '' ? null : v;
+              effort = null;
+            }),
+          ),
+        ),
+        if (efforts.isNotEmpty)
+          _field(
+            AppPickerField<String>(
+              key: ValueKey(model),
+              label: s('effort'),
+              value: effort,
+              choices: {for (final v in efforts) v: v},
+              onChanged: (v) => setState(() => effort = v),
+            ),
+          ),
+        if (widget.options.permissionModes.isNotEmpty)
+          _field(
+            AppPickerField<String>(
+              label: s('permission'),
+              value: permission ?? '',
+              choices: {
+                '': s('inherit'),
+                for (final v in widget.options.permissionModes.where(
+                  (v) => {'default', 'plan', 'acceptEdits'}.contains(v.id),
+                ))
+                  v.id: v.name,
+              },
+              onChanged: (v) => setState(() => permission = v == '' ? null : v),
+            ),
+          ),
       ],
     );
   }

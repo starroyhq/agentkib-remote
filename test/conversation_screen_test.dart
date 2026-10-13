@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
+import 'support/glass_back.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'support/sheet_actions.dart';
 
 void main() {
   late HostRepository host;
@@ -147,7 +149,7 @@ void main() {
       await tester.tap(find.text('Android'));
       await tester.pump();
       client.state = idleLive(2);
-      await tester.tap(find.widgetWithText(FilledButton, 'Answer'));
+      await tapSheetAction(tester, 'question-submit');
       await tester.pumpAndSettle();
       expect(client.lastAnswers, isNull);
       await tester.pumpWidget(const SizedBox());
@@ -424,7 +426,7 @@ void main() {
             .resourceIds,
         ['resource-one'],
       );
-      await tester.pageBack();
+      await tapGlassBack(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();

@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/pickers.dart';
+import '../ui/sheets.dart';
+import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controller.dart';
 
@@ -23,9 +27,10 @@ Future<void> showSessionSettings(
       settings.sessionId != c.session.id) {
     return;
   }
-  await showDialog<void>(
-    context: context,
-    builder: (_) => _SettingsDialog(controller: c, initial: settings),
+  await showAppSheet<void>(
+    context,
+    title: AdvancedStrings.of(context)('settings'),
+    builder: (_) => _SettingsSheet(controller: c, initial: settings),
   );
   if (c.valid) await c.refreshSettings();
 }
@@ -262,9 +267,10 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
       () => c.client.sessionGoals(c.session.id, agent: c.session.agent),
     );
     if (!mounted || !c.valid || goal == null) return;
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _GoalDialog(controller: c, initial: goal),
+    await showAppSheet<void>(
+      context,
+      title: AdvancedStrings.of(context)('goals'),
+      builder: (_) => _GoalSheet(controller: c, initial: goal),
     );
     if (mounted) await _load();
   }
@@ -391,17 +397,9 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     final queueFresh =
         queueRevision != null && queueRevision == c.live?.revision;
     return Scaffold(
-      appBar: LiquidGlassNavigationBar(
+      appBar: appNavigationBar(
+        context,
         title: s('controls'),
-        leading: [
-          LiquidGlassAction(
-            id: 'back',
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: Icons.arrow_back_ios_new,
-            sfSymbol: 'chevron.left',
-            onPressed: () => Navigator.maybePop(context),
-          ),
-        ],
         actions: [
           LiquidGlassAction(
             id: 'refresh',
@@ -417,7 +415,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
           : !supported || !c.client.supportsControl
           ? EmptyState(icon: Icons.visibility_outlined, message: s('readOnly'))
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(AppSpace.gutter),
               children: [
                 if (loading || c.acting) const LinearProgressIndicator(),
                 if (error != null) ErrorNotice(error!, retry: _load),
@@ -425,11 +423,14 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                 if (c.pending.isNotEmpty)
                   _section(s('pendingRequests'), [
                     Text(s('pendingHint')),
-                    TextButton(
-                      onPressed: c.acting
-                          ? null
-                          : () => perform(context, c.reconcile),
-                      child: Text(s('reconcile')),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: c.acting
+                            ? null
+                            : () => perform(context, c.reconcile),
+                        child: Text(s('reconcile')),
+                      ),
                     ),
                   ]),
                 _section(s('details'), [
@@ -485,9 +486,12 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                   if (c.session.agent == 'codex' ||
                       has('settings-state') ||
                       has('settings'))
-                    TextButton(
-                      onPressed: loading || !c.valid ? null : _openSettings,
-                      child: Text(s('settings')),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: loading || !c.valid ? null : _openSettings,
+                        child: Text(s('settings')),
+                      ),
                     )
                   else
                     Text(s('unsupported')),
@@ -505,9 +509,12 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       Text(c.live!.goal!.objective),
                       Text(s(c.live!.goal!.status)),
                     ],
-                    TextButton(
-                      onPressed: loading || !c.valid ? null : _openGoal,
-                      child: Text(s('goals')),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: loading || !c.valid ? null : _openGoal,
+                        child: Text(s('goals')),
+                      ),
                     ),
                   ]),
                 if (queueReadable)
@@ -648,17 +655,23 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                   Text(s(managed ? 'managed' : 'external')),
                   if (c.host.access?.device?.manage == true &&
                       c.host.access?.experimentalEnabled == true)
-                    TextButton(
-                      onPressed: manageReady ? _manage : null,
-                      child: Text(s(managed ? 'release' : 'adopt')),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: manageReady ? _manage : null,
+                        child: Text(s(managed ? 'release' : 'adopt')),
+                      ),
                     ),
                   if (managed &&
                       c.host.access?.device?.manage == true &&
                       c.host.access?.experimentalEnabled == true)
-                    TextButton(
-                      key: const ValueKey('managed-reconcile'),
-                      onPressed: c.acting ? null : _reconcileManaged,
-                      child: Text(s('reconcileManaged')),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        key: const ValueKey('managed-reconcile'),
+                        onPressed: c.acting ? null : _reconcileManaged,
+                        child: Text(s('reconcileManaged')),
+                      ),
                     ),
                   if (managedReconciled != null)
                     Text(
@@ -795,15 +808,15 @@ class AdvancedSettingsDraft {
   };
 }
 
-class _SettingsDialog extends StatefulWidget {
-  const _SettingsDialog({required this.controller, required this.initial});
+class _SettingsSheet extends StatefulWidget {
+  const _SettingsSheet({required this.controller, required this.initial});
   final ConversationController controller;
   final SessionSettings initial;
   @override
-  State<_SettingsDialog> createState() => _SettingsDialogState();
+  State<_SettingsSheet> createState() => _SettingsSheetState();
 }
 
-class _SettingsDialogState extends State<_SettingsDialog> {
+class _SettingsSheetState extends State<_SettingsSheet> {
   ConversationController get c => widget.controller;
   late AdvancedSettingsDraft draft = AdvancedSettingsDraft(
     widget.initial,
@@ -882,18 +895,11 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: DropdownButtonFormField<String>(
+      child: AppPickerField<String>(
         key: ValueKey('$field:${draft.settings.revision}:$value'),
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label),
-        items: [
-          for (final entry in choices.entries)
-            DropdownMenuItem(
-              value: entry.key,
-              child: Text(entry.value, overflow: TextOverflow.ellipsis),
-            ),
-        ],
+        label: label,
+        value: value,
+        choices: choices,
         onChanged:
             !loading &&
                 draft.writable(field) &&
@@ -903,12 +909,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                   readRevision: draft.settings.revision,
                 )
             ? (value) {
-                if (value != null) {
-                  setState(() {
-                    draft.edited.add(field);
-                    change(value);
-                  });
-                }
+                setState(() {
+                  draft.edited.add(field);
+                  change(value);
+                });
               }
             : null,
       ),
@@ -931,136 +935,125 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             'settings',
             readRevision: settings.revision,
           );
-      return AlertDialog(
-        title: Text(s('settings')),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!c.valid)
-                  Text(s('hostChanged'))
-                else ...[
-                  if (loading || c.acting) const LinearProgressIndicator(),
-                  if (error != null) ErrorNotice(error!),
-                  if (!settings.available) Text(s('unsupported')),
-                  if (stale) Text(s('staleDraft')),
-                  if (c.live?.status != 'idle') Text(s('settingsWhileRunning')),
-                  if (settings.applicationStatus == 'pending')
-                    Text(s('settingsPending')),
-                  if (settings.applicationStatus == 'unknown')
-                    Text(s('settingsUnknown')),
-                  const SizedBox(height: 12),
-                  _select(
-                    'model',
-                    s('model'),
-                    draft.model,
-                    options.models,
-                    draft.setModel,
-                    allowDefault: true,
-                  ),
-                  _select(
-                    'effort',
-                    s('effort'),
-                    draft.effort,
-                    [
-                      for (final v in draft.modelOption?.efforts ?? <String>[])
-                        NamedOption.fromJson({'id': v}),
-                    ],
-                    (v) => draft.effort = v,
-                    allowDefault: draft.claude,
-                  ),
-                  if (draft.claude)
-                    _select(
-                      'permissionMode',
-                      s('permission'),
-                      draft.permission,
-                      options.permissionModes
-                          .where(
-                            (v) => {
-                              'default',
-                              'plan',
-                              'acceptEdits',
-                            }.contains(v.id),
-                          )
-                          .toList(),
-                      (v) => draft.permission = v,
-                    )
-                  else ...[
-                    _select(
-                      'mode',
-                      s('mode'),
-                      draft.mode,
-                      options.collaborationModes
-                          .where((v) => {'default', 'plan'}.contains(v.id))
-                          .toList(),
-                      (v) => draft.mode = v,
-                    ),
-                    _select(
-                      'serviceTier',
-                      s('serviceTier'),
-                      draft.tier,
-                      options.serviceTiers
-                          .where(
-                            (v) =>
-                                draft.modelOption?.serviceTierIds.isNotEmpty !=
-                                    true ||
-                                draft.modelOption!.serviceTierIds.contains(
-                                  v.id,
-                                ),
-                          )
-                          .toList(),
-                      (v) => draft.tier = v,
-                      allowDefault: true,
-                    ),
-                    _select(
-                      'policy',
-                      s('policy'),
-                      draft.policy,
-                      options.policies,
-                      (v) => draft.policy = v,
-                    ),
-                  ],
-                ],
-              ],
-            ),
-          ),
-        ),
+      return AppSheetPage(
+        title: s('settings'),
         actions: [
-          TextButton(
+          LiquidGlassAction(
+            id: 'settings-close',
+            label: s('close'),
             onPressed: () => Navigator.pop(context),
-            child: Text(s('close')),
           ),
-          TextButton(
+          LiquidGlassAction(
+            id: 'settings-reload',
+            label: s('reloadDraft'),
             onPressed: loading || !c.valid ? null : _reload,
-            child: Text(s('reloadDraft')),
           ),
           if (draft.writable('restoreDefaults'))
-            TextButton(
+            LiquidGlassAction(
+              id: 'settings-restore',
+              label: s('restoreDefaults'),
               onPressed: canSave ? () => _save(restore: true) : null,
-              child: Text(s('restoreDefaults')),
             ),
-          FilledButton(
+          LiquidGlassAction(
+            id: 'settings-save',
+            label: s('save'),
             onPressed: canSave && draft.parameters().isNotEmpty ? _save : null,
-            child: Text(s('save')),
           ),
+        ],
+        children: [
+          if (!c.valid)
+            Text(s('hostChanged'))
+          else ...[
+            if (loading || c.acting) const LinearProgressIndicator(),
+            if (error != null) ErrorNotice(error!),
+            if (!settings.available) Text(s('unsupported')),
+            if (stale) Text(s('staleDraft')),
+            if (c.live?.status != 'idle') Text(s('settingsWhileRunning')),
+            if (settings.applicationStatus == 'pending')
+              Text(s('settingsPending')),
+            if (settings.applicationStatus == 'unknown')
+              Text(s('settingsUnknown')),
+            const SizedBox(height: 12),
+            _select(
+              'model',
+              s('model'),
+              draft.model,
+              options.models,
+              draft.setModel,
+              allowDefault: true,
+            ),
+            _select(
+              'effort',
+              s('effort'),
+              draft.effort,
+              [
+                for (final v in draft.modelOption?.efforts ?? <String>[])
+                  NamedOption.fromJson({'id': v}),
+              ],
+              (v) => draft.effort = v,
+              allowDefault: draft.claude,
+            ),
+            if (draft.claude)
+              _select(
+                'permissionMode',
+                s('permission'),
+                draft.permission,
+                options.permissionModes
+                    .where(
+                      (v) => {'default', 'plan', 'acceptEdits'}.contains(v.id),
+                    )
+                    .toList(),
+                (v) => draft.permission = v,
+              )
+            else ...[
+              _select(
+                'mode',
+                s('mode'),
+                draft.mode,
+                options.collaborationModes
+                    .where((v) => {'default', 'plan'}.contains(v.id))
+                    .toList(),
+                (v) => draft.mode = v,
+              ),
+              _select(
+                'serviceTier',
+                s('serviceTier'),
+                draft.tier,
+                options.serviceTiers
+                    .where(
+                      (v) =>
+                          draft.modelOption?.serviceTierIds.isNotEmpty !=
+                              true ||
+                          draft.modelOption!.serviceTierIds.contains(v.id),
+                    )
+                    .toList(),
+                (v) => draft.tier = v,
+                allowDefault: true,
+              ),
+              _select(
+                'policy',
+                s('policy'),
+                draft.policy,
+                options.policies,
+                (v) => draft.policy = v,
+              ),
+            ],
+          ],
         ],
       );
     },
   );
 }
 
-class _GoalDialog extends StatefulWidget {
-  const _GoalDialog({required this.controller, required this.initial});
+class _GoalSheet extends StatefulWidget {
+  const _GoalSheet({required this.controller, required this.initial});
   final ConversationController controller;
   final SessionGoalState initial;
   @override
-  State<_GoalDialog> createState() => _GoalDialogState();
+  State<_GoalSheet> createState() => _GoalSheetState();
 }
 
-class _GoalDialogState extends State<_GoalDialog> {
+class _GoalSheetState extends State<_GoalSheet> {
   ConversationController get c => widget.controller;
   late SessionGoalState goal = widget.initial;
   late final objective = TextEditingController(text: goal.goal?.objective);
@@ -1161,85 +1154,82 @@ class _GoalDialogState extends State<_GoalDialog> {
         'usageLimited',
         'budget-exhausted',
       }.contains(goal.goal?.status);
-      return AlertDialog(
-        title: Text(s('goals')),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (loading || c.acting) const LinearProgressIndicator(),
-                if (!c.valid)
-                  Text(s('hostChanged'))
-                else ...[
-                  if (error != null) ErrorNotice(error!),
-                  if (!goal.available) Text(s('unsupported')),
-                  if (goal.revision != c.live?.revision) Text(s('staleDraft')),
-                  if (goal.goal != null) ...[
-                    Text(s(goal.goal!.status)),
-                    if (goal.goal!.tokensUsed != null)
-                      Text('${s('tokensUsed')}: ${goal.goal!.tokensUsed}'),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: objective,
-                    enabled: enabled('set'),
-                    minLines: 3,
-                    maxLines: 8,
-                    decoration: InputDecoration(labelText: s('objective')),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: budget,
-                    enabled: enabled('set'),
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: s('tokenBudget'),
-                      errorText: validBudget ? null : s('positiveInteger'),
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
+      return AppSheetPage(
+        title: s('goals'),
         actions: [
-          TextButton(
+          LiquidGlassAction(
+            id: 'goal-close',
+            label: s('close'),
             onPressed: () => Navigator.pop(context),
-            child: Text(s('close')),
           ),
-          TextButton(
+          LiquidGlassAction(
+            id: 'goal-reload',
+            label: s('reloadDraft'),
             onPressed: loading || !c.valid ? null : _reload,
-            child: Text(s('reloadDraft')),
           ),
           if (goal.goal != null)
-            TextButton(
+            LiquidGlassAction(
+              id: 'goal-clear',
+              label: s('clear'),
               onPressed: enabled('clear') ? () => _run('clear') : null,
-              child: Text(s('clear')),
             ),
           if (paused)
-            TextButton(
+            LiquidGlassAction(
+              id: 'goal-resume',
+              label: s('resume'),
               onPressed: enabled('resume') ? () => _run('resume') : null,
-              child: Text(s('resume')),
             )
           else if (goal.goal?.status == 'active')
-            TextButton(
+            LiquidGlassAction(
+              id: 'goal-pause',
+              label: s('pause'),
               onPressed: enabled('pause') ? () => _run('pause') : null,
-              child: Text(s('pause')),
             ),
-          FilledButton(
+          LiquidGlassAction(
+            id: 'goal-save',
+            label: s('save'),
             onPressed:
                 enabled('set') &&
                     objective.text.trim().isNotEmpty &&
                     validBudget
                 ? () => _run('set')
                 : null,
-            child: Text(s('save')),
           ),
+        ],
+        children: [
+          if (loading || c.acting) const LinearProgressIndicator(),
+          if (!c.valid)
+            Text(s('hostChanged'))
+          else ...[
+            if (error != null) ErrorNotice(error!),
+            if (!goal.available) Text(s('unsupported')),
+            if (goal.revision != c.live?.revision) Text(s('staleDraft')),
+            if (goal.goal != null) ...[
+              Text(s(goal.goal!.status)),
+              if (goal.goal!.tokensUsed != null)
+                Text('${s('tokensUsed')}: ${goal.goal!.tokensUsed}'),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: objective,
+              enabled: enabled('set'),
+              minLines: 3,
+              maxLines: 8,
+              decoration: InputDecoration(labelText: s('objective')),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: budget,
+              enabled: enabled('set'),
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: s('tokenBudget'),
+                errorText: validBudget ? null : s('positiveInteger'),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
         ],
       );
     },

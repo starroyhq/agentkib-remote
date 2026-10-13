@@ -8,6 +8,8 @@ import 'package:share_plus/share_plus.dart';
 
 import 'diagnostic_strings.dart';
 import 'diagnostics.dart';
+import '../ui/chrome.dart';
+import '../ui/tokens.dart';
 
 enum DiagnosticShareOutcome { completed, cancelled, unconfirmed }
 
@@ -104,18 +106,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     final log = ref.watch(diagnosticsProvider),
         s = DiagnosticStrings.of(context);
     return Scaffold(
-      appBar: LiquidGlassNavigationBar(
-        title: s('diagnostics'),
-        leading: [
-          LiquidGlassAction(
-            id: 'back',
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: Icons.chevron_left,
-            sfSymbol: 'chevron.left',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ],
-      ),
+      appBar: appNavigationBar(context, title: s('diagnostics')),
       body: ListenableBuilder(
         listenable: log,
         builder: (context, _) {
@@ -123,7 +114,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
           final events = (snapshot['events'] as List)
               .cast<Map<String, dynamic>>();
           return ListView(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 36),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.gutter,
+              16,
+              AppSpace.gutter,
+              36,
+            ),
             children: [
               Text(s('diagnosticHint')),
               const SizedBox(height: 20),
@@ -165,10 +161,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 children: [
                   SelectableText(
                     log.exportJson(),
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                    ),
+                    style: appMono.copyWith(fontSize: 12),
                   ),
                 ],
               ),

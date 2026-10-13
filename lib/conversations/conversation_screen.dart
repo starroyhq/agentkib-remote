@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -11,12 +10,17 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import 'conversation_controller.dart';
 import 'advanced_screen.dart';
 import 'composer_strings.dart';
 import 'conversation_state_store.dart';
+import '../ui/tokens.dart';
+import 'interaction_screen.dart';
+export 'interaction_screen.dart';
 
 class ConversationScreen extends ConsumerStatefulWidget {
   const ConversationScreen({super.key, required this.session});
@@ -543,36 +547,33 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                       : () => perform(context, _resume),
                 ),
               if (controller.pending.isNotEmpty || controller.hasUncertainSend)
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.pending_actions),
-                    title: Text(s('pendingRequests')),
-                    subtitle: Text(s('pendingHint')),
-                    trailing: IconButton(
-                      tooltip: s('reconcile'),
-                      onPressed: controller.acting
-                          ? null
-                          : () => perform(context, controller.reconcile),
-                      icon: const Icon(Icons.sync),
-                    ),
+                AppBanner(
+                  icon: Icons.pending_actions,
+                  title: s('pendingRequests'),
+                  subtitle: s('pendingHint'),
+                  trailing: IconButton(
+                    tooltip: s('reconcile'),
+                    onPressed: controller.acting
+                        ? null
+                        : () => perform(context, controller.reconcile),
+                    icon: const Icon(Icons.sync),
                   ),
                 ),
               if ((live?.approvals.length ?? 0) +
                       (live?.questions.length ?? 0) >
                   0)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: FilledButton.tonalIcon(
-                    icon: const Icon(Icons.pending_actions),
-                    label: Text(
+                AppBanner(
+                  icon: Icons.pending_actions,
+                  title:
                       '${s('approvals')} (${live!.approvals.length + live.questions.length})',
-                    ),
-                    onPressed: () => Navigator.push<void>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            InteractionScreen(controller: controller),
-                      ),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    size: AppIconSize.small,
+                  ),
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => InteractionScreen(controller: controller),
                     ),
                   ),
                 ),
@@ -633,11 +634,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                       Positioned(
                         right: 8,
                         bottom: 8,
-                        child: FloatingActionButton.small(
-                          heroTag: 'latest',
-                          tooltip: s('jumpLatest'),
-                          onPressed: _bottom,
-                          child: const Icon(Icons.arrow_downward),
+                        child: Tooltip(
+                          message: s('jumpLatest'),
+                          child: LiquidGlassButton.icon(
+                            icon: Icons.arrow_downward,
+                            sfSymbol: 'arrow.down',
+                            semanticLabel: s('jumpLatest'),
+                            onPressed: _bottom,
+                          ),
                         ),
                       ),
                   ],
@@ -721,7 +725,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                 child: LiquidGlassSurface(
-                  radius: 28,
+                  radius: AppRadius.xl,
                   padding: const EdgeInsets.all(8),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -731,7 +735,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         child: TextField(
                           controller: composer,
                           style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(fontSize: 17, height: 1.4),
+                              ?.copyWith(fontSize: kChatFontSize, height: 1.4),
                           minLines: 1,
                           maxLines: 6,
                           maxLength: 16000,
@@ -748,25 +752,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           onChanged: (_) => setState(() {}),
                         ),
                       ),
-                      if (controller.capabilities?.features.containsKey(
-                            'settings',
-                          ) ==
-                          true)
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            key: const ValueKey('composer-model'),
-                            onPressed: controller.valid && !controller.loading
-                                ? () => showSessionSettings(context, controller)
-                                : null,
-                            icon: const Icon(Icons.expand_more, size: 16),
-                            label: Text(
-                              _modelLabel(context),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
                       Row(
                         children: [
                           if (access?.attachments == true ||
@@ -798,7 +783,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                   ),
                               ],
                             ),
-                          const Spacer(),
+                          Expanded(child: _modelEntry()),
                           if (['steer', 'queue-add'].any(
                             (action) =>
                                 controller.capabilities?.features.containsKey(
@@ -938,6 +923,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  /// The model and effort of the session, sharing the composer's action row
+  /// instead of taking a row of its own.
+  Widget _modelEntry() {
+    if (controller.capabilities?.features.containsKey('settings') != true) {
+      return const SizedBox.shrink();
+    }
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: TextButton.icon(
+        key: const ValueKey('composer-model'),
+        onPressed: controller.valid && !controller.loading
+            ? () => showSessionSettings(context, controller)
+            : null,
+        icon: const Icon(Icons.expand_more, size: AppIconSize.tiny),
+        label: Text(
+          _modelLabel(context),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
+  }
+
   String _modelLabel(BuildContext context) {
     final s = ComposerStrings.of(context);
     final settings = controller.effectiveSettings;
@@ -996,20 +1004,7 @@ class SafeMarkdown extends StatelessWidget {
             ),
           )
         : Text(alt ?? context.strings('photo')),
-    styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-      p: Theme.of(
-        context,
-      ).textTheme.bodyLarge?.copyWith(fontSize: 17, height: 1.55),
-      listBullet: Theme.of(
-        context,
-      ).textTheme.bodyLarge?.copyWith(fontSize: 17, height: 1.55),
-      blockSpacing: 16,
-      code: TextStyle(
-        fontFamily: 'monospace',
-        fontSize: 14,
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-      ),
-    ),
+    styleSheet: appMarkdownStyle(context),
   );
 }
 
@@ -1149,64 +1144,80 @@ class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
     }[key]![index];
   }
 
-  void details() => showDialog<void>(
+  void details() => showLiquidGlassAlert<bool>(
     context: context,
-    builder: (dialogContext) => ListenableBuilder(
+    title: Text(context.strings('contextUsage')),
+    semanticLabel: context.strings('contextUsage'),
+    content: ListenableBuilder(
       listenable: widget.controller,
-      builder: (_, _) => AlertDialog(
-        title: Text(dialogContext.strings('contextUsage')),
-        content: !widget.controller.valid
-            ? Text(dialogContext.strings('hostChanged'))
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(copy(status, from: dialogContext)),
-                  if (!widget.controller.connected && authorized)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(copy('offline', from: dialogContext)),
+      builder: (dialogContext, _) => !widget.controller.valid
+          ? Text(
+              dialogContext.strings('hostChanged'),
+              textAlign: TextAlign.center,
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  copy(status, from: dialogContext),
+                  textAlign: TextAlign.center,
+                ),
+                if (!widget.controller.connected && authorized)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      copy('offline', from: dialogContext),
+                      textAlign: TextAlign.center,
                     ),
-                  if (authorized && percent != null) ...[
-                    const SizedBox(height: 16),
-                    Text(copy('tokens', from: dialogContext)),
-                    Text(
-                      '${usage!.usedTokens} / ${usage!.contextWindow} (${percent!.round()}%)',
-                    ),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(value: percent! / 100),
-                  ],
-                  if (authorized && usage?.reason != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: SelectableText(usage!.reason!),
-                    ),
+                  ),
+                if (authorized && percent != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    copy('tokens', from: dialogContext),
+                    textAlign: TextAlign.center,
+                  ),
+                  Text(
+                    '${usage!.usedTokens} / ${usage!.contextWindow} (${percent!.round()}%)',
+                  ),
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(value: percent! / 100),
                 ],
-              ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(
-              MaterialLocalizations.of(dialogContext).closeButtonLabel,
+                if (authorized && usage?.reason != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: SelectableText(
+                      usage!.reason!,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+              ],
             ),
-          ),
-        ],
-      ),
     ),
+    actions: [
+      LiquidGlassAlertAction(
+        value: false,
+        label: MaterialLocalizations.of(context).closeButtonLabel,
+        cancel: true,
+      ),
+    ],
   );
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: context.strings('contextUsage'),
-    child: TextButton.icon(
-      onPressed: widget.controller.valid ? details : null,
-      icon: const Icon(Icons.speed_outlined, size: 15),
-      label: Text(status == 'ready' ? '${percent!.round()}%' : copy(status)),
-      style: TextButton.styleFrom(
-        foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-        textStyle: Theme.of(context).textTheme.labelSmall,
-      ),
-    ),
-  );
+  Widget build(BuildContext context) => status == 'unavailable'
+      ? const SizedBox.shrink()
+      : Tooltip(
+          message: context.strings('contextUsage'),
+          child: TextButton.icon(
+            onPressed: widget.controller.valid ? details : null,
+            icon: const Icon(Icons.speed_outlined, size: AppIconSize.tiny),
+            label: Text(
+              status == 'ready' ? '${percent!.round()}%' : copy(status),
+            ),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+              textStyle: Theme.of(context).textTheme.labelSmall,
+            ),
+          ),
+        );
 }
 
 class MessageCard extends StatelessWidget {
@@ -1230,13 +1241,17 @@ class MessageCard extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: InkWell(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           onTap: () => _details(context),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
             child: Row(
               children: [
-                Icon(Icons.terminal, size: 19, color: colors.onSurfaceVariant),
+                Icon(
+                  Icons.terminal,
+                  size: AppIconSize.small,
+                  color: colors.onSurfaceVariant,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -1279,12 +1294,8 @@ class MessageCard extends StatelessWidget {
           ),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: user
-                  ? (Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xff242424)
-                        : const Color(0xffeeeeee))
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(26),
+              color: user ? colors.surfaceContainerHigh : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppRadius.lg),
             ),
             child: Padding(
               padding: EdgeInsets.all(user ? 16 : 4),
@@ -1332,12 +1343,11 @@ class _MessageDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget page() => Scaffold(
-      appBar: AppBar(
-        title: Text(
-          controller?.valid == false
-              ? context.strings('details')
-              : item.toolName ?? context.strings('details'),
-        ),
+      appBar: appNavigationBar(
+        context,
+        title: controller?.valid == false
+            ? context.strings('details')
+            : item.toolName ?? context.strings('details'),
       ),
       body: controller?.valid == false
           ? EmptyState(
@@ -1345,17 +1355,14 @@ class _MessageDetails extends StatelessWidget {
               message: context.strings('hostChanged'),
             )
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(AppSpace.gutter),
               children: [
                 if (item.truncated)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(context.strings('truncated')),
                   ),
-                SelectableText(
-                  item.content,
-                  style: const TextStyle(fontFamily: 'monospace'),
-                ),
+                SelectableText(item.content, style: appMono),
               ],
             ),
     );
@@ -1363,315 +1370,6 @@ class _MessageDetails extends StatelessWidget {
         ? page()
         : ListenableBuilder(listenable: controller!, builder: (_, _) => page());
   }
-}
-
-class InteractionScreen extends StatelessWidget {
-  const InteractionScreen({super.key, required this.controller});
-  final ConversationController controller;
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (context, _) {
-      final s = context.strings, live = controller.live;
-      return Scaffold(
-        appBar: AppBar(title: Text(s('approvals'))),
-        body: !controller.valid
-            ? EmptyState(icon: Icons.link_off, message: s('hostChanged'))
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (live?.approvals.isEmpty == true &&
-                      live?.questions.isEmpty == true)
-                    EmptyState(icon: Icons.done_all, message: s('empty')),
-                  for (final approval in live?.approvals ?? <Approval>[])
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              approval.toolName ?? approval.method,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            if (approval.cwd != null)
-                              SelectableText(approval.cwd!),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxHeight: 360,
-                                ),
-                                child: SingleChildScrollView(
-                                  child: SelectableText(
-                                    const JsonEncoder.withIndent(
-                                      '  ',
-                                    ).convert(approval.json),
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (!approvalRenderable(approval))
-                              Text(s('unsupported'))
-                            else
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  if (approval.decisionOptions.isNotEmpty)
-                                    for (final option
-                                        in approval.decisionOptions)
-                                      OutlinedButton(
-                                        onPressed:
-                                            !controller.approvalCurrent(
-                                                  approval,
-                                                ) ||
-                                                controller
-                                                        .host
-                                                        .access
-                                                        ?.device
-                                                        ?.extendedApproval !=
-                                                    true
-                                            ? null
-                                            : () async {
-                                                final extended =
-                                                    option.scope != 'once';
-                                                if (extended &&
-                                                    !await confirmAction(
-                                                      context,
-                                                      option.label,
-                                                      '${option.label}\n${s('scope_${option.scope}')}',
-                                                    )) {
-                                                  return;
-                                                }
-                                                if (!context.mounted) return;
-                                                await perform(
-                                                  context,
-                                                  () => controller.approve(
-                                                    approval,
-                                                    nativeDecision:
-                                                        option.decision,
-                                                    confirmExtendedScope:
-                                                        extended,
-                                                  ),
-                                                );
-                                              },
-                                        child: Text(option.label),
-                                      )
-                                  else
-                                    for (final decision
-                                        in approval.availableDecisions)
-                                      OutlinedButton(
-                                        onPressed:
-                                            !controller.approvalCurrent(
-                                              approval,
-                                            )
-                                            ? null
-                                            : () => perform(
-                                                context,
-                                                () => controller.approve(
-                                                  approval,
-                                                  decision: decision,
-                                                ),
-                                              ),
-                                        child: Text(
-                                          approval.options
-                                                  .where(
-                                                    (v) =>
-                                                        v.optionId == decision,
-                                                  )
-                                                  .firstOrNull
-                                                  ?.name ??
-                                              s(decision),
-                                        ),
-                                      ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  for (final question
-                      in live?.questions ?? <UserQuestionRequest>[])
-                    Card(
-                      child: ListTile(
-                        title: Text(
-                          question.questions.map((q) => q.question).join('\n'),
-                        ),
-                        subtitle: !questionRenderable(question)
-                            ? Text(s('unsupported'))
-                            : null,
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: controller.questionCurrent(question)
-                            ? () async {
-                                final answers =
-                                    await showDialog<Map<String, List<String>>>(
-                                      context: context,
-                                      builder: (_) => _QuestionDialog(
-                                        request: question,
-                                        controller: controller,
-                                      ),
-                                    );
-                                if (answers != null && context.mounted) {
-                                  await perform(
-                                    context,
-                                    () => controller.answer(question, answers),
-                                  );
-                                }
-                              }
-                            : null,
-                      ),
-                    ),
-                ],
-              ),
-      );
-    },
-  );
-}
-
-class _QuestionDialog extends StatefulWidget {
-  const _QuestionDialog({required this.request, required this.controller});
-  final UserQuestionRequest request;
-  final ConversationController controller;
-  @override
-  State<_QuestionDialog> createState() => _QuestionDialogState();
-}
-
-class _QuestionDialogState extends State<_QuestionDialog> {
-  final selected = <String, Set<String>>{};
-  bool ended = false;
-  late final custom = {
-    for (final q in widget.request.questions) q.id: TextEditingController(),
-  };
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_changed);
-  }
-
-  void _changed() {
-    if (!mounted) return;
-    if (!widget.controller.valid ||
-        widget.controller.live?.questions.any(
-              (value) => sameJson(value.json, widget.request.json),
-            ) !=
-            true) {
-      ended = true;
-      selected.clear();
-      for (final value in custom.values) {
-        value.clear();
-      }
-    }
-    setState(() {});
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_changed);
-    for (final c in custom.values) {
-      c.clear();
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  List<String> values(UserQuestion q) {
-    final text = custom[q.id]!.text.trim();
-    return [
-      if (q.multiSelect || text.isEmpty) ...?selected[q.id],
-      if (q.allowCustom && text.isNotEmpty) text,
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) => ended
-      ? AlertDialog(
-          content: Text(context.strings('stale_revision')),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(context.strings('close')),
-            ),
-          ],
-        )
-      : AlertDialog(
-          title: Text(context.strings('answer')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final q in widget.request.questions) ...[
-                  Text(
-                    q.question,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  for (final option in q.options)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(option.label),
-                      subtitle: option.description == null
-                          ? null
-                          : Text(option.description!),
-                      value: selected[q.id]?.contains(option.label) ?? false,
-                      onChanged: (value) => setState(() {
-                        final previous = selected[q.id] ?? <String>{};
-                        selected[q.id] = value == true
-                            ? (q.multiSelect
-                                  ? {...previous, option.label}
-                                  : {option.label})
-                            : (previous..remove(option.label));
-                        if (!q.multiSelect) custom[q.id]!.clear();
-                      }),
-                    ),
-                  if (q.allowCustom)
-                    TextField(
-                      controller: custom[q.id],
-                      obscureText: q.isSecret,
-                      autocorrect: !q.isSecret,
-                      enableSuggestions: !q.isSecret,
-                      maxLength: 4096,
-                      decoration: InputDecoration(
-                        labelText: context.strings('customAnswer'),
-                      ),
-                      onChanged: (_) => setState(() {
-                        if (!q.multiSelect) selected[q.id] = {};
-                      }),
-                    ),
-                  const SizedBox(height: 16),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(context.strings('cancel')),
-            ),
-            FilledButton(
-              onPressed:
-                  !widget.controller.questionCurrent(widget.request) ||
-                      widget.request.questions.any(
-                        (q) =>
-                            values(q).isEmpty ||
-                            values(q).any(
-                              (value) =>
-                                  value.length > 4096 ||
-                                  utf8.encode(value).length > 8192,
-                            ),
-                      )
-                  ? null
-                  : () => Navigator.pop(context, {
-                      for (final q in widget.request.questions) q.id: values(q),
-                    }),
-              child: Text(context.strings('answer')),
-            ),
-          ],
-        );
 }
 
 class ResourcePicker extends StatefulWidget {
@@ -1691,7 +1389,7 @@ class _ResourcePickerState extends State<ResourcePicker> {
   );
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.strings('resources'))),
+    appBar: appNavigationBar(context, title: context.strings('resources')),
     body: ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) => !widget.controller.valid
@@ -1735,7 +1433,10 @@ class _ResourcePickerState extends State<ResourcePicker> {
                             ? Text(context.strings('unsupported'))
                             : null,
                         trailing: item.navigationId != null
-                            ? const Icon(Icons.chevron_right)
+                            ? const Icon(
+                                Icons.chevron_right,
+                                size: AppIconSize.small,
+                              )
                             : Checkbox(
                                 value: widget.controller.resourceIds.contains(
                                   item.id,

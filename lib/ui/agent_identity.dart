@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'tokens.dart';
 
 // Keep IDs and branding aligned with AgentKib Web's agent-identity package.
 // The ID remains the protocol value; the name is only for presentation.
@@ -80,7 +81,7 @@ class AgentMark extends StatelessWidget {
         mark = DecoratedBox(
           decoration: BoxDecoration(
             color: const Color(0xff1d1d1f),
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
           child: Padding(padding: const EdgeInsets.all(4), child: mark),
         );

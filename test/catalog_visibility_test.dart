@@ -201,13 +201,23 @@ void main() {
       ]);
       await tester.tap(find.byKey(const ValueKey('catalog-filters')));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Archived'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassSegmentedControl<String>),
+          matching: find.text('Archived'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Public archived conversation'), findsOneWidget);
       expect(find.text('Internal auxiliary conversation'), findsNothing);
       expect(find.text('Internal workspace'), findsNothing);
 
-      await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassSegmentedControl<String>),
+          matching: find.text('All'),
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byType(FilterChip));
       await tester.pumpAndSettle();
@@ -264,7 +274,12 @@ void main() {
       find.widgetWithText(ChoiceChip, 'execution-only-agent'),
       findsNothing,
     );
-    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(LiquidGlassSegmentedControl<String>),
+        matching: find.text('All'),
+      ),
+    );
     await tester.pumpAndSettle();
     await _search(tester, 'Internal');
     expect(find.text(onboarding('noSessions')), findsOneWidget);

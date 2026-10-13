@@ -59,7 +59,7 @@ void main() {
         shell(HistorySearchScreen(host: host), locale: locale),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SearchBar), findsOneWidget);
+      expect(find.byType(LiquidGlassSearchField), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       host.dispose();
@@ -125,7 +125,7 @@ void main() {
     host.synchronizeAccess();
     await tester.pumpAndSettle();
     expect(find.text('Codex'), findsNothing);
-    expect(find.byType(SearchBar), findsNothing);
+    expect(find.byType(LiquidGlassSearchField), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     host.dispose();
@@ -161,10 +161,10 @@ void main() {
       );
       await tester.tap(find.text('open search'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(SearchBar), 'Hello');
+      await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
       // Query validation enables the action on the next rendered frame.
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.arrow_forward));
+      await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Synthetic conversation'));
       await tester.pumpAndSettle();
@@ -177,16 +177,16 @@ void main() {
       expect(selected!.end, contentRecord().content.length);
       await tester.tap(find.text('open search'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(SearchBar), 'Hello');
+      await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.arrow_forward));
+      await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
       expect(find.text('Synthetic conversation'), findsOneWidget);
       client.identity = contentAccess(approved: false);
       host.synchronizeAccess();
       await tester.pumpAndSettle();
       expect(find.text('Synthetic conversation'), findsNothing);
-      expect(find.byType(SearchBar), findsNothing);
+      expect(find.byType(LiquidGlassSearchField), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       host.dispose();
     },

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -11,10 +12,13 @@ import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/markdown.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
 import 'content_strings.dart';
+import '../ui/tokens.dart';
 
 class ArtifactPreviewScreen extends StatefulWidget {
   const ArtifactPreviewScreen({
@@ -105,20 +109,19 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
           ? (model.error as ApiException).code
           : '';
       return Scaffold(
-        appBar: AppBar(
-          title: Text(
-            model.current ? widget.entry.name : s('files'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+        appBar: appNavigationBar(
+          context,
+          title: model.current ? widget.entry.name : s('files'),
           actions: [
-            IconButton(
+            LiquidGlassAction(
+              id: 'preview-refresh',
               onPressed:
                   model.busy || model.exporting || _exporting || !model.current
                   ? null
                   : model.load,
-              tooltip: s('refresh'),
-              icon: const Icon(Icons.refresh),
+              label: s('refresh'),
+              icon: Icons.refresh,
+              sfSymbol: 'arrow.clockwise',
             ),
           ],
         ),
@@ -192,6 +195,8 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       ).hasMatch(widget.entry.name)) {
         return Markdown(
           data: text,
+          styleSheet: appMarkdownStyle(context),
+          padding: const EdgeInsets.all(AppSpace.gutter),
           selectable: true,
           onTapLink: (_, _, _) {},
           imageBuilder: (_, _, _) =>
@@ -199,13 +204,10 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         );
       }
       return SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(AppSpace.gutter),
         child: SizedBox(
           width: double.infinity,
-          child: SelectableText(
-            text,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          ),
+          child: SelectableText(text, style: appMono.copyWith(fontSize: 13)),
         ),
       );
     }
