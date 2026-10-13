@@ -2,7 +2,21 @@
 
 原交付版本位于 `main`，保留 `codex/flutter-app` 分支。组件拆包在 `codex/extract-liquid-glass` 收尾，后续内测开发使用 `codex/mobile-beta`。应用与协议分别位于 `lib/`、`packages/agentkib_client/`；当前源码通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.3.0`，锁文件固定版本与包归档 SHA-256，公开类型使用 `LiquidGlass` 前缀。独立组件由另一任务维护，本仓库只接入已发布版本。
 
-## 0.3.0+9 Agent 来源图标
+## 0.3.0+10 正式玻璃组件与 iPhone 安装
+
+2026-10-13，构建源码 `0924b6e9680b924f108a6d3a4b2de0c5e83eff93`，组件为 pub.dev `flutter_adaptive_liquid_glass 0.3.0`，归档 SHA-256 为 `9a6a373d03ad81e4b4baf7d0fedf0578de96f40b0150fdf70e53bf5978a75535`。本轮只递增构建号及更新交付文档；组件接入已通过分析与 299 项 App 测试，完整记录及已接受的首次系统色盘呈现限制见 [0.3.0 接入](GLASS_0_3_0_ADOPTION.md)。
+
+从独立干净 checkout 执行 `flutter pub get --enforce-lockfile`，生成生产构建身份后运行 `flutter build ios --release --no-codesign --flavor prod --dart-define-from-file=build/metadata/prod.json -t lib/main.dart`，Xcode 编译 68.1 秒。无本地依赖覆盖，沿用原开发证书、设备 profile、bundle 与 Keychain 身份签名：
+
+- `build/glass-0.3.0+10/ios/AgentKib-0.3.0+10-0924b6e-glass-0.3.0-prod-development-signed.ipa`
+- SHA-256：`7d22be133f9651a58f5fdf8d3910fa8ead4420babb2f85166d35ba0048609112`
+- arm64 Release AOT、二进制中的源码/组件身份与生产地址、27 个 Agent 图标及许可、21 个嵌套签名项、严格深度验签、IPA 完整性核对通过
+- 已向用户 iPhone Air 原地覆盖安装，没有卸载或清除应用数据；设备 App 清单确认 `0.3.0` / 构建号 `10`
+- 首次启动命令遇到 CoreDevice XPC 连接不可用；连接恢复后启动成功，随后按新安装路径确认同一 PID 仍在运行
+
+同目录保存 `BUILD_INFO.json`、`SHA256SUMS.txt`、安装说明及构建、签名、设备检查记录。本轮完成 Release 构建、安装与启动检查，未重新执行完整真机交互或性能验收，也未构建 Android、推送 App 分支或上传商店。IPA 仅供已有 profile 登记的设备直装。
+
+## 历史 0.3.0+9 Agent 来源图标
 
 源码 `defa645d1aabfa0cda110a72278e1610eb964e4f`，组件仍为公开 `0.2.1`，未新增依赖。复用 Web 的 9 种 Agent 图标与规范名称，补齐会话列表、来源筛选、会话页头和历史搜索；未知来源保留原名称及通用图标，筛选和请求继续使用原始 Agent ID。素材及 MIT 许可见 `assets/agents/`，使用系统 WebKit 从原 SVG 生成三档透明 PNG，避免 CoreSVG 路径错误及低分辨率滤镜栅格化。
 

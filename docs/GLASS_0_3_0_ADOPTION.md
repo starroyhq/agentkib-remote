@@ -2,7 +2,7 @@
 
 日期：2026-10-13
 
-App 的组件依赖升级到 pub.dev `flutter_adaptive_liquid_glass: ^0.3.0`，版本与归档摘要由 `pubspec.lock` 固定。App 自身版本保持 `0.3.0+9`，没有新增业务组件调用或修改协议。
+App 的组件依赖升级到 pub.dev `flutter_adaptive_liquid_glass: ^0.3.0`，版本与归档摘要由 `pubspec.lock` 固定。接入验证时 App 自身版本为 `0.3.0+9`，没有新增业务组件调用或修改协议；随后 iPhone 交付递增至 `0.3.0+10`。
 
 ## 发布与依赖身份
 
@@ -43,4 +43,4 @@ Android 构建使用 `flutter build apk --debug --no-pub --flavor dev --dart-def
 
 此前同一运行代码的 iOS 26.5 实际交互复验见 [35d3d95 复验](GLASS_35D3D95_RECHECK.md)：浅深色取消／删除、连续与嵌套菜单、长按、标签恢复以及实际页面、键盘、附件、草稿三个用例通过。该候选验证与本轮正式包构建分别记录，没有将其当作新真机测试。
 
-本轮不安装新的 iPhone 构建，不上传商店。组件 Release 的示例下载也不是 AgentKib App 的安装包。
+上述接入验证没有安装新的 iPhone 构建。随后按用户要求，以干净提交 `0924b6e` 构建生产地址的 `0.3.0+10` Release，并原地安装、成功启动 iPhone Air；版本与运行进程已核对，见 [iPhone 交付记录](DELIVERY.md#03010-正式玻璃组件与-iphone-安装)。未上传商店，组件 Release 的示例下载也不是 AgentKib App 的安装包。
