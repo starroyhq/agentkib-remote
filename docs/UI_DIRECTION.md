@@ -25,7 +25,7 @@
 | 推入页顶栏 | `appNavigationBar`：玻璃返回键、标题与玻璃操作。推入页压在根导航器上，覆盖标签栏 | `lib/ui/chrome.dart` |
 | 对话页头部 | `_ConversationHeader`：玻璃返回键、最多两行标题、一行智能体与电脑信息、玻璃操作胶囊。放在页面正文里，高度随文字增长，大字号与窄屏不溢出 | `lib/conversations/conversation_screen.dart` |
 | 确认、提示 | `confirmAction`、`showLiquidGlassAlert` | `lib/ui/common.dart` |
-| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：标题、可滚动内容、底部玻璃工具栏，确认动作放最后；`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
+| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：按内容定高的底部玻璃面板（玻璃包的 `fitContent` sheet），最高占可用空间的 92%，超出后内容滚动、按钮行固定并随键盘上移；确认动作放最后，它是靠右的实心主按钮，其余动作合并为靠左的一个玻璃胶囊（玻璃包的 `LiquidGlassActionBar`）；拖动手柄或点遮罩关闭，`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
 | 从几项里选一项 | `AppPickerField`：与填充输入框同形，玻璃菜单弹出 | `lib/ui/pickers.dart` |
 | 互斥范围 | `LiquidGlassSegmentedControl` | 玻璃包 |
 | 开关 | `LiquidGlassSwitch` | 玻璃包 |

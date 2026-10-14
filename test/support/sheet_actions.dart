@@ -2,10 +2,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// The glass footer action of an open app sheet, by its id.
+/// The footer action of an open app sheet, by its id.
 LiquidGlassAction sheetAction(WidgetTester tester, String id) => tester
-    .widgetList<LiquidGlassToolbar>(find.byType(LiquidGlassToolbar))
-    .expand((toolbar) => toolbar.groups.expand((group) => group))
+    .widgetList<LiquidGlassActionBar>(find.byType(LiquidGlassActionBar))
+    .expand((bar) => bar.actions)
     .firstWhere(
       (action) => action.id == id,
       orElse: () => throw StateError('No sheet action "$id" is on screen'),

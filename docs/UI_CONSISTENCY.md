@@ -18,7 +18,7 @@
 | --- | --- |
 | 令牌与主题 | 新增 `lib/ui/tokens.dart`（间距、圆角 8/16/24/28、图标 16/20/24、`appMono`）与 `lib/ui/app_theme.dart`（原 `main.dart` 的配色原样搬入，补齐按钮、芯片、输入框、提示条、列表行主题；输入框改用带圆角的下划线族边框，标签不再压在边框上） |
 | 导航外壳 | 三个标签页统一为 `AppLargeTitle`；十处 Material `AppBar` 全部换成 `appNavigationBar`；「我的」二级页与扫码页压在根导航器上，修复双层标题栏 |
-| 弹层 | 新增 `lib/ui/sheets.dart`（`showAppSheet`、`AppSheetPage`），约十处 Material 对话框迁到玻璃 Alert 或玻璃 Sheet，保持原有校验、身份失效替换内容、必须读完才能关闭等行为 |
+| 弹层 | 新增 `lib/ui/sheets.dart`（`showAppSheet`、`AppSheetPage`），约十处 Material 对话框迁到玻璃 Alert 或玻璃 Sheet，保持原有校验、身份失效替换内容、必须读完才能关闭等行为。弹层按内容定高（玻璃包 `showLiquidGlassSheet(fitContent: true)`：最高占可用空间的 92%，超出后内容滚动、按钮行固定、随键盘上移），可拖动手柄或点遮罩关闭；按钮行用玻璃包的 `LiquidGlassActionBar`：最后一个动作是靠右的实心主按钮，其余动作合并为靠左的一个玻璃胶囊，同一行放不下时靠右上下堆叠，确认动作不可用时主按钮不再画实心主色。此前的包内 sheet 只有半屏与全屏两档，短表单会留下大片空白，按钮行也是同权重的一个胶囊 |
 | 控件 | `SegmentedButton`、范围芯片改为 `LiquidGlassSegmentedControl`；`SwitchListTile` 改为 `LiquidGlassSwitch`；下拉框改为 `AppPickerField`（玻璃菜单）；搜索改为 `LiquidGlassSearchField`；历史搜索的「包含归档」改为玻璃切换按钮 |
 | 审批页 | `approvalSummary` 把命令、工具输入或文件路径提到最前，完整请求仍然可见；取消在左、本次允许为实心主按钮，更宽范围的授权单独一行，仍先确认再发送 |
 | 对话页 | 上下文用量不可用时不再显示；审批与待核对入口改为整行 `AppBanner`；模型入口并入输入区操作行；「回到最新」改为玻璃按钮；Markdown 抽成 `appMarkdownStyle`，聊天与文件预览共用；头部从固定 72 高的栏改为正文里随内容增高的 `_ConversationHeader`，标题最多两行，大字号与窄屏不再溢出 |
@@ -59,3 +59,17 @@
 - 模拟器：用 `flutter drive` 开预览入口，看了 iOS 26.5（浅色长标题）、iOS 27.0（深色短标题）、iOS 18.6（系统「辅助功能大号字」下的浅色长标题）的截图：长标题折成两行并以省略号收尾，智能体行一行，返回键与操作胶囊没有被挤出。
 
 未覆盖：真机；大字号只在 iOS 18.6 上看过；窄屏上智能体、电脑与模型信息仍会被截断，这是刻意保留的。
+
+## 弹层按内容定高
+
+弹层原先走玻璃包的半屏、全屏两档 sheet（`initialDetent: large`），短表单大片留白，按钮行又是同权重的一个胶囊。现在改用玻璃包的 `showLiquidGlassSheet(fitContent: true)` 与 `LiquidGlassActionBar`：`lib/ui/sheets.dart` 只剩参数与布局，没有 App 自绘的玻璃，也没有自建的弹层路由。原生玻璃面板在弹层滑入时偏矮或缺失的症状（`docs/GLASS_3A5779D_TRIAL.md` 里记过）改由玻璃包处理：包改用自有的 UIKit 面板后，iOS 26.5 模拟器上的测量不再出现。按包的验证记录，成因是原生容器经 SwiftUI 宿主绘制、保留了首次布局时的安全区 inset，依据是观察与两个让症状消失的补丁，没有向上游维护者确认；测量方法与结果见包的 `doc/native-surface-validation.md`。
+
+验证（玻璃包是 pub.dev 托管的 `0.4.0`，没有本地覆盖，见 [组件接入记录](GLASS_0_4_0_ADOPTION.md)）：
+
+- `flutter analyze`：无问题。
+- `flutter test`：331 项通过，基线 323 项，其中 3 项属于会话头部。新增 `test/app_sheet_test.dart` 5 项：短表单与内容等高并贴着底部边距、确认动作是靠右的主按钮而其余动作在一个胶囊里、长表单封顶后滚动而按钮行仍可点、不可关闭的弹层没有手柄且忽略遮罩、手柄与遮罩能关闭普通弹层。旧测试没有改，只有 `test/support/sheet_actions.dart` 改为从 `LiquidGlassActionBar` 取动作。
+- 原生 XCUITest（iOS 26.5 专用模拟器，`GlassAcceptance` 方案，Debug-dev）：`GlassInteractionUITests` 6/6、`RemotePageUITests` 1/1、`RemoteEmptyTabUITests` 1/1 通过，Swift 测试没有改动：确认键仍按 `input-confirm` 找到，因为玻璃包把动作 id 作为原生按钮的无障碍标识。
+- fallback 流程：`integration_test/glass_app_flow_test.dart` 在 iOS 18.6 专用模拟器通过。
+- 模拟器：用 `flutter drive` 开真实 App 的预览入口，看了 iOS 26.5（浅色输入弹层、浅色地址错误态带键盘、深色地址带键盘）、iOS 18.6（浅色地址带键盘、深色输入弹层）、iOS 27.0（深色地址）的截图，取自指向组件发布前 `9935ca7` 快照的临时构建，它与发布的 `0.4.0` 只差版本号与文档：面板与内容等高、贴着底部安全区，键盘出现时在键盘之上，按钮都在面板内；不可用的「继续」是普通胶囊，文字可读。
+
+未覆盖：真机；其余弹层（新建会话、会话设置、目标、提问、审批）只由 Widget 测试与验收宿主覆盖，没有在原生模式下逐个看过；大字号下的新布局没有在 App 里看过（玻璃包的测试覆盖了动作条的堆叠）。没有构建或安装新的 iPhone 包。
