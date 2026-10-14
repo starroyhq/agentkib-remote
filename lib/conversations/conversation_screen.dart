@@ -410,118 +410,62 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         live = controller.live,
         access = controller.host.access?.device;
     final canAttach = controller.canUpload;
-    return Scaffold(
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(72),
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: Row(
-              children: [
-                LiquidGlassButton(
-                  semanticLabel: MaterialLocalizations.of(
-                    context,
-                  ).backButtonTooltip,
-                  sfSymbol: 'chevron.left',
-                  icon: Icons.arrow_back_ios_new,
-                  onPressed: () => Navigator.maybePop(context),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.session.title.isEmpty
-                            ? s('sessions')
-                            : widget.session.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          AgentMark(agent: widget.session.agent, size: 16),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              '${agentName(widget.session.agent)} · ${controller.host.current?.name ?? ''}${live?.model == null ? '' : ' · ${live!.model}'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+    final headerActions = [
+      if (controller.host.access?.historySearch == true)
+        LiquidGlassAction(
+          id: 'conversation-history',
+          label: s('historySearch'),
+          sfSymbol: 'magnifyingglass',
+          icon: Icons.manage_search,
+          onPressed: controller.valid ? _history : null,
+        ),
+      if (access?.files == true)
+        LiquidGlassAction(
+          id: 'conversation-files',
+          label: s('files'),
+          sfSymbol: 'folder',
+          icon: Icons.folder_open_outlined,
+          onPressed: !controller.valid
+              ? null
+              : () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => FilesScreen(
+                      host: controller.host,
+                      workspaceId: widget.session.workspaceId,
+                      sessionId: widget.session.id,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                LiquidGlassButtonGroup(
-                  key: const ValueKey('conversation-actions'),
-                  actions: [
-                    if (controller.host.access?.historySearch == true)
-                      LiquidGlassAction(
-                        id: 'conversation-history',
-                        label: s('historySearch'),
-                        sfSymbol: 'magnifyingglass',
-                        icon: Icons.manage_search,
-                        onPressed: controller.valid ? _history : null,
-                      ),
-                    if (access?.files == true)
-                      LiquidGlassAction(
-                        id: 'conversation-files',
-                        label: s('files'),
-                        sfSymbol: 'folder',
-                        icon: Icons.folder_open_outlined,
-                        onPressed: !controller.valid
-                            ? null
-                            : () => Navigator.push<void>(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => FilesScreen(
-                                    host: controller.host,
-                                    workspaceId: widget.session.workspaceId,
-                                    sessionId: widget.session.id,
-                                  ),
-                                ),
-                              ),
-                      ),
-                    LiquidGlassAction(
-                      id: 'conversation-controls',
-                      label: s('controls'),
-                      sfSymbol: 'ellipsis',
-                      icon: Icons.more_horiz,
-                      onPressed: !controller.valid
-                          ? null
-                          : () => Navigator.push<void>(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    AdvancedScreen(controller: controller),
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ),
+      LiquidGlassAction(
+        id: 'conversation-controls',
+        label: s('controls'),
+        sfSymbol: 'ellipsis',
+        icon: Icons.more_horiz,
+        onPressed: !controller.valid
+            ? null
+            : () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AdvancedScreen(controller: controller),
+                ),
+              ),
       ),
+    ];
+    return Scaffold(
       body: SafeArea(
-        top: false,
         child: Column(
           children: [
+            _ConversationHeader(
+              title: widget.session.title.isEmpty
+                  ? s('sessions')
+                  : widget.session.title,
+              agent: widget.session.agent,
+              detail:
+                  '${agentName(widget.session.agent)} · ${controller.host.current?.name ?? ''}${live?.model == null ? '' : ' · ${live!.model}'}',
+              actions: headerActions,
+            ),
             if (controller.valid)
               Align(
                 alignment: Alignment.centerRight,
@@ -973,6 +917,81 @@ String attachmentMime(String name) =>
       'mp3' => 'audio/mpeg',
       _ => 'application/octet-stream',
     };
+
+/// The conversation's own header: a glass back action, the title with the
+/// agent line below it, and the glass action capsule. It is part of the body
+/// rather than a fixed-height app bar, so it grows with the text: a long title
+/// wraps to a second line instead of being cut, and large text never overflows.
+class _ConversationHeader extends StatelessWidget {
+  const _ConversationHeader({
+    required this.title,
+    required this.agent,
+    required this.detail,
+    required this.actions,
+  });
+  final String title, agent, detail;
+  final List<LiquidGlassAction> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: Row(
+        children: [
+          LiquidGlassButton(
+            semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
+            sfSymbol: 'chevron.left',
+            icon: Icons.arrow_back_ios_new,
+            onPressed: () => Navigator.maybePop(context),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    AgentMark(agent: agent, size: 16),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          LiquidGlassButtonGroup(
+            key: const ValueKey('conversation-actions'),
+            actions: actions,
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class SafeMarkdown extends StatelessWidget {
   const SafeMarkdown(this.text, {super.key});

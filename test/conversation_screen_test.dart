@@ -4,6 +4,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
@@ -26,12 +27,33 @@ void main() {
   tearDown(() {
     if (!providerOwnsHost) host.dispose();
   });
-  Future<void> chat(WidgetTester tester) async {
+  Future<void> chat(
+    WidgetTester tester, {
+    SessionSummary? session,
+    Size? size,
+    double textScale = 1,
+  }) async {
     providerOwnsHost = true;
+    if (size != null) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
     await tester.pumpWidget(
       ProviderScope(
         overrides: [hostProvider.overrideWith((ref) => host)],
-        child: MaterialApp(home: ConversationScreen(session: testSession())),
+        child: MaterialApp(
+          builder: textScale == 1
+              ? null
+              : (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(textScale)),
+                  child: child!,
+                ),
+          home: ConversationScreen(session: session ?? testSession()),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -450,6 +472,44 @@ void main() {
       expect(actions.every((action) => action.onPressed == null), true);
       expect(find.byKey(const ValueKey('composer-actions')), findsNothing);
       expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    },
+  );
+  SessionSummary titled(String title) =>
+      SessionSummary.fromJson({...testSession().json, 'title': title});
+  testWidgets('a title longer than one line wraps instead of being cut', (
+    tester,
+  ) async {
+    // The test font draws every character 16 wide, so this needs two lines in
+    // the room the header's actions leave but never three.
+    const title = 'Fix login bug now';
+    await chat(tester, size: const Size(393, 852), session: titled(title));
+    final text = find.text(title);
+    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, false);
+    expect(tester.getSize(text).height, greaterThan(40));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('a very long title stops at two lines', (tester) async {
+    final title = List.filled(12, 'Synthetic').join(' ');
+    await chat(tester, size: const Size(393, 852), session: titled(title));
+    final text = find.text(title);
+    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, true);
+    expect(tester.getSize(text).height, lessThan(60));
+  });
+  testWidgets(
+    'the header fits a narrow screen with large text and keeps its actions',
+    (tester) async {
+      await chat(
+        tester,
+        size: const Size(320, 568),
+        textScale: 1.8,
+        session: titled('Synthetic conversation'),
+      );
+      // A fixed-height header used to overflow by 19 pixels here.
+      expect(tester.takeException(), isNull);
+      for (final id in ['conversation-files', 'conversation-controls']) {
+        expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
+      }
+      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
     },
   );
 }
