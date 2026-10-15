@@ -155,7 +155,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('computer-conversations')));
+    await tester.tap(find.text('Conversations').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Synthetic conversation'));
     await tester.pumpAndSettle();

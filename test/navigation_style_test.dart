@@ -6,7 +6,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
-import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
@@ -92,7 +92,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final computers = find.byType(ComputersScreen);
+      final computers = find.byType(InboxScreen);
       final theme = Theme.of(tester.element(computers));
       expect(
         theme.scaffoldBackgroundColor,
@@ -119,10 +119,15 @@ void main() {
         findsNothing,
       );
       expect(
-        tester.getSize(find.byKey(const ValueKey('computers-connect'))),
+        tester.getSize(find.byKey(const ValueKey('inbox-search'))),
         const Size(48, 48),
       );
-      await tester.tap(find.byKey(const ValueKey('computer-conversations')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.text('Conversations'),
+        ),
+      );
       await tester.pumpAndSettle();
       final catalog = find.byType(CatalogScreen);
       expect(find.text('Studio Mac'), findsOneWidget);
@@ -235,7 +240,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('computer-conversations')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.text('会話'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(LiquidGlassTabBar), findsOneWidget);
       expect(tester.takeException(), isNull);

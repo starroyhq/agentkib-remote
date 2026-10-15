@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../core/session_visibility.dart';
+import '../core/providers.dart';
+import '../hosts/computer_switcher_sheet.dart';
+import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/onboarding_strings.dart';
 import '../ui/chrome.dart';
@@ -20,7 +23,11 @@ class CatalogScreen extends ConsumerStatefulWidget {
   ConsumerState<CatalogScreen> createState() => _CatalogScreenState();
 }
 
-class _CatalogScreenState extends ConsumerState<CatalogScreen> {
+class _CatalogScreenState extends ConsumerState<CatalogScreen>
+    with WidgetsBindingObserver, ComputerConnectionFlow<CatalogScreen> {
+  @override
+  String get flowPath => '/sessions';
+
   String query = '', agent = '', archive = 'active';
   bool pendingOnly = false,
       creating = false,
@@ -217,6 +224,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   @override
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider), s = context.strings;
+    navigateWhenApproved(host);
     if (host.access?.approved != true) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -230,8 +238,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                 prominent: true,
                 icon: Icons.computer,
                 sfSymbol: 'desktopcomputer',
-                onPressed: () => context.go('/computers'),
-                label: s('computers'),
+                onPressed: () => context.go('/inbox'),
+                label: s('inbox'),
               ),
             ),
           ),
@@ -306,22 +314,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                   ),
                 Row(
                   children: [
-                    Flexible(
-                      child: ActionChip(
-                        avatar: const Icon(
-                          Icons.computer_outlined,
-                          size: AppIconSize.tiny,
-                        ),
-                        label: Text(
-                          host.current?.name ?? s('computers'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        side: BorderSide.none,
-                        backgroundColor: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainer,
-                        onPressed: () => context.go('/computers'),
+                    Expanded(
+                      child: CurrentComputerSwitcher(
+                        host: host,
+                        account: ref.watch(accountProvider),
+                        onChoice: handleComputerChoice,
                       ),
                     ),
                     const SizedBox(width: 8),

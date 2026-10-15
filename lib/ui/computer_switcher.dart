@@ -52,52 +52,64 @@ class _ComputerSwitcherState extends State<ComputerSwitcher> {
     final state = widget.connection.label(context);
     final enabled = widget.onPressed != null;
     final style = AppText.rowSubtitle.copyWith(fontSize: 14);
-    final capsule = LiquidGlassSurface(
-      // A capsule: the surface takes a radius, not a stadium shape.
-      radius: height / 2,
-      style: LiquidGlassSurfaceStyle.control,
-      child: AnimatedContainer(
-        duration: reduceMotionOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 120),
-        color: _pressed
-            ? colors.textPrimary.withValues(alpha: .08)
-            : Colors.transparent,
-        constraints: const BoxConstraints(minHeight: height),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            StatusMark(
-              widget.connection.tone,
-              size: 8,
-              spinning: widget.connection == ComputerConnection.connecting,
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                widget.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
+    final capsule = LayoutBuilder(
+      builder: (context, constraints) => LiquidGlassSurface(
+        // A capsule: the surface takes a radius, not a stadium shape.
+        radius: height / 2,
+        style: LiquidGlassSurfaceStyle.control,
+        child: AnimatedContainer(
+          duration: reduceMotionOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 120),
+          color: _pressed
+              ? colors.textPrimary.withValues(alpha: .08)
+              : Colors.transparent,
+          constraints: const BoxConstraints(minHeight: height),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              StatusMark(
+                widget.connection.tone,
+                size: 8,
+                spinning: widget.connection == ComputerConnection.connecting,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  widget.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colors.textPrimary,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '· $state',
-              maxLines: 1,
-              style: style.copyWith(color: colors.textSecondary),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.keyboard_arrow_down,
-              size: AppIconSize.tiny,
-              color: colors.textSecondary,
-            ),
-          ],
+              const SizedBox(width: 6),
+              // The name takes the free width first. The state keeps at most a
+              // third of the capsule, so neither leaves a gap nor overflows.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth.isFinite
+                      ? constraints.maxWidth / 3
+                      : double.infinity,
+                ),
+                child: Text(
+                  '· $state',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: colors.textSecondary),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.keyboard_arrow_down,
+                size: AppIconSize.tiny,
+                color: colors.textSecondary,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:go_router/go_router.dart';
 import '../core/providers.dart';
+import '../hosts/computers_screen.dart';
+import '../hosts/host_repository.dart';
 import '../core/diagnostic_strings.dart';
 import '../core/diagnostics_screen.dart';
 import '../core/strings.dart';
@@ -154,6 +157,17 @@ class AccountScreen extends ConsumerWidget {
             ),
           ),
         ],
+        ListTile(
+          key: const ValueKey('account-computers'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.laptop_mac_outlined),
+          title: Text(s('computers')),
+          subtitle: ref.watch(hostProvider).current == null
+              ? null
+              : Text(ref.watch(hostProvider).current!.name),
+          trailing: const Icon(Icons.chevron_right, size: AppIconSize.small),
+          onTap: () => context.push(ComputersScreen.path),
+        ),
         const SizedBox(height: 24),
         Text(s('appearance'), style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 12),

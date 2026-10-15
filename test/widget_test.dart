@@ -8,10 +8,10 @@ import 'support/fakes.dart';
 
 void main() {
   final cases = [
-    (const Locale('en'), 'Computers', 'Conversations', 'Account', 'Sign in / Create account'),
-    (const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'), '电脑', '会话', '我的', '登录 / 注册'),
-    (const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '電腦', '會話', '我的', '登入 / 註冊'),
-    (const Locale('ja'), 'コンピュータ', '会話', 'アカウント', 'ログイン / 登録'),
+    (const Locale('en'), 'Inbox', 'Conversations', 'Account', 'Sign in / Create account'),
+    (const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'), '待处理', '会话', '我的', '登录 / 注册'),
+    (const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '待處理', '會話', '我的', '登入 / 註冊'),
+    (const Locale('ja'), '対応待ち', '会話', 'アカウント', 'ログイン / 登録'),
   ];
   for (final item in cases) {
     testWidgets('three destinations and account in ${item.$1}', (tester) async {

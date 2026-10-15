@@ -568,8 +568,8 @@ final class RemotePageUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    ready(app.tabBars.buttons["电脑"].firstMatch)
-    record("Actual App computer page")
+    ready(app.tabBars.buttons["待处理"].firstMatch)
+    record("Actual App inbox page")
   }
 
   override func tearDownWithError() throws {
@@ -617,7 +617,7 @@ final class RemotePageUITests: XCTestCase {
     expectDraft("Remote page draft")
     record("Actual App dark conversation and retained draft")
     tap("返回")
-    tab("电脑")
+    tab("待处理")
     ready(app.tabBars.buttons["会话"].firstMatch)
     record("Actual App restored native tabs")
   }
@@ -704,17 +704,17 @@ final class RemotePageUITests: XCTestCase {
 /// first transition frame (which is covered by the Widget regression test).
 final class RemoteEmptyTabUITests: XCTestCase {
   private let app = XCUIApplication()
-  private let computerPrompt = "连接你的第一台电脑"
+  private let inboxPrompt = "连接你的电脑"
   private let sessionPrompt = "选择电脑以查看会话"
   private let accountPrompt = "登录以查找你的电脑。每台电脑仍需独立配对授权"
-  private let computerActions = ["computers-scan", "computers-connect"]
+  private let inboxActions = ["扫码连接", "输入地址"]
 
   override func setUpWithError() throws {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    expectPage("电脑")
-    record("Empty App initial computer page")
+    expectPage("待处理")
+    record("Empty App initial inbox page")
   }
 
   override func tearDownWithError() throws {
@@ -733,10 +733,10 @@ final class RemoteEmptyTabUITests: XCTestCase {
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)], timeout: 15), .completed,
                      "The requested App appearance must be applied")
       expectPage("我的")
-      selectTab("电脑")
-      record("Empty App \(appearance) computer page")
+      selectTab("待处理")
+      record("Empty App \(appearance) inbox page")
       for cycle in 1...2 {
-        for destination in ["会话", "我的", "会话", "电脑"] {
+        for destination in ["会话", "我的", "会话", "待处理"] {
           selectTab(destination)
           record("Empty App \(appearance) cycle \(cycle) \(destination)")
         }
@@ -754,7 +754,7 @@ final class RemoteEmptyTabUITests: XCTestCase {
   }
 
   private func expectPage(_ label: String) {
-    let expected = ["电脑": computerPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
+    let expected = ["待处理": inboxPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
     let tab = app.tabBars.buttons[label].firstMatch
     let current = text(expected)
     let arrived = NSPredicate { [self] _, _ in
@@ -763,16 +763,16 @@ final class RemoteEmptyTabUITests: XCTestCase {
     }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 25), .completed,
                    "Native tab selection and actual page content must both be \(label)")
-    for oldPrompt in [computerPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected {
+    for oldPrompt in [inboxPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected {
       XCTAssertFalse(text(oldPrompt).exists, "A previous page's Flutter text remains after selecting \(label): \(oldPrompt)")
     }
-    for identifier in computerActions {
-      let action = app.buttons.matching(identifier: identifier).firstMatch
-      if label == "电脑" {
+    for title in inboxActions {
+      let action = app.buttons[title].firstMatch
+      if label == "待处理" {
         XCTAssertTrue(action.exists && action.isEnabled && !action.frame.isEmpty,
-                      "The computer page must own its actual native action: \(identifier)")
+                      "The empty inbox must offer its connection action: \(title)")
       } else {
-        XCTAssertFalse(action.exists, "A previous computer page's native action remains on \(label): \(identifier)")
+        XCTAssertFalse(action.exists, "A previous inbox page's action remains on \(label): \(title)")
       }
     }
     XCTAssertEqual(text("外观").exists, label == "我的", "Account-only content must not remain on another tab")

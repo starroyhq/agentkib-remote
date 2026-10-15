@@ -8,7 +8,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
-import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
@@ -121,7 +121,7 @@ Future<GoRouter> _mount(WidgetTester tester, HostRepository host) async {
     ),
   );
   await tester.pumpAndSettle();
-  return GoRouter.of(tester.element(find.byType(ComputersScreen)));
+  return GoRouter.of(tester.element(find.byType(InboxScreen)));
 }
 
 void main() {

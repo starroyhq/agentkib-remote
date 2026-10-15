@@ -6,7 +6,7 @@ import 'package:agentkib_remote/account/auth_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
-import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
@@ -90,7 +90,7 @@ _mount(WidgetTester tester, {bool signedIn = false}) async {
     ),
   );
   await tester.pumpAndSettle();
-  final router = GoRouter.of(tester.element(find.byType(ComputersScreen)));
+  final router = GoRouter.of(tester.element(find.byType(InboxScreen)));
   return (account: account, host: host, router: router);
 }
 
@@ -160,7 +160,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('an ended identity still disconnects and returns to Computers', (
+  testWidgets('an ended identity still disconnects and returns to Inbox', (
     tester,
   ) async {
     final app = await _mount(tester, signedIn: true);
@@ -174,8 +174,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.host.current, isNull);
     expect(app.host.generation, 1);
-    expect(app.router.routeInformationProvider.value.uri.path, '/computers');
-    expect(find.byType(ComputersScreen), findsOneWidget);
+    expect(app.router.routeInformationProvider.value.uri.path, '/inbox');
+    expect(find.byType(InboxScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

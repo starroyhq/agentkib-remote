@@ -123,7 +123,9 @@ void main() {
       expect(preferences.reduceMotion, isFalse);
       _expectMaterial(tester, Brightness.dark);
 
-      await tester.tap(find.byKey(const ValueKey('computer-conversations')));
+      expect(find.text('一切就绪'), findsOneWidget);
+      await capture('glass-app-flow-dark-inbox');
+      await tester.tap(_tab('会话'));
       await _settle(tester);
       expect(find.text(_sessionTitle), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('catalog-create')));

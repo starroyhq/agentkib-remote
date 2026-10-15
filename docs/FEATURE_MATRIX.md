@@ -7,7 +7,7 @@
 | 注册、登录、密码恢复 | `AccountAuthenticationScreen` 原生表单；`AccountRepository` 调用原生账号 API；同页互斥验证因子、注册恢复码确认 | 账号仓库、原生表单、完整 App 导航测试及真实本地后端集成；系统自动填充／安全存储真机待验收 |
 | 密码、TOTP、恢复码、删除账号 | `SecurityScreen`、近期认证、恢复码一次展示 | 账号仓库测试、`state_lifecycle_test`；不使用生产账号 |
 | 登录会话、活动、电脑撤销 | `AccountListScreen`、`ComputersScreen` | 身份 generation 与确认弹窗隔离测试；后端真实 PostgreSQL 旧桌面兼容 |
-| 多电脑、独立配对、二维码、LAN | `HostRepository`、`ComputersScreen`、`ScannerScreen` | `host_repository_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
+| 多电脑、独立配对、二维码、LAN | `HostRepository`、`InboxScreen`、电脑切换弹层、`ComputersScreen`、`ScannerScreen` | `host_repository_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
 | 工作区、筛选、搜索标题、归档、待处理中心 | `CatalogScreen`；主机 catalog invalidation 更新；按 Web 规则排除 `auxiliary` / `execution` | `catalog_visibility_test` 覆盖列表、搜索、分组、筛选和空状态；`catalog_selection_test` 覆盖旧链接和刷新后的读取/控制隔离；待处理回执仍可核对 |
 | 会话来源标识 | `AgentMark` / `agentName` 复用 Web 的 9 种图标与名称，列表、来源筛选、会话页头及历史搜索统一呈现；未知来源保留名称与通用图标 | `agent_identity_test`、`catalog_visibility_test`；深浅色图标资源、可读名称及实际 Agent ID 筛选 |
 | 历史分页、流式文本、Markdown/代码、工具活动、用量 | `ConversationController/Screen`、`ConversationHistory` | UTF-16、重复/乱序/缺口/墓碑/缓存epoch、历史与实时覆盖测试；300条消息模拟器流程 |

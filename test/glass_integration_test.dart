@@ -4,7 +4,7 @@ import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
-import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
@@ -84,7 +84,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(ComputersScreen), findsOneWidget);
+    expect(find.byType(InboxScreen), findsOneWidget);
     expect(find.byType(LiquidGlassButtonGroup), findsWidgets);
     expect(find.text('Test computer'), findsWidgets);
 

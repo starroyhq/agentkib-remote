@@ -73,14 +73,18 @@ Future<GoRouter> _mount(
   _Account? account,
   Locale locale = const Locale('en'),
   ThemeMode mode = ThemeMode.light,
-  String location = '/computers',
+  String location = ComputersScreen.path,
 }) async {
   final router = GoRouter(
     initialLocation: location,
     routes: [
       GoRoute(
-        path: '/computers',
+        path: ComputersScreen.path,
         builder: (_, _) => const Scaffold(body: ComputersScreen()),
+      ),
+      GoRoute(
+        path: '/inbox',
+        builder: (_, _) => const Scaffold(body: Text('INBOX ROUTE')),
       ),
       GoRoute(
         path: '/sessions',
@@ -263,12 +267,12 @@ void main() {
       client.identity = approvedAccess();
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, '/sessions');
-      router.go('/computers');
+      expect(router.routeInformationProvider.value.uri.path, '/inbox');
+      router.go(ComputersScreen.path);
       await tester.pumpAndSettle();
       await host.refresh();
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -292,7 +296,7 @@ void main() {
       client.cancelled!.complete(Access.fromJson({'status': 'unpaired'}));
       await tester.pumpAndSettle();
       expect(host.current, isNull);
-      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -309,9 +313,9 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, '/account');
-      router.go('/computers');
+      router.go(ComputersScreen.path);
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -340,7 +344,7 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, '/computers');
+      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -357,7 +361,7 @@ void main() {
     await host.refresh();
     await tester.pumpAndSettle();
     expect(host.current?.address, 'https://other.example.test');
-    expect(router.routeInformationProvider.value.uri.path, '/computers');
+    expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -380,7 +384,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Confirm'));
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, '/sessions');
+      expect(router.routeInformationProvider.value.uri.path, '/inbox');
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

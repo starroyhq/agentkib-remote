@@ -17,9 +17,13 @@ class HistorySearchScreen extends StatefulWidget {
     super.key,
     required this.host,
     this.selectReference = false,
+    this.initialQuery,
   });
   final HostRepository host;
   final bool selectReference;
+
+  /// Searched for as soon as the computer reports that search is available.
+  final String? initialQuery;
   @override
   State<HistorySearchScreen> createState() => _HistorySearchScreenState();
 }
@@ -37,7 +41,11 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
     model = HistoryController(widget.host);
     model.addListener(_changed);
     WidgetsBinding.instance.addObserver(this);
-    model.refreshStatus();
+    final initial = widget.initialQuery?.trim() ?? '';
+    if (initial.isNotEmpty) query.text = initial;
+    model.refreshStatus().then((_) {
+      if (mounted && initial.isNotEmpty && !_hasSearched) _search();
+    });
   }
 
   void _changed() {

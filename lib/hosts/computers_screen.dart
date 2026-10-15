@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../account/account_repository.dart';
@@ -15,155 +13,27 @@ import '../ui/common.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
+import 'connection_flow.dart';
 import 'onboarding_strings.dart';
 
 class ComputersScreen extends ConsumerStatefulWidget {
   const ComputersScreen({super.key});
+
+  /// Where the page lives: pushed from Account, above the tabs.
+  static const path = '/account/computers';
+
   @override
   ConsumerState<ComputersScreen> createState() => _ComputersScreenState();
 }
 
 class _ComputersScreenState extends ConsumerState<ComputersScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, ComputerConnectionFlow<ComputersScreen> {
   int? _accountGeneration;
   String? _accountId;
   Future<List<AccountDevice>>? _devices;
-  GoRouter? _router;
-  int? _flowGeneration;
-  int? _flowAccountGeneration;
-  String? _flowAddress;
-  int _flowSerial = 0;
-  bool _navigationScheduled = false;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final router = GoRouter.of(context);
-    if (identical(_router, router)) return;
-    _router?.routerDelegate.removeListener(_routeChanged);
-    _router = router;
-    router.routerDelegate.addListener(_routeChanged);
-  }
-
-  void _routeChanged() {
-    if (_router?.routerDelegate.currentConfiguration.uri.path != '/computers') {
-      _cancelNavigation();
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _cancelNavigation();
-  }
-
-  @override
-  void dispose() {
-    _cancelNavigation();
-    _router?.routerDelegate.removeListener(_routeChanged);
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  void _cancelNavigation() {
-    ++_flowSerial;
-    _flowGeneration = null;
-    _flowAddress = null;
-    _navigationScheduled = false;
-  }
-
-  void _startNavigation(HostRepository host, {String? address}) {
-    _cancelNavigation();
-    _flowGeneration = host.generation;
-    _flowAddress = address ?? host.current?.address;
-    _flowAccountGeneration = ref.read(accountProvider).identityGeneration;
-  }
-
-  bool _ownsFlow(HostRepository host) =>
-      mounted &&
-      _flowGeneration == host.generation &&
-      _flowAddress == host.current?.address &&
-      _flowAccountGeneration == ref.read(accountProvider).identityGeneration &&
-      _router?.routerDelegate.currentConfiguration.uri.path == '/computers' &&
-      ModalRoute.of(context)?.isCurrent == true &&
-      (WidgetsBinding.instance.lifecycleState == null ||
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
-
-  void _navigateWhenApproved(HostRepository host) {
-    if (!_ownsFlow(host) ||
-        host.busy ||
-        host.access?.approved != true ||
-        _navigationScheduled) {
-      return;
-    }
-    _navigationScheduled = true;
-    final serial = _flowSerial;
-    // The repository polls pending pairing. Navigation belongs only to the
-    // foreground flow that initiated it, never a restored or cancelled flow.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (serial != _flowSerial) return;
-      _navigationScheduled = false;
-      if (!_ownsFlow(host) || host.busy || host.access?.approved != true) {
-        return;
-      }
-      _cancelNavigation();
-      context.go('/sessions');
-    });
-  }
-
-  Future<void> _connect(
-    String address, {
-    String? name,
-    AccountIdentity? identity,
-  }) async {
-    if (!mounted || identity != null && !identity.valid) return;
-    _cancelNavigation();
-    final repository = ref.read(hostProvider);
-    final epoch = repository.generation;
-    final connection = await perform(
-      context,
-      () async => HostRepository.connection(address),
-    );
-    if (connection == null || !mounted) return;
-    if (!await confirmAction(
-          context,
-          context.strings('connect'),
-          '${connection.baseUri.origin}\n\n${connection.isLan ? context.strings('lanWarning') : context.strings('pairHint')}',
-        ) ||
-        !mounted) {
-      return;
-    }
-    if (repository.generation != epoch || identity != null && !identity.valid) {
-      return;
-    }
-    final work = perform(
-      context,
-      () => repository.connect(address, name: name),
-    );
-    _startNavigation(repository, address: connection.baseUri.origin);
-    await work;
-    if (mounted) _navigateWhenApproved(repository);
-  }
-
-  Future<void> _add() async {
-    _cancelNavigation();
-    final value = await showAddressSheet(context);
-    if (value != null && mounted) await _connect(value);
-  }
-
-  Future<void> _scan() async {
-    _cancelNavigation();
-    final value = await Navigator.of(
-      context,
-      rootNavigator: true,
-    ).push<String>(MaterialPageRoute(builder: (_) => const ScannerScreen()));
-    if (value != null && mounted) await _connect(value);
-  }
+  String get flowPath => ComputersScreen.path;
 
   Future<void> _refresh() async {
     final account = ref.read(accountProvider);
@@ -179,8 +49,8 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
         account = ref.watch(accountProvider),
         s = context.strings;
     final o = OnboardingStrings.of(context);
-    _navigateWhenApproved(host);
-    final identity = AccountIdentity(account), hostGeneration = host.generation;
+    navigateWhenApproved(host);
+    final identity = AccountIdentity(account);
     // The connected computer has its own card above; list only the others.
     final others = host.saved
         .where((saved) => saved.address != host.current?.address)
@@ -191,467 +61,269 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
       _accountId = account.profile?.id;
       _devices = account.profile == null ? null : account.devices();
     }
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          AppSpace.gutter,
-          0,
-          AppSpace.gutter,
-          120,
-        ),
-        children: [
-          AppLargeTitle(
-            s('computers'),
-            padding: const EdgeInsets.only(top: 12, bottom: 8),
-            actions: [
-              LiquidGlassAction(
-                id: 'computers-scan',
-                label: s('scan'),
-                sfSymbol: 'qrcode.viewfinder',
-                onPressed: host.busy ? null : _scan,
-                icon: Icons.qr_code_scanner,
-              ),
-              LiquidGlassAction(
-                id: 'computers-connect',
-                onPressed: host.busy ? null : _add,
-                icon: Icons.add,
-                sfSymbol: 'plus',
-                label: s('addComputer'),
-              ),
-            ],
+    return Scaffold(
+      appBar: appNavigationBar(
+        context,
+        title: s('computers'),
+        actions: [
+          LiquidGlassAction(
+            id: 'computers-scan',
+            label: s('scan'),
+            sfSymbol: 'qrcode.viewfinder',
+            onPressed: host.busy ? null : connectByScan,
+            icon: Icons.qr_code_scanner,
           ),
-          if (host.busy)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: LinearProgressIndicator(),
-            ),
-          if (host.error != null)
-            ErrorNotice(
-              host.error!,
-              retry: () => perform(context, host.refresh),
-            ),
-          if (host.current == null && host.saved.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 28, bottom: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    o('start'),
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(o('prepare')),
-                  const SizedBox(height: 16),
-                  if (account.profile == null)
+          LiquidGlassAction(
+            id: 'computers-connect',
+            onPressed: host.busy ? null : connectByAddress,
+            icon: Icons.add,
+            sfSymbol: 'plus',
+            label: s('addComputer'),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.gutter,
+            8,
+            AppSpace.gutter,
+            40,
+          ),
+          children: [
+            if (host.busy)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: LinearProgressIndicator(),
+              ),
+            if (host.error != null)
+              ErrorNotice(
+                host.error!,
+                retry: () => perform(context, host.refresh),
+              ),
+            if (host.current == null && host.saved.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 28, bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      o('start'),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(o('prepare')),
+                    const SizedBox(height: 16),
+                    if (account.profile == null)
+                      ListTile(
+                        key: const ValueKey('onboarding-login'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.account_circle_outlined),
+                        title: Text(o('findComputers')),
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          size: AppIconSize.small,
+                        ),
+                        onTap: () => openAccountAuthentication(context),
+                      ),
                     ListTile(
-                      key: const ValueKey('onboarding-login'),
+                      key: const ValueKey('onboarding-scan'),
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.account_circle_outlined),
-                      title: Text(o('findComputers')),
+                      leading: const Icon(Icons.qr_code_scanner),
+                      title: Text(s('scan')),
                       trailing: const Icon(
                         Icons.chevron_right,
                         size: AppIconSize.small,
                       ),
-                      onTap: () => openAccountAuthentication(context),
+                      onTap: host.busy ? null : connectByScan,
                     ),
-                  ListTile(
-                    key: const ValueKey('onboarding-scan'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.qr_code_scanner),
-                    title: Text(s('scan')),
-                    trailing: const Icon(
-                      Icons.chevron_right,
-                      size: AppIconSize.small,
-                    ),
-                    onTap: host.busy ? null : _scan,
-                  ),
-                  ListTile(
-                    key: const ValueKey('onboarding-manual'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.link),
-                    title: Text(o('manual')),
-                    trailing: const Icon(
-                      Icons.chevron_right,
-                      size: AppIconSize.small,
-                    ),
-                    onTap: host.busy ? null : _add,
-                  ),
-                  Text(
-                    o('independent'),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          if (host.current != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.computer_outlined,
+                    ListTile(
+                      key: const ValueKey('onboarding-manual'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.link),
+                      title: Text(o('manual')),
+                      trailing: const Icon(
+                        Icons.chevron_right,
                         size: AppIconSize.small,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          host.current!.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      if (host.access?.approved == true)
-                        const Icon(Icons.check_circle_outline, size: 20),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    host.current!.address,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 16),
-                  if (host.access?.approved == true) ...[
-                    LiquidGlassButton(
-                      key: const ValueKey('computer-conversations'),
-                      prominent: true,
-                      onPressed: () => context.go('/sessions'),
-                      icon: Icons.chat_bubble_outline,
-                      sfSymbol: 'bubble.left.and.bubble.right',
-                      label: s('sessions'),
+                      onTap: host.busy ? null : connectByAddress,
                     ),
                     Text(
-                      '${s('paired')} · ${host.access!.device?.name ?? ''}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                      o('independent'),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  ] else if (host.access?.status == 'pending') ...[
-                    Text(s('pendingPair')),
-                    const SizedBox(height: 8),
-                    Text(o('pendingHint')),
-                    const SizedBox(height: 16),
-                    SelectableText(
-                      host.access?.pending?.verification ?? '',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    AlignToGutter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TextButton.icon(
-                            onPressed: () => perform(context, host.refresh),
-                            icon: const Icon(Icons.refresh),
-                            label: Text(s('refresh')),
-                          ),
-                          TextButton(
-                            key: const ValueKey('pair-cancel'),
-                            onPressed: host.busy
-                                ? null
-                                : () {
-                                    _cancelNavigation();
-                                    perform(context, host.cancelPairing);
-                                  },
-                            child: Text(s('cancel')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ] else if (host.access != null)
-                    _PairForm(
-                      key: ValueKey(hostGeneration),
-                      onPair: (code, name) async {
-                        if (host.generation != hostGeneration) return;
-                        _startNavigation(host);
-                        await perform(context, () => host.pair(code, name));
-                        if (mounted) _navigateWhenApproved(host);
-                      },
-                      busy: host.busy,
-                    ),
-                  const SizedBox(height: 8),
-                  AlignToGutter(
-                    child: Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton(
-                          onPressed: () async {
-                            if (await confirmAction(
-                                  context,
-                                  s('disconnect'),
-                                  s('noStopHint'),
-                                ) &&
-                                mounted &&
-                                host.generation == hostGeneration) {
-                              _cancelNavigation();
-                              host.disconnect();
-                            }
-                          },
-                          child: Text(s('disconnect')),
-                        ),
-                        if (host.access?.approved == true)
-                          TextButton(
-                            onPressed: () async {
-                              if (await confirmAction(
-                                    context,
-                                    s('forgetPairing'),
-                                    s('noStopHint'),
-                                    destructive: true,
-                                  ) &&
-                                  context.mounted &&
-                                  host.generation == hostGeneration) {
-                                await perform(context, host.endAccess);
-                              }
-                            },
-                            child: Text(s('forgetPairing')),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 24),
-          if (account.profile == null &&
-              (host.current != null || host.saved.isNotEmpty))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.account_circle_outlined),
-              title: Text(s('login')),
-              subtitle: Text(s('loginHint')),
-              trailing: const Icon(
-                Icons.chevron_right,
-                size: AppIconSize.small,
-              ),
-              onTap: () => openAccountAuthentication(context),
-            ),
-          if (_devices != null && identity.valid)
-            FutureBuilder<List<AccountDevice>>(
-              key: ValueKey(_accountGeneration),
-              future: _devices,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return ErrorNotice(snapshot.error!, retry: _refresh);
-                }
-                if (snapshot.connectionState != ConnectionState.done ||
-                    !snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${s('computers')} · ${account.profile?.deviceCount ?? 0}/${account.profile?.deviceLimit ?? 0}',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (snapshot.data!.isEmpty) ...[
-                      Text(
-                        o('noAccountDevices'),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(o('linkComputer')),
-                      TextButton.icon(
-                        onPressed: _refresh,
-                        icon: const Icon(Icons.refresh),
-                        label: Text(s('refresh')),
-                      ),
-                    ],
-                    for (final device in snapshot.data!)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          Icons.computer,
-                          color: device.online
-                              ? Theme.of(context).colorScheme.onSurface
-                              : Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                        title: Text(
-                          device.id,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${s(device.revoked
-                              ? 'revoked'
-                              : device.online
-                              ? 'online'
-                              : 'offline')} · ${displayTime(context, device.lastSeenAt)}${device.revoked
-                              ? '\n${o('revokedHint')}'
-                              : !device.online
-                              ? '\n${o('offlineHint')}'
-                              : ''}',
-                        ),
-                        onTap:
-                            device.revoked ||
-                                device.connectionUri == null ||
-                                host.busy
-                            ? null
-                            : () => _connect(
-                                device.connectionUri.toString(),
-                                identity: identity,
-                              ),
-                        trailing: device.revoked
-                            ? null
-                            : IconButton(
-                                tooltip: s('revoke'),
-                                icon: const Icon(Icons.link_off),
-                                onPressed: account.busy || account.uncertain
-                                    ? null
-                                    : () async {
-                                        if (!await confirmAction(
-                                              context,
-                                              s('revoke'),
-                                              device.id,
-                                              destructive: true,
-                                            ) ||
-                                            !context.mounted ||
-                                            !identity.valid) {
-                                          return;
-                                        }
-                                        if (!await verifyAccount(
-                                              context,
-                                              account,
-                                              identity: identity,
-                                            ) ||
-                                            !context.mounted ||
-                                            !identity.valid) {
-                                          return;
-                                        }
-                                        final result = await perform(
-                                          context,
-                                          () => account.mutate(
-                                            '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-                                            {},
-                                            'DELETE',
-                                          ),
-                                        );
-                                        if (result != null &&
-                                            host.current?.address ==
-                                                device.connectionUri?.origin) {
-                                          host.disconnect();
-                                        }
-                                        if (mounted && identity.valid) {
-                                          await _refresh();
-                                        }
-                                      },
-                              ),
-                      ),
                   ],
-                );
-              },
-            ),
-          if (others.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            Text(
-              s('paired'),
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            for (final saved in others)
+            if (host.current != null) currentComputerSection(host),
+            const SizedBox(height: 24),
+            if (account.profile == null &&
+                (host.current != null || host.saved.isNotEmpty))
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.computer_outlined),
-                title: Text(saved.name),
-                subtitle: Text(saved.address),
+                leading: const Icon(Icons.account_circle_outlined),
+                title: Text(s('login')),
+                subtitle: Text(s('loginHint')),
                 trailing: const Icon(
                   Icons.chevron_right,
                   size: AppIconSize.small,
                 ),
-                onTap: host.busy
-                    ? null
-                    : () => _connect(saved.address, name: saved.name),
+                onTap: () => openAccountAuthentication(context),
               ),
+            if (_devices != null && identity.valid)
+              FutureBuilder<List<AccountDevice>>(
+                key: ValueKey(_accountGeneration),
+                future: _devices,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return ErrorNotice(snapshot.error!, retry: _refresh);
+                  }
+                  if (snapshot.connectionState != ConnectionState.done ||
+                      !snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${s('computers')} · ${account.profile?.deviceCount ?? 0}/${account.profile?.deviceLimit ?? 0}',
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (snapshot.data!.isEmpty) ...[
+                        Text(
+                          o('noAccountDevices'),
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(o('linkComputer')),
+                        TextButton.icon(
+                          onPressed: _refresh,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(s('refresh')),
+                        ),
+                      ],
+                      for (final device in snapshot.data!)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            Icons.computer,
+                            color: device.online
+                                ? Theme.of(context).colorScheme.onSurface
+                                : Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                          ),
+                          title: Text(
+                            device.id,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${s(device.revoked
+                                ? 'revoked'
+                                : device.online
+                                ? 'online'
+                                : 'offline')} · ${displayTime(context, device.lastSeenAt)}${device.revoked
+                                ? '\n${o('revokedHint')}'
+                                : !device.online
+                                ? '\n${o('offlineHint')}'
+                                : ''}',
+                          ),
+                          onTap:
+                              device.revoked ||
+                                  device.connectionUri == null ||
+                                  host.busy
+                              ? null
+                              : () => connectTo(
+                                  device.connectionUri.toString(),
+                                  identity: identity,
+                                ),
+                          trailing: device.revoked
+                              ? null
+                              : IconButton(
+                                  tooltip: s('revoke'),
+                                  icon: const Icon(Icons.link_off),
+                                  onPressed: account.busy || account.uncertain
+                                      ? null
+                                      : () async {
+                                          if (!await confirmAction(
+                                                context,
+                                                s('revoke'),
+                                                device.id,
+                                                destructive: true,
+                                              ) ||
+                                              !context.mounted ||
+                                              !identity.valid) {
+                                            return;
+                                          }
+                                          if (!await verifyAccount(
+                                                context,
+                                                account,
+                                                identity: identity,
+                                              ) ||
+                                              !context.mounted ||
+                                              !identity.valid) {
+                                            return;
+                                          }
+                                          final result = await perform(
+                                            context,
+                                            () => account.mutate(
+                                              '/v1/account/devices/${Uri.encodeComponent(device.id)}',
+                                              {},
+                                              'DELETE',
+                                            ),
+                                          );
+                                          if (result != null &&
+                                              host.current?.address ==
+                                                  device
+                                                      .connectionUri
+                                                      ?.origin) {
+                                            host.disconnect();
+                                          }
+                                          if (mounted && identity.valid) {
+                                            await _refresh();
+                                          }
+                                        },
+                                ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            if (others.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text(
+                s('paired'),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final saved in others)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.computer_outlined),
+                  title: Text(saved.name),
+                  subtitle: Text(saved.address),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    size: AppIconSize.small,
+                  ),
+                  onTap: host.busy
+                      ? null
+                      : () => connectTo(saved.address, name: saved.name),
+                ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
-}
-
-class _PairForm extends StatefulWidget {
-  const _PairForm({super.key, required this.onPair, required this.busy});
-  final Future<void> Function(String, String) onPair;
-  final bool busy;
-  @override
-  State<_PairForm> createState() => _PairFormState();
-}
-
-class _PairFormState extends State<_PairForm> {
-  final _code = TextEditingController(),
-      _name = TextEditingController(text: 'AgentKib');
-  bool get _valid =>
-      RegExp(r'^\d{8}$').hasMatch(_code.text) && _name.text.trim().isNotEmpty;
-  @override
-  void dispose() {
-    _code.clear();
-    _code.dispose();
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(context.strings('pairHint')),
-      const SizedBox(height: 12),
-      TextField(
-        key: const ValueKey('pair-name'),
-        controller: _name,
-        enabled: !widget.busy,
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: context.strings('deviceName'),
-          errorText: _name.text.trim().isEmpty
-              ? OnboardingStrings.of(context)('nameRequired')
-              : null,
-          errorMaxLines: 3,
-        ),
-        maxLength: 80,
-      ),
-      TextField(
-        key: const ValueKey('pair-code'),
-        controller: _code,
-        enabled: !widget.busy,
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: context.strings('pairCode'),
-          helperText: OnboardingStrings.of(context)('codeHint'),
-          helperMaxLines: 3,
-        ),
-        keyboardType: TextInputType.number,
-        inputFormatters: [
-          FilteringTextInputFormatter.digitsOnly,
-          LengthLimitingTextInputFormatter(8),
-        ],
-        autofillHints: const [AutofillHints.oneTimeCode],
-      ),
-      const SizedBox(height: 16),
-      LiquidGlassButton(
-        key: const ValueKey('pair-submit'),
-        prominent: true,
-        loading: widget.busy,
-        sfSymbol: 'link',
-        icon: Icons.link,
-        onPressed: widget.busy || !_valid
-            ? null
-            : () async {
-                await widget.onPair(_code.text, _name.text.trim());
-                if (mounted) setState(_code.clear);
-              },
-        label: context.strings('pair'),
-      ),
-    ],
-  );
 }
 
 bool _validAddress(String value) {

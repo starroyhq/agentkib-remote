@@ -5,7 +5,7 @@ import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/files/files_screen.dart';
-import 'package:agentkib_remote/hosts/computers_screen.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
@@ -18,7 +18,7 @@ import 'package:http/testing.dart';
 import 'support/fakes.dart';
 
 const _selectComputer = 'Choose a computer to view conversations';
-const _firstComputer = 'Connect your first computer';
+const _firstComputer = 'Connect your computer';
 const _login = 'Sign in / Create account';
 
 Future<GoRouter> _mount(WidgetTester tester, ThemeMode mode) async {
@@ -62,7 +62,7 @@ Future<GoRouter> _mount(WidgetTester tester, ThemeMode mode) async {
   expect(account.profile, isNull);
   expect(host.access, isNull);
   expect(preferences.reduceMotion, isFalse);
-  return GoRouter.of(tester.element(find.byType(ComputersScreen)));
+  return GoRouter.of(tester.element(find.byType(InboxScreen)));
 }
 
 Future<void> _tapTab(WidgetTester tester, String label) => tester.tap(
@@ -73,7 +73,7 @@ Future<void> _tapTab(WidgetTester tester, String label) => tester.tap(
 );
 
 void _expectOnlyTab(WidgetTester tester, int selected) {
-  const screens = [ComputersScreen, CatalogScreen, AccountScreen];
+  const screens = [InboxScreen, CatalogScreen, AccountScreen];
   const markers = [_firstComputer, _selectComputer, _login];
   for (var index = 0; index < screens.length; index++) {
     // Default finders skip Offstage. A retained page is allowed only if it is
@@ -90,7 +90,7 @@ void _expectOnlyTab(WidgetTester tester, int selected) {
   }
   expect(
     find.byWidgetPredicate(
-      (widget) => widget is LiquidGlassButton && widget.label == 'Computers',
+      (widget) => widget is LiquidGlassButton && widget.label == 'Inbox',
     ),
     selected == 1 ? findsOneWidget : findsNothing,
     reason: 'The old unpaired catalog action must leave with its Flutter text',
@@ -119,7 +119,7 @@ void main() {
         for (final destination in [0, 1, 2, 1, 0, 2, 0]) {
           await _tapTab(
             tester,
-            const ['Computers', 'Conversations', 'Account'][destination],
+            const ['Inbox', 'Conversations', 'Account'][destination],
           );
           await tester.pump();
           // GoRouter resolves its new page list asynchronously. Flush that
@@ -128,7 +128,7 @@ void main() {
           await tester.pump();
           expect(
             router.routeInformationProvider.value.uri.path,
-            const ['/computers', '/sessions', '/account'][destination],
+            const ['/inbox', '/sessions', '/account'][destination],
           );
           _expectOnlyTab(tester, destination);
           await tester.pump(const Duration(milliseconds: 120));

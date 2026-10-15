@@ -1,0 +1,146 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+class _SearchClient extends FakeHostClient {
+  _SearchClient(super.connection, {bool historySearch = false}) : super() {
+    identity = Access.fromJson({
+      ...approvedAccess().json,
+      'historySearch': historySearch,
+    });
+  }
+
+  @override
+  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    'sessions': [
+      testSession().json,
+      {
+        'id': 'session-other',
+        'workspace_id': 'workspace-test',
+        'agent': 'claude',
+        'title': 'Release notes draft',
+        'availability': 'readable',
+      },
+    ],
+    'workspaces': [
+      {'id': 'workspace-test', 'name': 'Synthetic'},
+    ],
+  });
+}
+
+Future<HostRepository> _mount(
+  WidgetTester tester, {
+  bool connected = true,
+  bool historySearch = false,
+}) async {
+  final secrets = MemorySecrets();
+  final host = HostRepository(
+    secrets,
+    clientFactory: (connection, _, _) =>
+        _SearchClient(connection, historySearch: historySearch),
+  );
+  if (connected) {
+    await host.connect('https://synthetic.example.test', name: 'Studio');
+  }
+  final preferences = Preferences()
+    ..locale = const Locale('en')
+    ..reduceTransparency = true
+    ..reduceMotion = true;
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        secretStoreProvider.overrideWithValue(secrets),
+        preferencesProvider.overrideWith((_) => preferences),
+        hostProvider.overrideWith((_) => host),
+      ],
+      child: const AgentKibApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+  return host;
+}
+
+void main() {
+  testWidgets('inbox without a computer explains how to connect one', (
+    tester,
+  ) async {
+    await _mount(tester, connected: false);
+    expect(find.byKey(const ValueKey('onboarding-scan')), findsOneWidget);
+    expect(find.byKey(const ValueKey('onboarding-manual')), findsOneWidget);
+    expect(find.byKey(const ValueKey('computer-switcher')), findsNothing);
+    expect(find.byKey(const ValueKey('inbox-search')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a connected inbox is clear and opens the computer switcher', (
+    tester,
+  ) async {
+    await _mount(tester);
+    expect(find.text('All caught up'), findsOneWidget);
+    final switcher = find.byKey(const ValueKey('computer-switcher'));
+    expect(switcher, findsOneWidget);
+    expect(
+      find.descendant(of: switcher, matching: find.text('Studio')),
+      findsOneWidget,
+    );
+    await tester.tap(switcher);
+    await tester.pumpAndSettle();
+    expect(find.text('Switch computer'), findsWidgets);
+    expect(find.textContaining('Current'), findsOneWidget);
+    expect(find.byKey(const ValueKey('switcher-address')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('switcher-address')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('computer-address')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('search filters conversation titles on the current computer', (
+    tester,
+  ) async {
+    await _mount(tester);
+    await tester.tap(find.byKey(const ValueKey('inbox-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('search-query')), 'notes');
+    await tester.pumpAndSettle();
+    expect(find.text('Release notes draft'), findsOneWidget);
+    expect(find.text('Synthetic conversation'), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('search-query')), 'zzz');
+    await tester.pumpAndSettle();
+    expect(find.text('Release notes draft'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final historySearch in [false, true]) {
+    testWidgets('full text search follows the host gate ($historySearch)', (
+      tester,
+    ) async {
+      await _mount(tester, historySearch: historySearch);
+      await tester.tap(find.byKey(const ValueKey('inbox-search')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full text'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('search-query')),
+        'notes',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('search-full-text-unavailable')),
+        historySearch ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('search-full-text')),
+        historySearch ? findsOneWidget : findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

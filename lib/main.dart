@@ -16,6 +16,8 @@ import 'account/account_repository.dart';
 import 'core/strings.dart';
 import 'core/session_visibility.dart';
 import 'hosts/computers_screen.dart';
+import 'inbox/inbox_screen.dart';
+import 'search/search_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
 import 'history/history_search_screen.dart';
@@ -55,7 +57,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
   final rootObserver = LiquidGlassNavigatorObserver(),
       shellObserver = LiquidGlassNavigatorObserver();
   late final GoRouter router = GoRouter(
-    initialLocation: '/computers',
+    initialLocation: '/inbox',
     observers: [rootObserver],
     routes: [
       ShellRoute(
@@ -64,8 +66,8 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
             _AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(
-            path: '/computers',
-            pageBuilder: (_, state) => _tabPage(state, const ComputersScreen()),
+            path: '/inbox',
+            pageBuilder: (_, state) => _tabPage(state, const InboxScreen()),
           ),
           GoRoute(
             path: '/sessions',
@@ -77,6 +79,13 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           ),
         ],
       ),
+      // Computers moved from a tab into Account; old links land on the inbox.
+      GoRoute(path: '/computers', redirect: (_, _) => '/inbox'),
+      GoRoute(
+        path: ComputersScreen.path,
+        builder: (_, _) => const ComputersScreen(),
+      ),
+      GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
       GoRoute(
         path: '/conversation/:id',
         redirect: (_, state) {
@@ -132,8 +141,8 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         icon: Icons.error_outline,
         message: context.strings('request_failed'),
         action: TextButton(
-          onPressed: () => context.go('/computers'),
-          child: Text(context.strings('computers')),
+          onPressed: () => context.go('/inbox'),
+          child: Text(context.strings('inbox')),
         ),
       ),
     ),
@@ -243,7 +252,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
             if (!mounted) return;
             final account = ref.read(accountProvider);
             if ((account.identityGeneration, account.profile?.id) == next) {
-              router.go('/computers');
+              router.go('/inbox');
             }
           });
         }
@@ -306,19 +315,29 @@ class _AppShell extends ConsumerWidget {
         : location.startsWith('/sessions')
         ? 1
         : 0;
+    final host = ref.watch(hostProvider);
+    // Until the inbox lists items (phase 3): conversations the catalog marks
+    // as waiting for the person, plus operations awaiting verification.
+    final waiting = host.access?.approved != true
+        ? 0
+        : (host.catalog?.sessions ?? const <SessionSummary>[])
+                  .where((v) => isSessionVisible(v) && v.pendingInteraction)
+                  .length +
+              host.pending.length;
     return Scaffold(
       extendBody: true,
       body: SafeArea(bottom: false, child: child),
       bottomNavigationBar: LiquidGlassTabBar(
         selectedIndex: index,
         onSelected: (value) =>
-            context.go(['/computers', '/sessions', '/account'][value]),
+            context.go(['/inbox', '/sessions', '/account'][value]),
         items: [
           LiquidGlassTabItem(
-            label: s('computers'),
-            icon: Icons.computer_outlined,
-            selectedIcon: Icons.computer,
-            sfSymbol: 'desktopcomputer',
+            label: s('inbox'),
+            icon: Icons.inbox_outlined,
+            selectedIcon: Icons.inbox,
+            sfSymbol: 'tray',
+            badge: waiting == 0 ? null : '$waiting',
           ),
           LiquidGlassTabItem(
             label: s('sessions'),
