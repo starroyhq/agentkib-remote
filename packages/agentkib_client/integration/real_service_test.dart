@@ -132,4 +132,189 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  test(
+    'real TLS routes preserve pairing, SSE, anonymous artifacts and one control dispatch',
+    () async {
+      final source = Platform.environment['AGENTKIB_SOURCE'];
+      if (source == null || source.isEmpty) {
+        fail('Set AGENTKIB_SOURCE to the AgentKib source checkout');
+      }
+      final harness = File(
+        '../../tool/integration_host/start.mjs',
+      ).absolute.path;
+      final process = await Process.start(
+        'node',
+        [harness, source],
+        environment: {'AGENTKIB_TEST_DIRECT': '1'},
+      );
+      final output = StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      final stderr = process.stderr.listen((_) {});
+      addTearDown(() async {
+        await process.stdin.close();
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 5));
+        } on TimeoutException {
+          process.kill();
+        }
+        await output.cancel();
+        await stderr.cancel();
+      });
+      expect(
+        await output.moveNext().timeout(const Duration(seconds: 30)),
+        true,
+      );
+      final config = jsonObject(jsonDecode(output.current));
+      expect(config['event'], 'ready');
+      Future<JsonMap> command(JsonMap value) async {
+        process.stdin.writeln(jsonEncode(value));
+        expect(
+          await output.moveNext().timeout(const Duration(seconds: 5)),
+          true,
+        );
+        final result = jsonObject(jsonDecode(output.current));
+        expect(result['event'], value['operation']);
+        return result;
+      }
+
+      Future<void> waitFor(bool Function() ready, String reason) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (!ready()) {
+          if (DateTime.now().isAfter(deadline)) fail(reason);
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+
+      final context = SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificates(config['certificate'] as String);
+      final connection = HostConnection.https(
+        Uri.parse(config['origin'] as String),
+      );
+      final credentials = MemoryCredentialStore();
+      final client = AgentKibClient(
+        connection: connection,
+        credentialStore: credentials,
+        enableDirectConnections: true,
+        directSecurityContext: context,
+        requestTimeout: const Duration(seconds: 2),
+        directProbeTimeout: const Duration(milliseconds: 500),
+      );
+      addTearDown(client.close);
+      expect((await client.connect()).approved, false);
+      final paired = await client.pair(
+        code: config['code'] as String,
+        deviceName: 'Synthetic direct route integration',
+      );
+      expect(paired.approved, true);
+      expect(paired.directConnection, isNotNull);
+      final initialCredentials = (await credentials.read(
+        connection.storageKey,
+      ))!;
+      expect(initialCredentials.cookies.single.secure, true);
+      final session = (await client.catalog()).sessions.single;
+      final updates = <ConversationUpdate>[];
+      final subscription = client.watchSession(session.id).listen(updates.add);
+      addTearDown(subscription.cancel);
+      bool ready() => updates.isNotEmpty && updates.last.state.ready;
+      await waitFor(ready, 'Initial public stream did not become ready');
+      expect(client.routeState, ConnectionRouteState.public);
+      final cursor = updates.last.state.cursor;
+      await command({'operation': 'route', 'direct': true});
+      await client.networkChanged();
+      await waitFor(
+        () => client.routeState == ConnectionRouteState.lan && ready(),
+        'LAN stream did not become ready',
+      );
+      expect(client.connection.storageKey, connection.storageKey);
+      expect(client.accessState!.device!.id, paired.device!.id);
+      expect(updates.last.state.cursor, cursor);
+      expect(
+        updates.last.state.items.single.content,
+        'Synthetic integration history',
+      );
+
+      final listing = await client.listFiles('integration-workspace');
+      final html = listing.entries.singleWhere(
+        (entry) => entry.name == 'preview.html',
+      );
+      final ticket = await client.artifactTicket(
+        'integration-workspace',
+        html.id,
+        expectedRevision: html.revision,
+      );
+      expect(ticket.sourceRevision, html.revision);
+      expect(ticket.kind, 'html');
+      expect(
+        ticket.manifest!.map((entry) => entry.path),
+        containsAll(['preview.html', 'app.js', 'style.css']),
+      );
+      final preview = client.createPreviewHttpClient();
+      addTearDown(preview.close);
+      final document = await preview.get(ticket.url);
+      expect(document.statusCode, 200);
+      expect(document.body, contains('LAN fixture'));
+      expect(
+        document.headers['content-security-policy'],
+        contains('sandbox allow-scripts'),
+      );
+      final script = await preview.get(
+        ticket.url.resolve('app.js'),
+        headers: {'Origin': 'null'},
+      );
+      expect(script.statusCode, 200);
+      expect(script.body, contains('dataset.ready'));
+      final stats = await command({'operation': 'stats'});
+      expect(jsonObject(stats['routeRequests'])['previewDirect'], 2);
+      expect(jsonObject(stats['routeRequests'])['previewPublic'], 0);
+
+      await command({'operation': 'route', 'direct': false});
+      await waitFor(
+        () => client.routeState == ConnectionRouteState.public && ready(),
+        'Public fallback did not recover',
+      );
+      expect(client.accessState!.device!.id, paired.device!.id);
+      expect(await client.pendingControls(), isEmpty);
+      await command({'operation': 'route', 'direct': true, 'public': false});
+      await client.networkChanged();
+      await waitFor(
+        () => client.routeState == ConnectionRouteState.lan && ready(),
+        'Cached LAN locator could not recover with public route unavailable',
+      );
+      expect((await client.catalog()).sessions.single.id, session.id);
+      await command({
+        'operation': 'route',
+        'public': true,
+        'dropNextSendResponse': true,
+      });
+      final live = await client.live(session.id);
+      await expectLater(
+        client.send(
+          ControlContext.from(client.accessState!, live),
+          text: 'Synthetic exactly once',
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.controlOutcome,
+            'outcome',
+            'unknown',
+          ),
+        ),
+      );
+      expect(await client.pendingControls(), hasLength(1));
+      await waitFor(
+        () => client.routeState == ConnectionRouteState.public && ready(),
+        'Dropped control response did not recover',
+      );
+      expect(await client.reconcilePending(), isEmpty);
+      expect((await command({'operation': 'stats'}))['sendCount'], 1);
+      final finalCredentials = (await credentials.read(connection.storageKey))!;
+      expect(
+        finalCredentials.cookies.single.value,
+        initialCredentials.cookies.single.value,
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }

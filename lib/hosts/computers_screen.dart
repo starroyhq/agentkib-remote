@@ -16,6 +16,7 @@ import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
 import 'onboarding_strings.dart';
+import 'connection_route_label.dart';
 
 class ComputersScreen extends ConsumerStatefulWidget {
   const ComputersScreen({super.key});
@@ -330,6 +331,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
+                    ConnectionRouteLabel(host: host),
                   ] else if (host.access?.status == 'pending') ...[
                     Text(s('pendingPair')),
                     const SizedBox(height: 8),

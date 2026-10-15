@@ -27,6 +27,7 @@ flutter run --flavor dev --dart-define-from-file=build/metadata/dev.json \
 - `dev` 应用标识 `ai.agentkib.remote.dev`；`prod` 为 `ai.agentkib.remote`。本地存储与 Keychain 命名空间隔离。
 - 正式配置使用 `https://api.agentkib.com` / `https://account.agentkib.com`。原生登录直接调用 API，不打开账号网页；生产服务需支持本版本的 `agentkib-remote-*` 客户端白名单。
 - 独立配对依赖电脑端现有公网 HTTPS 或 LAN HTTP 服务。LAN 限于可信局域网内的 RFC1918 IPv4 与显式端口，不支持公网明文连接，功能受主机限制。
+- 新版桌面远程访问支持自动 LAN HTTPS 直连，沿用公网授权并在换网时恢复中继；它与上述旧 HTTP LAN 模式独立，见 [局域网自动直连](docs/LAN_DIRECT.md)。
 - API/账号网页可通过 `--dart-define=AGENTKIB_API_ORIGIN=...` 和 `--dart-define=AGENTKIB_ACCOUNT_ORIGIN=...` 配置。开发模式额外允许 loopback 和 Android 模拟器 `10.0.2.2` 的 HTTP 账号服务。主机地址由用户选择，账号 token 不会发送给它。
 - 简中、繁中、英文、日文；主题默认跟随系统。设置中支持减少透明度、减少动效。
 

@@ -96,6 +96,78 @@ class Access extends WireModel {
   String? get historySearchScope => optionalString('historySearchScope');
   DeviceAccess? get device => object('device', DeviceAccess.fromJson);
   PairingPending? get pending => object('pending', PairingPending.fromJson);
+  DirectConnectionInfo? get directConnection =>
+      object('directConnection', DirectConnectionInfo.fromJson);
+}
+
+class DirectConnectionInfo {
+  DirectConnectionInfo.fromJson(JsonMap json) {
+    if (json['version'] != 1) {
+      throw const FormatException('Unsupported direct connection version');
+    }
+    controlOrigin = _origin(json['controlOrigin']);
+    previewOrigin = _origin(json['previewOrigin']);
+    if (controlOrigin == previewOrigin) {
+      throw const FormatException('Preview origin must be isolated');
+    }
+    final values = json['candidates'];
+    if (values is! List || values.length > 16) {
+      throw const FormatException('Invalid direct connection candidates');
+    }
+    candidates = List.unmodifiable(
+      values.map(
+        (value) => DirectConnectionCandidate.fromJson(jsonObject(value)),
+      ),
+    );
+  }
+  late final Uri controlOrigin, previewOrigin;
+  late final List<DirectConnectionCandidate> candidates;
+
+  static Uri _origin(Object? value) {
+    if (value is! String) throw const FormatException('Invalid direct origin');
+    final uri = Uri.parse(value);
+    if (uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw const FormatException('Invalid direct HTTPS origin');
+    }
+    return Uri.parse(uri.origin);
+  }
+}
+
+class DirectConnectionCandidate {
+  DirectConnectionCandidate.fromJson(JsonMap json) {
+    final value = json['address'];
+    if (value is! String) throw const FormatException('Invalid direct address');
+    final parts = value.split('.');
+    final numbers = parts.map(int.tryParse).toList();
+    if (parts.length != 4 ||
+        numbers.any((part) => part == null || part < 0 || part > 255) ||
+        List.generate(
+          4,
+          (index) => index,
+        ).any((i) => '${numbers[i]}' != parts[i]) ||
+        !(numbers[0] == 10 ||
+            numbers[0] == 172 && numbers[1]! >= 16 && numbers[1]! <= 31 ||
+            numbers[0] == 192 && numbers[1] == 168)) {
+      throw const FormatException('Expected private canonical IPv4');
+    }
+    address = value;
+    controlPort = _port(json['controlPort']);
+    previewPort = _port(json['previewPort']);
+  }
+  late final String address;
+  late final int controlPort, previewPort;
+  String get key => '$address:$controlPort:$previewPort';
+  static int _port(Object? value) {
+    if (value is! int || value < 1 || value > 65535) {
+      throw const FormatException('Invalid direct port');
+    }
+    return value;
+  }
 }
 
 class DeviceAccess extends WireModel {
@@ -561,6 +633,20 @@ class ArtifactTicket extends WireModel {
       DateTime.fromMillisecondsSinceEpoch(integer('expiresAt'), isUtc: true);
   String get revision => string('revision');
   String get kind => string('kind', 'download');
+  String? get sourceRevision => optionalString('sourceRevision');
+  List<ArtifactManifestEntry>? get manifest => json['manifest'] == null
+      ? null
+      : list(
+          'manifest',
+          (value) => ArtifactManifestEntry.fromJson(jsonObject(value)),
+        );
+}
+
+class ArtifactManifestEntry extends WireModel {
+  ArtifactManifestEntry.fromJson(super.value);
+  String get path => string('path');
+  String get mime => string('mime');
+  int get size => integer('size');
 }
 
 class GitDiff extends WireModel {

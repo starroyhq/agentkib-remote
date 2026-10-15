@@ -53,6 +53,12 @@ const _words = <String, List<String>>{
     '無法內嵌預覽，可儲存或分享檔案後開啟',
     '保存または共有してファイルを開いてください',
   ],
+  'previewHostUpdate': [
+    'Update AgentKib on this computer to preview this document',
+    '请更新电脑端 AgentKib 后预览此文档',
+    '請更新電腦端 AgentKib 後預覽此文件',
+    'この文書を表示するにはコンピュータの AgentKib を更新してください',
+  ],
   'saveFile': ['Save file', '保存文件', '儲存檔案', 'ファイルを保存'],
   'shareFile': ['Share file', '分享文件', '分享檔案', 'ファイルを共有'],
   'largeFile': [

@@ -1,0 +1,282 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+
+import 'models.dart';
+
+enum ConnectionRouteState { public, lan, recovering }
+
+typedef DirectConnectionHttpClientFactory =
+    http.Client Function(DirectConnectionCandidate candidate, bool preview);
+
+/// Each physical route owns its connection pool. The HTTP URL remains the
+/// authenticated HTTPS origin; only TCP's destination is replaced.
+http.Client directConnectionHttpClient(
+  Uri origin,
+  DirectConnectionCandidate candidate, {
+  required bool preview,
+  SecurityContext? securityContext,
+  Future<ConnectionTask<Socket>> Function(String address, int port)?
+  socketConnector,
+}) {
+  final client = HttpClient(context: securityContext)
+    ..connectionTimeout = const Duration(seconds: 3)
+    ..findProxy = (_) => 'DIRECT';
+  client.connectionFactory = (uri, proxyHost, proxyPort) async {
+    if (uri.origin != origin.origin ||
+        uri.scheme != 'https' ||
+        proxyHost != null ||
+        proxyPort != null) {
+      throw const SocketException('Direct connection origin mismatch');
+    }
+    final task = await (socketConnector ?? Socket.startConnect)(
+      candidate.address,
+      preview ? candidate.previewPort : candidate.controlPort,
+    );
+    Socket? socket;
+    var cancelled = false;
+    final secured = () async {
+      socket = await task.socket;
+      if (cancelled) {
+        socket!.destroy();
+        throw const SocketException('Connection cancelled');
+      }
+      // connectionFactory replaces HttpClient's default TLS implementation.
+      // Returning the TCP socket here would silently send HTTPS as cleartext.
+      final result = await SecureSocket.secure(
+        socket!,
+        host: origin.host,
+        context: securityContext,
+      );
+      socket = result;
+      if (cancelled) {
+        result.destroy();
+        throw const SocketException('Connection cancelled');
+      }
+      return result;
+    }();
+    return ConnectionTask.fromSocket(secured, () {
+      cancelled = true;
+      task.cancel();
+      socket?.destroy();
+    });
+  };
+  return IOClient(client);
+}
+
+/// Transport selection never retries a request. In particular a failed POST
+/// must reach AgentKibClient's existing unknown-outcome/receipt handling.
+class RoutedHostHttpClient extends http.BaseClient {
+  RoutedHostHttpClient({
+    required this.controlOrigin,
+    required http.Client publicClient,
+    required this.publicFactory,
+    required this.directFactory,
+    required this.onFailure,
+  }) : _pool = _RoutePool(publicClient);
+
+  final Uri controlOrigin;
+  final http.Client Function() publicFactory;
+  final DirectConnectionHttpClientFactory directFactory;
+  final void Function() onFailure;
+  final Set<_RoutePool> _retired = {};
+  final Set<_PreviewHttpClient> _previews = {};
+  _RoutePool _pool;
+  DirectConnectionCandidate? candidate;
+  Uri? previewOrigin;
+  bool _closed = false;
+  int generation = 0;
+
+  void select(
+    DirectConnectionCandidate? value, {
+    http.Client? preparedClient,
+    bool force = false,
+  }) {
+    if (_closed) {
+      preparedClient?.close();
+      return;
+    }
+    final previous = _pool;
+    candidate = value;
+    _pool = _RoutePool(
+      preparedClient ??
+          (value == null ? publicFactory() : directFactory(value, false)),
+    );
+    generation++;
+    _retired.add(previous);
+    previous.retire(force: force, onClosed: () => _retired.remove(previous));
+    for (final preview in _previews.toList()) {
+      preview.routeChanged(force: force);
+    }
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_closed) throw http.ClientException('Connection closed');
+    if (request.url.origin != controlOrigin.origin) {
+      throw http.ClientException('Control origin mismatch');
+    }
+    final pool = _pool;
+    return pool.send(request, () {
+      if (!_closed && identical(pool, _pool)) onFailure();
+    });
+  }
+
+  http.Client createPreviewClient() {
+    if (_closed) throw http.ClientException('Connection closed');
+    final client = _PreviewHttpClient(this);
+    _previews.add(client);
+    return client;
+  }
+
+  @override
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _pool.retire(force: true);
+    for (final pool in _retired.toList()) {
+      pool.retire(force: true);
+    }
+    _retired.clear();
+    for (final preview in _previews.toList()) {
+      preview.close();
+    }
+  }
+}
+
+class _RoutePool {
+  _RoutePool(this.client);
+  final http.Client client;
+  int _active = 0;
+  bool _retired = false, _closed = false;
+  void Function()? _onClosed;
+
+  void retire({bool force = false, void Function()? onClosed}) {
+    _retired = true;
+    _onClosed ??= onClosed;
+    if (force || _active == 0) _close();
+  }
+
+  void _close() {
+    if (_closed) return;
+    _closed = true;
+    client.close();
+    _onClosed?.call();
+  }
+
+  Future<http.StreamedResponse> send(
+    http.BaseRequest request,
+    void Function() failed,
+  ) async {
+    _active++;
+    var released = false;
+    void release() {
+      if (released) return;
+      released = true;
+      _active--;
+      if (_retired && _active == 0) _close();
+    }
+
+    try {
+      final result = await client.send(request);
+      Stream<List<int>> read() async* {
+        try {
+          yield* result.stream;
+        } catch (error) {
+          if (error is! http.RequestAbortedException) failed();
+          rethrow;
+        } finally {
+          release();
+        }
+      }
+
+      return http.StreamedResponse(
+        read(),
+        result.statusCode,
+        contentLength: result.contentLength,
+        request: result.request,
+        headers: result.headers,
+        isRedirect: result.isRedirect,
+        persistentConnection: result.persistentConnection,
+        reasonPhrase: result.reasonPhrase,
+      );
+    } catch (error) {
+      release();
+      if (error is! http.RequestAbortedException) failed();
+      rethrow;
+    }
+  }
+}
+
+class _PreviewHttpClient extends http.BaseClient {
+  _PreviewHttpClient(this.owner);
+  final RoutedHostHttpClient owner;
+  final Map<String, _RoutePool> _pools = {};
+  final Set<_RoutePool> _retired = {};
+  bool _closed = false;
+
+  void routeChanged({required bool force}) {
+    for (final pool in _pools.values.toList()) {
+      _retired.add(pool);
+      pool.retire(force: force, onClosed: () => _retired.remove(pool));
+    }
+    _pools.clear();
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_closed || owner._closed) {
+      throw http.ClientException('Connection closed');
+    }
+    if (request.url.scheme != 'https' ||
+        request.url.userInfo.isNotEmpty ||
+        request.url.origin == owner.controlOrigin.origin ||
+        request.headers.keys.any(
+          (key) => {
+            'cookie',
+            'authorization',
+            'x-csrf-token',
+          }.contains(key.toLowerCase()),
+        )) {
+      throw http.ClientException('Invalid anonymous preview request');
+    }
+    request.followRedirects = false;
+    final candidate = owner.candidate;
+    final generation = owner.generation;
+    final direct =
+        candidate != null && request.url.origin == owner.previewOrigin?.origin;
+    final key = '${request.url.origin}|${direct ? generation : 'public'}';
+    final pool = _pools.putIfAbsent(
+      key,
+      () => _RoutePool(
+        direct ? owner.directFactory(candidate, true) : owner.publicFactory(),
+      ),
+    );
+    return pool.send(request, () {
+      // Preview-ticket failures do not establish control authorization loss.
+      // A retired preview may drain after the same candidate is selected again.
+      // Only the current pool on the current route can trigger recovery.
+      if (!_closed &&
+          direct &&
+          owner.generation == generation &&
+          owner.candidate == candidate &&
+          identical(_pools[key], pool)) {
+        owner.onFailure();
+      }
+    });
+  }
+
+  @override
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    for (final pool in [..._pools.values, ..._retired]) {
+      pool.retire(force: true);
+    }
+    _pools.clear();
+    _retired.clear();
+    owner._previews.remove(this);
+  }
+}

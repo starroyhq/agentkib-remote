@@ -59,7 +59,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(model.verifyAccess());
+    unawaited(model.setForeground(state == AppLifecycleState.resumed));
   }
 
   Future<void> _export(bool share) async {
@@ -142,13 +142,16 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                       child:
                           code == 'artifact_expired' ||
                               code == 'artifact_changed' ||
-                              code == 'artifact_too_large'
+                              code == 'artifact_too_large' ||
+                              code == 'preview_host_update_required'
                           ? Text(
                               c(
                                 code == 'artifact_expired'
                                     ? 'previewExpired'
                                     : code == 'artifact_changed'
                                     ? 'fileChanged'
+                                    : code == 'preview_host_update_required'
+                                    ? 'previewHostUpdate'
                                     : 'largeFile',
                               ),
                             )
@@ -212,14 +215,20 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       );
     }
     if (model.ticket case final ticket?) {
-      if (ticket.kind == 'html') {
-        return _IsolatedHtml(key: ValueKey(ticket.url), url: ticket.url);
+      if (ticket.kind == 'html' ||
+          ticket.kind == 'image' &&
+              widget.entry.mime.split(';').first.trim() == 'image/svg+xml') {
+        final url = model.previewUrl;
+        return url == null
+            ? const SizedBox.shrink()
+            : _IsolatedHtml(
+                key: ValueKey(url),
+                url: url,
+                documentUrl: model.bridge!.documentUrl,
+              );
       }
       if (model.bytes case final bytes?) {
         if (ticket.kind == 'image') {
-          if (widget.entry.mime.split(';').first == 'image/svg+xml') {
-            return _IsolatedHtml(key: ValueKey(ticket.url), url: ticket.url);
-          }
           return InteractiveViewer(
             child: Center(
               child: Image.memory(
@@ -248,9 +257,35 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
   }
 }
 
+/// Android reports a nested frame rejected by CSP with the same URL as its
+/// parent document. That is successful isolation, not an entry download error.
+/// Only the exact native policy failure is exempt; network, HTTP and main-frame
+/// errors continue to invalidate the preview.
+@visibleForTesting
+bool isArtifactPreviewLoadFailure(
+  WebResourceError error, {
+  required Uri wrapperUrl,
+  required Uri documentUrl,
+}) {
+  final blockedChild =
+      error.isForMainFrame == false &&
+      error.errorCode == -1 &&
+      error.errorType == WebResourceErrorType.unknown &&
+      error.description == 'net::ERR_BLOCKED_BY_CSP';
+  if (blockedChild) return false;
+  return error.isForMainFrame == true ||
+      error.url == wrapperUrl.toString() ||
+      error.url == documentUrl.toString();
+}
+
 class _IsolatedHtml extends StatefulWidget {
-  const _IsolatedHtml({super.key, required this.url});
+  const _IsolatedHtml({
+    super.key,
+    required this.url,
+    required this.documentUrl,
+  });
   final Uri url;
+  final Uri documentUrl;
   @override
   State<_IsolatedHtml> createState() => _IsolatedHtmlState();
 }
@@ -271,23 +306,52 @@ class _IsolatedHtmlState extends State<_IsolatedHtml> {
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await controller.setNavigationDelegate(
         NavigationDelegate(
+          onWebResourceError: (value) {
+            if (isArtifactPreviewLoadFailure(
+              value,
+              wrapperUrl: widget.url,
+              documentUrl: widget.documentUrl,
+            )) {
+              _readFailed();
+            }
+          },
+          onHttpError: (value) {
+            if (value.request?.uri == widget.url ||
+                value.request?.uri == widget.documentUrl) {
+              _readFailed();
+            }
+          },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
             if (request.isMainFrame) {
-              return request.url == 'about:blank'
+              return request.url == 'about:blank' ||
+                      request.url == widget.url.toString()
                   ? NavigationDecision.navigate
                   : NavigationDecision.prevent;
             }
-            return uri?.scheme == 'https' && uri?.origin == widget.url.origin
+            return uri?.scheme == 'http' &&
+                    uri?.origin == widget.url.origin &&
+                    uri!.path.startsWith(
+                      '/${widget.url.pathSegments.first}/resources/',
+                    )
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent;
           },
         ),
       );
-      await controller.loadHtmlString(isolatedArtifactHtml(widget.url));
+      await controller.loadRequest(widget.url);
       if (mounted) setState(() => ready = true);
-    } catch (e) {
-      if (mounted) setState(() => error = e);
+    } catch (_) {
+      _readFailed();
+    }
+  }
+
+  void _readFailed() {
+    if (mounted) {
+      setState(
+        () =>
+            error = const ArtifactDownloadException('artifact_download_failed'),
+      );
     }
   }
 

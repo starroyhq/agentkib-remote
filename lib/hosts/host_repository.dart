@@ -9,6 +9,7 @@ import '../core/secret_store.dart';
 import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
 import '../core/session_visibility.dart';
+import '../core/network_monitor.dart';
 
 class SecureHostCredentials implements CredentialStore {
   SecureHostCredentials(this.store);
@@ -59,10 +60,15 @@ class SavedHost {
 }
 
 class HostRepository extends ChangeNotifier {
-  HostRepository(this.store, {this.clientFactory, AppDiagnostics? diagnostics})
-    : diagnostics = diagnostics ?? appDiagnostics;
+  HostRepository(
+    this.store, {
+    this.clientFactory,
+    this.networkChanges,
+    AppDiagnostics? diagnostics,
+  }) : diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
   final AppDiagnostics diagnostics;
+  final Stream<void>? networkChanges;
   final AgentKibClient Function(
     HostConnection,
     CredentialStore,
@@ -98,7 +104,51 @@ class HostRepository extends ChangeNotifier {
   bool _disposed = false;
   Future<void> _indexWrites = Future<void>.value();
   Future<void>? _clientDrain;
+  StreamSubscription<void>? _networkSubscription;
+  StreamSubscription<ConnectionRouteState>? _routeSubscription;
+  ConnectionRouteState get routeState =>
+      client?.routeState ?? ConnectionRouteState.public;
+
+  void _watchNetwork() {
+    if (_disposed ||
+        !_foreground ||
+        client == null ||
+        networkChanges == null ||
+        _networkSubscription != null) {
+      return;
+    }
+    final observed = client!;
+    _networkSubscription = networkChanges!.listen(
+      (_) {
+        if (_foreground && identical(client, observed)) {
+          unawaited(
+            observed.networkChanged().catchError((Object error) {
+              if (!_disposed && identical(client, observed)) {
+                diagnostics.recordError(
+                  error,
+                  source: DiagnosticErrorSource.host,
+                );
+              }
+            }),
+          );
+        }
+      },
+      onError: (Object error) {
+        if (!_disposed && identical(client, observed)) {
+          diagnostics.recordError(
+            error,
+            source: DiagnosticErrorSource.platform,
+          );
+        }
+      },
+    );
+  }
+
   void _closeClient() {
+    unawaited(_networkSubscription?.cancel());
+    _networkSubscription = null;
+    unawaited(_routeSubscription?.cancel());
+    _routeSubscription = null;
     final previous = client;
     client = null;
     if (previous == null) return;
@@ -134,13 +184,17 @@ class HostRepository extends ChangeNotifier {
   void setForeground(bool value) {
     if (_disposed) return;
     _foreground = value;
+    client?.setForeground(value);
     if (!value) {
+      unawaited(_networkSubscription?.cancel());
+      _networkSubscription = null;
       _catalogSubscription?.cancel();
       _catalogSubscription = null;
       _catalogDebounce?.cancel();
       _pairTimer?.cancel();
       _pairTimer = null;
     } else {
+      _watchNetwork();
       _watchCatalog();
       _watchPairing();
     }
@@ -297,6 +351,20 @@ class HostRepository extends ChangeNotifier {
           pendingStore: requestStore,
         );
     client = next;
+    next.setForeground(_foreground);
+    ConnectionRouteState? lastRoute;
+    _routeSubscription = next.routeChanges.listen((route) {
+      if (_disposed || epoch != generation || !identical(client, next)) return;
+      if (lastRoute != route) {
+        diagnostics.recordRoute(
+          hostKey: connection.baseUri.origin,
+          route: route,
+        );
+        lastRoute = route;
+      }
+      synchronizeAccess();
+    });
+    _watchNetwork();
     current = SavedHost(
       address: connection.baseUri.origin,
       name: name ?? connection.baseUri.host,
@@ -549,11 +617,23 @@ final hostProvider = ChangeNotifierProvider((ref) {
   final repository = HostRepository(
     ref.watch(secretStoreProvider),
     diagnostics: ref.read(diagnosticsProvider),
+    networkChanges:
+        !kIsWeb &&
+            {
+              TargetPlatform.iOS,
+              TargetPlatform.android,
+            }.contains(defaultTargetPlatform)
+        ? PlatformNetworkMonitor.changes
+        : null,
     clientFactory: (connection, credentials, requests) => AgentKibClient(
       connection: connection,
       credentialStore: credentials,
       pendingStore: requests,
       httpClient: createDevelopmentHttpClient(development: config.development),
+      enableDirectConnections: !connection.isLan,
+      directSecurityContext: developmentSecurityContext(
+        development: config.development,
+      ),
     ),
   );
   unawaited(repository.initialize());

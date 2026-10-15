@@ -6,6 +6,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../core/strings.dart';
 import '../core/session_visibility.dart';
 import '../hosts/host_repository.dart';
+import '../hosts/connection_route_label.dart';
 import '../hosts/onboarding_strings.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -357,6 +358,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                       ),
                   ],
                 ),
+                ConnectionRouteLabel(host: host),
                 if (searching)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),

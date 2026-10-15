@@ -13,6 +13,9 @@ class AppStrings {
     return call(_words.containsKey(code) ? code : 'request_failed');
   }
   static const _words = <String, List<String>>{
+    'routeLan':['Local network direct','局域网直连','區域網路直連','ローカルネットワーク接続'],
+    'routePublic':['Public relay','公网中继','公網中繼','インターネット中継'],
+    'routeRecovering':['Restoring connection','正在恢复连接','正在恢復連線','接続を復旧中'],
     'accept':['Allow once','本次允许','本次允許','今回のみ許可'],
     'allow':['Allow','允许','允許','許可'],
     'decline':['Deny','拒绝','拒絕','拒否'],

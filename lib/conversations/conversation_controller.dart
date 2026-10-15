@@ -201,7 +201,11 @@ class ConversationController extends ChangeNotifier {
     if (host.access?.device?.send != true) {
       return ComposerAvailability.readOnlyPermission;
     }
-    if (_suspended || !connected) return ComposerAvailability.reconnecting;
+    if (_suspended ||
+        !connected ||
+        client.routeState == ConnectionRouteState.recovering) {
+      return ComposerAvailability.reconnecting;
+    }
     if (acting) return ComposerAvailability.submitting;
     if (resolvingReferences) return ComposerAvailability.resolving;
     if (uploadCancellation != null) return ComposerAvailability.uploading;
@@ -281,6 +285,7 @@ class ConversationController extends ChangeNotifier {
       valid &&
       !_suspended &&
       connected &&
+      client.routeState != ConnectionRouteState.recovering &&
       !acting &&
       !resolvingReferences &&
       pending.isEmpty &&
@@ -302,6 +307,8 @@ class ConversationController extends ChangeNotifier {
   bool get canUpload =>
       valid &&
       !_suspended &&
+      (!client.supportsControl || connected) &&
+      client.routeState != ConnectionRouteState.recovering &&
       !acting &&
       !resolvingReferences &&
       pending.isEmpty &&
