@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/interaction_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/approval_card.dart';
 import 'package:agentkib_remote/ui/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

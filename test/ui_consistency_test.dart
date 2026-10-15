@@ -59,6 +59,14 @@ void main() {
       RegExp(r'Color\(0x[0-9a-fA-F]+\)'),
       {'lib/ui/app_theme.dart', 'lib/ui/agent_identity.dart'},
     ),
+    'Status colours come from AppColors, not Material swatches': (
+      RegExp(
+        r'\bColors\.(red|pink|purple|deepPurple|indigo|blue|lightBlue|cyan|'
+        r'teal|green|lightGreen|lime|yellow|amber|orange|deepOrange|brown|'
+        r'grey|blueGrey)(Accent)?\b',
+      ),
+      {},
+    ),
   };
   for (final entry in rules.entries) {
     test(entry.key, () {

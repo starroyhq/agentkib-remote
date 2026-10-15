@@ -1,10 +1,11 @@
-import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import '../ui/approval_card.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/question_card.dart' show answerWithinLimits;
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
@@ -29,7 +30,7 @@ class InteractionScreen extends StatelessWidget {
                       live?.questions.isEmpty == true)
                     EmptyState(icon: Icons.done_all, message: s('empty')),
                   for (final approval in live?.approvals ?? <Approval>[])
-                    _ApprovalCard(controller: controller, approval: approval),
+                    _ApprovalEntry(controller: controller, approval: approval),
                   for (final question
                       in live?.questions ?? <UserQuestionRequest>[])
                     Card(
@@ -71,89 +72,22 @@ class InteractionScreen extends StatelessWidget {
   );
 }
 
-enum _DecisionRole { allow, allowBroad, deny }
-
-const _denyWords = ['decline', 'deny', 'denied', 'cancel', 'reject', 'abort'];
-
-bool _isDeny(String key) => _denyWords.any(key.toLowerCase().contains);
-
-_DecisionRole _roleOfOption(DecisionOption option) {
-  final decision = option.decision;
-  if (_isDeny(decision is String ? decision : option.id)) {
-    return _DecisionRole.deny;
-  }
-  return option.scope == 'once'
-      ? _DecisionRole.allow
-      : _DecisionRole.allowBroad;
-}
-
-_DecisionRole _roleOfDecision(Approval approval, String id) {
-  final kind =
-      approval.options.where((v) => v.optionId == id).firstOrNull?.kind ?? '';
-  final key = '$id $kind'.toLowerCase();
-  if (_isDeny(key)) return _DecisionRole.deny;
-  return key.contains('always') || key.contains('session')
-      ? _DecisionRole.allowBroad
-      : _DecisionRole.allow;
-}
-
-class _Decision {
-  const _Decision(this.label, this.role, this.onPressed);
-  final String label;
-  final _DecisionRole role;
-  final VoidCallback? onPressed;
-}
-
-/// The one line a person must read before approving: the command, a tool
-/// input or the files about to change. The complete request stays visible
-/// below it; this only keeps the decisive part from being buried in it.
-String? approvalSummary(Approval approval) {
-  String? text(Object? value) {
-    final joined = value is String
-        ? value
-        : value is List && value.every((item) => item is String)
-        ? value.join(' ')
-        : null;
-    return joined == null || joined.trim().isEmpty ? null : joined;
-  }
-
-  final command = text(approval.command);
-  if (command != null) return command;
-  final input = approval.input;
-  if (input is Map) {
-    for (final key in const ['command', 'cmd', 'file_path', 'path', 'url']) {
-      final value = text(input[key]);
-      if (value != null) return value;
-    }
-  }
-  final changes = approval.changes;
-  if (changes is Map && changes.isNotEmpty) {
-    return changes.keys.map((key) => key.toString()).join('\n');
-  }
-  if (changes is List) {
-    final paths = [
-      for (final change in changes)
-        if (change is Map && change['path'] is String) change['path'] as String,
-    ];
-    if (paths.isNotEmpty) return paths.join('\n');
-  }
-  return null;
-}
-
-class _ApprovalCard extends StatelessWidget {
-  const _ApprovalCard({required this.controller, required this.approval});
+/// Builds the decisions of one approval from the controller's grants and
+/// renders them on an [ApprovalCard] with the complete request.
+class _ApprovalEntry extends StatelessWidget {
+  const _ApprovalEntry({required this.controller, required this.approval});
   final ConversationController controller;
   final Approval approval;
 
-  List<_Decision> _decisions(BuildContext context) {
+  List<ApprovalDecision> _decisions(BuildContext context) {
     final s = context.strings;
     final current = controller.approvalCurrent(approval);
     if (approval.decisionOptions.isNotEmpty) {
       return [
         for (final option in approval.decisionOptions)
-          _Decision(
+          ApprovalDecision(
             option.label,
-            _roleOfOption(option),
+            approvalOptionRole(option),
             !current || controller.host.access?.device?.extendedApproval != true
                 ? null
                 : () async {
@@ -181,13 +115,13 @@ class _ApprovalCard extends StatelessWidget {
     }
     return [
       for (final decision in approval.availableDecisions)
-        _Decision(
+        ApprovalDecision(
           approval.options
                   .where((v) => v.optionId == decision)
                   .firstOrNull
                   ?.name ??
               s(decision),
-          _roleOfDecision(approval, decision),
+          approvalDecisionRole(approval, decision),
           !current
               ? null
               : () => perform(
@@ -198,117 +132,14 @@ class _ApprovalCard extends StatelessWidget {
     ];
   }
 
-  Widget _button(_Decision decision) => decision.role == _DecisionRole.allow
-      ? FilledButton(onPressed: decision.onPressed, child: Text(decision.label))
-      : OutlinedButton(
-          onPressed: decision.onPressed,
-          child: Text(decision.label),
-        );
-
   @override
-  Widget build(BuildContext context) {
-    final s = context.strings, theme = Theme.of(context);
-    final summary = approvalSummary(approval);
-    final decisions = _decisions(context);
-    final main = [
-      ...decisions.where((d) => d.role == _DecisionRole.deny),
-      ...decisions.where((d) => d.role == _DecisionRole.allow),
-    ];
-    final broad = decisions.where((d) => d.role == _DecisionRole.allowBroad);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpace.gutter - 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              approval.toolName ?? approval.method,
-              style: theme.textTheme.titleMedium,
-            ),
-            if (approval.cwd != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: SelectableText(
-                  approval.cwd!,
-                  style: appMono.copyWith(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (summary != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: CodeBox(summary, maxHeight: 160),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 16, bottom: 4),
-              child: Text(
-                s('details'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  const JsonEncoder.withIndent('  ').convert(approval.json),
-                  style: appMono.copyWith(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (!approvalRenderable(approval))
-              Text(s('unsupported'))
-            else ...[
-              if (main.isNotEmpty)
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [for (final decision in main) _button(decision)],
-                ),
-              for (final decision in broad)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: _button(decision),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Monospaced, selectable block for commands and paths.
-class CodeBox extends StatelessWidget {
-  const CodeBox(this.text, {super.key, this.maxHeight});
-  final String text;
-  final double? maxHeight;
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      constraints: BoxConstraints(maxHeight: maxHeight ?? double.infinity),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: SingleChildScrollView(
-        child: SelectableText(
-          text,
-          style: appMono.copyWith(fontSize: 13, height: 1.4),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ApprovalCard(
+    approval: approval,
+    agent: controller.session.agent,
+    decisions: _decisions(context),
+    supported: approvalRenderable(approval),
+    showRequest: true,
+  );
 }
 
 class _QuestionSheet extends StatefulWidget {
@@ -385,10 +216,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
         !widget.request.questions.any(
           (q) =>
               values(q).isEmpty ||
-              values(q).any(
-                (value) =>
-                    value.length > 4096 || utf8.encode(value).length > 8192,
-              ),
+              values(q).any((value) => !answerWithinLimits(value)),
         );
     return AppSheetPage(
       title: s('answer'),

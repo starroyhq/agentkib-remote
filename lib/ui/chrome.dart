@@ -38,7 +38,9 @@ class AppLargeTitle extends StatelessWidget {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.headlineMedium,
+                style: Theme.of(
+                  context,
+                ).textTheme.headlineMedium?.merge(AppText.largeTitle),
               ),
             ),
           ),

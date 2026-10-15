@@ -37,6 +37,47 @@ abstract final class AppIconSize {
   static const double regular = 24;
 }
 
+/// Type scale of the redesign: sizes and weights only. Colours come from
+/// `AppColors` so a style works in both brightnesses, and the family stays the
+/// system font.
+abstract final class AppText {
+  /// Large inline title of a tab root.
+  static const largeTitle = TextStyle(
+    fontSize: 34,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0,
+  );
+
+  /// Section heading such as "Needs you". A count after it uses the tertiary
+  /// text colour.
+  static const sectionTitle = TextStyle(
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// Heading of a workspace group in a conversation list.
+  static const groupTitle = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// Title of a list row or card.
+  static const rowTitle = TextStyle(
+    fontSize: 15,
+    fontWeight: FontWeight.w600,
+    height: 1.35,
+  );
+
+  /// Second line of a list row.
+  static const rowSubtitle = TextStyle(fontSize: 13);
+
+  /// Times, counts and other details below a row title.
+  static const meta = TextStyle(fontSize: 12);
+
+  /// Label of a status tag.
+  static const tag = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
+}
+
 /// Body size of conversation text and the composer.
 const double kChatFontSize = 17;
 

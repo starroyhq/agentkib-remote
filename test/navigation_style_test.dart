@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:agentkib_client/agentkib_client.dart';
@@ -8,6 +9,7 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/computers_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -94,7 +96,9 @@ void main() {
       final theme = Theme.of(tester.element(computers));
       expect(
         theme.scaffoldBackgroundColor,
-        mode == ThemeMode.dark ? Colors.black : Colors.white,
+        mode == ThemeMode.dark
+            ? AppColors.dark.background
+            : AppColors.light.background,
       );
       for (final color in [
         theme.colorScheme.primary,
@@ -102,8 +106,13 @@ void main() {
         theme.colorScheme.surfaceContainer,
         theme.colorScheme.outlineVariant,
       ]) {
-        expect(color.r, color.g);
-        expect(color.g, color.b);
+        // The frame stays grey. The redesign's greys lean slightly cool, as
+        // the system greys do; an accent hue would differ far more.
+        final channels = [color.r, color.g, color.b];
+        expect(
+          channels.reduce(math.max) - channels.reduce(math.min),
+          lessThanOrEqualTo(6 / 255),
+        );
       }
       expect(
         find.descendant(of: computers, matching: find.byType(Card)),

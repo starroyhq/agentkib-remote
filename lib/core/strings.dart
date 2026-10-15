@@ -165,6 +165,21 @@ class AppStrings {
     'noStopHint':['Disconnecting does not stop tasks running on your computer','断开连接不会停止电脑上的任务','中斷連線不會停止電腦上的任務','切断してもコンピュータのタスクは停止しません'],
     'today':['Today','今天','今天','今日'],
     'yesterday':['Yesterday','昨天','昨天','昨日'],
+    'statusWaiting':['Needs you','等待你','等待你','対応待ち'],
+    'statusVerify':['Unverified','待核对','待核對','要確認'],
+    'statusIdle':['Idle','空闲','閒置','アイドル'],
+    'awaitingApproval':['Awaiting approval','等待审批','等待審批','承認待ち'],
+    'awaitingAnswer':['Awaiting answer','等待回答','等待回答','回答待ち'],
+    'awaitingPairing':['Awaiting approval','等待批准','等待批准','承認待ち'],
+    'connecting':['Connecting','正在连接','正在連線','接続中'],
+    'moreOptions':['More options','更多选项','更多選項','その他のオプション'],
+    'submit':['Submit','提交','提交','送信'],
+    'switchComputer':['Switch computer','切换电脑','切換電腦','コンピュータを切り替え'],
+    'workingDirectory':['Working directory','工作目录','工作目錄','作業ディレクトリ'],
+    'contextPercent':['Context {n}%','上下文 {n}%','上下文 {n}%','コンテキスト {n}%'],
+    'sessionCountOne':['1 conversation','1 个会话','1 個會話','1 件の会話'],
+    'sessionCount':['{n} conversations','{n} 个会话','{n} 個會話','{n} 件の会話'],
+    'filesShort':['Files','文件','檔案','ファイル'],
   };
 }
 

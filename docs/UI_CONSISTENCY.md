@@ -34,7 +34,7 @@
 
 ## 防回退
 
-`test/ui_consistency_test.dart` 扫描 `lib/`：出现 Material 对话框、`AppBar`、`SegmentedButton`、`Switch`、下拉框、`SearchBar`、悬浮按钮、`fontFamily: 'monospace'`、直接写的圆角数字或 `Color(0x…)` 时失败。组件与令牌的约定见 `docs/UI_DIRECTION.md` 的「组件约定」。
+`test/ui_consistency_test.dart` 扫描 `lib/`：出现 Material 对话框、`AppBar`、`SegmentedButton`、`Switch`、下拉框、`SearchBar`、悬浮按钮、`fontFamily: 'monospace'`、直接写的圆角数字、`Color(0x…)` 或 Material 色板（`Colors.red`、`Colors.green` 等）时失败。组件与令牌的约定见 `docs/UI_DIRECTION.md` 的「组件约定」。
 
 ## 验证
 
@@ -73,3 +73,18 @@
 - 模拟器：用 `flutter drive` 开真实 App 的预览入口，看了 iOS 26.5（浅色输入弹层、浅色地址错误态带键盘、深色地址带键盘）、iOS 18.6（浅色地址带键盘、深色输入弹层）、iOS 27.0（深色地址）的截图，取自指向组件发布前 `9935ca7` 快照的临时构建，它与发布的 `0.4.0` 只差版本号与文档：面板与内容等高、贴着底部安全区，键盘出现时在键盘之上，按钮都在面板内；不可用的「继续」是普通胶囊，文字可读。
 
 未覆盖：真机；其余弹层（新建会话、会话设置、目标、提问、审批）只由 Widget 测试与验收宿主覆盖，没有在原生模式下逐个看过；大字号下的新布局没有在 App 里看过（玻璃包的测试覆盖了动作条的堆叠）。没有构建或安装新的 iPhone 包。
+
+## 改版阶段 1：令牌与基础组件
+
+新版界面的颜色令牌落在 `lib/ui/app_theme.dart` 的 `AppColors`：浅色页面改为分组灰底、卡片白色，深色不变；六组状态色（等待你、运行中、已完成、失败与高风险、待核对、空闲与离线）各有主色、浅底、文字色。标签页大标题改为 34 / 700。新增组件见 `docs/UI_DIRECTION.md` 的「组件约定」，本阶段只有审批页接入 `ApprovalCard`。
+
+为让旧页面在浅色灰底上保持原样，Material 的容器色同步调整：直接放在页面上的输入框、选择框、提示条、代码块从「比白底略深」改为白色，与卡片同层；分隔线、进度条轨道、选中芯片和提示条底色改用新的中性灰；错误色改用红色组主色。玻璃包读取的 `colorScheme.surface` 仍是白与黑，玻璃材质不随页面底色变化。文件差异的增删行原来直接用 Material 色板，改为状态色组的文字色；一致性测试新增一条规则，禁止在 `lib/` 里使用 Material 色板。
+
+验证（玻璃包是 pub.dev 托管的 `0.4.0`，没有本地覆盖）：
+
+- `flutter analyze`：无问题。`flutter test`：380 项通过，其中新增 48 项：`large_title_test`（三个标签页的标题在四种语言、浅色与深色下同为 34 / 700 且位置一致）、`status_tag_test`（每种状态在浅色与深色下都有文字、对应色组和语义标签，四种语言都已翻译，运行中的圆环在减少动效时静止）、`approval_card_test`（决定的分类与排序、更多选项、无法渲染的请求、完整请求、预留的说明与风险、令牌、320 宽 1.8 倍字号）、`ui_components_test`（全部新组件在四种语言、浅色与深色、320 宽 1.8 倍字号下不溢出，以及会话行两行标题与语义、提问卡单选多选与重置、待核对卡、状态条命中区、电脑切换胶囊、设置行）。审批页原有的排序与扩大授权确认测试只补了导入，断言未改；`navigation_style_test` 改为对照新令牌，框架色允许不超过 6/255 的冷灰偏差。
+- 原生 XCUITest（iOS 26.5 专用模拟器，`GlassAcceptance` 方案，Debug-dev）：`GlassInteractionUITests` 6/6、`RemotePageUITests` 1/1、`RemoteEmptyTabUITests` 1/1 通过。
+- fallback 流程：`integration_test/glass_app_flow_test.dart` 在 iOS 18.6 专用模拟器通过。
+- 模拟器截图：iOS 26.5 上对照 `main` 与本分支的三个标签页和审批页（浅色、深色）。三个标签页在浅色下只有页面底色、大标题，以及直接放在页面上的语言选择框和电脑芯片（改为白色）变化，位置一致；深色只有大标题变化；审批页换成新的审批卡。新组件总览在 iOS 26.5 原生玻璃与 iOS 18.6 fallback 下各拍浅色、深色。截图在本机被 Git 忽略的 `build/redesign/phase-0-1/`。
+
+未覆盖：真机；除审批页外的新组件还没有接入页面，只在组件总览和 Widget 测试里检查；系统大字号只由 Widget 测试覆盖。

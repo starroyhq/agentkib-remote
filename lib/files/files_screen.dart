@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/pickers.dart';
@@ -324,9 +325,13 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                         text: '$line\n',
                                         style: TextStyle(
                                           color: line.startsWith('+')
-                                              ? Colors.green.shade700
+                                              ? AppColors.of(
+                                                  context,
+                                                ).completed.text
                                               : line.startsWith('-')
-                                              ? Colors.red.shade700
+                                              ? AppColors.of(
+                                                  context,
+                                                ).failed.text
                                               : line.startsWith('@@')
                                               ? Theme.of(
                                                   context,

@@ -1,0 +1,129 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+
+import '../core/strings.dart';
+import 'app_theme.dart';
+import 'status_tag.dart';
+import 'tokens.dart';
+
+/// The state of the current computer as the switcher reports it.
+enum ComputerConnection {
+  online(StatusTone.completed, 'online'),
+  connecting(StatusTone.running, 'connecting'),
+  pairing(StatusTone.waiting, 'awaitingPairing'),
+  offline(StatusTone.neutral, 'offline');
+
+  const ComputerConnection(this.tone, this._label);
+  final StatusTone tone;
+  final String _label;
+  String label(BuildContext context) => context.strings(_label);
+}
+
+/// The capsule under a tab's large title naming the current computer and
+/// its state. [onPressed] opens the computer switcher. The glass is the
+/// package's surface; the capsule is 36 high inside a 48 touch target.
+class ComputerSwitcher extends StatefulWidget {
+  const ComputerSwitcher({
+    super.key,
+    required this.name,
+    required this.connection,
+    this.onPressed,
+  });
+  final String name;
+  final ComputerConnection connection;
+  final VoidCallback? onPressed;
+
+  @override
+  State<ComputerSwitcher> createState() => _ComputerSwitcherState();
+}
+
+class _ComputerSwitcherState extends State<ComputerSwitcher> {
+  /// Height of the capsule at the default text size; larger text grows it.
+  static const height = 36.0;
+  bool _pressed = false;
+
+  void _press(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context), s = context.strings;
+    final state = widget.connection.label(context);
+    final enabled = widget.onPressed != null;
+    final style = AppText.rowSubtitle.copyWith(fontSize: 14);
+    final capsule = LiquidGlassSurface(
+      // A capsule: the surface takes a radius, not a stadium shape.
+      radius: height / 2,
+      style: LiquidGlassSurfaceStyle.control,
+      child: AnimatedContainer(
+        duration: reduceMotionOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 120),
+        color: _pressed
+            ? colors.textPrimary.withValues(alpha: .08)
+            : Colors.transparent,
+        constraints: const BoxConstraints(minHeight: height),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            StatusMark(
+              widget.connection.tone,
+              size: 8,
+              spinning: widget.connection == ComputerConnection.connecting,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                widget.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '· $state',
+              maxLines: 1,
+              style: style.copyWith(color: colors.textSecondary),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.keyboard_arrow_down,
+              size: AppIconSize.tiny,
+              color: colors.textSecondary,
+            ),
+          ],
+        ),
+      ),
+    );
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: '${widget.name}, $state',
+      hint: s('switchComputer'),
+      excludeSemantics: true,
+      onTap: widget.onPressed,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onPressed,
+        onTapDown: enabled ? (_) => _press(true) : null,
+        onTapUp: enabled ? (_) => _press(false) : null,
+        onTapCancel: enabled ? () => _press(false) : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Opacity(opacity: enabled ? 1 : .48, child: capsule),
+          ),
+        ),
+      ),
+    );
+  }
+}
