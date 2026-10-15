@@ -41,20 +41,17 @@ class InteractionScreen extends StatelessWidget {
                         subtitle: !questionRenderable(question)
                             ? Text(s('unsupported'))
                             : null,
-                        trailing: const Icon(Icons.chevron_right, size: AppIconSize.small),
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          size: AppIconSize.small,
+                        ),
                         onTap: controller.questionCurrent(question)
                             ? () async {
-                                final answers =
-                                    await showAppSheet<
-                                      Map<String, List<String>>
-                                    >(
-                                      context,
-                                      title: s('answer'),
-                                      builder: (_) => _QuestionSheet(
-                                        request: question,
-                                        controller: controller,
-                                      ),
-                                    );
+                                final answers = await showQuestionSheet(
+                                  context,
+                                  controller: controller,
+                                  request: question,
+                                );
                                 if (answers != null && context.mounted) {
                                   await perform(
                                     context,
@@ -141,6 +138,19 @@ class _ApprovalEntry extends StatelessWidget {
     showRequest: true,
   );
 }
+
+/// Opens the full answer form for [request]: single and multiple choice,
+/// custom answers and secret input. Returns the answers by question ID, or
+/// null when cancelled or when the question is no longer current.
+Future<Map<String, List<String>>?> showQuestionSheet(
+  BuildContext context, {
+  required ConversationController controller,
+  required UserQuestionRequest request,
+}) => showAppSheet<Map<String, List<String>>>(
+  context,
+  title: context.strings('answer'),
+  builder: (_) => _QuestionSheet(request: request, controller: controller),
+);
 
 class _QuestionSheet extends StatefulWidget {
   const _QuestionSheet({required this.request, required this.controller});

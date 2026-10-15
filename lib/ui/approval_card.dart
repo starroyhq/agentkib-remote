@@ -26,10 +26,18 @@ const _denyWords = ['decline', 'deny', 'denied', 'cancel', 'reject', 'abort'];
 bool _isDeny(String key) => _denyWords.any(key.toLowerCase().contains);
 
 /// The role of a native decision option: a refusal, a one-time grant, or a
-/// grant beyond this request.
+/// grant beyond this request. A refusal is named by its decision, such as
+/// `decline` or `{"decline": {}}`, or by its option ID.
 ApprovalDecisionRole approvalOptionRole(DecisionOption option) {
   final decision = option.decision;
-  if (_isDeny(decision is String ? decision : option.id)) {
+  final name = decision is String
+      ? decision
+      : decision is Map &&
+            decision.length == 1 &&
+            decision.keys.single is String
+      ? decision.keys.single as String
+      : '';
+  if (_isDeny('$name ${option.id}')) {
     return ApprovalDecisionRole.deny;
   }
   return option.scope == 'once'

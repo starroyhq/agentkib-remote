@@ -16,6 +16,7 @@ import 'account/account_repository.dart';
 import 'core/strings.dart';
 import 'core/session_visibility.dart';
 import 'hosts/computers_screen.dart';
+import 'inbox/inbox_controller.dart';
 import 'inbox/inbox_screen.dart';
 import 'search/search_screen.dart';
 import 'hosts/host_repository.dart';
@@ -315,15 +316,8 @@ class _AppShell extends ConsumerWidget {
         : location.startsWith('/sessions')
         ? 1
         : 0;
-    final host = ref.watch(hostProvider);
-    // Until the inbox lists items (phase 3): conversations the catalog marks
-    // as waiting for the person, plus operations awaiting verification.
-    final waiting = host.access?.approved != true
-        ? 0
-        : (host.catalog?.sessions ?? const <SessionSummary>[])
-                  .where((v) => isSessionVisible(v) && v.pendingInteraction)
-                  .length +
-              host.pending.length;
+    // Approvals, questions and operations to verify on the current computer.
+    final waiting = ref.watch(inboxProvider).count;
     return Scaffold(
       extendBody: true,
       body: SafeArea(bottom: false, child: child),

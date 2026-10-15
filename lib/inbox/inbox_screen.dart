@@ -13,11 +13,13 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/tokens.dart';
+import 'inbox_controller.dart';
+import 'inbox_items.dart';
 
 /// The first tab: what needs the person on the current computer. Without a
 /// computer it explains how to connect one; while connecting it shows the
-/// pairing steps. Approvals, questions and verifications arrive in phase 3;
-/// until then a connected computer shows that all is clear.
+/// pairing steps. A connected computer lists the approvals, questions and
+/// operations to verify, or shows that all is clear.
 class InboxScreen extends ConsumerStatefulWidget {
   const InboxScreen({super.key});
 
@@ -34,13 +36,20 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
 
   Future<void> _refresh() async {
     final host = ref.read(hostProvider);
-    if (host.client != null) await perform(context, host.refresh);
+    if (host.client == null) return;
+    await perform(
+      context,
+      host.access?.approved == true
+          ? ref.read(inboxProvider).refresh
+          : host.refresh,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider),
         account = ref.watch(accountProvider),
+        inbox = ref.watch(inboxProvider),
         s = context.strings;
     navigateWhenApproved(host);
     final connected = host.access?.approved == true;
@@ -83,8 +92,16 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             )
           else if (!connected)
             currentComputerSection(host)
-          else
-            const _AllClear(),
+          else ...[
+            InboxItems(inbox: inbox),
+            if (!inbox.hasItems)
+              inbox.loading
+                  ? const Padding(
+                      padding: EdgeInsets.only(top: 64),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : const _AllClear(),
+          ],
         ],
       ),
     );

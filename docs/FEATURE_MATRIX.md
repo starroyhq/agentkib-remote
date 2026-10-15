@@ -9,6 +9,7 @@
 | 登录会话、活动、电脑撤销 | `AccountListScreen`、`ComputersScreen` | 身份 generation 与确认弹窗隔离测试；后端真实 PostgreSQL 旧桌面兼容 |
 | 多电脑、独立配对、二维码、LAN | `HostRepository`、`InboxScreen`、电脑切换弹层、`ComputersScreen`、`ScannerScreen` | `host_repository_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
 | 工作区、筛选、搜索标题、归档、待处理中心 | `CatalogScreen`；主机 catalog invalidation 更新；按 Web 规则排除 `auxiliary` / `execution` | `catalog_visibility_test` 覆盖列表、搜索、分组、筛选和空状态；`catalog_selection_test` 覆盖旧链接和刷新后的读取/控制隔离；待处理回执仍可核对 |
+| 待处理首页：审批、提问、待核对 | `InboxController`（最多跟随 6 个等待中的会话，无历史的 `ConversationController`）、`InboxItems`、`showApprovalSheet`、`confirmBroadGrant` | `inbox_controller_test`：精确角标、允许一次只发一次性决定、扩大授权需确认、弹层默认仅本次、未知结果转核对不重发、回答路径、切换电脑后迟到响应丢弃、文件列表、无 extendedApproval、四语言 |
 | 会话来源标识 | `AgentMark` / `agentName` 复用 Web 的 9 种图标与名称，列表、来源筛选、会话页头及历史搜索统一呈现；未知来源保留名称与通用图标 | `agent_identity_test`、`catalog_visibility_test`；深浅色图标资源、可读名称及实际 Agent ID 筛选 |
 | 历史分页、流式文本、Markdown/代码、工具活动、用量 | `ConversationController/Screen`、`ConversationHistory` | UTF-16、重复/乱序/缺口/墓碑/缓存epoch、历史与实时覆盖测试；300条消息模拟器流程 |
 | 发送、停止、审批、问答、回执 | `ConversationController.run`、`InteractionScreen`、客户端持久 pending store | 未知响应不重发、并发发送、过期问答/审批、精确回执、权限撤销测试；真实服务合成send/SSE/receipt |

@@ -39,7 +39,10 @@ class ConversationReadingPosition {
 
 /// A page can never regain an authorization once its original identity ended.
 class ConversationController extends ChangeNotifier {
-  ConversationController(this.host, this.session)
+  /// With [loadHistory] false the controller reads only the live state and
+  /// its pending controls, for acting on approvals and questions away from
+  /// the conversation; it never loads messages or settings.
+  ConversationController(this.host, this.session, {this.loadHistory = true})
     : client = host.client!,
       hostGeneration = host.generation,
       _bootId = host.access?.bootId,
@@ -49,6 +52,7 @@ class ConversationController extends ChangeNotifier {
   }
   final HostRepository host;
   final SessionSummary session;
+  final bool loadHistory;
   final AgentKibClient client;
   final int hostGeneration;
   final String? _bootId, _deviceId;
@@ -403,9 +407,11 @@ class ConversationController extends ChangeNotifier {
     await previous?.cancel();
     try {
       if (!_current(epoch)) return;
-      final page = await client.events(session.id);
-      if (!_current(epoch)) return;
-      history.mergePage(page);
+      if (loadHistory) {
+        final page = await client.events(session.id);
+        if (!_current(epoch)) return;
+        history.mergePage(page);
+      }
       if (!client.supportsControl) return;
       final nextLive = await client.live(session.id);
       if (!_current(epoch)) return;
@@ -434,7 +440,7 @@ class ConversationController extends ChangeNotifier {
       pending = _sessionPending(nextPending);
       if (resuming) await _revalidateAttachments(epoch);
       if (!_current(epoch)) return;
-      unawaited(refreshSettings());
+      if (loadHistory) unawaited(refreshSettings());
       _subscription = client
           .watchSession(session.id)
           .listen(
@@ -509,7 +515,9 @@ class ConversationController extends ChangeNotifier {
         _changed();
         return;
       }
-      if (history.applyStream(update)) unawaited(_refreshHistory());
+      if (loadHistory && history.applyStream(update)) {
+        unawaited(_refreshHistory());
+      }
       if (update.state.live?.sessionId == session.id) live = update.state.live;
       streamText = update.state.streamText;
       if (event.type == 'invalidate') unawaited(refreshCapabilities());
