@@ -4,9 +4,75 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
+import 'connection.dart';
 import 'models.dart';
 
 enum ConnectionRouteState { public, lan, recovering }
+
+enum ConnectionRouteFailureStage {
+  candidateProbe,
+  networkProbe,
+  transport,
+  recovery,
+}
+
+enum ConnectionRouteFailureCategory {
+  tls,
+  timeout,
+  network,
+  authorization,
+  invalidResponse,
+  identityMismatch,
+  unknown;
+
+  /// Classify without retaining or stringifying an exception, which may contain
+  /// a private address or response. Cancellation is not a route failure.
+  static ConnectionRouteFailureCategory? fromError(Object error) {
+    if (error is http.RequestAbortedException) return null;
+    if (error is ApiException) {
+      if ({
+        'stale_response',
+        'request_cancelled',
+        'cancelled',
+        'identity_changed',
+        'client_closed',
+      }.contains(error.code)) {
+        return null;
+      }
+      if ([401, 403].contains(error.statusCode)) return authorization;
+      return switch (error.code) {
+        'request_timeout' ||
+        'upload_timeout' ||
+        'stream_connect_timeout' ||
+        'stream_idle_timeout' => timeout,
+        'connection_failed' || 'network_unknown' => network,
+        'invalid_response' || 'direct_probe_failed' => invalidResponse,
+        _ => unknown,
+      };
+    }
+    if (error is HandshakeException || error is TlsException) return tls;
+    if (error is TimeoutException) return timeout;
+    if (error is SocketException || error is http.ClientException) {
+      return network;
+    }
+    if (error is FormatException) return invalidResponse;
+    return unknown;
+  }
+}
+
+/// Only finite diagnostic fields leave the transport; no exception or network
+/// endpoint is retained in this event.
+final class ConnectionRouteFailure {
+  const ConnectionRouteFailure({
+    required this.route,
+    required this.stage,
+    required this.category,
+  });
+
+  final ConnectionRouteState route;
+  final ConnectionRouteFailureStage stage;
+  final ConnectionRouteFailureCategory category;
+}
 
 typedef DirectConnectionHttpClientFactory =
     http.Client Function(DirectConnectionCandidate candidate, bool preview);
@@ -80,7 +146,7 @@ class RoutedHostHttpClient extends http.BaseClient {
   final Uri controlOrigin;
   final http.Client Function() publicFactory;
   final DirectConnectionHttpClientFactory directFactory;
-  final void Function() onFailure;
+  final void Function(ConnectionRouteFailureCategory) onFailure;
   final Set<_RoutePool> _retired = {};
   final Set<_PreviewHttpClient> _previews = {};
   _RoutePool _pool;
@@ -119,8 +185,8 @@ class RoutedHostHttpClient extends http.BaseClient {
       throw http.ClientException('Control origin mismatch');
     }
     final pool = _pool;
-    return pool.send(request, () {
-      if (!_closed && identical(pool, _pool)) onFailure();
+    return pool.send(request, (category) {
+      if (!_closed && identical(pool, _pool)) onFailure(category);
     });
   }
 
@@ -168,7 +234,7 @@ class _RoutePool {
 
   Future<http.StreamedResponse> send(
     http.BaseRequest request,
-    void Function() failed,
+    void Function(ConnectionRouteFailureCategory) failed,
   ) async {
     _active++;
     var released = false;
@@ -185,7 +251,8 @@ class _RoutePool {
         try {
           yield* result.stream;
         } catch (error) {
-          if (error is! http.RequestAbortedException) failed();
+          final category = ConnectionRouteFailureCategory.fromError(error);
+          if (category != null) failed(category);
           rethrow;
         } finally {
           release();
@@ -204,7 +271,8 @@ class _RoutePool {
       );
     } catch (error) {
       release();
-      if (error is! http.RequestAbortedException) failed();
+      final category = ConnectionRouteFailureCategory.fromError(error);
+      if (category != null) failed(category);
       rethrow;
     }
   }
@@ -254,7 +322,7 @@ class _PreviewHttpClient extends http.BaseClient {
         direct ? owner.directFactory(candidate, true) : owner.publicFactory(),
       ),
     );
-    return pool.send(request, () {
+    return pool.send(request, (category) {
       // Preview-ticket failures do not establish control authorization loss.
       // A retired preview may drain after the same candidate is selected again.
       // Only the current pool on the current route can trigger recovery.
@@ -263,7 +331,7 @@ class _PreviewHttpClient extends http.BaseClient {
           owner.generation == generation &&
           owner.candidate == candidate &&
           identical(_pools[key], pool)) {
-        owner.onFailure();
+        owner.onFailure(category);
       }
     });
   }

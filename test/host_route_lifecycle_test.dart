@@ -9,6 +9,10 @@ import 'support/fakes.dart';
 class _RouteClient extends FakeHostClient {
   _RouteClient(super.connection);
   final routes = StreamController<ConnectionRouteState>.broadcast(sync: true);
+  final failures = StreamController<ConnectionRouteFailure>.broadcast(
+    sync: true,
+  );
+  bool retainFailureStream = false;
   ConnectionRouteState currentRoute = ConnectionRouteState.public;
   int networkEvents = 0;
   bool foreground = true;
@@ -16,6 +20,8 @@ class _RouteClient extends FakeHostClient {
   ConnectionRouteState get routeState => currentRoute;
   @override
   Stream<ConnectionRouteState> get routeChanges => routes.stream;
+  @override
+  Stream<ConnectionRouteFailure> get routeFailures => failures.stream;
   @override
   Future<void> networkChanged() async => networkEvents++;
   @override
@@ -29,11 +35,57 @@ class _RouteClient extends FakeHostClient {
   void close() {
     if (closed) return;
     routes.close();
+    if (!retainFailureStream) failures.close();
     super.close();
   }
 }
 
 void main() {
+  test(
+    'route failures are anonymized and old host subscriptions are released',
+    () async {
+      final clients = <_RouteClient>[];
+      final diagnostics = AppDiagnostics();
+      final host = HostRepository(
+        MemorySecrets(),
+        diagnostics: diagnostics,
+        clientFactory: (connection, _, _) {
+          final client = _RouteClient(connection);
+          clients.add(client);
+          return client;
+        },
+      );
+      addTearDown(host.dispose);
+      addTearDown(diagnostics.dispose);
+      const failure = ConnectionRouteFailure(
+        route: ConnectionRouteState.lan,
+        stage: ConnectionRouteFailureStage.candidateProbe,
+        category: ConnectionRouteFailureCategory.tls,
+      );
+      await host.connect('https://one.synthetic.test');
+      final first = clients.single;
+      first.retainFailureStream = true;
+      addTearDown(first.failures.close);
+      first.failures.add(failure);
+      await host.connect('https://two.synthetic.test');
+      expect(first.failures.hasListener, false);
+      first.failures.add(failure);
+      clients.last.failures.add(failure);
+      final events = (diagnostics.snapshot()['events'] as List)
+          .cast<Map<String, dynamic>>()
+          .where((event) => event['kind'] == 'routeFailure')
+          .toList();
+      expect(events, hasLength(2));
+      expect(events.first['computer'], isNot(events.last['computer']));
+      expect(events.last['route'], 'lan');
+      expect(events.last['stage'], 'candidateProbe');
+      expect(events.last['category'], 'tls');
+      expect(diagnostics.exportJson(), isNot(contains('synthetic.test')));
+      host.disconnect();
+      expect(clients.last.failures.hasListener, false);
+    },
+  );
+
   test(
     'route changes preserve the logical host and pending operation scope',
     () async {

@@ -68,7 +68,7 @@ class AgentKibClient {
         publicFactory: publicFactory,
         directFactory: (candidate, preview) =>
             _directFactory!(candidate, preview),
-        onFailure: _transportFailed,
+        onFailure: (category) => _transportFailed(category: category),
       );
       _http = _routed!;
     }
@@ -90,9 +90,11 @@ class AgentKibClient {
   DirectConnectionHttpClientFactory? _directFactory;
   DirectConnectionInfo? _directInfo;
   final _routeChanges = StreamController<ConnectionRouteState>.broadcast();
+  final _routeFailures = StreamController<ConnectionRouteFailure>.broadcast();
   ConnectionRouteState _routeState = ConnectionRouteState.public;
   ConnectionRouteState get routeState => _routeState;
   Stream<ConnectionRouteState> get routeChanges => _routeChanges.stream;
+  Stream<ConnectionRouteFailure> get routeFailures => _routeFailures.stream;
   bool _foreground = true;
   Completer<void> _foregroundSignal = Completer<void>();
   Timer? _directTimer, _networkTimer;
@@ -132,6 +134,17 @@ class AgentKibClient {
     if (_closed) return;
     _routeState = state;
     _routeChanges.add(state);
+  }
+
+  void _publishRouteFailure(
+    ConnectionRouteState route,
+    ConnectionRouteFailureStage stage,
+    ConnectionRouteFailureCategory? category,
+  ) {
+    if (_closed || !_foreground || category == null) return;
+    _routeFailures.add(
+      ConnectionRouteFailure(route: route, stage: stage, category: category),
+    );
   }
 
   void _restartStreams() {
@@ -246,6 +259,13 @@ class AgentKibClient {
       await _probeCandidates();
     } catch (error) {
       if (!current()) return;
+      _publishRouteFailure(
+        candidate == null
+            ? ConnectionRouteState.public
+            : ConnectionRouteState.lan,
+        ConnectionRouteFailureStage.networkProbe,
+        ConnectionRouteFailureCategory.fromError(error),
+      );
       if (error is ApiException && [401, 403].contains(error.statusCode)) {
         await _endAccess();
       } else {
@@ -262,7 +282,11 @@ class AgentKibClient {
     }
   }
 
-  void _transportFailed({int? routeEpoch}) {
+  void _transportFailed({
+    int? routeEpoch,
+    ConnectionRouteFailureCategory category =
+        ConnectionRouteFailureCategory.network,
+  }) {
     if (_closed ||
         !_foreground ||
         _routed == null ||
@@ -271,6 +295,13 @@ class AgentKibClient {
       return;
     }
     final candidate = _routed!.candidate;
+    _publishRouteFailure(
+      candidate == null
+          ? ConnectionRouteState.public
+          : ConnectionRouteState.lan,
+      ConnectionRouteFailureStage.transport,
+      category,
+    );
     if (candidate != null) {
       _cooldowns[candidate.key] = _now().add(directFailureCooldown);
     }
@@ -302,7 +333,14 @@ class AgentKibClient {
         _publishRoute(ConnectionRouteState.public);
         _restartStreams();
         await _probeCandidates();
-      } catch (_) {
+      } catch (error) {
+        if (!_closed && _foreground && epoch == _routeEpoch) {
+          _publishRouteFailure(
+            ConnectionRouteState.public,
+            ConnectionRouteFailureStage.recovery,
+            ConnectionRouteFailureCategory.fromError(error),
+          );
+        }
         // Keep authorization and drafts while offline. Only a validated access
         // response can revoke them; the foreground timer retries safe reads.
       } finally {
@@ -421,20 +459,35 @@ class AgentKibClient {
         late final http.Client probe;
         try {
           probe = _directFactory!(candidate, false);
-        } catch (_) {
-          _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+        } catch (error) {
+          if (current() && !chosen) {
+            _publishRouteFailure(
+              ConnectionRouteState.lan,
+              ConnectionRouteFailureStage.candidateProbe,
+              ConnectionRouteFailureCategory.fromError(error),
+            );
+            _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+          }
           continue;
         }
         _probes.add(probe);
         var transferred = false;
         try {
           final result = await _probeAccess(probe);
-          if (!current() ||
-              chosen ||
-              !result.approved ||
+          if (!current() || chosen) continue;
+          if (!result.approved ||
               result.bootId != identity.bootId ||
               result.protocolVersion != identity.protocolVersion ||
               !sameJson(result.device?.json, identity.device?.json)) {
+            _publishRouteFailure(
+              ConnectionRouteState.lan,
+              ConnectionRouteFailureStage.candidateProbe,
+              !result.approved
+                  ? ConnectionRouteFailureCategory.authorization
+                  : result.protocolVersion != identity.protocolVersion
+                  ? ConnectionRouteFailureCategory.invalidResponse
+                  : ConnectionRouteFailureCategory.identityMismatch,
+            );
             continue;
           }
           chosen = true;
@@ -446,8 +499,13 @@ class AgentKibClient {
           _routed!.select(candidate, preparedClient: probe);
           _publishRoute(ConnectionRouteState.lan);
           _scheduleDirectRefresh();
-        } catch (_) {
-          if (current()) {
+        } catch (error) {
+          if (current() && !chosen) {
+            _publishRouteFailure(
+              ConnectionRouteState.lan,
+              ConnectionRouteFailureStage.candidateProbe,
+              ConnectionRouteFailureCategory.fromError(error),
+            );
             _cooldowns[candidate.key] = _now().add(directFailureCooldown);
           }
         } finally {
@@ -809,53 +867,79 @@ class AgentKibClient {
     _checkRequest(path, body != null, mutation);
     final uri = connection.endpoint(path, query);
     final abort = CancellationToken();
-    final request =
-        http.AbortableRequest(
-            body == null ? 'GET' : 'POST',
-            uri,
-            abortTrigger: Future.any([
-              abort.whenCancelled,
-              _closedToken.whenCancelled,
-              if (cancellation != null) cancellation.whenCancelled,
-            ]),
-          )
-          ..followRedirects = false
-          ..headers.addAll(_headers(uri, body: body != null));
-    if (body != null) request.body = jsonEncode(body);
     final writes = body != null && mutation;
     final generation = _identityGeneration;
-    final routeEpoch = _routeEpoch;
+    var routeEpoch = _routeEpoch;
     try {
       return await (() async {
-        final response = await _http.send(request);
-        final value = await _decode(
-          response,
-          uri,
-          mutation: writes,
-          requestId: body?['requestId'] as String?,
-          generation: generation,
-          routeEpoch: writes ? null : routeEpoch,
-          accessRead: accessRead,
-          isCancelled: () =>
-              abort.isCancelled || cancellation?.isCancelled == true,
-        );
-        if (_closed) {
-          throw ApiException(
-            'client_closed',
-            controlOutcome: writes ? 'unknown' : null,
-            requestId: body?['requestId'] as String?,
-          );
+        for (var retries = 0; ; retries++) {
+          routeEpoch = _routeEpoch;
+          final request =
+              http.AbortableRequest(
+                  body == null ? 'GET' : 'POST',
+                  uri,
+                  abortTrigger: Future.any([
+                    abort.whenCancelled,
+                    _closedToken.whenCancelled,
+                    if (cancellation != null) cancellation.whenCancelled,
+                  ]),
+                )
+                ..followRedirects = false
+                ..headers.addAll(_headers(uri, body: body != null));
+          if (body != null) request.body = jsonEncode(body);
+          try {
+            final response = await _http.send(request);
+            final value = await _decode(
+              response,
+              uri,
+              mutation: writes,
+              requestId: body?['requestId'] as String?,
+              generation: generation,
+              routeEpoch: writes ? null : routeEpoch,
+              accessRead: accessRead,
+              isCancelled: () =>
+                  abort.isCancelled || cancellation?.isCancelled == true,
+            );
+            if (_closed) {
+              throw ApiException(
+                'client_closed',
+                controlOutcome: writes ? 'unknown' : null,
+                requestId: body?['requestId'] as String?,
+              );
+            }
+            if (generation != _identityGeneration) {
+              throw const ApiException('stale_response');
+            }
+            return value;
+          } on ApiException catch (error) {
+            // A verified handover fences the old GET response, but its caller
+            // still needs fresh data (including the initial catalog). Retry
+            // only this route race, within the original deadline and identity;
+            // never replay POSTs or superseded authorization reads.
+            if (error.code != 'stale_response' ||
+                body != null ||
+                retries >= 2 ||
+                routeEpoch == _routeEpoch ||
+                generation != _identityGeneration ||
+                (accessRead != null && accessRead != _accessReads) ||
+                _closed ||
+                !_foreground ||
+                _access?.approved != true ||
+                abort.isCancelled ||
+                cancellation?.isCancelled == true) {
+              rethrow;
+            }
+          }
         }
-        if (generation != _identityGeneration) {
-          throw const ApiException('stale_response');
-        }
-        return value;
       })().timeout(
         requestTimeout,
         onTimeout: () {
           abort.cancel();
           if (cancellation?.isCancelled != true) {
-            _transportFailed(routeEpoch: routeEpoch);
+            _transportFailed(
+              routeEpoch: routeEpoch,
+              category: ConnectionRouteFailureCategory.timeout,
+            );
           }
           throw TimeoutException('request_timeout');
         },
@@ -1072,17 +1156,18 @@ class AgentKibClient {
     (entries) => entries.where((v) => v.requestId != id).toList(),
   );
 
+  bool _routeReadyForControl(String? sessionId) =>
+      _routed == null ||
+      (_foreground &&
+          _routeState != ConnectionRouteState.recovering &&
+          !_watchers.any(
+            (watcher) => watcher.sessionId == sessionId && !watcher.state.ready,
+          ));
+
   void _guard(ControlContext context, {String? permission}) {
     _ensureOpen();
     final access = _access;
-    if (_routed != null &&
-        (!_foreground ||
-            _routeState == ConnectionRouteState.recovering ||
-            _watchers.any(
-              (watcher) =>
-                  watcher.sessionId == context.sessionId &&
-                  !watcher.state.ready,
-            ))) {
+    if (!_routeReadyForControl(context.sessionId)) {
       throw const ApiException(
         'control_not_ready',
         controlOutcome: 'not-dispatched',
@@ -1179,13 +1264,7 @@ class AgentKibClient {
       if (_closed ||
           generation != _identityGeneration ||
           _access?.approved != true ||
-          (_routed != null &&
-              (!_foreground ||
-                  _routeState == ConnectionRouteState.recovering ||
-                  _watchers.any(
-                    (watcher) =>
-                        watcher.sessionId == sessionId && !watcher.state.ready,
-                  )))) {
+          !_routeReadyForControl(sessionId)) {
         throw const ApiException(
           'control_not_ready',
           controlOutcome: 'not-dispatched',
@@ -1658,13 +1737,7 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
-    if (_routed != null &&
-        (!_foreground ||
-            _routeState == ConnectionRouteState.recovering ||
-            _watchers.any(
-              (watcher) =>
-                  watcher.sessionId == sessionId && !watcher.state.ready,
-            ))) {
+    if (!_routeReadyForControl(sessionId)) {
       throw const ApiException(
         'control_not_ready',
         controlOutcome: 'not-dispatched',
@@ -1750,7 +1823,10 @@ class AgentKibClient {
         onTimeout: () {
           abort.cancel();
           if (cancellation?.isCancelled != true) {
-            _transportFailed(routeEpoch: routeEpoch);
+            _transportFailed(
+              routeEpoch: routeEpoch,
+              category: ConnectionRouteFailureCategory.timeout,
+            );
           }
           throw const ApiException('upload_timeout');
         },
@@ -1964,7 +2040,12 @@ class AgentKibClient {
                 disconnectReason = 'stream_connect_timeout';
                 final active = !token.isCancelled && !watcher.stopped;
                 token.cancel();
-                if (active) _transportFailed(routeEpoch: routeEpoch);
+                if (active) {
+                  _transportFailed(
+                    routeEpoch: routeEpoch,
+                    category: ConnectionRouteFailureCategory.timeout,
+                  );
+                }
                 throw TimeoutException('stream_connect_timeout');
               },
             );
@@ -1999,7 +2080,12 @@ class AgentKibClient {
                   sink.close();
                   final active = !token.isCancelled && !watcher.stopped;
                   token.cancel();
-                  if (active) _transportFailed(routeEpoch: routeEpoch);
+                  if (active) {
+                    _transportFailed(
+                      routeEpoch: routeEpoch,
+                      category: ConnectionRouteFailureCategory.timeout,
+                    );
+                  }
                 },
               )
               .transform(utf8.decoder),
@@ -2140,6 +2226,7 @@ class AgentKibClient {
     _cancelNetworkEvent();
     _cancelProbes();
     unawaited(_routeChanges.close());
+    unawaited(_routeFailures.close());
     _identityGeneration++;
     _closedToken.cancel();
     for (final watcher in _watchers.toList()) {

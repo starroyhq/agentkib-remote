@@ -106,6 +106,7 @@ class HostRepository extends ChangeNotifier {
   Future<void>? _clientDrain;
   StreamSubscription<void>? _networkSubscription;
   StreamSubscription<ConnectionRouteState>? _routeSubscription;
+  StreamSubscription<ConnectionRouteFailure>? _routeFailureSubscription;
   ConnectionRouteState get routeState =>
       client?.routeState ?? ConnectionRouteState.public;
 
@@ -149,6 +150,8 @@ class HostRepository extends ChangeNotifier {
     _networkSubscription = null;
     unawaited(_routeSubscription?.cancel());
     _routeSubscription = null;
+    unawaited(_routeFailureSubscription?.cancel());
+    _routeFailureSubscription = null;
     final previous = client;
     client = null;
     if (previous == null) return;
@@ -363,6 +366,13 @@ class HostRepository extends ChangeNotifier {
         lastRoute = route;
       }
       synchronizeAccess();
+    });
+    _routeFailureSubscription = next.routeFailures.listen((failure) {
+      if (_disposed || epoch != generation || !identical(client, next)) return;
+      diagnostics.recordRouteFailure(
+        hostKey: connection.baseUri.origin,
+        failure: failure,
+      );
     });
     _watchNetwork();
     current = SavedHost(

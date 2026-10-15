@@ -292,7 +292,7 @@ void main() {
               return http.Response('current', 200);
             });
           },
-          onFailure: () => failures++,
+          onFailure: (_) => failures++,
         )..previewOrigin = preview;
         addTearDown(owner.close);
         final route = DirectConnectionCandidate.fromJson(candidate());
