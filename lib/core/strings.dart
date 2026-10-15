@@ -55,6 +55,16 @@ extension AppValueText on AppLocalizations {
     _ => decision,
   };
 
+  /// The label of a reasoning effort.
+  String effortLabel(String effort) => switch (effort) {
+    'minimal' => effortMinimal,
+    'low' => effortLow,
+    'medium' => effortMedium,
+    'high' => effortHigh,
+    'xhigh' => effortXhigh,
+    _ => effort,
+  };
+
   /// The label of a tool call's status.
   String toolStatusLabel(String status) => switch (status) {
     'completed' => completed,

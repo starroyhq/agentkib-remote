@@ -477,5 +477,70 @@
   "contextReportCompacting": "Compacting",
   "contextReportOffline": "Disconnected. These values are from an earlier report",
   "contextReportTokens": "Tokens used / context window",
-  "filterConversations": "Filter conversations"
+  "filterConversations": "Filter conversations",
+  "sessionSettings": "Conversation settings",
+  "sessionSettingsHint": "Applies to this conversation only. Defaults come from AgentKib on the computer",
+  "enableOnComputer": "Turn this on in AgentKib on the computer",
+  "draftKept": "Draft kept",
+  "connectionRestoring": "Connection lost, restoring…",
+  "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
+  "@toolCommands": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "toolFiles": "{n, plural, =1{Changed 1 file} other{Changed {n} files}}",
+  "@toolFiles": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "toolOthers": "{n, plural, =1{Used 1 tool} other{Used {n} tools}}",
+  "@toolOthers": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "durationMinutes": "{m}m {s}s",
+  "@durationMinutes": {
+    "placeholders": {
+      "m": {
+        "type": "int"
+      },
+      "s": {
+        "type": "int"
+      }
+    }
+  },
+  "requestCommand": "Run a command",
+  "requestFileChange": "Change files",
+  "requestTool": "Use a tool",
+  "composerHint": "Add to the request…",
+  "pickFile": "File",
+  "takePhoto": "Take photo",
+  "workspaceResources": "Workspace resources",
+  "referenceHistory": "Reference history",
+  "steerHint": "The agent reads it after the current step",
+  "queueHint": "Sent when this turn ends",
+  "queueHintCount": "{n, plural, =1{Sent when this turn ends. 1 is queued} other{Sent when this turn ends. {n} are queued}}",
+  "@queueHintCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "uncertainSendTitle": "The last message’s outcome is unknown",
+  "uncertainSendHint": "It may have reached the computer while the network was down. It is not sent again before you verify",
+  "effortMinimal": "Minimal",
+  "effortLow": "Low",
+  "effortMedium": "Medium",
+  "effortHigh": "High",
+  "effortXhigh": "Extra high"
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -14,9 +15,15 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
+import '../ui/popover_menu.dart';
+import '../ui/tool_activity.dart';
+import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
-import 'advanced_screen.dart';
-import 'composer_strings.dart';
+import 'chat_composer.dart';
+import 'conversation_controls.dart';
+import 'conversation_menu.dart';
+import 'conversation_status.dart';
+import 'request_prompts.dart';
 import 'conversation_state_store.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
@@ -32,6 +39,7 @@ class ConversationScreen extends ConsumerStatefulWidget {
 class _ConversationScreenState extends ConsumerState<ConversationScreen>
     with WidgetsBindingObserver {
   late final ConversationController controller;
+  late final ConversationControls controls;
   late final ConversationStateStore stateStore;
   final composer = TextEditingController();
   late final ScrollController scroll;
@@ -45,12 +53,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Map<String, String> _content = {};
   String _stream = '';
   (int, int?, String?)? _draftMenuSnapshot;
+
+  /// Folded tool runs the person opened, by the first call's ID.
+  final _expandedTools = <String>{};
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     stateStore = ref.read(conversationStateProvider);
     controller = stateStore.acquire(widget.session);
+    controls = ConversationControls(controller);
     scroll = ScrollController(
       initialScrollOffset: controller.readingPosition.followLatest
           ? 0
@@ -73,7 +85,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _restoreReading(initial: true);
-      unawaited(resuming ? _resume() : controller.initialize());
+      // The queue's length shows in the "More" menu; the capabilities it
+      // depends on arrive with the conversation.
+      unawaited(
+        (resuming ? _resume() : controller.initialize()).then(
+          (_) => mounted ? controls.load(capabilities: false) : null,
+        ),
+      );
     });
   }
 
@@ -302,68 +320,119 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
-  Future<void> _attach() async {
-    if (!controller.valid || !controller.canUpload) return;
-    final action = await showLiquidGlassAlert<String>(
-      context: context,
-      useRootNavigator: true,
-      style: LiquidGlassAlertStyle.actionSheet,
-      title: Text(context.strings.attach),
-      actions: [
-        LiquidGlassAlertAction(
-          icon: Icons.insert_drive_file_outlined,
-          label: context.strings.attach,
-          value: 'files',
-        ),
-        LiquidGlassAlertAction(
-          icon: Icons.photo_outlined,
-          label: context.strings.photo,
-          value: 'photo',
-        ),
-        LiquidGlassAlertAction(
-          label: context.strings.cancel,
-          value: 'cancel',
-          cancel: true,
-        ),
+  /// The "+" menu: a file, a photo or a new one from the camera, workspace
+  /// resources and a history reference. What the computer has not granted
+  /// stays in the menu, disabled with the reason.
+  Future<void> _add(BuildContext anchor) async {
+    final s = context.strings, device = controller.host.access?.device;
+    final uploadReason = device?.attachments != true
+        ? s.enableOnComputer
+        : controller.capabilities?.allows('attachments') != true
+        ? s.unsupported
+        : null;
+    final upload = controller.valid && controller.canUpload;
+    final resources = controller.capabilities?.allows('resources') == true;
+    final history = controller.host.access?.historySearch == true;
+    final choice = await showPopoverMenu<String>(
+      context,
+      anchorContext: anchor,
+      semanticLabel: s.attach,
+      sections: [
+        [
+          PopoverMenuItem(
+            id: 'add-file',
+            value: 'file',
+            label: s.pickFile,
+            icon: Icons.insert_drive_file_outlined,
+            enabled: upload,
+            reason: uploadReason,
+          ),
+          PopoverMenuItem(
+            id: 'add-photo',
+            value: 'photo',
+            label: s.photo,
+            icon: Icons.image_outlined,
+            enabled: upload,
+            reason: uploadReason,
+          ),
+          PopoverMenuItem(
+            id: 'add-camera',
+            value: 'camera',
+            label: s.takePhoto,
+            icon: Icons.photo_camera_outlined,
+            enabled: upload,
+            reason: uploadReason,
+          ),
+        ],
+        [
+          PopoverMenuItem(
+            id: 'add-resources',
+            value: 'resources',
+            label: s.workspaceResources,
+            icon: Icons.account_tree_outlined,
+            enabled: resources && controller.canControl,
+            reason: resources ? null : s.unsupported,
+          ),
+          PopoverMenuItem(
+            id: 'add-history',
+            value: 'history',
+            label: s.referenceHistory,
+            icon: Icons.history,
+            enabled: history && controller.valid,
+            reason: history ? null : s.enableOnComputer,
+          ),
+        ],
       ],
     );
-    if (!mounted || !controller.valid || !controller.canUpload) return;
-    if (action == 'files') {
-      final result = await perform(
-        context,
-        () => FilePicker.pickFiles(withReadStream: true, allowMultiple: false),
-      );
-      if (!mounted || !controller.valid || result == null) return;
-      for (final file in result.files) {
-        if (file.readStream != null) {
-          await perform(
-            context,
-            () => controller.upload(
-              file.name,
-              attachmentMime(file.name),
-              file.readStream!,
-              file.size,
-            ),
-          );
+    if (!mounted || !controller.valid || choice == null) return;
+    switch (choice) {
+      case 'file':
+        if (!controller.canUpload) return;
+        final result = await perform(
+          context,
+          () =>
+              FilePicker.pickFiles(withReadStream: true, allowMultiple: false),
+        );
+        if (!mounted || !controller.valid || result == null) return;
+        for (final file in result.files) {
+          if (file.readStream != null) {
+            await perform(
+              context,
+              () => controller.upload(
+                file.name,
+                attachmentMime(file.name),
+                file.readStream!,
+                file.size,
+              ),
+            );
+          }
         }
-      }
-    } else if (action == 'photo') {
-      final file = await perform(
-        context,
-        () => ImagePicker().pickImage(source: ImageSource.gallery),
-      );
-      if (!mounted || !controller.valid || file == null) return;
-      final length = await file.length();
-      if (!mounted || !controller.valid) return;
-      await perform(
-        context,
-        () => controller.upload(
-          file.name,
-          file.mimeType ?? attachmentMime(file.name),
-          file.openRead(),
-          length,
-        ),
-      );
+      case 'photo' || 'camera':
+        if (!controller.canUpload) return;
+        final file = await perform(
+          context,
+          () => ImagePicker().pickImage(
+            source: choice == 'camera'
+                ? ImageSource.camera
+                : ImageSource.gallery,
+          ),
+        );
+        if (!mounted || !controller.valid || file == null) return;
+        final length = await file.length();
+        if (!mounted || !controller.valid) return;
+        await perform(
+          context,
+          () => controller.upload(
+            file.name,
+            file.mimeType ?? attachmentMime(file.name),
+            file.openRead(),
+            length,
+          ),
+        );
+      case 'resources':
+        await _resources();
+      case 'history':
+        await _history();
     }
   }
 
@@ -396,6 +465,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _captureReading();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_changed);
+    controls.dispose();
     stateStore.release(controller);
     composer.dispose();
     scroll.dispose();
@@ -407,202 +477,99 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final s = context.strings,
         live = controller.live,
         access = controller.host.access?.device;
-    final canAttach = controller.canUpload;
-    final headerActions = [
-      if (controller.host.access?.historySearch == true)
-        LiquidGlassAction(
-          id: 'conversation-history',
-          label: s.historySearch,
-          sfSymbol: 'magnifyingglass',
-          icon: Icons.manage_search,
-          onPressed: controller.valid ? _history : null,
-        ),
-      if (access?.files == true)
-        LiquidGlassAction(
-          id: 'conversation-files',
-          label: s.files,
-          sfSymbol: 'folder',
-          icon: Icons.folder_open_outlined,
-          onPressed: !controller.valid
-              ? null
-              : () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => FilesScreen(
-                      host: controller.host,
-                      workspaceId: widget.session.workspaceId,
-                      sessionId: widget.session.id,
-                    ),
-                  ),
-                ),
-        ),
-      LiquidGlassAction(
-        id: 'conversation-controls',
-        label: s.controls,
-        sfSymbol: 'ellipsis',
-        icon: Icons.more_horiz,
-        onPressed: !controller.valid
-            ? null
-            : () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => AdvancedScreen(controller: controller),
-                ),
-              ),
-      ),
-    ];
+    final title = widget.session.title.isEmpty
+        ? s.sessions
+        : widget.session.title;
+    final computer = controller.host.current?.name;
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
             _ConversationHeader(
-              title: widget.session.title.isEmpty
-                  ? s.sessions
-                  : widget.session.title,
-              agent: widget.session.agent,
-              detail:
-                  '${agentName(widget.session.agent)} · ${controller.host.current?.name ?? ''}${live?.model == null ? '' : ' · ${live!.model}'}',
-              actions: headerActions,
+              title: title,
+              detail: [
+                agentName(widget.session.agent),
+                if (computer != null && computer.isNotEmpty) computer,
+              ].join(' · '),
+              actions: (anchor) => [
+                if (access?.files == true)
+                  LiquidGlassAction(
+                    id: 'conversation-files',
+                    label: s.files,
+                    sfSymbol: 'folder',
+                    icon: Icons.folder_open_outlined,
+                    onPressed: !controller.valid
+                        ? null
+                        : () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => FilesScreen(
+                                host: controller.host,
+                                workspaceId: widget.session.workspaceId,
+                                sessionId: widget.session.id,
+                              ),
+                            ),
+                          ),
+                  ),
+                LiquidGlassAction(
+                  id: 'conversation-controls',
+                  label: s.controls,
+                  sfSymbol: 'ellipsis',
+                  icon: Icons.more_horiz,
+                  onPressed: !controller.valid
+                      ? null
+                      : () => showConversationMenu(
+                          context,
+                          anchorContext: anchor,
+                          controls: controls,
+                        ),
+                ),
+              ],
             ),
-            if (controller.valid)
-              Align(
-                alignment: Alignment.centerRight,
-                child: ContextUsageIndicator(controller: controller),
-              ),
-            if (controller.loading ||
-                controller.acting ||
-                controller.resolvingReferences)
-              const LinearProgressIndicator(minHeight: 2),
+            ConversationStatusStrip(
+              controller: controller,
+              onOpenRequests: _openRequests,
+            ),
             if (!controller.valid)
               Expanded(
                 child: EmptyState(icon: Icons.link_off, message: s.hostChanged),
               )
             else ...[
-              if (controller.error != null)
+              // An outcome the computer did not confirm is shown by the
+              // verify card above the composer, with its own action.
+              if (controller.error != null &&
+                  !(controller.error is ApiException &&
+                      (controller.error as ApiException).outcomeUnknown &&
+                      controller.composerAvailability ==
+                          ComposerAvailability.verifying))
                 ErrorNotice(
                   controller.error!,
                   retry: controller.acting
                       ? null
                       : () => perform(context, _resume),
                 ),
-              if (controller.pending.isNotEmpty || controller.hasUncertainSend)
-                AppBanner(
-                  icon: Icons.pending_actions,
-                  title: s.pendingRequests,
-                  subtitle: s.pendingHint,
-                  trailing: IconButton(
-                    tooltip: s.reconcile,
-                    onPressed: controller.acting
-                        ? null
-                        : () => perform(context, controller.reconcile),
-                    icon: const Icon(Icons.sync),
-                  ),
-                ),
-              if ((live?.approvals.length ?? 0) +
-                      (live?.questions.length ?? 0) >
-                  0)
-                AppBanner(
-                  icon: Icons.pending_actions,
-                  title:
-                      '${s.approvals} (${live!.approvals.length + live.questions.length})',
-                  trailing: const Icon(
-                    Icons.chevron_right,
-                    size: AppIconSize.small,
-                  ),
-                  onTap: () => Navigator.push<void>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => InteractionScreen(controller: controller),
-                    ),
-                  ),
-                ),
+              // The request card shares the space between the strip and the
+              // composer with the conversation. A decision comes first: the
+              // conversation keeps about 160 points, or more than half of a
+              // small space, and a taller card scrolls.
               Expanded(
-                child: Stack(
-                  children: [
-                    NotificationListener<ScrollMetricsNotification>(
-                      onNotification: (_) {
-                        // A lazy list refines its extent as rows are laid out;
-                        // keyboard and status changes also resize its viewport.
-                        if (_nearBottom && !_restoring) {
-                          _bottom(animated: false);
-                        }
-                        return false;
-                      },
-                      child: ListView.builder(
-                        key: _viewport,
-                        controller: scroll,
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                        itemCount: controller.items.length + 2,
-                        itemBuilder: (context, index) {
-                          if (index == 0) {
-                            return controller.nextCursor == null
-                                ? const SizedBox(height: 8)
-                                : Center(
-                                    child: TextButton(
-                                      onPressed: controller.loadingMore
-                                          ? null
-                                          : _more,
-                                      child: Text(s.loadMore),
-                                    ),
-                                  );
-                          }
-                          if (index == controller.items.length + 1) {
-                            return controller.visibleStreamText.isEmpty
-                                ? const SizedBox.shrink()
-                                : Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 16,
-                                    ),
-                                    child: SafeMarkdown(
-                                      controller.visibleStreamText,
-                                    ),
-                                  );
-                          }
-                          return MessageCard(
-                            key: _messageKeys.putIfAbsent(
-                              controller.items[index - 1].id,
-                              GlobalKey.new,
-                            ),
-                            item: controller.items[index - 1],
-                            controller: controller,
-                          );
-                        },
-                      ),
-                    ),
-                    if (_hasNewMessages)
-                      Positioned(
-                        right: 8,
-                        bottom: 8,
-                        child: Tooltip(
-                          message: s.jumpLatest,
-                          child: LiquidGlassButton.icon(
-                            icon: Icons.arrow_downward,
-                            sfSymbol: 'arrow.down',
-                            semanticLabel: s.jumpLatest,
-                            onPressed: _bottom,
-                          ),
-                        ),
-                      ),
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final height = constraints.maxHeight;
+                    final requests = _requests(
+                      context,
+                      live,
+                      maxHeight: math.max(height * .45, height - 160),
+                    );
+                    return Column(
+                      children: [
+                        Expanded(child: _messages(context)),
+                        ?requests,
+                      ],
+                    );
+                  },
                 ),
               ),
-              if (controller.composerAvailability !=
-                      ComposerAvailability.ready &&
-                  controller.composerAvailability !=
-                      ComposerAvailability.verifying)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      context.strings.composerStatus(
-                        controller.composerAvailability,
-                      ),
-                      key: const ValueKey('composer-status'),
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ),
-                ),
               if (controller.uploadProgress != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -621,157 +588,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ],
                   ),
                 ),
-              if (controller.attachments.isNotEmpty ||
-                  controller.references.isNotEmpty ||
-                  controller.resourceIds.isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 100),
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 6,
-                      children: [
-                        for (final item in controller.attachments)
-                          InputChip(
-                            label: Text(item.name),
-                            onDeleted: controller.acting
-                                ? null
-                                : () => perform(
-                                    context,
-                                    () => controller.removeAttachment(item),
-                                  ),
-                          ),
-                        for (final item in controller.references)
-                          InputChip(
-                            label: Text(
-                              '${s.reference} · ${item.recordId}',
-                              maxLines: 1,
-                            ),
-                            onDeleted: controller.acting
-                                ? null
-                                : () => controller.removeReference(item),
-                          ),
-                        for (final id in controller.resourceIds)
-                          InputChip(
-                            label: Text(s.resources),
-                            onDeleted: controller.acting
-                                ? null
-                                : () => controller.toggleResource(id),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: LiquidGlassSurface(
-                  radius: AppRadius.xl,
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: TextField(
-                          controller: composer,
-                          style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(fontSize: kChatFontSize, height: 1.4),
-                          minLines: 1,
-                          maxLines: 6,
-                          maxLength: 16000,
-                          enabled: !controller.acting,
-                          textInputAction: TextInputAction.newline,
-                          decoration: InputDecoration(
-                            hintText: s.message,
-                            counterText: '',
-                            filled: false,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                          ),
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          if (access?.attachments == true ||
-                              controller.capabilities?.allows('resources') ==
-                                  true)
-                            LiquidGlassButtonGroup(
-                              key: const ValueKey('composer-actions'),
-                              actions: [
-                                if (access?.attachments == true)
-                                  LiquidGlassAction(
-                                    id: 'composer-attach',
-                                    label: s.attach,
-                                    sfSymbol: 'plus',
-                                    icon: Icons.add,
-                                    onPressed: canAttach ? _attach : null,
-                                  ),
-                                if (controller.capabilities?.allows(
-                                      'resources',
-                                    ) ==
-                                    true)
-                                  LiquidGlassAction(
-                                    id: 'composer-resources',
-                                    label: s.resources,
-                                    sfSymbol: 'folder',
-                                    icon: Icons.folder_open_outlined,
-                                    onPressed: controller.canControl
-                                        ? _resources
-                                        : null,
-                                  ),
-                              ],
-                            ),
-                          Expanded(child: _modelEntry()),
-                          if (['steer', 'queue-add'].any(
-                            (action) =>
-                                controller.capabilities?.features.containsKey(
-                                  action,
-                                ) ==
-                                true,
-                          ))
-                            _draftActions()
-                          else if (controller.canStop)
-                            Tooltip(
-                              message: s.stop,
-                              child: LiquidGlassButton(
-                                key: const ValueKey('composer-stop'),
-                                semanticLabel: s.stop,
-                                sfSymbol: 'stop.fill',
-                                prominent: true,
-                                onPressed: () => perform(
-                                  context,
-                                  () => controller.run(controller.client.stop),
-                                ),
-                                icon: Icons.stop,
-                              ),
-                            )
-                          else
-                            Tooltip(
-                              message: s.send,
-                              child: LiquidGlassButton(
-                                key: const ValueKey('composer-send'),
-                                semanticLabel: s.send,
-                                sfSymbol: 'arrow.up',
-                                prominent: true,
-                                onPressed:
-                                    controller.canSend &&
-                                        controller.uploadCancellation == null &&
-                                        controller.validDraft(composer.text) &&
-                                        (composer.text.trim().isNotEmpty ||
-                                            controller.attachments.isNotEmpty ||
-                                            controller.references.isNotEmpty ||
-                                            controller.resourceIds.isNotEmpty)
-                                    ? _send
-                                    : null,
-                                icon: Icons.arrow_upward,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+                child: _composer(context),
               ),
             ],
           ],
@@ -780,118 +599,326 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  /// The conversation, with each run of consecutive tool calls folded into
+  /// one row.
+  Widget _messages(BuildContext context) {
+    final s = context.strings;
+    final rows = <List<ConversationItem>>[];
+    for (final item in controller.items) {
+      final tool = isToolItem(item);
+      if (tool && rows.isNotEmpty && isToolItem(rows.last.first)) {
+        rows.last.add(item);
+      } else {
+        rows.add([item]);
+      }
+    }
+    return Stack(
+      children: [
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) {
+            // A lazy list refines its extent as rows are laid out; keyboard
+            // and status changes also resize its viewport.
+            if (_nearBottom && !_restoring) _bottom(animated: false);
+            return false;
+          },
+          child: ListView.builder(
+            key: _viewport,
+            controller: scroll,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            itemCount: rows.length + 2,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return controller.nextCursor == null
+                    ? const SizedBox(height: 8)
+                    : Center(
+                        child: TextButton(
+                          onPressed: controller.loadingMore ? null : _more,
+                          child: Text(s.loadMore),
+                        ),
+                      );
+              }
+              if (index == rows.length + 1) {
+                return controller.visibleStreamText.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: SafeMarkdown(controller.visibleStreamText),
+                      );
+              }
+              final row = rows[index - 1], first = row.first;
+              final key = _messageKeys.putIfAbsent(first.id, GlobalKey.new);
+              if (row.length == 1) {
+                return MessageCard(
+                  key: key,
+                  item: first,
+                  controller: controller,
+                );
+              }
+              return ToolActivityGroup(
+                key: key,
+                items: row,
+                expanded: _expandedTools.contains(first.id),
+                onExpandedChanged: (value) => setState(
+                  () => value
+                      ? _expandedTools.add(first.id)
+                      : _expandedTools.remove(first.id),
+                ),
+                onOpen: (item) =>
+                    showMessageDetails(context, item, controller: controller),
+              );
+            },
+          ),
+        ),
+        if (_hasNewMessages)
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: Tooltip(
+              message: s.jumpLatest,
+              child: LiquidGlassButton.icon(
+                icon: Icons.arrow_downward,
+                sfSymbol: 'arrow.down',
+                semanticLabel: s.jumpLatest,
+                onPressed: _bottom,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _openRequests() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => InteractionScreen(controller: controller),
+    ),
+  );
+
+  /// What needs the person before the next message, above the composer: an
+  /// operation to verify, else the first approval or question. The full
+  /// list stays a tap away on the status strip. Up to [maxHeight] high; a
+  /// taller card scrolls.
+  Widget? _requests(
+    BuildContext context,
+    LiveState? live, {
+    required double maxHeight,
+  }) {
+    final s = context.strings;
+    final verifying =
+        controller.pending.isNotEmpty || controller.hasUncertainSend;
+    final approval = live?.approvals.firstOrNull;
+    final question = live?.questions.firstOrNull;
+    final count = (live?.approvals.length ?? 0) + (live?.questions.length ?? 0);
+    final Widget? card = verifying
+        ? VerifyCard(
+            key: const ValueKey('conversation-verify'),
+            title: controller.hasUncertainSend ? s.uncertainSendTitle : null,
+            message: controller.hasUncertainSend ? s.uncertainSendHint : null,
+            onVerify: controller.acting
+                ? null
+                : () => perform(context, controller.reconcile),
+          )
+        : approval != null
+        ? ApprovalPrompt(
+            key: ValueKey(('approval', approval.requestId)),
+            controller: controller,
+            approval: approval,
+            title: approvalRequestTitle(s, approval),
+            subtitle: approval.toolName ?? approval.method,
+            onDecide: (choice) => perform(
+              context,
+              () => controller.approve(
+                approval,
+                decision: choice.decision,
+                nativeDecision: choice.nativeDecision,
+                confirmExtendedScope: choice.broad,
+              ),
+            ),
+          )
+        : question != null
+        ? QuestionPrompt(
+            key: ValueKey(('question', question.requestId)),
+            controller: controller,
+            question: question,
+            title: s.questionKind,
+            subtitle: agentName(widget.session.agent),
+            onAnswer: (answers) =>
+                perform(context, () => controller.answer(question, answers)),
+          )
+        : null;
+    if (card == null) return null;
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            card,
+            if (verifying)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.lock_outline,
+                      size: AppIconSize.tiny,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        s.verifying,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else if (count > 1)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  key: const ValueKey('conversation-requests'),
+                  onPressed: _openRequests,
+                  child: Text('${s.approvals} ($count)'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composer(BuildContext context) {
+    final s = context.strings;
+    final alternatives = [
+      for (final op in ['steer', 'queue-add'])
+        if (controller.capabilities?.features.containsKey(op) == true) op,
+    ];
+    final sendable =
+        controller.uploadCancellation == null &&
+        controller.validDraft(composer.text) &&
+        _hasDraftContent &&
+        (controller.canSend || alternatives.any(controller.canSubmitDraft));
+    return ChatComposer(
+      text: composer,
+      hint: s.composerHint,
+      enabled: controller.valid && !controller.acting,
+      attachments: [
+        for (final item in controller.attachments)
+          uploadedAttachment(
+            s,
+            item,
+            onRemove: controller.acting
+                ? null
+                : () =>
+                      perform(context, () => controller.removeAttachment(item)),
+          ),
+        for (final item in controller.references)
+          ComposerAttachment(
+            label: s.reference,
+            detail: item.recordId,
+            icon: Icons.format_quote_outlined,
+            onRemove: controller.acting
+                ? null
+                : () => controller.removeReference(item),
+          ),
+        for (final id in controller.resourceIds)
+          ComposerAttachment(
+            label: s.resources,
+            icon: Icons.account_tree_outlined,
+            onRemove: controller.acting
+                ? null
+                : () => controller.toggleResource(id),
+          ),
+      ],
+      onChanged: (_) => setState(() {}),
+      onAdd: controller.client.supportsControl ? _add : null,
+      model: controller.capabilities?.features.containsKey('settings') == true
+          ? _modelLabel(context)
+          : null,
+      onModel: controller.valid && !controller.loading
+          ? () => controls.openSettings(context)
+          : null,
+      showStop: controller.client.supportsControl,
+      onStop: controller.canStop
+          ? () => perform(context, () => controller.run(controller.client.stop))
+          : null,
+      onSend: sendable ? _sendPressed : null,
+    );
+  }
+
+  /// Sends now, or, while the agent is running, offers to insert the
+  /// message into the current turn or to queue it for after the turn.
+  Future<void> _sendPressed(BuildContext anchor) async {
+    if (controller.canSend) return _send();
+    final s = context.strings;
+    final features = controller.capabilities?.features ?? const {};
+    final queued = controls.queue == null ? null : controls.pendingQueue.length;
+    bool ready(String op) =>
+        controller.canSubmitDraft(op) &&
+        controller.validDraft(composer.text) &&
+        _hasDraftContent;
+    // A choice belongs to the turn and revision shown when the menu opened.
+    _draftMenuSnapshot = (
+      controller.host.generation,
+      controller.live?.revision,
+      controller.live?.turnId,
+    );
+    final op = await showPopoverMenu<String>(
+      context,
+      anchorContext: anchor,
+      semanticLabel: s.draftActions,
+      sections: [
+        [
+          if (features.containsKey('steer'))
+            PopoverMenuItem(
+              id: 'composer-steer',
+              value: 'steer',
+              label: s.steer,
+              icon: Icons.subdirectory_arrow_right,
+              subtitle: s.steerHint,
+              enabled: ready('steer'),
+            ),
+          if (features.containsKey('queue-add'))
+            PopoverMenuItem(
+              id: 'composer-queue-add',
+              value: 'queue-add',
+              label: s.queueAdd,
+              icon: Icons.playlist_add,
+              subtitle: queued == null || queued == 0
+                  ? s.queueHint
+                  : s.queueHintCount(queued),
+              enabled: ready('queue-add'),
+            ),
+        ],
+      ],
+    );
+    if (op == null) {
+      _draftMenuSnapshot = null;
+      return;
+    }
+    await _submitAlternative(op);
+  }
+
   bool get _hasDraftContent =>
       composer.text.trim().isNotEmpty ||
       controller.attachments.isNotEmpty ||
       controller.references.isNotEmpty ||
       controller.resourceIds.isNotEmpty;
 
-  Widget _draftActions() {
-    final s = context.strings;
-    final label = s.draftActions;
-    return LiquidGlassMenuButton<String>(
-      key: const ValueKey('composer-submit-menu'),
-      semanticLabel: label,
-      useRootNavigator: true,
-      enabled: controller.valid,
-      onSelected: _submitAlternative,
-      onCanceled: () => _draftMenuSnapshot = null,
-      items: [
-        for (final action in ['steer', 'queue-add'])
-          if (controller.capabilities?.features.containsKey(action) == true)
-            LiquidGlassMenuItem(
-              value: action,
-              label: action == 'steer' ? s.steer : s.queueAdd,
-              enabled:
-                  controller.canSubmitDraft(action) &&
-                  controller.validDraft(composer.text) &&
-                  _hasDraftContent,
-            ),
-      ],
-      builder: (_, open) {
-        void openMenu() {
-          if (open == null || !controller.valid) return;
-          _draftMenuSnapshot = (
-            controller.host.generation,
-            controller.live?.revision,
-            controller.live?.turnId,
-          );
-          open();
-        }
-
-        return LiquidGlassButtonGroup(
-          key: const ValueKey('composer-submit-actions'),
-          actions: [
-            LiquidGlassAction(
-              id: 'composer-draft-actions',
-              label: label,
-              icon: Icons.expand_more,
-              sfSymbol: 'chevron.down',
-              onPressed: open == null ? null : openMenu,
-              onLongPress: open == null ? null : openMenu,
-              longPressSemanticLabel: label,
-            ),
-            if (controller.canStop)
-              LiquidGlassAction(
-                id: 'composer-stop',
-                label: s.stop,
-                icon: Icons.stop,
-                sfSymbol: 'stop.fill',
-                onPressed: () => perform(
-                  context,
-                  () => controller.run(controller.client.stop),
-                ),
-              )
-            else
-              LiquidGlassAction(
-                id: 'composer-send',
-                label: s.send,
-                icon: Icons.arrow_upward,
-                sfSymbol: 'arrow.up',
-                onPressed:
-                    controller.canSend &&
-                        controller.uploadCancellation == null &&
-                        controller.validDraft(composer.text) &&
-                        _hasDraftContent
-                    ? _send
-                    : null,
-              ),
-          ],
-        );
-      },
-    );
-  }
-
-  /// The model and effort of the session, sharing the composer's action row
-  /// instead of taking a row of its own.
-  Widget _modelEntry() {
-    if (controller.capabilities?.features.containsKey('settings') != true) {
-      return const SizedBox.shrink();
-    }
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: TextButton.icon(
-        key: const ValueKey('composer-model'),
-        onPressed: controller.valid && !controller.loading
-            ? () => showSessionSettings(context, controller)
-            : null,
-        icon: const Icon(Icons.expand_more, size: AppIconSize.tiny),
-        label: Text(
-          _modelLabel(context),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-    );
-  }
-
   String _modelLabel(BuildContext context) {
     final s = context.strings;
     final settings = controller.effectiveSettings;
     final current = settings?.current;
+    final effort = current?.effort;
     return [
       current?.modelId ?? s.unknownModel,
-      if (current?.effort?.isNotEmpty == true) current!.effort!,
+      if (effort != null && effort.isNotEmpty) s.effortLabel(effort),
       if (settings?.applicationStatus == 'pending') s.pendingModel,
     ].join(' · ');
   }
@@ -913,19 +940,19 @@ String attachmentMime(String name) =>
       _ => 'application/octet-stream',
     };
 
-/// The conversation's own header: a glass back action, the title with the
-/// agent line below it, and the glass action capsule. It is part of the body
-/// rather than a fixed-height app bar, so it grows with the text: a long title
-/// wraps to a second line instead of being cut, and large text never overflows.
+/// The conversation's own header: a glass back button, the title (up to
+/// two lines) over "Agent · computer", and the glass capsule with files and
+/// "More". It is part of the body rather than a fixed-height app bar, so it
+/// grows with the text instead of cutting it. [actions] receives the
+/// capsule's context so menus can anchor to it.
 class _ConversationHeader extends StatelessWidget {
   const _ConversationHeader({
     required this.title,
-    required this.agent,
     required this.detail,
     required this.actions,
   });
-  final String title, agent, detail;
-  final List<LiquidGlassAction> actions;
+  final String title, detail;
+  final List<LiquidGlassAction> Function(BuildContext anchor) actions;
 
   @override
   Widget build(BuildContext context) {
@@ -940,11 +967,10 @@ class _ConversationHeader extends StatelessWidget {
             icon: Icons.arrow_back_ios_new,
             onPressed: () => Navigator.maybePop(context),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Semantics(
                   header: true,
@@ -952,35 +978,31 @@ class _ConversationHeader extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                const SizedBox(height: 3),
-                Row(
-                  children: [
-                    AgentMark(agent: agent, size: 16),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          LiquidGlassButtonGroup(
-            key: const ValueKey('conversation-actions'),
-            actions: actions,
+          Builder(
+            builder: (anchor) => LiquidGlassButtonGroup(
+              key: const ValueKey('conversation-actions'),
+              actions: actions(anchor),
+            ),
           ),
         ],
       ),
@@ -1022,207 +1044,12 @@ class SafeMarkdown extends StatelessWidget {
   );
 }
 
-class ContextUsageIndicator extends StatefulWidget {
-  const ContextUsageIndicator({super.key, required this.controller});
-  final ConversationController controller;
-  @override
-  State<ContextUsageIndicator> createState() => _ContextUsageIndicatorState();
-}
-
-class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
-  ContextUsage? usage, afterCompaction;
-  LiveState? blockedLive;
-  bool compacting = false;
-  bool get authorized =>
-      widget.controller.valid &&
-      widget.controller.host.access?.device?.accessMode == 'full' &&
-      widget.controller.host.access?.device?.advancedControl == true;
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_changed);
-    _observe();
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_changed);
-    super.dispose();
-  }
-
-  bool _newer(ContextUsage next, ContextUsage old) =>
-      next.reportGeneration != null &&
-          (old.reportGeneration == null ||
-              next.reportGeneration! > old.reportGeneration!) ||
-      next.reportGeneration == old.reportGeneration &&
-          next.reportId != null &&
-          (old.reportId == null || next.reportId! > old.reportId!) ||
-      next.reportId == null &&
-          old.reportId == null &&
-          next.json['updatedAt'] != null &&
-          next.json['updatedAt'] != old.json['updatedAt'];
-  void _observe() {
-    final live = widget.controller.live;
-    if (!authorized) {
-      usage = afterCompaction = null;
-      compacting = false;
-      blockedLive = live;
-      return;
-    }
-    if (identical(blockedLive, live)) return;
-    final next = widget.controller.effectiveUsage;
-    if (next != null) {
-      final previous = usage;
-      final olderGeneration =
-          previous?.reportGeneration != null &&
-          (next.reportGeneration == null ||
-              next.reportGeneration! < previous!.reportGeneration!);
-      final olderReport =
-          next.reportGeneration == previous?.reportGeneration &&
-          next.reportId != null &&
-          previous?.reportId != null &&
-          next.reportId! < previous!.reportId!;
-      if (olderGeneration || olderReport) return;
-      usage = next;
-      compacting = live?.activity == 'compacting';
-      if (compacting) {
-        afterCompaction ??= next;
-      } else if (afterCompaction != null &&
-          next.state != 'pending' &&
-          next.state != 'stale' &&
-          _newer(next, afterCompaction!)) {
-        afterCompaction = null;
-      }
-    } else {
-      compacting = live?.activity == 'compacting';
-    }
-  }
-
-  void _changed() {
-    _observe();
-    if (mounted) setState(() {});
-  }
-
-  double? get percent {
-    final used = usage?.usedTokens, total = usage?.contextWindow;
-    if (usage == null ||
-        (!usage!.available && !{'pending', 'stale'}.contains(usage!.state)) ||
-        used == null ||
-        used < 0 ||
-        total == null ||
-        total <= 0) {
-      return null;
-    }
-    return (used / total * 100).clamp(0, 100);
-  }
-
-  String get status => !authorized
-      ? 'unavailable'
-      : compacting
-      ? 'compacting'
-      : !widget.controller.connected || afterCompaction != null
-      ? 'stale'
-      : {'pending', 'stale', 'unavailable'}.contains(usage?.state)
-      ? usage!.state!
-      : percent != null && (usage?.state == null || usage?.state == 'ready')
-      ? 'ready'
-      : 'unavailable';
-  String copy(String key, {BuildContext? from}) {
-    final s = (from ?? context).strings;
-    return switch (key) {
-      'ready' => s.contextReportReady,
-      'stale' => s.contextReportStale,
-      'pending' => s.contextReportPending,
-      'compacting' => s.contextReportCompacting,
-      'offline' => s.contextReportOffline,
-      'tokens' => s.contextReportTokens,
-      _ => s.contextReportUnavailable,
-    };
-  }
-
-  void details() => showLiquidGlassAlert<bool>(
-    context: context,
-    title: Text(context.strings.contextUsage),
-    semanticLabel: context.strings.contextUsage,
-    content: ListenableBuilder(
-      listenable: widget.controller,
-      builder: (dialogContext, _) => !widget.controller.valid
-          ? Text(dialogContext.strings.hostChanged, textAlign: TextAlign.center)
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  copy(status, from: dialogContext),
-                  textAlign: TextAlign.center,
-                ),
-                if (!widget.controller.connected && authorized)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      copy('offline', from: dialogContext),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                if (authorized && percent != null) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    copy('tokens', from: dialogContext),
-                    textAlign: TextAlign.center,
-                  ),
-                  Text(
-                    '${usage!.usedTokens} / ${usage!.contextWindow} (${percent!.round()}%)',
-                  ),
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(value: percent! / 100),
-                ],
-                if (authorized && usage?.reason != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: SelectableText(
-                      usage!.reason!,
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-              ],
-            ),
-    ),
-    actions: [
-      LiquidGlassAlertAction(
-        value: false,
-        label: MaterialLocalizations.of(context).closeButtonLabel,
-        cancel: true,
-      ),
-    ],
-  );
-  @override
-  Widget build(BuildContext context) => status == 'unavailable'
-      ? const SizedBox.shrink()
-      : Tooltip(
-          message: context.strings.contextUsage,
-          child: TextButton.icon(
-            onPressed: widget.controller.valid ? details : null,
-            icon: const Icon(Icons.speed_outlined, size: AppIconSize.tiny),
-            label: Text(
-              status == 'ready' ? '${percent!.round()}%' : copy(status),
-            ),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-              textStyle: Theme.of(context).textTheme.labelSmall,
-            ),
-          ),
-        );
-}
-
 class MessageCard extends StatelessWidget {
   const MessageCard({super.key, required this.item, this.controller});
   final ConversationItem item;
   final ConversationController? controller;
-  void _details(BuildContext context) => Navigator.push<void>(
-    context,
-    MaterialPageRoute(
-      builder: (_) => _MessageDetails(item: item, controller: controller),
-    ),
-  );
+  void _details(BuildContext context) =>
+      showMessageDetails(context, item, controller: controller);
   @override
   Widget build(BuildContext context) {
     final user = item.kind == 'user-message';
@@ -1328,6 +1155,18 @@ class MessageCard extends StatelessWidget {
     );
   }
 }
+
+/// The full content of a message or tool call on its own page.
+Future<void> showMessageDetails(
+  BuildContext context,
+  ConversationItem item, {
+  ConversationController? controller,
+}) => Navigator.push<void>(
+  context,
+  MaterialPageRoute(
+    builder: (_) => _MessageDetails(item: item, controller: controller),
+  ),
+);
 
 class _MessageDetails extends StatelessWidget {
   const _MessageDetails({required this.item, this.controller});

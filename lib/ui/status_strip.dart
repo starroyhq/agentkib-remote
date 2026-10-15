@@ -16,6 +16,7 @@ class StatusStrip extends StatelessWidget {
     this.detail,
     this.spinning,
     this.onTap,
+    this.minHeight,
   });
   final StatusTone tone;
   final String label;
@@ -25,6 +26,10 @@ class StatusStrip extends StatelessWidget {
   /// Defaults to [tone] being [StatusTone.running].
   final bool? spinning;
   final VoidCallback? onTap;
+
+  /// A fixed height for a band that stays while its state changes, so the
+  /// content below it never moves. Defaults to 32, or 48 with [onTap].
+  final double? minHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +50,7 @@ class StatusStrip extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minWidth: double.infinity,
-              minHeight: onTap == null ? 32 : 48,
+              minHeight: minHeight ?? (onTap == null ? 32 : 48),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),

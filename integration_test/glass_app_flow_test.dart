@@ -148,11 +148,12 @@ void main() {
       await _settle(tester);
       expect(find.text('照片'), findsOneWidget);
       await capture('glass-app-flow-dark-attachments');
-      await tester.tap(find.text('取消'));
+      // The "+" menu closes with a touch outside it, on its barrier.
+      await tester.tapAt(const Offset(20, 120));
       await _settle(tester);
       expect(find.text('照片'), findsNothing);
       expect(find.byType(ConversationScreen), findsOneWidget);
-      steps.add('attachment action sheet opened and cancelled');
+      steps.add('attachment menu opened and dismissed');
 
       await tester.tap(find.byType(TextField));
       await _waitForInsets(tester, visible: true);
@@ -201,8 +202,9 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('composer-attach')));
         await _settle(tester);
         expect(find.text('照片'), findsOneWidget);
-        await tester.tap(find.text('取消'));
+        await tester.tapAt(const Offset(20, 120));
         await _settle(tester);
+        expect(find.text('照片'), findsNothing);
         _expectDraft(tester);
         await _backToCatalog(tester);
         steps.add(

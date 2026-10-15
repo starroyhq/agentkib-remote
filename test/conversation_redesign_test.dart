@@ -1,0 +1,416 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/core/strings.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/popover_menu.dart';
+import 'package:agentkib_remote/ui/tool_activity.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+Map<String, Object?> _tool(
+  String id,
+  String name,
+  String content, {
+  String status = 'completed',
+  int? duration,
+}) => {
+  'id': id,
+  'kind': 'tool-call',
+  'tool_name': name,
+  'tool_status': status,
+  'content': content,
+  'duration_ms': ?duration,
+};
+
+Map<String, Object?> _approval() => {
+  'requestId': 'a1',
+  'turnId': 'turn',
+  'method': 'item/commandExecution/requestApproval',
+  'supported': true,
+  'toolName': 'exec_command',
+  'cwd': '/synthetic/workspace',
+  'command': 'flutter build ios',
+  'availableDecisions': ['accept', 'decline'],
+  'decisionOptions': [
+    {
+      'id': 'once',
+      'label': 'Allow once',
+      'scope': 'once',
+      'decision': 'accept',
+    },
+    {
+      'id': 'session',
+      'label': 'Allow for session',
+      'scope': 'session',
+      'decision': 'acceptForSession',
+    },
+    {'id': 'deny', 'label': 'Deny', 'scope': 'once', 'decision': 'decline'},
+  ],
+};
+
+class _Client extends FakeHostClient {
+  _Client(super.connection, {Map<String, Object?> device = const {}}) {
+    identity = Access.fromJson({
+      ...approvedAccess().json,
+      'historySearch': true,
+      'device': {
+        ...approvedAccess().device!.json,
+        'extendedApproval': true,
+        ...device,
+      },
+    });
+  }
+
+  Map<String, Object?> features = {};
+  final approvals = <(Object?, bool)>[];
+
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': features,
+  });
+
+  @override
+  Future<SessionQueue> sessionQueue(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionQueue.fromJson({'sessionId': sessionId, 'data': []});
+
+  @override
+  Future<ControlResult> approve(
+    ControlContext context, {
+    required Approval approval,
+    String? decision,
+    Object? nativeDecision,
+    bool confirmExtendedScope = false,
+  }) async {
+    approvals.add((nativeDecision, confirmExtendedScope));
+    return ControlResult.fromJson({'accepted': true});
+  }
+}
+
+void main() {
+  late HostRepository host;
+  late _Client client;
+
+  Future<void> open(
+    WidgetTester tester, {
+    Map<String, Object?> device = const {},
+    List<Map<String, Object?>> events = const [],
+    LiveState? live,
+    Map<String, Object?> features = const {},
+    Size? size,
+    double textScale = 1,
+  }) async {
+    host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) {
+        client = _Client(connection, device: device)
+          ..features = features
+          ..page = ConversationEventPage.fromJson({
+            'events': [
+              {'id': 'question', 'kind': 'user-message', 'content': 'Build it'},
+              ...events,
+            ],
+          });
+        if (live != null) client.state = live;
+        return client;
+      },
+    );
+    await host.connect('https://synthetic.example.test');
+    if (size != null) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [hostProvider.overrideWith((ref) => host)],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+              disableAnimations: true,
+            ),
+            child: child!,
+          ),
+          home: ConversationScreen(session: testSession()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    client.ready();
+    await tester.pumpAndSettle();
+  }
+
+  Finder inStrip(String text) => find.descendant(
+    of: find.byKey(const ValueKey('conversation-status')),
+    matching: find.text(text),
+  );
+
+  testWidgets('consecutive tool calls fold into one row that opens each call', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      events: [
+        _tool('t1', 'exec_command', 'rg "BottomNav" lib', duration: 400),
+        _tool('t2', 'exec_command', 'flutter analyze', duration: 72000),
+        _tool(
+          't3',
+          'apply_patch',
+          '*** Begin Patch\n*** Update File: lib/ui/chrome.dart\n@@\n',
+        ),
+        {'id': 'answer', 'kind': 'agent-message', 'content': 'Done'},
+        _tool('t4', 'read_file', 'lib/main.dart'),
+      ],
+    );
+    expect(find.text('Ran 2 commands · Changed 1 file'), findsOneWidget);
+    expect(find.text('flutter analyze'), findsNothing);
+    // A single call stays a row of its own.
+    expect(find.textContaining('read_file'), findsOneWidget);
+    await tester.tap(find.text('Ran 2 commands · Changed 1 file'));
+    await tester.pumpAndSettle();
+    expect(find.text('flutter analyze'), findsOneWidget);
+    expect(find.text('1m 12s'), findsOneWidget);
+    expect(find.text('0.4s'), findsOneWidget);
+    expect(find.text('lib/ui/chrome.dart'), findsOneWidget);
+    await tester.tap(find.text('flutter analyze'));
+    await tester.pumpAndSettle();
+    // The call opens on its own page with its full content.
+    expect(
+      find.widgetWithText(SelectableText, 'flutter analyze'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a waiting approval shows above the composer and in the status strip',
+    (tester) async {
+      await open(
+        tester,
+        live: LiveState.fromJson({
+          ...idleLive(3).json,
+          'approvals': [_approval()],
+        }),
+      );
+      expect(inStrip('Waiting for approval'), findsOneWidget);
+      expect(find.text('Run a command'), findsOneWidget);
+      expect(find.text('flutter build ios'), findsOneWidget);
+      await tester.ensureVisible(find.text('Allow once'));
+      await tester.tap(find.text('Allow once'));
+      await tester.pumpAndSettle();
+      // The card sends only the one-time grant.
+      expect(client.approvals, [('accept', false)]);
+      await tester.tap(find.byKey(const ValueKey('conversation-status')));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractionScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('the strip names the running step from the conversation', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      events: [
+        _tool('t1', 'exec_command', 'flutter build ios', status: 'running'),
+      ],
+      live: LiveState.fromJson({
+        ...idleLive(2).json,
+        'status': 'running',
+        'turnId': 'turn-a',
+        'sendEnabled': false,
+        'stopEnabled': true,
+      }),
+    );
+    expect(inStrip('Running'), findsOneWidget);
+    expect(inStrip('flutter build ios'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'an unknown outcome locks sending, keeps the draft editable and verifies',
+    (tester) async {
+      await open(tester);
+      client.onSend = () async {
+        client.pending = [
+          const PendingControl(
+            requestId: '00000000-0000-4000-8000-000000000001',
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException('network_unknown', controlOutcome: 'unknown');
+      };
+      await tester.enterText(find.byType(TextField), 'Only once');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The last message’s outcome is unknown'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Verify the previous result before sending again'),
+        findsOneWidget,
+      );
+      expect(inStrip('Unverified'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+      await tester.enterText(find.byType(TextField), 'Only once, edited');
+      await tester.pump();
+      expect(
+        tester
+            .widget<LiquidGlassButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(client.sends, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('menus explain what the computer has not granted', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      device: {'organize': false, 'manage': false, 'attachments': false},
+      features: {
+        for (final key in ['rename', 'archive', 'fork', 'attachments'])
+          key: {'available': true},
+      },
+    );
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    for (final id in ['menu-rename', 'menu-archive', 'menu-fork']) {
+      expect(
+        tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap,
+        isNull,
+        reason: id,
+      );
+    }
+    expect(find.text('Turn this on in AgentKib on the computer'), findsWidgets);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('composer-attach')));
+    await tester.pumpAndSettle();
+    for (final id in ['add-file', 'add-photo', 'add-camera']) {
+      expect(
+        tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap,
+        isNull,
+        reason: id,
+      );
+    }
+    expect(
+      tester.widget<InkWell>(find.byKey(const ValueKey('add-history'))).onTap,
+      isNotNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the header, strip and composer fit 320 wide with large text', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      size: const Size(320, 640),
+      textScale: 1.8,
+      features: {
+        'settings': {'available': true},
+      },
+      live: LiveState.fromJson({
+        ...idleLive(3).json,
+        'approvals': [_approval()],
+      }),
+    );
+    expect(tester.takeException(), isNull);
+    for (final key in [
+      'conversation-controls',
+      'composer-attach',
+      'composer-send',
+    ]) {
+      expect(find.byKey(ValueKey(key)).hitTestable(), findsOneWidget);
+    }
+  });
+
+  test('tool calls are told apart by name and named by their file', () {
+    ConversationItem item(String name, String content) =>
+        ConversationItem.fromJson(_tool('x', name, content));
+    expect(toolKind(item('exec_command', 'ls')), ToolKind.command);
+    expect(toolKind(item('Bash', 'ls')), ToolKind.command);
+    expect(toolKind(item('apply_patch', '')), ToolKind.fileChange);
+    expect(toolKind(item('Edit', '')), ToolKind.fileChange);
+    expect(toolKind(item('Read', '')), ToolKind.other);
+    expect(
+      toolLine(item('Edit', '{"file_path": "lib/main.dart", "old": "a"}')),
+      'lib/main.dart',
+    );
+    final en = lookupAppLocalizations(const Locale('en'));
+    final zh = lookupAppLocalizations(const Locale('zh'));
+    expect(toolDuration(en, 6200), '6.2s');
+    expect(toolDuration(zh, 72000), '1 分 12 秒');
+  });
+
+  testWidgets('a menu shows each reason once below its section', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Center(
+            child: Builder(
+              builder: (anchor) => TextButton(
+                onPressed: () => showPopoverMenu<int>(
+                  anchor,
+                  anchorContext: anchor,
+                  sections: [
+                    [
+                      const PopoverMenuItem(value: 1, label: 'Open'),
+                      const PopoverMenuItem(
+                        value: 2,
+                        label: 'Fork',
+                        enabled: false,
+                        reason: 'Not granted',
+                      ),
+                      const PopoverMenuItem(
+                        value: 3,
+                        label: 'Take over',
+                        enabled: false,
+                        reason: 'Not granted',
+                      ),
+                    ],
+                  ],
+                ),
+                child: const Text('More'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not granted'), findsOneWidget);
+    await tester.tap(find.text('Fork'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fork'), findsOneWidget);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fork'), findsNothing);
+  });
+}

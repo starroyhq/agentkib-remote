@@ -1,6 +1,8 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_controls.dart';
+import 'package:agentkib_remote/conversations/queue_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -288,11 +290,17 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: AdvancedScreen(controller: controller),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSessionSettings(context, controller),
+                child: const Text('Open settings'),
+              ),
+            ),
+          ),
         ),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Settings'));
+      await tester.tap(find.text('Open settings'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model One'));
       await tester.pumpAndSettle();
@@ -340,12 +348,22 @@ void main() {
           parameters: any(named: 'parameters'),
         ),
       ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
+      final controls = ConversationControls(controller);
+      addTearDown(controls.dispose);
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: AdvancedScreen(controller: controller),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showQueueSheet(context, controls),
+                child: const Text('Open queue'),
+              ),
+            ),
+          ),
         ),
       );
+      await tester.tap(find.text('Open queue'));
       await tester.pumpAndSettle();
       final edits = tester
           .widgetList<OutlinedButton>(

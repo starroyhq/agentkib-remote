@@ -587,16 +587,16 @@ final class RemotePageUITests: XCTestCase {
     openConversation()
     tap("添加附件")
     ready(app.buttons["照片"].firstMatch)
-    tap("取消")
-    XCTAssertFalse(app.buttons["照片"].exists)
-    let editor = app.textFields["消息"].firstMatch
+    dismissMenu("照片")
+    let editor = app.textFields["继续补充要求…"].firstMatch
     ready(editor)
     editor.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
     editor.typeText("Remote page draft")
-    // Open/cancel the real attachment chooser with a draft and keyboard active.
+    // Open/dismiss the real "+" menu with a draft and keyboard active.
     tap("添加附件")
-    tap("取消")
+    ready(app.buttons["照片"].firstMatch)
+    dismissMenu("照片")
     expectDraft("Remote page draft")
     tap("返回")
     tab("我的")
@@ -607,7 +607,8 @@ final class RemotePageUITests: XCTestCase {
     openConversation()
     expectDraft("Remote page draft")
     tap("添加附件")
-    tap("取消")
+    ready(app.buttons["照片"].firstMatch)
+    dismissMenu("照片")
     tap("返回")
     tab("我的")
     tap("深色")
@@ -630,6 +631,15 @@ final class RemotePageUITests: XCTestCase {
                                                        title, title + "\n")).firstMatch
     touch(conversation)
     ready(app.buttons["composer-attach"].firstMatch)
+  }
+
+  /// Dismisses an open glass menu with a touch outside it, on its barrier,
+  /// and waits until [item] has gone with the menu.
+  private func dismissMenu(_ item: String) {
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+    let gone = NSPredicate(format: "exists == false")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons[item].firstMatch)],
+                                  timeout: 10), .completed, "The menu must close: \(item)")
   }
 
   private func expectDraft(_ value: String) {

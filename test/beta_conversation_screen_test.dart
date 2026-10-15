@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
-import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
@@ -229,6 +228,10 @@ ConversationController _controller(WidgetTester tester) =>
     ).read(conversationStateProvider).acquire(testSession());
 TextField _composer(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField));
+LiquidGlassButton _send(WidgetTester tester) => tester
+    .widget<LiquidGlassButton>(find.byKey(const ValueKey('composer-send')));
+bool _menuRowEnabled(WidgetTester tester, String id) =>
+    tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap != null;
 ScrollPosition _position(WidgetTester tester) =>
     tester.widget<ListView>(find.byType(ListView)).controller!.position;
 
@@ -253,11 +256,14 @@ void main() {
       client.publish();
       await tester.pumpAndSettle();
       expect(
-        find.text('Agent is working. You can prepare your next message'),
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Running'),
+        ),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('composer-status')).hitTestable(),
+        find.byKey(const ValueKey('conversation-status')).hitTestable(),
         findsOneWidget,
       );
       expect(_composer(tester).controller!.text, 'Keep this draft');
@@ -265,11 +271,24 @@ void main() {
       client.publish(connected: false);
       await tester.pumpAndSettle();
       expect(
-        find.text('Restoring connection… You can keep editing your draft'),
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Connection lost, restoring…'),
+        ),
         findsOneWidget,
       );
       expect(
-        find.text('Agent is working. You can prepare your next message'),
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Draft kept'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Running'),
+        ),
         findsNothing,
       );
       client.identity = Access.fromJson({
@@ -281,7 +300,12 @@ void main() {
       client.publish();
       await tester.pumpAndSettle();
       expect(
-        find.text('Read only — this device has no sending permission'),
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text(
+            'Read only — this device has no sending permission',
+          ),
+        ),
         findsOneWidget,
       );
       expect(_composer(tester).controller!.text, 'Keep this draft');
@@ -406,7 +430,10 @@ void main() {
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(find.byType(ErrorNotice), findsOneWidget);
       expect(
-        find.text('Restoring connection… You can keep editing your draft'),
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Connecting'),
+        ),
         findsOneWidget,
       );
       final failedReads = client.accessReads;
@@ -431,7 +458,13 @@ void main() {
         reason:
             'Resume failure: ${_controller(tester).error}; suspended=${_controller(tester).suspended}, connected=${_controller(tester).connected}, eventReads=${client.eventReads}',
       );
-      expect(find.byKey(const ValueKey('composer-status')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Idle'),
+        ),
+        findsOneWidget,
+      );
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(client.sends, 0);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -445,7 +478,7 @@ void main() {
       await _mount(tester, host);
       await _open(tester, client);
       expect(
-        find.text('effective-model · medium · Pending application'),
+        find.text('effective-model · Medium · Pending application'),
         findsOneWidget,
       );
       expect(find.text('next-model · high'), findsNothing);
@@ -460,14 +493,12 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Next model').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('Close'));
+      // The sheet has no close action; the barrier dismisses it.
+      await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
-      expect(find.byType(AdvancedScreen), findsOneWidget);
-      final settingsButton = find.widgetWithText(TextButton, firstDialogTitle!);
-      await tester.ensureVisible(settingsButton);
-      await tester.tap(settingsButton);
+      await tester.tap(find.byKey(const ValueKey('menu-settings')));
       await tester.pumpAndSettle();
       expect(
         tester.widget<AppSheetPage>(find.byType(AppSheetPage)).title,
@@ -491,57 +522,16 @@ void main() {
       });
       await _mount(tester, host);
       await _open(tester, client);
-      await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
-      await tester.pumpAndSettle();
-      for (final label in ['Insert into current turn', 'Add to queue']) {
-        expect(
-          tester
-              .widget<InkWell>(
-                find
-                    .ancestor(
-                      of: find.text(label),
-                      matching: find.byType(InkWell),
-                    )
-                    .first,
-              )
-              .onTap,
-          isNull,
-        );
-      }
-      await tester.tapAt(const Offset(10, 100));
-      await tester.pumpAndSettle();
+      expect(_send(tester).onPressed, isNull);
       client.running();
       client.publish();
       await tester.enterText(find.byType(TextField), 'Next task');
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<InkWell>(
-              find
-                  .ancestor(
-                    of: find.text('Insert into current turn'),
-                    matching: find.byType(InkWell),
-                  )
-                  .first,
-            )
-            .onTap,
-        isNull,
-      );
-      expect(
-        tester
-            .widget<InkWell>(
-              find
-                  .ancestor(
-                    of: find.text('Add to queue'),
-                    matching: find.byType(InkWell),
-                  )
-                  .first,
-            )
-            .onTap,
-        isNotNull,
-      );
+      expect(_menuRowEnabled(tester, 'composer-steer'), isFalse);
+      expect(_menuRowEnabled(tester, 'composer-queue-add'), isTrue);
+      expect(find.text('Sent when this turn ends'), findsOneWidget);
       expect(find.byTooltip('Stop'), findsOneWidget);
       expect(client.actions, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -558,9 +548,7 @@ void main() {
         await _open(tester, client);
         await tester.enterText(find.byType(TextField), 'Original execution');
         await tester.pumpAndSettle();
-        await tester.longPress(
-          find.byKey(const ValueKey('composer-draft-actions')),
-        );
+        await tester.tap(find.byKey(const ValueKey('composer-send')));
         await tester.pumpAndSettle();
         expect(find.text('Insert into current turn'), findsOneWidget);
         if (change == 'turn') {
@@ -592,7 +580,7 @@ void main() {
     );
   }
 
-  testWidgets('draft menu long press cancels and reopens without dispatch', (
+  testWidgets('a dismissed send menu sends nothing and opens again', (
     tester,
   ) async {
     client.features['queue-add'] = {'available': true};
@@ -601,26 +589,18 @@ void main() {
     await _open(tester, client);
     await tester.enterText(find.byType(TextField), 'Keep this draft');
     await tester.pumpAndSettle();
-    await tester.longPress(
-      find.byKey(const ValueKey('composer-draft-actions')),
-    );
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
     expect(find.text('Add to queue'), findsOneWidget);
     await tester.tapAt(const Offset(10, 100));
     await tester.pumpAndSettle();
     expect(find.text('Add to queue'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
     expect(find.text('Add to queue'), findsOneWidget);
     expect(client.actions, isEmpty);
     expect(_composer(tester).controller!.text, 'Keep this draft');
-    final group = tester.widget<LiquidGlassButtonGroup>(
-      find.byKey(const ValueKey('composer-submit-actions')),
-    );
-    expect(group.actions.map((action) => action.id), [
-      'composer-draft-actions',
-      'composer-stop',
-    ]);
+    expect(find.byKey(const ValueKey('composer-stop')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -664,8 +644,8 @@ void main() {
           'Review the attached text',
         );
         await tester.pumpAndSettle();
-        expect(find.widgetWithText(InputChip, 'review.txt'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+        expect(find.text('review.txt'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('composer-send')));
         await tester.pumpAndSettle();
         await tester.tap(
           find.text(
@@ -683,7 +663,7 @@ void main() {
         expect(parameters['historyReferences'], [reference.json]);
         expect(parameters['turnId'], operation == 'steer' ? 'turn-a' : isNull);
         expect(_composer(tester).controller!.text, isEmpty);
-        expect(find.byType(InputChip), findsNothing);
+        expect(find.text('review.txt'), findsNothing);
         expect(client.sends, 0);
         await tester.pumpWidget(const SizedBox.shrink());
       },
@@ -713,7 +693,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'For the original turn');
       await tester.pumpAndSettle();
       client.pendingReferences = Completer<HistoryReferencesResult>();
-      await tester.tap(find.byKey(const ValueKey('composer-draft-actions')));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Insert into current turn'));
       await tester.pump(const Duration(milliseconds: 400));
@@ -735,7 +715,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.actions, isEmpty);
       expect(_composer(tester).controller!.text, 'For the original turn');
-      expect(find.byType(InputChip), findsOneWidget);
+      expect(find.text('old-record'), findsOneWidget);
       expect(controller.hasUncertainSend, false);
       await tester.pumpWidget(const SizedBox.shrink());
     },

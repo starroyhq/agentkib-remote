@@ -69,7 +69,12 @@
 | --- | --- | --- |
 | 标签页标题 | `AppLargeTitle`：34 / 700 内联大标题，可带玻璃操作胶囊；三个标签页共用，切换时位置不跳动 | `lib/ui/chrome.dart` |
 | 推入页顶栏 | `appNavigationBar`：玻璃返回键、标题与玻璃操作。推入页压在根导航器上，覆盖标签栏 | `lib/ui/chrome.dart` |
-| 对话页头部 | `_ConversationHeader`：玻璃返回键、最多两行标题、一行智能体与电脑信息、玻璃操作胶囊。放在页面正文里，高度随文字增长，大字号与窄屏不溢出 | `lib/conversations/conversation_screen.dart` |
+| 对话页头部 | `_ConversationHeader`：玻璃返回键、居中最多两行标题、“智能体 · 电脑”一行、玻璃操作胶囊（文件、更多）。放在页面正文里，高度随文字增长，大字号与窄屏不溢出 | `lib/conversations/conversation_screen.dart` |
+| 对话页状态条 | `ConversationStatusStrip`：始终显示、固定 48 高，状态变化不会挪动下方内容。依次为：断线后恢复中、待核对、等待审批或回答（琥珀色，点开处理）、加载、整理上下文、运行中（当前步骤取自正在运行的工具调用）、提交中、空闲；右侧上下文用量，点开看报告 | `lib/conversations/conversation_status.dart` |
+| 工具活动 | `ToolActivityGroup`：连续两条以上工具调用折叠成一行“执行了 N 个命令 · 修改 M 个文件”，展开逐行显示命令或文件、非成功状态、耗时（电脑提供时），点行看详情；单条仍为一行 | `lib/ui/tool_activity.dart` |
+| 输入区 | `ChatComposer`：附件卡片、最多 6 行的输入框，以及＋、模型胶囊、停止、发送一行。决定由页面做，组件只报告点了哪个按钮 | `lib/conversations/chat_composer.dart` |
+| 弹出菜单 | `showPopoverMenu`：玻璃浮层里的分组行，可带副标题、末尾数值；不可用行置灰，同组相同原因只在组下显示一次。用于更多菜单、＋菜单和运行中发送 | `lib/ui/popover_menu.dart` |
+| 选择行 | `AppPickerRow`：分组列表里的一行，标签在前，当前值和展开标记在后，点开玻璃菜单；与 `AppPickerField` 同一菜单 | `lib/ui/pickers.dart` |
 | 确认、提示 | `confirmAction`、`showLiquidGlassAlert` | `lib/ui/common.dart` |
 | 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：按内容定高的底部玻璃面板（玻璃包的 `fitContent` sheet），最高占可用空间的 92%，超出后内容滚动、按钮行固定并随键盘上移；确认动作放最后，它是靠右的实心主按钮，其余动作合并为靠左的一个玻璃胶囊（玻璃包的 `LiquidGlassActionBar`）；拖动手柄或点遮罩关闭，`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
 | 从几项里选一项 | `AppPickerField`：与填充输入框同形，玻璃菜单弹出 | `lib/ui/pickers.dart` |
@@ -84,7 +89,7 @@
 | 审批卡 | `ApprovalCard`：标题、等待审批标签、命令或文件（`approvalSummary` 提到最前）、工作目录与决定。拒绝在实心的「允许一次」左侧，更大范围的授权各占一行；传入 `onMoreOptions` 时更大范围的授权移到弹层。`explanation`、`risk` 预留给电脑提供的一句话说明和风险等级，默认不显示 | `lib/ui/approval_card.dart` |
 | 提问卡 | `QuestionCard`：问题与选项（单选、多选），选择留在卡片上直到提交；自定义回答打开完整的回答弹层；换成新的请求时清空选择 | `lib/ui/question_card.dart` |
 | 待核对卡 | `VerifyCard`：结果未知的操作与「核对结果」；核对前不重发 | `lib/ui/verify_card.dart` |
-| 状态条 | `StatusStrip`：对话页导航栏下的通栏状态，状态浅底、状态文字与说明；可点时 48 高 | `lib/ui/status_strip.dart` |
+| 状态条 | `StatusStrip`：对话页导航栏下的通栏状态，状态浅底、状态文字与说明；可点时 48 高，也可用 `minHeight` 固定高度 | `lib/ui/status_strip.dart` |
 | 电脑切换胶囊 | `ComputerSwitcher`：玻璃包的 `LiquidGlassSurface` 上放电脑名与在线状态，36 高的胶囊在 48 高的命中区里 | `lib/ui/computer_switcher.dart` |
 | 设置行 | `SettingsRow`：图标、标签、说明与值或控件；打开下一页的行带右箭头，断开连接、退出登录这类动作不带（`chevron: false`，`destructive` 默认不带）；`SettingsRow.toggle` 用 `LiquidGlassSwitch`；`destructive` 用红色标签 | `lib/ui/settings_row.dart` |
 | 等宽文字 | `appMono`：iOS 没有 `monospace` 字体族，直接写会静默退回比例字体 | `lib/ui/tokens.dart` |
@@ -100,7 +105,7 @@
 - 历史搜索的筛选继续使用玻璃菜单按钮，它们的无障碍标签与连续点按行为有专门测试；目录页的范围用分段控件，智能体筛选用芯片，因为需要显示智能体图标。
 - 智能体图标按 `assets/agents/README.md` 与 AgentKib Web 保持一致，不在 App 内统一底板；新组件把 24 的图标放在 32 的位置里，以智能体名称作语义标签。
 - 审批页必须完整展示请求内容。`approvalSummary` 只把命令或文件路径提到最前，不会隐藏其余字段；审批页给 `ApprovalCard` 传 `showRequest: true`。
-- `ApprovalCard`、`QuestionCard`、`VerifyCard` 已用于审批页与待处理首页；其余组件在后续阶段接入页面（对话页、会话列表、我的）。
+- `ApprovalCard`、`QuestionCard`、`VerifyCard` 已用于审批页、待处理首页和对话页；待处理首页与对话页的审批和提问卡片共用 `ApprovalPrompt`、`QuestionPrompt`（`lib/conversations/request_prompts.dart`），各自传入发送方式。其余组件在后续阶段接入页面（会话列表、我的）。
 
 ## 导航与电脑切换
 
@@ -110,6 +115,18 @@
 - 电脑列表与配对管理在“我的 → 电脑”（`/account/computers`），旧链接 `/computers` 重定向到 `/inbox`。只有发起连接的前台页面在电脑批准后跳到“待处理”。
 - 搜索（`/search`）只搜当前电脑：“会话”按标题过滤目录，“全文”仅在电脑声明 `historySearch` 时可用并进入历史搜索。入口是标签栏末尾独立的搜索按钮（玻璃包 0.5.0 `LiquidGlassTabBar.trailingAction`，iOS 26 为系统原生的圆形按钮），未连接电脑时搜索页提示先选择电脑。
 - 待处理角标与“需要你处理”后的数字相同：已读到实时状态的会话按其审批与提问逐条计数（电脑已接收的决定立即不再计数），尚在读取的会话与超出跟随上限的会话各计 1，再加等待核对的操作数；未连接时不显示。
+
+## 对话页
+
+- 头部：返回、居中标题（最多两行）与“智能体 · 电脑”、文件和“更多”胶囊。历史搜索入口移到＋菜单的“引用历史记录”。
+- 状态条（见组件表）合并了原来的运行状态、输入区状态文字和上下文用量按钮，始终显示，固定 48 高：48 是可点区域的最小高度，比设计稿的 32 高。首次连接时显示“连接中”，连上过再断开才显示“连接中断，正在恢复… · 草稿已保留”。
+- 输入区上方只放一张卡片：有待核对的操作时是核对卡片，否则是第一条审批或提问。审批卡只直接发送“允许一次”或拒绝，更大范围走审批弹层并确认，与待处理首页相同。多于一条时显示“审批与问答（N）”打开完整列表。卡片最多占到状态条与输入区之间空间的一部分（会话至少保留约 160 点），超出时卡片内滚动。
+- 待核对：核对卡片下方显示“请先核对上次操作结果，再继续发送”，发送、＋和停止不可用；输入框仍可编辑，草稿保留，长时间断网也不会锁住草稿。结果未知的错误不再另外显示错误提示，由核对卡片说明。
+- ＋菜单：文件、照片、拍照；工作区资源、引用历史记录。电脑未授予附件或历史搜索时，对应行置灰并说明“需在电脑端开启”；主机不支持时说明“当前主机不支持此操作”。拍照用 `image_picker`，iOS 相机说明已覆盖拍摄发送到会话的图片。
+- 运行中点发送：弹出“插入当前轮次（Agent 在当前步骤结束后读取）”和“加入队列（本轮结束后发送，队列已有 N 条）”，选择沿用打开时的轮次与 revision，变化后不发送。空闲时直接发送。
+- “更多”菜单替代原来的会话控制推入页：会话设置、目标、队列（条数）｜重命名、归档｜分叉会话、接管或释放执行｜会话控制。前三项打开弹层；重命名输入名称；归档、分叉、接管与释放先确认，校验与原来相同（`advancedActionAvailable`、读取时的 revision）。电脑未授予的项置灰并说明原因。最后一项“会话控制”保留设计稿未包含的功能：待核对操作、执行控制权与核对、Codex 交接恢复、主机能力与检查。
+- 会话设置弹层：标题“会话设置”，副标题“会话名 · 智能体”；模型、推理强度（选项不超过 4 个时为分段控件）一组，权限、协作模式、服务等级一组，底部说明只对本会话生效。主机只允许空闲时修改设置，运行中显示“会话空闲时才能修改设置”并禁用保存（设计稿写作“空闲后生效”，以协议为准）。没有关闭按钮，拖动或点外部关闭；表单过期时“恢复默认”换成“重新加载表单”。
+- 模型胶囊显示模型和本地化的推理强度（低、中、高等），点开会话设置。
 
 ## 待处理首页
 

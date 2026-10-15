@@ -1,6 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,12 @@ import 'support/glass_back.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'support/sheet_actions.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
+
+/// Lets a dialog and data settle while a status mark keeps turning.
+Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
 
 void main() {
   late HostRepository host;
@@ -103,7 +110,13 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Only once',
       );
-      expect(find.byTooltip('Verify result'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-verify')),
+          matching: find.widgetWithText(OutlinedButton, 'Verify result'),
+        ),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<LiquidGlassButton>(
@@ -212,7 +225,7 @@ void main() {
         }
         client.acceptedReceipt = true;
         client.pending = [];
-        await tester.tap(find.byTooltip('Verify result'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Verify result'));
         await tester.pumpAndSettle();
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -313,13 +326,13 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: Scaffold(body: ContextUsageIndicator(controller: c)),
+          home: Scaffold(body: ConversationStatusStrip(controller: c)),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('50%'), findsOneWidget);
-      await tester.tap(find.byTooltip('Context usage'));
-      await tester.pumpAndSettle();
+      expect(find.text('Context 50%'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('conversation-status')));
+      await settle(tester);
       expect(find.text('50 / 100 (50%)'), findsOneWidget);
       client.updates.add(
         ConversationUpdate(
@@ -332,7 +345,7 @@ void main() {
           connected: false,
         ),
       );
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(
         find.text('Disconnected. These values are from an earlier report'),
         findsOneWidget,
@@ -344,30 +357,30 @@ void main() {
         'activity': 'compacting',
       });
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('Compacting'), findsWidgets);
       client.state = LiveState.fromJson({...idleLive(3).json, 'usage': report});
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('Previous report'), findsWidgets);
       client.state = LiveState.fromJson({
         ...idleLive(4).json,
         'usage': {...report, 'reportId': 4, 'usedTokens': 20},
       });
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsOneWidget);
       expect(find.text('Latest report'), findsOneWidget);
       client.state = LiveState.fromJson({...idleLive(5).json, 'usage': report});
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsOneWidget);
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'advancedControl': false},
       });
       host.synchronizeAccess();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       c.dispose();
@@ -395,7 +408,7 @@ void main() {
         },
       });
       await chat(tester);
-      await tester.tap(find.byTooltip('Context usage'));
+      await tester.tap(find.byKey(const ValueKey('conversation-status')));
       await tester.pumpAndSettle();
       client.identity = Access.fromJson({'status': 'ended'});
       host.synchronizeAccess();
@@ -413,7 +426,6 @@ void main() {
       client.composerFeatures = true;
       await chat(tester);
       final header = find.byKey(const ValueKey('conversation-actions'));
-      final composer = find.byKey(const ValueKey('composer-actions'));
       expect(
         tester
             .widget<LiquidGlassButtonGroup>(header)
@@ -422,29 +434,31 @@ void main() {
         ['conversation-files', 'conversation-controls'],
       );
       expect(
-        tester
-            .widget<LiquidGlassButtonGroup>(composer)
-            .actions
-            .map((action) => action.id),
-        ['composer-attach', 'composer-resources'],
+        find.descendant(of: header, matching: find.byType(LiquidGlassSurface)),
+        findsOneWidget,
       );
-      for (final group in [header, composer]) {
-        expect(
-          find.descendant(of: group, matching: find.byType(LiquidGlassSurface)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: group, matching: find.byType(LiquidGlassButton)),
-          findsNothing,
-        );
-      }
-      expect(find.byTooltip('Attach files'), findsOneWidget);
+      expect(
+        find.descendant(of: header, matching: find.byType(LiquidGlassButton)),
+        findsNothing,
+      );
+      expect(find.bySemanticsLabel('Attach files'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('composer-attach')));
       await tester.pumpAndSettle();
-      expect(find.text('Photo'), findsOneWidget);
+      for (final label in [
+        'File',
+        'Photo',
+        'Take photo',
+        'Workspace resources',
+        'Reference history',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('composer-resources')));
+      expect(find.text('Take photo'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Workspace resources'));
       await tester.pumpAndSettle();
       expect(find.byType(ResourcePicker), findsOneWidget);
       expect(client.resourceReads, 1);
@@ -459,10 +473,27 @@ void main() {
       );
       await tapGlassBack(tester);
       await tester.pumpAndSettle();
+      // The queue length for the "More" menu is read once with the page.
+      expect(client.queueReads, 1);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
+      for (final label in [
+        'Conversation settings',
+        'Goal',
+        'Queue',
+        'Rename',
+        'Archive',
+        'Fork conversation',
+        'Conversation controls',
+      ]) {
+        expect(find.text(label), findsWidgets, reason: label);
+      }
+      await tester.ensureVisible(find.byKey(const ValueKey('menu-controls')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-controls')));
+      await tester.pumpAndSettle();
       expect(find.byType(AdvancedScreen), findsOneWidget);
-      expect(client.queueReads, 1);
+      expect(client.queueReads, 2);
       expect(tester.takeException(), isNull);
     },
   );

@@ -1,17 +1,13 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
-import '../conversations/approval_choices.dart';
 import '../conversations/conversation_controller.dart';
-import '../conversations/interaction_screen.dart' show showQuestionSheet;
+import '../conversations/request_prompts.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
-import '../ui/approval_card.dart';
 import '../ui/common.dart';
-import '../ui/question_card.dart';
 import '../ui/tokens.dart';
 import '../ui/verify_card.dart';
-import 'approval_sheet.dart';
 import 'inbox_controller.dart';
 
 /// "Needs you": the approvals and questions of the followed conversations,
@@ -140,52 +136,19 @@ class _ApprovalItem extends StatelessWidget {
   final ConversationController controller;
   final Approval approval;
 
-  Future<void> _send(BuildContext context, ApprovalChoice choice) =>
-      perform(context, () => inbox.approve(controller, approval, choice));
-
   @override
-  Widget build(BuildContext context) {
-    final s = context.strings;
-    final current = controller.approvalCurrent(approval);
-    final choices = ApprovalChoices.of(
-      approval,
-      extended: controller.host.access?.device?.extendedApproval == true,
-    );
-    final deny = choices.deny.firstOrNull, once = choices.once;
-    return ApprovalCard(
-      approval: approval,
-      agent: controller.session.agent,
-      title: _title(controller),
-      subtitle: _subtitle(
-        context,
-        controller,
-        approval.toolName ?? approval.method,
-      ),
-      supported: approvalRenderable(approval),
-      decisions: [
-        if (deny != null)
-          ApprovalDecision(
-            approvalChoiceLabel(context, deny),
-            ApprovalDecisionRole.deny,
-            current ? () => _send(context, deny) : null,
-          ),
-        if (once != null)
-          ApprovalDecision(
-            s.allowOnce,
-            ApprovalDecisionRole.allow,
-            current ? () => _send(context, once) : null,
-          ),
-      ],
-      onMoreOptions: () async {
-        final choice = await showApprovalSheet(
-          context,
-          controller: controller,
-          approval: approval,
-        );
-        if (choice != null && context.mounted) await _send(context, choice);
-      },
-    );
-  }
+  Widget build(BuildContext context) => ApprovalPrompt(
+    controller: controller,
+    approval: approval,
+    title: _title(controller),
+    subtitle: _subtitle(
+      context,
+      controller,
+      approval.toolName ?? approval.method,
+    ),
+    onDecide: (choice) =>
+        perform(context, () => inbox.approve(controller, approval, choice)),
+  );
 }
 
 class _QuestionItem extends StatelessWidget {
@@ -200,31 +163,14 @@ class _QuestionItem extends StatelessWidget {
   final UserQuestionRequest question;
 
   @override
-  Widget build(BuildContext context) {
-    final s = context.strings;
-    final current = controller.questionCurrent(question);
-    Future<void> send(Map<String, List<String>> answers) =>
-        perform(context, () => inbox.answer(controller, question, answers));
-    return QuestionCard(
-      request: question,
-      agent: controller.session.agent,
-      title: _title(controller),
-      subtitle: _subtitle(context, controller, s.questionKind),
-      enabled: current,
-      supported: questionRenderable(question),
-      onSubmit: send,
-      onCustomAnswer: !current
-          ? null
-          : () async {
-              final answers = await showQuestionSheet(
-                context,
-                controller: controller,
-                request: question,
-              );
-              if (answers != null && context.mounted) await send(answers);
-            },
-    );
-  }
+  Widget build(BuildContext context) => QuestionPrompt(
+    controller: controller,
+    question: question,
+    title: _title(controller),
+    subtitle: _subtitle(context, controller, context.strings.questionKind),
+    onAnswer: (answers) =>
+        perform(context, () => inbox.answer(controller, question, answers)),
+  );
 }
 
 /// A decision the computer has accepted, shown briefly before it leaves.
