@@ -4,6 +4,7 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -68,6 +69,11 @@ Future<HostRepository> _mount(
   return host;
 }
 
+final _search = find.descendant(
+  of: find.byType(LiquidGlassTabBar),
+  matching: find.byIcon(Icons.search),
+);
+
 void main() {
   testWidgets('inbox without a computer explains how to connect one', (
     tester,
@@ -76,7 +82,7 @@ void main() {
     expect(find.byKey(const ValueKey('onboarding-scan')), findsOneWidget);
     expect(find.byKey(const ValueKey('onboarding-manual')), findsOneWidget);
     expect(find.byKey(const ValueKey('computer-switcher')), findsNothing);
-    expect(find.byKey(const ValueKey('inbox-search')), findsNothing);
+    expect(_search, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -106,7 +112,7 @@ void main() {
     tester,
   ) async {
     await _mount(tester);
-    await tester.tap(find.byKey(const ValueKey('inbox-search')));
+    await tester.tap(_search);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('search-query')), 'notes');
     await tester.pumpAndSettle();
@@ -123,7 +129,7 @@ void main() {
       tester,
     ) async {
       await _mount(tester, historySearch: historySearch);
-      await tester.tap(find.byKey(const ValueKey('inbox-search')));
+      await tester.tap(_search);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Full text'));
       await tester.pumpAndSettle();

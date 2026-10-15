@@ -85,7 +85,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(InboxScreen), findsOneWidget);
-    expect(find.byType(LiquidGlassButtonGroup), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byType(LiquidGlassTabBar),
+        matching: find.byIcon(Icons.search),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Test computer'), findsWidgets);
 
     await _tab(tester, 'Account');

@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../account/auth_screen.dart';
 import '../core/providers.dart';
@@ -60,16 +58,6 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
           AppLargeTitle(
             s('inbox'),
             padding: const EdgeInsets.only(top: 12, bottom: 8),
-            actions: [
-              if (connected)
-                LiquidGlassAction(
-                  id: 'inbox-search',
-                  label: s('search'),
-                  icon: Icons.search,
-                  sfSymbol: 'magnifyingglass',
-                  onPressed: () => context.push('/search'),
-                ),
-            ],
           ),
           CurrentComputerSwitcher(
             host: host,

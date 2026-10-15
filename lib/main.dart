@@ -352,6 +352,15 @@ class _AppShell extends ConsumerWidget {
             sfSymbol: 'person.crop.circle',
           ),
         ],
+        // Search covers the current computer; without one the search page
+        // says to choose a computer, so the button stays in place.
+        trailingAction: LiquidGlassAction(
+          id: 'tab-search',
+          label: s('search'),
+          icon: Icons.search,
+          sfSymbol: 'magnifyingglass',
+          onPressed: () => context.push('/search'),
+        ),
       ),
     );
   }

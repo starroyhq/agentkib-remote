@@ -119,8 +119,11 @@ void main() {
         findsNothing,
       );
       expect(
-        tester.getSize(find.byKey(const ValueKey('inbox-search'))),
-        const Size(48, 48),
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.byIcon(Icons.search),
+        ),
+        findsOneWidget,
       );
       await tester.tap(
         find.descendant(
