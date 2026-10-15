@@ -3,7 +3,6 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -108,7 +107,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
               appBar: appNavigationBar(context, title: ''),
               body: EmptyState(
                 icon: Icons.computer,
-                message: context.strings('selectComputer'),
+                message: context.strings.selectComputer,
               ),
             );
           }
@@ -140,10 +139,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       appBar: appNavigationBar(context, title: ''),
       body: EmptyState(
         icon: Icons.error_outline,
-        message: context.strings('request_failed'),
+        message: context.strings.requestFailed,
         action: TextButton(
           onPressed: () => context.go('/inbox'),
-          child: Text(context.strings('inbox')),
+          child: Text(context.strings.inbox),
         ),
       ),
     ),
@@ -285,7 +284,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
         Locale('ja'),
       ],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),
       builder: (context, child) => LiquidGlassAppearance(
@@ -327,20 +326,20 @@ class _AppShell extends ConsumerWidget {
             context.go(['/inbox', '/sessions', '/account'][value]),
         items: [
           LiquidGlassTabItem(
-            label: s('inbox'),
+            label: s.inbox,
             icon: Icons.inbox_outlined,
             selectedIcon: Icons.inbox,
             sfSymbol: 'tray',
             badge: waiting == 0 ? null : '$waiting',
           ),
           LiquidGlassTabItem(
-            label: s('sessions'),
+            label: s.sessions,
             icon: Icons.chat_bubble_outline,
             selectedIcon: Icons.chat_bubble,
             sfSymbol: 'bubble.left.and.bubble.right',
           ),
           LiquidGlassTabItem(
-            label: s('account'),
+            label: s.account,
             icon: Icons.person_outline,
             selectedIcon: Icons.person,
             sfSymbol: 'person.crop.circle',
@@ -350,7 +349,7 @@ class _AppShell extends ConsumerWidget {
         // says to choose a computer, so the button stays in place.
         trailingAction: LiquidGlassAction(
           id: 'tab-search',
-          label: s('search'),
+          label: s.search,
           icon: Icons.search,
           sfSymbol: 'magnifyingglass',
           onPressed: () => context.push('/search'),

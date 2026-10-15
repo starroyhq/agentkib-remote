@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import 'diagnostic_strings.dart';
+import 'strings.dart';
 import 'diagnostics.dart';
 import '../ui/chrome.dart';
 import '../ui/tokens.dart';
@@ -45,15 +45,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
           outcome == DiagnosticShareOutcome.cancelled) {
         return;
       }
-      final s = DiagnosticStrings.of(context);
+      final s = context.strings;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            s(
-              outcome == DiagnosticShareOutcome.completed
-                  ? 'diagnosticExportDone'
-                  : 'diagnosticExportOpened',
-            ),
+            outcome == DiagnosticShareOutcome.completed
+                ? s.diagnosticExportDone
+                : s.diagnosticExportOpened,
           ),
         ),
       );
@@ -61,11 +59,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       if (!mounted || generation != log.generation) return;
       log.recordError(error, source: DiagnosticErrorSource.export);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            DiagnosticStrings.of(context)('diagnosticExportFailed'),
-          ),
-        ),
+        SnackBar(content: Text(context.strings.diagnosticExportFailed)),
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -103,10 +97,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final log = ref.watch(diagnosticsProvider),
-        s = DiagnosticStrings.of(context);
+    final log = ref.watch(diagnosticsProvider), s = context.strings;
     return Scaffold(
-      appBar: appNavigationBar(context, title: s('diagnostics')),
+      appBar: appNavigationBar(context, title: s.diagnostics),
       body: ListenableBuilder(
         listenable: log,
         builder: (context, _) {
@@ -121,12 +114,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
               36,
             ),
             children: [
-              Text(s('diagnosticHint')),
+              Text(s.diagnosticHint),
               const SizedBox(height: 20),
               Builder(
                 builder: (buttonContext) => LiquidGlassButton(
                   key: const Key('export-diagnostics'),
-                  label: s('exportDiagnostics'),
+                  label: s.exportDiagnostics,
                   icon: Icons.ios_share,
                   sfSymbol: 'square.and.arrow.up',
                   loading: _exporting,
@@ -137,27 +130,34 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
               ),
               const SizedBox(height: 24),
               Text(
-                s('buildInformation'),
+                s.buildInformation,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 12),
               _metadata(
-                s('appVersion'),
+                s.appVersion,
                 '${build.appVersion} (${build.buildNumber})',
               ),
               _metadata(
-                s('systemVersion'),
+                s.systemVersion,
                 '${build.system.name} ${build.systemVersion}',
               ),
-              _metadata(s('appSha'), build.appSha),
-              _metadata(s('componentSha'), build.componentSha),
-              _metadata(s('buildEnvironment'), s(build.environment.name)),
-              _metadata(s('buildMode'), s(build.mode.name)),
+              _metadata(s.appSha, build.appSha),
+              _metadata(s.componentSha, build.componentSha),
+              _metadata(s.buildEnvironment, switch (build.environment) {
+                DiagnosticEnvironment.development => s.development,
+                DiagnosticEnvironment.production => s.production,
+              }),
+              _metadata(s.buildMode, switch (build.mode) {
+                DiagnosticBuildMode.debug => s.debug,
+                DiagnosticBuildMode.profile => s.profile,
+                DiagnosticBuildMode.release => s.diagnosticRelease,
+              }),
               const SizedBox(height: 20),
               ExpansionTile(
                 key: const Key('diagnostics-preview'),
                 tilePadding: EdgeInsets.zero,
-                title: Text(s('previewDiagnostics')),
+                title: Text(s.previewDiagnostics),
                 children: [
                   SelectableText(
                     log.exportJson(),
@@ -171,31 +171,29 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    '${s('recentEvents')} (${log.length}/${AppDiagnostics.capacity})',
+                    '${s.recentEvents} (${log.length}/${AppDiagnostics.capacity})',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   TextButton(
                     onPressed: _exporting || log.length == 0 ? null : log.clear,
-                    child: Text(s('clearDiagnostics')),
+                    child: Text(s.clearDiagnostics),
                   ),
                 ],
               ),
               if (events.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Text(s('noDiagnostics')),
+                  child: Text(s.noDiagnostics),
                 ),
               for (final event in events.reversed)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    s(switch (event['kind']) {
-                      'connection' => 'diagnosticConnection',
-                      'receipt' => 'diagnosticReceipt',
-                      'error' => 'diagnosticError',
-                      _ => 'diagnosticLifecycle',
-                    }),
-                  ),
+                  title: Text(switch (event['kind']) {
+                    'connection' => s.diagnosticConnection,
+                    'receipt' => s.diagnosticReceipt,
+                    'error' => s.diagnosticError,
+                    _ => s.diagnosticLifecycle,
+                  }),
                   subtitle: Text(
                     [
                       event['at'],

@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fakes.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 class _Account extends AccountRepository {
   _Account()
@@ -243,16 +244,16 @@ void main() {
         const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
         const Locale('ja'),
       ]) {
-        final s = AccountStrings(locale);
+        final s = lookupAppLocalizations(locale);
         expect(
-          s.session({
+          s.sessionClient({
             'kind': 'mobile',
             'clientId': 'agentkib-remote-android-dev',
           }),
           contains('Android'),
         );
-        expect(s.event('device_revoked'), isNot('event_device_revoked'));
-        expect(s.event('future-type'), s('unknown'));
+        expect(s.accountEvent('device_revoked'), isNot('event_device_revoked'));
+        expect(s.accountEvent('future-type'), s.unknown);
       }
     },
   );
@@ -263,7 +264,10 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [accountProvider.overrideWith((ref) => account)],
-          child: const MaterialApp(home: AccountListScreen(sessions: true)),
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: AccountListScreen(sessions: true),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -283,6 +287,7 @@ void main() {
     final identity = AccountIdentity(account);
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(

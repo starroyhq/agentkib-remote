@@ -3,6 +3,7 @@ import 'package:agentkib_remote/core/config.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -18,12 +19,12 @@ void main() {
   });
 
   test('session list recognizes new and legacy client identities', () {
-    const strings = AccountStrings(Locale('en'));
+    final strings = lookupAppLocalizations(const Locale('en'));
     for (final family in ['remote', 'mobile']) {
       for (final suffix in ['', '-dev']) {
         for (final platform in ['ios', 'android']) {
           expect(
-            strings.session({
+            strings.sessionClient({
               'kind': 'mobile',
               'clientId': 'agentkib-$family-$platform$suffix',
             }),
@@ -33,8 +34,11 @@ void main() {
       }
     }
     expect(
-      strings.session({'kind': 'mobile', 'clientId': 'unregistered-client'}),
-      strings('unknown'),
+      strings.sessionClient({
+        'kind': 'mobile',
+        'clientId': 'unregistered-client',
+      }),
+      strings.unknown,
     );
   });
 }

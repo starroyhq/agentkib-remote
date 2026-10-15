@@ -20,13 +20,15 @@ import '../ui/tokens.dart';
 String approvalChoiceLabel(BuildContext context, ApprovalChoice choice) {
   final s = context.strings;
   if (choice.role == ApprovalDecisionRole.deny) {
-    return choice.plainDeny ? s('deny') : choice.label ?? s(choice.id);
+    return choice.plainDeny
+        ? s.deny
+        : choice.label ?? s.decisionLabel(choice.id);
   }
   return switch (choice.scope) {
-    'once' => s('scopeOnce'),
-    'session' => s('scopeSession'),
-    'persistent' => s('scopePersistent'),
-    _ => choice.label ?? s(choice.id),
+    'once' => s.scopeOnce,
+    'session' => s.scopeSession,
+    'persistent' => s.scopePersistent,
+    _ => choice.label ?? s.decisionLabel(choice.id),
   };
 }
 
@@ -34,13 +36,10 @@ String approvalChoiceLabel(BuildContext context, ApprovalChoice choice) {
 /// person cancels.
 Future<bool> confirmBroadGrant(BuildContext context, ApprovalChoice choice) {
   final s = context.strings;
-  final scope = switch (choice.scope) {
-    'session' || 'persistent' => s('scope_${choice.scope}'),
-    _ => s('broadenHint'),
-  };
+  final scope = s.scopeHint(choice.scope);
   return confirmAction(
     context,
-    s('broadenTitle'),
+    s.broadenTitle,
     '${approvalChoiceLabel(context, choice)}\n$scope',
   );
 }
@@ -108,13 +107,13 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           if (selected != null)
             LiquidGlassAction(
               id: 'approval-allow',
-              label: s('allow'),
+              label: s.allow,
               onPressed: current ? () => choose(selected) : null,
             ),
           if (deny == null && selected == null)
             LiquidGlassAction(
               id: 'approval-close',
-              label: s('close'),
+              label: s.close,
               onPressed: () => Navigator.pop(context),
             ),
         ],
@@ -144,7 +143,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                 ),
               ),
               const SizedBox(width: 8),
-              StatusTag(AppStatus.waiting, label: s('awaitingApproval')),
+              StatusTag(AppStatus.waiting, label: s.awaitingApproval),
             ],
           ),
           if (summary != null && files.isEmpty) ...[
@@ -153,7 +152,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           ],
           if (approval.cwd case final cwd?) ...[
             const SizedBox(height: 10),
-            _Detail(label: s('workingDirectory'), value: cwd, mono: true),
+            _Detail(label: s.workingDirectory, value: cwd, mono: true),
           ],
           if (files.isNotEmpty) ...[
             const SizedBox(height: 14),
@@ -181,18 +180,18 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           if (choices.isEmpty)
             Text(
               approval.decisionOptions.isNotEmpty
-                  ? s('extendedRequired')
-                  : s('unsupported'),
+                  ? s.extendedRequired
+                  : s.unsupported,
               style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
             )
           else if (!current)
             Text(
-              s('stale_revision'),
+              s.staleRevision,
               style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
             ),
           if (grants.length > 1 && selected != null) ...[
             Text(
-              s('grantScope'),
+              s.grantScope,
               style: AppText.meta.copyWith(color: colors.textSecondary),
             ),
             const SizedBox(height: 8),
@@ -209,12 +208,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
             ),
             const SizedBox(height: 8),
             Text(
-              selected.broad
-                  ? (selected.scope == 'session' ||
-                            selected.scope == 'persistent'
-                        ? s('scope_${selected.scope}')
-                        : s('broadenHint'))
-                  : s('scopeOnceHint'),
+              selected.broad ? s.scopeHint(selected.scope) : s.scopeOnceHint,
               style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
             ),
           ],
@@ -227,7 +221,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    s('persistentHidden'),
+                    s.persistentHidden,
                     style: AppText.meta.copyWith(color: colors.textTertiary),
                   ),
                 ),
@@ -287,7 +281,7 @@ class _RequestToggle extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  s('fullRequest'),
+                  s.fullRequest,
                   style: AppText.rowTitle.copyWith(color: colors.textPrimary),
                 ),
               ),
@@ -338,7 +332,7 @@ class _FileList extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              s('filesCount').replaceAll('{n}', '${files.length}'),
+              s.filesCount(files.length),
               style: AppText.meta.copyWith(color: colors.textSecondary),
             ),
             for (final file in files)

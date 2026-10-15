@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 class _BetaClient extends FakeHostClient {
   _BetaClient(super.connection) {
@@ -178,6 +179,7 @@ Future<void> _mount(WidgetTester tester, HostRepository host) async {
         accountProvider.overrideWith((_) => account),
       ],
       child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         builder: (_, child) => LiquidGlassTheme(
           data: const LiquidGlassThemeData(
             reduceTransparency: true,

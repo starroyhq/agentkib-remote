@@ -2,6 +2,7 @@ import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 void main() {
   Future<void> mount(
@@ -13,6 +14,7 @@ void main() {
     addTearDown(observer.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         navigatorObservers: [observer],
         home: Scaffold(
           body: Padding(

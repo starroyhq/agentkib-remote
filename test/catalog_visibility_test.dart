@@ -1,11 +1,10 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
-import 'package:agentkib_remote/hosts/onboarding_strings.dart';
+import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/ui/agent_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -72,7 +71,7 @@ Future<void> _mount(WidgetTester tester, List<JsonMap> sessions) async {
         routerConfig: router,
         theme: ThemeData.light(),
         locale: const Locale('en'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         builder: (_, child) => LiquidGlassTheme(
           data: const LiquidGlassThemeData(
             reduceTransparency: true,
@@ -94,7 +93,7 @@ Future<void> _search(WidgetTester tester, String query) async {
 }
 
 void main() {
-  final onboarding = OnboardingStrings(const Locale('en'));
+  final onboarding = lookupAppLocalizations(const Locale('en'));
 
   testWidgets('internal sessions do not create rows, groups or agent filters', (
     tester,
@@ -228,7 +227,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await _search(tester, 'Internal');
-      expect(find.text(onboarding('noSearchResults')), findsOneWidget);
+      expect(find.text(onboarding.noSearchResults), findsOneWidget);
       expect(find.text('Internal auxiliary conversation'), findsNothing);
       expect(find.text('Internal execution conversation'), findsNothing);
       expect(find.text('Internal workspace'), findsNothing);
@@ -259,7 +258,7 @@ void main() {
         archived: true,
       ),
     ]);
-    expect(find.text(onboarding('noSessions')), findsOneWidget);
+    expect(find.text(onboarding.noSessions), findsOneWidget);
     expect(find.byKey(const ValueKey('catalog-empty-create')), findsOneWidget);
     expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
     expect(find.text('Internal workspace'), findsNothing);
@@ -282,8 +281,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _search(tester, 'Internal');
-    expect(find.text(onboarding('noSessions')), findsOneWidget);
-    expect(find.text(onboarding('noSearchResults')), findsNothing);
+    expect(find.text(onboarding.noSessions), findsOneWidget);
+    expect(find.text(onboarding.noSearchResults), findsNothing);
     expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
     expect(find.text('Internal auxiliary conversation'), findsNothing);
     expect(find.text('Internal execution conversation'), findsNothing);
@@ -313,7 +312,7 @@ void main() {
     ]) {
       expect(find.text(title), findsOneWidget);
     }
-    expect(find.text(onboarding('noSessions')), findsNothing);
+    expect(find.text(onboarding.noSessions), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

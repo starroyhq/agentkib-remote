@@ -9,7 +9,6 @@ import '../core/providers.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
-import '../hosts/onboarding_strings.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/pickers.dart';
@@ -35,7 +34,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       filtering = false;
 
   Widget _emptyCatalog(HostRepository host, {required bool hasConversations}) {
-    final o = OnboardingStrings.of(context), s = context.strings;
+    final s = context.strings;
     final canCreate =
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
@@ -43,13 +42,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final hasQuery = query.trim().isNotEmpty;
     return EmptyState(
       icon: hasQuery ? Icons.search : Icons.chat_bubble_outline,
-      message: o(
-        !hasConversations
-            ? 'noSessions'
-            : hasQuery
-            ? 'noSearchResults'
-            : 'noFilterResults',
-      ),
+      message: !hasConversations
+          ? s.noSessions
+          : hasQuery
+          ? s.noSearchResults
+          : s.noFilterResults,
       action: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -68,7 +65,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               icon: Icon(
                 hasQuery ? Icons.close : Icons.filter_alt_off_outlined,
               ),
-              label: Text(o(hasQuery ? 'clearSearch' : 'showAll')),
+              label: Text(hasQuery ? s.clearSearch : s.showAll),
             )
           else ...[
             if (canCreate)
@@ -78,14 +75,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     ? null
                     : _create,
                 icon: const Icon(Icons.edit_square),
-                label: Text(s('newSession')),
+                label: Text(s.newSession),
               ),
             TextButton.icon(
               onPressed: host.busy
                   ? null
                   : () => perform(context, host.refresh),
               icon: const Icon(Icons.refresh),
-              label: Text(s('refresh')),
+              label: Text(s.refresh),
             ),
           ],
         ],
@@ -97,14 +94,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final s = context.strings;
     final connected = host.access?.approved == true;
     return AppLargeTitle(
-      s('sessions'),
+      s.sessions,
       actions: connected
           ? [
               LiquidGlassAction(
                 id: 'catalog-search',
                 icon: searching ? Icons.close : Icons.search,
                 sfSymbol: searching ? 'xmark' : 'magnifyingglass',
-                label: s(searching ? 'close' : 'search'),
+                label: searching ? s.close : s.search,
                 onPressed: () => setState(() {
                   searching = !searching;
                   if (!searching) query = '';
@@ -117,7 +114,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   id: 'catalog-create',
                   icon: Icons.edit_square,
                   sfSymbol: 'square.and.pencil',
-                  label: s('newSession'),
+                  label: s.newSession,
                   onPressed: creating || host.pending.isNotEmpty || host.busy
                       ? null
                       : _create,
@@ -142,12 +139,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       context: context,
       useRootNavigator: true,
       style: LiquidGlassAlertStyle.actionSheet,
-      title: Text(context.strings('newSession')),
+      title: Text(context.strings.newSession),
       actions: [
         for (final name in ['codex', 'claude-code'])
           LiquidGlassAlertAction(label: agentName(name), value: name),
         LiquidGlassAlertAction(
-          label: context.strings('cancel'),
+          label: context.strings.cancel,
           value: 'cancel',
           cancel: true,
         ),
@@ -164,14 +161,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       if (!options.available) {
         await confirmAction(
           context,
-          context.strings('newSession'),
-          context.strings('unsupported'),
+          context.strings.newSession,
+          context.strings.unsupported,
         );
         return;
       }
       final values = await showAppSheet<_NewConversation>(
         context,
-        title: context.strings('newSession'),
+        title: context.strings.newSession,
         builder: (_) => _CreateSheet(options: options),
       );
       if (values == null ||
@@ -209,7 +206,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               'id': result.sessionId,
               'workspace_id': values.workspace,
               'agent': chosen,
-              'title': context.strings('newSession'),
+              'title': context.strings.newSession,
               'availability': 'readable',
             }),
       );
@@ -233,13 +230,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           Expanded(
             child: EmptyState(
               icon: Icons.computer,
-              message: s('selectComputer'),
+              message: s.selectComputer,
               action: LiquidGlassButton(
                 prominent: true,
                 icon: Icons.computer,
                 sfSymbol: 'desktopcomputer',
                 onPressed: () => context.go('/inbox'),
-                label: s('inbox'),
+                label: s.inbox,
               ),
             ),
           ),
@@ -304,10 +301,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 if (host.pending.isNotEmpty)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(s('pendingRequests')),
-                    subtitle: Text(s('pendingHint')),
+                    title: Text(s.pendingRequests),
+                    subtitle: Text(s.pendingHint),
                     trailing: IconButton(
-                      tooltip: s('reconcile'),
+                      tooltip: s.reconcile,
                       icon: const Icon(Icons.sync),
                       onPressed: () => perform(context, host.reconcile),
                     ),
@@ -324,7 +321,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     const SizedBox(width: 8),
                     IconButton(
                       key: const ValueKey('catalog-filters'),
-                      tooltip: _filterLabel(context),
+                      tooltip: s.filterConversations,
                       isSelected:
                           filtering ||
                           archive != 'active' ||
@@ -335,7 +332,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     ),
                     if (host.access?.historySearch == true)
                       IconButton(
-                        tooltip: s('historySearch'),
+                        tooltip: s.historySearch,
                         icon: const Icon(
                           Icons.manage_search,
                           size: AppIconSize.small,
@@ -345,7 +342,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     if (host.access?.device?.files == true)
                       IconButton(
                         key: const ValueKey('catalog-files'),
-                        tooltip: s('files'),
+                        tooltip: s.files,
                         icon: const Icon(
                           Icons.folder_open_outlined,
                           size: AppIconSize.small,
@@ -360,7 +357,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     child: LiquidGlassSearchField(
                       key: const ValueKey('catalog-query'),
                       autofocus: true,
-                      hintText: s('search'),
+                      hintText: s.search,
                       onChanged: (v) => setState(() => query = v),
                     ),
                   ),
@@ -368,8 +365,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   const SizedBox(height: 8),
                   LiquidGlassSegmentedControl<String>(
                     segments: [
-                      for (final name in ['active', 'archived', 'all'])
-                        LiquidGlassSegment(value: name, label: s(name)),
+                      for (final (name, label) in [
+                        ('active', s.active),
+                        ('archived', s.archived),
+                        ('all', s.all),
+                      ])
+                        LiquidGlassSegment(value: name, label: label),
                     ],
                     selected: archive,
                     onChanged: (value) => setState(() => archive = value),
@@ -380,7 +381,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     runSpacing: 8,
                     children: [
                       FilterChip(
-                        label: Text(s('approvals')),
+                        label: Text(s.approvals),
                         selected: pendingOnly,
                         onSelected: (v) => setState(() => pendingOnly = v),
                       ),
@@ -390,9 +391,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                             avatar: name.isEmpty
                                 ? null
                                 : AgentMark(agent: name, size: 18),
-                            label: Text(
-                              name.isEmpty ? s('all') : agentName(name),
-                            ),
+                            label: Text(name.isEmpty ? s.all : agentName(name)),
                             selected: agent == name,
                             onSelected: (_) => setState(() => agent = name),
                           ),
@@ -436,7 +435,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     ),
                     if (host.access?.device?.files == true)
                       IconButton(
-                        tooltip: s('files'),
+                        tooltip: s.files,
                         icon: const Icon(
                           Icons.folder_open_outlined,
                           size: AppIconSize.small,
@@ -477,7 +476,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   ),
                   trailing: item.pendingInteraction
                       ? Tooltip(
-                          message: s('approvals'),
+                          message: s.approvals,
                           child: const Icon(
                             Icons.pending_actions,
                             size: AppIconSize.small,
@@ -485,7 +484,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                         )
                       : item.archived
                       ? Tooltip(
-                          message: s('archived'),
+                          message: s.archived,
                           child: const Icon(
                             Icons.archive_outlined,
                             size: AppIconSize.small,
@@ -500,7 +499,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       );
                     } else {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(s('unavailableSession'))),
+                        SnackBar(content: Text(s.unavailableSession)),
                       );
                     }
                   },
@@ -514,14 +513,6 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 }
-
-String _filterLabel(BuildContext context) =>
-    switch (Localizations.localeOf(context).languageCode) {
-      'zh' =>
-        Localizations.localeOf(context).scriptCode == 'Hant' ? '篩選會話' : '筛选会话',
-      'ja' => '会話を絞り込む',
-      _ => 'Filter conversations',
-    };
 
 class _NewConversation {
   const _NewConversation(
@@ -564,16 +555,16 @@ class _CreateSheetState extends State<_CreateSheet> {
             ?.efforts ??
         <String>[];
     return AppSheetPage(
-      title: s('newSession'),
+      title: s.newSession,
       actions: [
         LiquidGlassAction(
           id: 'create-cancel',
-          label: s('cancel'),
+          label: s.cancel,
           onPressed: () => Navigator.pop(context),
         ),
         LiquidGlassAction(
           id: 'create-submit',
-          label: s('newSession'),
+          label: s.newSession,
           onPressed: workspace == null
               ? null
               : () => Navigator.pop(
@@ -585,7 +576,7 @@ class _CreateSheetState extends State<_CreateSheet> {
       children: [
         _field(
           AppPickerField<String>(
-            label: s('workspace'),
+            label: s.workspace,
             value: workspace,
             choices: {for (final v in widget.options.workspaces) v.id: v.name},
             onChanged: (v) => setState(() => workspace = v),
@@ -593,10 +584,10 @@ class _CreateSheetState extends State<_CreateSheet> {
         ),
         _field(
           AppPickerField<String>(
-            label: s('model'),
+            label: s.model,
             value: model ?? '',
             choices: {
-              '': s('inherit'),
+              '': s.inherit,
               for (final v in widget.options.models) v.id: v.name,
             },
             onChanged: (v) => setState(() {
@@ -609,7 +600,7 @@ class _CreateSheetState extends State<_CreateSheet> {
           _field(
             AppPickerField<String>(
               key: ValueKey(model),
-              label: s('effort'),
+              label: s.effort,
               value: effort,
               choices: {for (final v in efforts) v: v},
               onChanged: (v) => setState(() => effort = v),
@@ -618,10 +609,10 @@ class _CreateSheetState extends State<_CreateSheet> {
         if (widget.options.permissionModes.isNotEmpty)
           _field(
             AppPickerField<String>(
-              label: s('permission'),
+              label: s.permission,
               value: permission ?? '',
               choices: {
-                '': s('inherit'),
+                '': s.inherit,
                 for (final v in widget.options.permissionModes.where(
                   (v) => {'default', 'plan', 'acceptEdits'}.contains(v.id),
                 ))

@@ -67,7 +67,7 @@ class CurrentComputerSwitcher extends StatelessWidget {
       alignment: AlignmentDirectional.centerStart,
       child: ComputerSwitcher(
         key: const ValueKey('computer-switcher'),
-        name: current?.name ?? context.strings('noComputer'),
+        name: current?.name ?? context.strings.noComputer,
         connection: current == null
             ? ComputerConnection.offline
             : computerConnection(host),
@@ -92,7 +92,7 @@ Future<ComputerChoice?> showComputerSwitcher(
   required AccountRepository account,
 }) => showAppSheet<ComputerChoice>(
   context,
-  title: context.strings('switchComputer'),
+  title: context.strings.switchComputer,
   builder: (_) => _SwitcherSheet(host: host, account: account),
 );
 
@@ -119,16 +119,16 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
         .toList();
     void choose(ComputerChoice choice) => Navigator.pop(context, choice);
     return AppSheetPage(
-      title: s('switchComputer'),
+      title: s.switchComputer,
       actions: [
         LiquidGlassAction(
           id: 'switcher-address',
-          label: s('enterAddress'),
+          label: s.enterAddress,
           onPressed: () => choose(const EnterComputerAddress()),
         ),
         LiquidGlassAction(
           id: 'switcher-scan',
-          label: s('scanConnect'),
+          label: s.scanConnect,
           icon: Icons.qr_code_scanner,
           sfSymbol: 'qrcode.viewfinder',
           onPressed: () => choose(const ScanComputer()),
@@ -136,7 +136,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
       ],
       children: [
         Text(
-          s('switchComputerHint'),
+          s.switchComputerHint,
           style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
         ),
         const SizedBox(height: 16),
@@ -154,14 +154,14 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                   name: current.name,
                   tone: computerConnection(host).tone,
                   state: computerConnection(host).label(context),
-                  detail: s('current'),
+                  detail: s.current,
                   selected: true,
                 ),
               for (final saved in others)
                 _ComputerRow(
                   name: saved.name,
                   tone: StatusTone.neutral,
-                  state: s('paired'),
+                  state: s.paired,
                   detail: saved.address,
                   onTap: () =>
                       choose(ConnectComputer(saved.address, name: saved.name)),
@@ -174,19 +174,17 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                       : device.online
                       ? StatusTone.completed
                       : StatusTone.neutral,
-                  state: s(
-                    device.revoked
-                        ? 'revoked'
-                        : device.online
-                        ? 'online'
-                        : 'offline',
-                  ),
+                  state: device.revoked
+                      ? s.revoked
+                      : device.online
+                      ? s.online
+                      : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
                   hint: device.revoked
-                      ? s('revokedComputerHint')
+                      ? s.revokedComputerHint
                       : device.online
                       ? null
-                      : s('offlineComputerHint'),
+                      : s.offlineComputerHint,
                   onTap: device.revoked || device.connectionUri == null
                       ? null
                       : () => choose(
@@ -213,9 +211,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
                     child: Text(
-                      s('pairedQuota')
-                          .replaceAll('{n}', '${profile.deviceCount}')
-                          .replaceAll('{m}', '${profile.deviceLimit}'),
+                      s.pairedQuota(profile.deviceCount, profile.deviceLimit),
                       style: AppText.meta.copyWith(color: colors.textSecondary),
                     ),
                   ),

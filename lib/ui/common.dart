@@ -14,14 +14,14 @@ Future<T?> perform<T>(
     if (context.mounted && showSuccess) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(context.strings('success'))));
+      ).showSnackBar(SnackBar(content: Text(context.strings.success)));
     }
     return result;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.error(e))));
+      ).showSnackBar(SnackBar(content: Text(context.strings.errorText(e))));
     }
     return null;
   }
@@ -41,12 +41,12 @@ Future<bool> confirmAction(
       actions: [
         LiquidGlassAlertAction(
           value: false,
-          label: context.strings('cancel'),
+          label: context.strings.cancel,
           cancel: true,
         ),
         LiquidGlassAlertAction(
           value: true,
-          label: context.strings('confirm'),
+          label: context.strings.confirm,
           destructive: destructive,
         ),
       ],
@@ -119,12 +119,12 @@ class _InputSheetState extends State<InputSheet> {
     actions: [
       LiquidGlassAction(
         id: 'input-cancel',
-        label: context.strings('cancel'),
+        label: context.strings.cancel,
         onPressed: () => Navigator.pop(context),
       ),
       LiquidGlassAction(
         id: 'input-confirm',
-        label: context.strings('confirm'),
+        label: context.strings.confirm,
         onPressed: () {
           if (_form.currentState!.validate()) {
             Navigator.pop(context, {
@@ -259,13 +259,13 @@ class ErrorNotice extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(context.strings.error(error)),
+              child: Text(context.strings.errorText(error)),
             ),
           ),
           if (retry != null)
             IconButton(
               onPressed: retry,
-              tooltip: context.strings('refresh'),
+              tooltip: context.strings.refresh,
               icon: const Icon(Icons.refresh),
             ),
         ],
@@ -294,8 +294,8 @@ String displayTime(BuildContext context, Object? value, {DateTime? now}) {
     TimeOfDay.fromDateTime(time),
     alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
   );
-  if (days == 0) return '${s('today')} $clock';
-  if (days == 1) return '${s('yesterday')} $clock';
+  if (days == 0) return '${s.today} $clock';
+  if (days == 1) return '${s.yesterday} $clock';
   return time.year == current.year
       ? l10n.formatShortMonthDay(time)
       : l10n.formatShortDate(time);

@@ -20,15 +20,15 @@ class InteractionScreen extends StatelessWidget {
     builder: (context, _) {
       final s = context.strings, live = controller.live;
       return Scaffold(
-        appBar: appNavigationBar(context, title: s('approvals')),
+        appBar: appNavigationBar(context, title: s.approvals),
         body: !controller.valid
-            ? EmptyState(icon: Icons.link_off, message: s('hostChanged'))
+            ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
             : ListView(
                 padding: const EdgeInsets.all(AppSpace.gutter),
                 children: [
                   if (live?.approvals.isEmpty == true &&
                       live?.questions.isEmpty == true)
-                    EmptyState(icon: Icons.done_all, message: s('empty')),
+                    EmptyState(icon: Icons.done_all, message: s.empty),
                   for (final approval in live?.approvals ?? <Approval>[])
                     _ApprovalEntry(controller: controller, approval: approval),
                   for (final question
@@ -39,12 +39,9 @@ class InteractionScreen extends StatelessWidget {
                           question.questions.map((q) => q.question).join('\n'),
                         ),
                         subtitle: !questionRenderable(question)
-                            ? Text(s('unsupported'))
+                            ? Text(s.unsupported)
                             : null,
-                        trailing: const Icon(
-                          Icons.chevron_right,
-                          size: AppIconSize.small,
-                        ),
+                        trailing: const Icon(Icons.chevron_right, size: AppIconSize.small),
                         onTap: controller.questionCurrent(question)
                             ? () async {
                                 final answers = await showQuestionSheet(
@@ -93,7 +90,7 @@ class _ApprovalEntry extends StatelessWidget {
                         !await confirmAction(
                           context,
                           option.label,
-                          '${option.label}\n${s('scope_${option.scope}')}',
+                          '${option.label}\n${s.scopeHint(option.scope)}',
                         )) {
                       return;
                     }
@@ -117,7 +114,7 @@ class _ApprovalEntry extends StatelessWidget {
                   .where((v) => v.optionId == decision)
                   .firstOrNull
                   ?.name ??
-              s(decision),
+              s.decisionLabel(decision),
           approvalDecisionRole(approval, decision),
           !current
               ? null
@@ -148,7 +145,7 @@ Future<Map<String, List<String>>?> showQuestionSheet(
   required UserQuestionRequest request,
 }) => showAppSheet<Map<String, List<String>>>(
   context,
-  title: context.strings('answer'),
+  title: context.strings.answer,
   builder: (_) => _QuestionSheet(request: request, controller: controller),
 );
 
@@ -214,11 +211,11 @@ class _QuestionSheetState extends State<_QuestionSheet> {
         actions: [
           LiquidGlassAction(
             id: 'question-close',
-            label: s('close'),
+            label: s.close,
             onPressed: () => Navigator.pop(context),
           ),
         ],
-        children: [Text(s('stale_revision'))],
+        children: [Text(s.staleRevision)],
       );
     }
     final answerable =
@@ -229,16 +226,16 @@ class _QuestionSheetState extends State<_QuestionSheet> {
               values(q).any((value) => !answerWithinLimits(value)),
         );
     return AppSheetPage(
-      title: s('answer'),
+      title: s.answer,
       actions: [
         LiquidGlassAction(
           id: 'question-cancel',
-          label: s('cancel'),
+          label: s.cancel,
           onPressed: () => Navigator.pop(context),
         ),
         LiquidGlassAction(
           id: 'question-submit',
-          label: s('answer'),
+          label: s.answer,
           onPressed: !answerable
               ? null
               : () => Navigator.pop(context, {
@@ -274,7 +271,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
               autocorrect: !q.isSecret,
               enableSuggestions: !q.isSecret,
               maxLength: 4096,
-              decoration: InputDecoration(labelText: s('customAnswer')),
+              decoration: InputDecoration(labelText: s.customAnswer),
               onChanged: (_) => setState(() {
                 if (!q.multiSelect) selected[q.id] = {};
               }),

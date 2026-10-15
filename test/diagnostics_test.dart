@@ -3,12 +3,11 @@ import 'dart:convert';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
-import 'package:agentkib_remote/core/diagnostic_strings.dart';
+import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/diagnostics_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -37,7 +36,7 @@ Future<void> pumpDiagnostics(
         Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
         Locale('ja'),
       ],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: DiagnosticsScreen(share: share),
     ),
   ),
@@ -264,9 +263,9 @@ void main() {
       addTearDown(log.dispose);
       await pumpDiagnostics(tester, log, locale: locale);
       await tester.pumpAndSettle();
-      final strings = DiagnosticStrings(locale);
-      expect(find.text(strings('diagnostics')), findsOneWidget);
-      expect(find.text(strings('exportDiagnostics')), findsOneWidget);
+      final strings = lookupAppLocalizations(locale);
+      expect(find.text(strings.diagnostics), findsOneWidget);
+      expect(find.text(strings.exportDiagnostics), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });

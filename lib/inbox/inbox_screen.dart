@@ -7,7 +7,6 @@ import '../core/strings.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
-import '../hosts/onboarding_strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -65,7 +64,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         ),
         children: [
           AppLargeTitle(
-            s('inbox'),
+            s.inbox,
             padding: const EdgeInsets.only(top: 12, bottom: 8),
           ),
           CurrentComputerSwitcher(
@@ -125,13 +124,13 @@ class _AllClear extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            s('allClear'),
+            s.allClear,
             textAlign: TextAlign.center,
             style: AppText.sectionTitle.copyWith(color: colors.textPrimary),
           ),
           const SizedBox(height: 8),
           Text(
-            s('allClearHint'),
+            s.allClearHint,
             textAlign: TextAlign.center,
             style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
           ),
@@ -228,7 +227,7 @@ class _Welcome extends StatelessWidget {
           Semantics(
             header: true,
             child: Text(
-              s('welcomeTitle'),
+              s.welcomeTitle,
               style: Theme.of(context).textTheme.headlineMedium
                   ?.merge(AppText.largeTitle)
                   .copyWith(fontSize: 28),
@@ -236,7 +235,7 @@ class _Welcome extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            s('welcomeHint'),
+            s.welcomeHint,
             style: Theme.of(
               context,
             ).textTheme.bodyLarge?.copyWith(color: colors.textSecondary),
@@ -245,9 +244,9 @@ class _Welcome extends StatelessWidget {
           AppGroup(
             separatorIndent: 16,
             children: [
-              step(1, s('welcomeStep1'), s('welcomeStep1Hint')),
-              step(2, s('welcomeStep2'), s('welcomeStep2Hint')),
-              step(3, s('welcomeStep3'), s('welcomeStep3Hint')),
+              step(1, s.welcomeStep1, s.welcomeStep1Hint),
+              step(2, s.welcomeStep2, s.welcomeStep2Hint),
+              step(3, s.welcomeStep3, s.welcomeStep3Hint),
             ],
           ),
           const SizedBox(height: 24),
@@ -255,14 +254,14 @@ class _Welcome extends StatelessWidget {
             key: const ValueKey('onboarding-scan'),
             onPressed: busy ? null : onScan,
             icon: const Icon(Icons.qr_code_scanner),
-            label: Text(s('scanConnect')),
+            label: Text(s.scanConnect),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             key: const ValueKey('onboarding-manual'),
             onPressed: busy ? null : onAddress,
             icon: const Icon(Icons.keyboard_outlined),
-            label: Text(s('enterAddress')),
+            label: Text(s.enterAddress),
           ),
           const SizedBox(height: 16),
           if (!signedIn)
@@ -271,7 +270,7 @@ class _Welcome extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    s('haveAccount'),
+                    s.haveAccount,
                     style: AppText.rowSubtitle.copyWith(
                       fontSize: 15,
                       color: colors.textSecondary,
@@ -284,14 +283,14 @@ class _Welcome extends StatelessWidget {
                       foregroundColor: colors.textPrimary,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                     ),
-                    child: Text(OnboardingStrings.of(context)('findComputers')),
+                    child: Text(context.strings.findComputers),
                   ),
                 ],
               ),
             ),
           Center(
             child: Text(
-              s('noSignInNeeded'),
+              s.noSignInNeeded,
               style: AppText.meta.copyWith(color: colors.textTertiary),
             ),
           ),

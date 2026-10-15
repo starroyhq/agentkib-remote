@@ -5,6 +5,7 @@ import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'files_test_support.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 class _WorkspaceClient extends ContentClient {
   Future<List<WorkspaceSummary>> Function()? roots;
@@ -35,7 +36,12 @@ void main() {
           'workspaces': [],
           'sessions': [],
         });
-      await tester.pumpWidget(MaterialApp(home: FilesScreen(host: host)));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: FilesScreen(host: host),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Workspace without conversations'), findsOneWidget);
       await tester.tap(find.text('Workspace without conversations'));
@@ -55,6 +61,7 @@ void main() {
       final host = contentHost(client);
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: FilesScreen(
             host: host,
             workspaceId: 'workspace-a',

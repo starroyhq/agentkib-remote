@@ -1,12 +1,12 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
-import 'package:agentkib_remote/conversations/advanced_strings.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'support/sheet_actions.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 class _Host extends Mock implements HostRepository {}
 
@@ -214,10 +214,21 @@ void main() {
     expect(codex.parameters(), isEmpty);
   });
   test('advanced copy uses the four app locales', () {
-    expect(const AdvancedStrings(Locale('en'))('reloadDraft'), 'Reload form');
-    expect(const AdvancedStrings(Locale('zh', 'TW'))('reloadDraft'), '重新載入表單');
-    expect(const AdvancedStrings(Locale('zh'))('reloadDraft'), '重新加载表单');
-    expect(const AdvancedStrings(Locale('ja'))('reloadDraft'), 'フォームを再読み込み');
+    expect(
+      lookupAppLocalizations(const Locale('en')).reloadDraft,
+      'Reload form',
+    );
+    expect(
+      lookupAppLocalizations(
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      ).reloadDraft,
+      '重新載入表單',
+    );
+    expect(lookupAppLocalizations(const Locale('zh')).reloadDraft, '重新加载表单');
+    expect(
+      lookupAppLocalizations(const Locale('ja')).reloadDraft,
+      'フォームを再読み込み',
+    );
   });
   testWidgets(
     'managed reconciliation remains reachable while normal controls are uncertain',
@@ -233,7 +244,10 @@ void main() {
         () => controller.reconcileManaged(),
       ).thenAnswer((_) async => ControlResult.fromJson({'reconciled': false}));
       await tester.pumpWidget(
-        MaterialApp(home: AdvancedScreen(controller: controller)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: AdvancedScreen(controller: controller),
+        ),
       );
       await tester.pumpAndSettle();
       final reconcile = find.byKey(const ValueKey('managed-reconcile'));
@@ -272,7 +286,10 @@ void main() {
     'an open settings draft becomes unsendable after live state changes',
     (tester) async {
       await tester.pumpWidget(
-        MaterialApp(home: AdvancedScreen(controller: controller)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: AdvancedScreen(controller: controller),
+        ),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'Settings'));
@@ -324,7 +341,10 @@ void main() {
         ),
       ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
       await tester.pumpWidget(
-        MaterialApp(home: AdvancedScreen(controller: controller)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: AdvancedScreen(controller: controller),
+        ),
       );
       await tester.pumpAndSettle();
       final edits = tester

@@ -68,9 +68,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ));
     return Scaffold(
-      appBar: appNavigationBar(context, title: s('search')),
+      appBar: appNavigationBar(context, title: s.search),
       body: host.access?.approved != true
-          ? EmptyState(icon: Icons.computer, message: s('selectComputer'))
+          ? EmptyState(icon: Icons.computer, message: s.selectComputer)
           : ListView(
               padding: const EdgeInsets.fromLTRB(
                 AppSpace.gutter,
@@ -83,11 +83,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   segments: [
                     LiquidGlassSegment(
                       value: _Scope.titles,
-                      label: s('searchTitles'),
+                      label: s.searchTitles,
                     ),
                     LiquidGlassSegment(
                       value: _Scope.fullText,
-                      label: s('searchFullText'),
+                      label: s.searchFullText,
                     ),
                   ],
                   selected: scope,
@@ -99,8 +99,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   controller: query,
                   autofocus: true,
                   hintText: scope == _Scope.titles
-                      ? s('searchTitlesHint')
-                      : s('historySearch'),
+                      ? s.searchTitlesHint
+                      : s.historySearch,
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) {
                     if (scope == _Scope.fullText) _searchHistory(host);
@@ -110,7 +110,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 if (scope == _Scope.fullText)
                   if (!fullText)
                     Text(
-                      s('fullTextUnavailable'),
+                      s.fullTextUnavailable,
                       key: const ValueKey('search-full-text-unavailable'),
                       style: AppText.rowSubtitle.copyWith(
                         color: colors.textSecondary,
@@ -123,16 +123,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         key: const ValueKey('search-full-text'),
                         onPressed: () => _searchHistory(host),
                         icon: const Icon(Icons.manage_search),
-                        label: Text(
-                          s('fullTextGo').replaceAll('{q}', query.text.trim()),
-                        ),
+                        label: Text(s.fullTextGo(query.text.trim())),
                       ),
                     )
                   else
                     const SizedBox.shrink()
                 else if (text.isNotEmpty && matches.isEmpty)
                   Text(
-                    s('empty'),
+                    s.empty,
                     style: AppText.rowSubtitle.copyWith(
                       color: colors.textSecondary,
                     ),

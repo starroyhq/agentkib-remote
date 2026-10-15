@@ -183,7 +183,7 @@ class ContextUsageMeter extends StatelessWidget {
         const SizedBox(width: 5),
         Flexible(
           child: Text(
-            context.strings('contextPercent').replaceAll('{n}', '$percent'),
+            context.strings.contextPercent(percent),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: AppText.meta.copyWith(color: colors.textTertiary),
@@ -214,11 +214,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context), s = context.strings;
     final total = count;
-    final countLabel = total == null
-        ? null
-        : total == 1
-        ? s('sessionCountOne')
-        : s('sessionCount').replaceAll('{n}', '$total');
+    final countLabel = total == null ? null : s.sessionCount(total);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -263,7 +259,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
             ),
             if (onFiles != null)
               Semantics(
-                label: s('files'),
+                label: s.files,
                 button: true,
                 excludeSemantics: true,
                 child: TextButton(
@@ -276,7 +272,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        s('filesShort'),
+                        s.filesShort,
                         style: TextStyle(color: colors.textPrimary),
                       ),
                       const SizedBox(width: 3),

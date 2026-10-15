@@ -4,6 +4,7 @@ import 'package:agentkib_remote/core/development_transport.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 /// Start tool/beta/start.mjs and pass its build-defines.json to this target.
 /// The default wrong hostname reaches the same loopback server on iOS Simulator.
@@ -39,7 +40,10 @@ void main() {
       expect(wrongHost.host, isNot(origin.host));
 
       await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: Text('Development TLS check'))),
+        const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(body: Text('Development TLS check')),
+        ),
       );
       final verified = await tester.runAsync<bool>(() async {
         // This is the same startup factory used by account and host clients.
@@ -101,6 +105,7 @@ void main() {
       };
       await tester.pumpWidget(
         const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: Scaffold(body: Text('Development TLS verified')),
         ),
       );

@@ -5,7 +5,6 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../core/strings.dart';
 import '../files/content_strings.dart';
 import '../hosts/host_repository.dart';
-import '../hosts/onboarding_strings.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/agent_identity.dart';
@@ -95,8 +94,8 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      final o = OnboardingStrings.of(context);
-      String c(String key) => contentString(context, key);
+      final o = context.strings;
+      final c = context.strings;
       final workspaces =
           widget.host.catalog?.workspaces ?? <WorkspaceSummary>[];
       final agents =
@@ -108,19 +107,19 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
       return Scaffold(
         appBar: appNavigationBar(
           context,
-          title: s('historySearch'),
+          title: s.historySearch,
           actions: [
             LiquidGlassAction(
               id: 'history-refresh',
               onPressed: model.current ? model.refreshStatus : null,
-              label: s('refresh'),
+              label: s.refresh,
               icon: Icons.refresh,
               sfSymbol: 'arrow.clockwise',
             ),
           ],
         ),
         body: !model.current
-            ? EmptyState(icon: Icons.lock_outline, message: s('hostChanged'))
+            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
             : Column(
                 children: [
                   if (model.busy) const LinearProgressIndicator(),
@@ -130,7 +129,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                 'invalid_history_reference'
                         ? Padding(
                             padding: const EdgeInsets.all(12),
-                            child: Text(c('invalidReference')),
+                            child: Text(c.invalidReference),
                           )
                         : ErrorNotice(model.error!),
                   if (model.located case final record?)
@@ -164,7 +163,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                           LiquidGlassSearchField(
                             key: const ValueKey('history-query'),
                             controller: query,
-                            hintText: s('historySearch'),
+                            hintText: s.historySearch,
                             onChanged: (_) => setState(() {}),
                             onSubmitted: (_) => _search(),
                           ),
@@ -174,10 +173,10 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                             runSpacing: 8,
                             children: [
                               _Filter(
-                                label: s('workspace'),
+                                label: s.workspace,
                                 value: workspace,
                                 values: {
-                                  '': s('all'),
+                                  '': s.all,
                                   for (final v in workspaces) v.id: v.name,
                                 },
                                 changed: (value) {
@@ -187,10 +186,10 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                 },
                               ),
                               _Filter(
-                                label: s('agent'),
+                                label: s.agent,
                                 value: agent,
                                 values: {
-                                  '': s('all'),
+                                  '': s.all,
                                   for (final v in agents) v: agentName(v),
                                 },
                                 changed: (value) {
@@ -200,17 +199,14 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                 },
                               ),
                               _Filter(
-                                label: s('message'),
+                                label: s.message,
                                 value: kind,
                                 values: {
-                                  '': s('all'),
-                                  for (final v in [
-                                    'user',
-                                    'assistant',
-                                    'tool-input',
-                                    'tool-output',
-                                  ])
-                                    v: c(v),
+                                  '': s.all,
+                                  'user': c.user,
+                                  'assistant': c.assistant,
+                                  'tool-input': c.toolInput,
+                                  'tool-output': c.toolOutput,
                                 },
                                 changed: (value) {
                                   if (mounted && model.current) {
@@ -221,7 +217,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                               Semantics(
                                 toggled: archived,
                                 child: LiquidGlassButton(
-                                  label: c('includeArchived'),
+                                  label: c.includeArchived,
                                   prominent: archived,
                                   onPressed: () =>
                                       setState(() => archived = !archived),
@@ -231,11 +227,11 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                           ),
                           const SizedBox(height: 16),
                           if (model.status case final status?) ...[
-                            if (!status.enabled) Text(c('indexOff')),
+                            if (!status.enabled) Text(c.indexOff),
                             ExpansionTile(
                               tilePadding: EdgeInsets.zero,
                               title: Text(
-                                '${c('coverage')}: ${status.coverage.ready}/${status.coverage.total}',
+                                '${c.coverage}: ${status.coverage.ready}/${status.coverage.total}',
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                               children: [
@@ -243,29 +239,28 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                   spacing: 12,
                                   children: [
                                     for (final pair in [
-                                      ('ready', status.coverage.ready),
-                                      ('building', status.coverage.building),
-                                      ('partial', status.coverage.partial),
-                                      ('stale', status.coverage.stale),
+                                      (c.contentReady, status.coverage.ready),
+                                      (c.building, status.coverage.building),
+                                      (c.partial, status.coverage.partial),
+                                      (c.stale, status.coverage.stale),
                                       (
-                                        'unavailable',
+                                        c.contentUnavailable,
                                         status.coverage.unavailable,
                                       ),
                                     ])
-                                      Text('${c(pair.$1)} ${pair.$2}'),
+                                      Text('${pair.$1} ${pair.$2}'),
                                   ],
                                 ),
                                 if (status.coverage.limitations.isNotEmpty)
                                   Text(status.coverage.limitations.join(' · ')),
-                                if (status.budgetExceeded)
-                                  Text(c('indexBudget')),
+                                if (status.budgetExceeded) Text(c.indexBudget),
                               ],
                             ),
                           ],
                           if (model.limited)
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(c('limited')),
+                              child: Text(c.limited),
                             ),
                           for (final hit in model.hits)
                             Card(
@@ -297,7 +292,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        '${agentName(hit.agent)} · ${c(hit.kind)}${hit.toolName == null ? '' : ' · ${hit.toolName}'}${hit.stale ? ' · ${c('stale')}' : ''}',
+                                        '${agentName(hit.agent)} · ${c.historyKind(hit.kind)}${hit.toolName == null ? '' : ' · ${hit.toolName}'}${hit.stale ? ' · ${c.stale}' : ''}',
                                         style: Theme.of(
                                           context,
                                         ).textTheme.labelSmall,
@@ -318,11 +313,9 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                               model.status?.enabled == true)
                             EmptyState(
                               icon: Icons.manage_search,
-                              message: o(
-                                _hasSearched
-                                    ? 'noHistoryResults'
-                                    : 'historyStart',
-                              ),
+                              message: _hasSearched
+                                  ? o.noHistoryResults
+                                  : o.historyStart,
                               action: !_hasSearched
                                   ? null
                                   : TextButton(
@@ -343,14 +336,12 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                                         if (filtered) _search();
                                       },
                                       child: Text(
-                                        o(
-                                          workspace.isNotEmpty ||
-                                                  agent.isNotEmpty ||
-                                                  kind.isNotEmpty ||
-                                                  !archived
-                                              ? 'clearFilters'
-                                              : 'clearSearch',
-                                        ),
+                                        workspace.isNotEmpty ||
+                                                agent.isNotEmpty ||
+                                                kind.isNotEmpty ||
+                                                !archived
+                                            ? o.clearFilters
+                                            : o.clearSearch,
                                       ),
                                     ),
                             ),
@@ -359,7 +350,7 @@ class _HistorySearchScreenState extends State<HistorySearchScreen>
                               onPressed: model.busy
                                   ? null
                                   : () => _search(more: true),
-                              child: Text(c('more')),
+                              child: Text(c.more),
                             ),
                         ],
                       ),
@@ -455,7 +446,7 @@ class _LocatedRecordState extends State<_LocatedRecord> {
   @override
   Widget build(BuildContext context) {
     final record = widget.record, s = context.strings;
-    String c(String key) => contentString(context, key);
+    final c = context.strings;
     return Column(
       children: [
         Padding(
@@ -465,21 +456,21 @@ class _LocatedRecordState extends State<_LocatedRecord> {
               TextButton.icon(
                 onPressed: widget.back,
                 icon: const Icon(Icons.arrow_back),
-                label: Text(c('backResults')),
+                label: Text(c.backResults),
               ),
               const Spacer(),
               IconButton(
                 onPressed: widget.busy || record.before == null
                     ? null
                     : () => widget.locate(record.before!),
-                tooltip: c('before'),
+                tooltip: c.before,
                 icon: const Icon(Icons.chevron_left),
               ),
               IconButton(
                 onPressed: widget.busy || record.after == null
                     ? null
                     : () => widget.locate(record.after!),
-                tooltip: c('after'),
+                tooltip: c.after,
                 icon: const Icon(Icons.chevron_right, size: AppIconSize.small),
               ),
             ],
@@ -493,7 +484,7 @@ class _LocatedRecordState extends State<_LocatedRecord> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${record.title} · ${agentName(record.agent)} · ${c(record.kind)}',
+                  '${record.title} · ${agentName(record.agent)} · ${c.historyKind(record.kind)}',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
@@ -504,7 +495,7 @@ class _LocatedRecordState extends State<_LocatedRecord> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              c('selectText'),
+              c.selectText,
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -541,7 +532,7 @@ class _LocatedRecordState extends State<_LocatedRecord> {
                               extentOffset: record.content.length,
                             );
                           }),
-                    child: Text(c('selectAll')),
+                    child: Text(c.selectAll),
                   ),
                   const Spacer(),
                   FilledButton.icon(
@@ -555,8 +546,8 @@ class _LocatedRecordState extends State<_LocatedRecord> {
                     icon: const Icon(Icons.format_quote),
                     label: Text(
                       all
-                          ? '${s('reference')} · ${record.content.length}'
-                          : s('reference'),
+                          ? '${s.reference} · ${record.content.length}'
+                          : s.reference,
                     ),
                   ),
                 ],

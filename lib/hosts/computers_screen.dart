@@ -14,7 +14,6 @@ import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
 import 'connection_flow.dart';
-import 'onboarding_strings.dart';
 
 class ComputersScreen extends ConsumerStatefulWidget {
   const ComputersScreen({super.key});
@@ -48,7 +47,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
     final host = ref.watch(hostProvider),
         account = ref.watch(accountProvider),
         s = context.strings;
-    final o = OnboardingStrings.of(context);
+    final o = context.strings;
     navigateWhenApproved(host);
     final identity = AccountIdentity(account);
     // The connected computer has its own card above; list only the others.
@@ -64,11 +63,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
     return Scaffold(
       appBar: appNavigationBar(
         context,
-        title: s('computers'),
+        title: s.computers,
         actions: [
           LiquidGlassAction(
             id: 'computers-scan',
-            label: s('scan'),
+            label: s.scan,
             sfSymbol: 'qrcode.viewfinder',
             onPressed: host.busy ? null : connectByScan,
             icon: Icons.qr_code_scanner,
@@ -78,7 +77,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
             onPressed: host.busy ? null : connectByAddress,
             icon: Icons.add,
             sfSymbol: 'plus',
-            label: s('addComputer'),
+            label: s.addComputer,
           ),
         ],
       ),
@@ -110,18 +109,18 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      o('start'),
+                      o.onboardingStart,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 12),
-                    Text(o('prepare')),
+                    Text(o.prepare),
                     const SizedBox(height: 16),
                     if (account.profile == null)
                       ListTile(
                         key: const ValueKey('onboarding-login'),
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.account_circle_outlined),
-                        title: Text(o('findComputers')),
+                        title: Text(o.findComputers),
                         trailing: const Icon(
                           Icons.chevron_right,
                           size: AppIconSize.small,
@@ -132,7 +131,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       key: const ValueKey('onboarding-scan'),
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.qr_code_scanner),
-                      title: Text(s('scan')),
+                      title: Text(s.scan),
                       trailing: const Icon(
                         Icons.chevron_right,
                         size: AppIconSize.small,
@@ -143,7 +142,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       key: const ValueKey('onboarding-manual'),
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.link),
-                      title: Text(o('manual')),
+                      title: Text(o.manual),
                       trailing: const Icon(
                         Icons.chevron_right,
                         size: AppIconSize.small,
@@ -151,7 +150,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       onTap: host.busy ? null : connectByAddress,
                     ),
                     Text(
-                      o('independent'),
+                      o.independent,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -164,8 +163,8 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.account_circle_outlined),
-                title: Text(s('login')),
-                subtitle: Text(s('loginHint')),
+                title: Text(s.login),
+                subtitle: Text(s.loginHint),
                 trailing: const Icon(
                   Icons.chevron_right,
                   size: AppIconSize.small,
@@ -188,7 +187,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${s('computers')} · ${account.profile?.deviceCount ?? 0}/${account.profile?.deviceLimit ?? 0}',
+                        '${s.computers} · ${account.profile?.deviceCount ?? 0}/${account.profile?.deviceLimit ?? 0}',
                         style: Theme.of(context).textTheme.labelLarge?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -196,15 +195,15 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       const SizedBox(height: 8),
                       if (snapshot.data!.isEmpty) ...[
                         Text(
-                          o('noAccountDevices'),
+                          o.noAccountDevices,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
-                        Text(o('linkComputer')),
+                        Text(o.linkComputer),
                         TextButton.icon(
                           onPressed: _refresh,
                           icon: const Icon(Icons.refresh),
-                          label: Text(s('refresh')),
+                          label: Text(s.refresh),
                         ),
                       ],
                       for (final device in snapshot.data!)
@@ -224,14 +223,14 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            '${s(device.revoked
-                                ? 'revoked'
+                            '${device.revoked
+                                ? s.revoked
                                 : device.online
-                                ? 'online'
-                                : 'offline')} · ${displayTime(context, device.lastSeenAt)}${device.revoked
-                                ? '\n${o('revokedHint')}'
+                                ? s.online
+                                : s.offline} · ${displayTime(context, device.lastSeenAt)}${device.revoked
+                                ? '\n${o.revokedHint}'
                                 : !device.online
-                                ? '\n${o('offlineHint')}'
+                                ? '\n${o.offlineHint}'
                                 : ''}',
                           ),
                           onTap:
@@ -246,14 +245,14 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                           trailing: device.revoked
                               ? null
                               : IconButton(
-                                  tooltip: s('revoke'),
+                                  tooltip: s.revoke,
                                   icon: const Icon(Icons.link_off),
                                   onPressed: account.busy || account.uncertain
                                       ? null
                                       : () async {
                                           if (!await confirmAction(
                                                 context,
-                                                s('revoke'),
+                                                s.revoke,
                                                 device.id,
                                                 destructive: true,
                                               ) ||
@@ -298,7 +297,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
             if (others.isNotEmpty) ...[
               const SizedBox(height: 20),
               Text(
-                s('paired'),
+                s.paired,
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -339,7 +338,7 @@ bool _validAddress(String value) {
 /// Asks for a computer address typed by hand. Returns the trimmed address.
 Future<String?> showAddressSheet(BuildContext context) => showAppSheet<String>(
   context,
-  title: OnboardingStrings.of(context)('manual'),
+  title: context.strings.manual,
   builder: (_) => const _AddressSheet(),
 );
 
@@ -359,26 +358,26 @@ class _AddressSheetState extends State<_AddressSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final o = OnboardingStrings.of(context), s = context.strings;
+    final s = context.strings;
     final valid = _validAddress(address.text);
     return AppSheetPage(
-      title: o('manual'),
+      title: s.manual,
       actions: [
         LiquidGlassAction(
           id: 'computer-address-cancel',
-          label: s('cancel'),
+          label: s.cancel,
           onPressed: () => Navigator.pop(context),
         ),
         LiquidGlassAction(
           id: 'computer-address-submit',
-          label: s('continue'),
+          label: s.continueAction,
           onPressed: valid
               ? () => Navigator.pop(context, address.text.trim())
               : null,
         ),
       ],
       children: [
-        Text(o('addressHint')),
+        Text(s.addressHint),
         const SizedBox(height: 16),
         TextField(
           key: const ValueKey('computer-address'),
@@ -393,9 +392,9 @@ class _AddressSheetState extends State<_AddressSheet> {
             if (valid) Navigator.pop(context, address.text.trim());
           },
           decoration: InputDecoration(
-            labelText: s('address'),
+            labelText: s.address,
             errorText: address.text.isNotEmpty && !valid
-                ? o('invalidAddress')
+                ? s.invalidAddress
                 : null,
             errorMaxLines: 4,
           ),
@@ -430,7 +429,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     resizeToAvoidBottomInset: false,
-    appBar: appNavigationBar(context, title: context.strings('scan')),
+    appBar: appNavigationBar(context, title: context.strings.scan),
     body: Column(
       children: [
         Expanded(
@@ -438,7 +437,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
             errorBuilder: (context, _) => SingleChildScrollView(
               child: EmptyState(
                 icon: Icons.no_photography_outlined,
-                message: OnboardingStrings.of(context)('cameraUnavailable'),
+                message: context.strings.cameraUnavailable,
               ),
             ),
             onDetect: (capture) {
@@ -467,9 +466,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  OnboardingStrings.of(context)(
-                    _invalidQr ? 'invalidQr' : 'scanHint',
-                  ),
+                  _invalidQr
+                      ? context.strings.invalidQr
+                      : context.strings.scanHint,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 12),
@@ -477,7 +476,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                   key: const ValueKey('scanner-manual'),
                   onPressed: _enteringAddress ? null : _manual,
                   icon: const Icon(Icons.link),
-                  label: Text(OnboardingStrings.of(context)('manual')),
+                  label: Text(context.strings.manual),
                 ),
               ],
             ),

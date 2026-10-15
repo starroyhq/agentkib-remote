@@ -8,11 +8,10 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/history/history_search_screen.dart';
 import 'package:agentkib_remote/hosts/computers_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
-import 'package:agentkib_remote/hosts/onboarding_strings.dart';
+import 'package:agentkib_remote/core/strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -119,7 +118,7 @@ Future<GoRouter> _mount(
           Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
           Locale('ja'),
         ],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         builder: (_, child) => LiquidGlassTheme(
           data: const LiquidGlassThemeData(
             reduceTransparency: true,
@@ -210,7 +209,7 @@ void main() {
         await tester.pump();
         expect(sheetActionEnabled(tester, 'computer-address-submit'), isFalse);
         expect(
-          find.text(OnboardingStrings(const Locale('en'))('invalidAddress')),
+          find.text(lookupAppLocalizations(const Locale('en')).invalidAddress),
           findsOneWidget,
         );
         expect(host.client, isNull);
@@ -244,7 +243,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
     expect(
-      find.text(OnboardingStrings(const Locale('en'))('nameRequired')),
+      find.text(lookupAppLocalizations(const Locale('en')).nameRequired),
       findsOneWidget,
     );
     expect(client.pairs, 0);
@@ -402,11 +401,11 @@ void main() {
       );
     await _mount(tester, HostRepository(MemorySecrets()), account: account);
     expect(
-      find.text(OnboardingStrings(const Locale('en'))('noAccountDevices')),
+      find.text(lookupAppLocalizations(const Locale('en')).noAccountDevices),
       findsOneWidget,
     );
     expect(
-      find.text(OnboardingStrings(const Locale('en'))('linkComputer')),
+      find.text(lookupAppLocalizations(const Locale('en')).linkComputer),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox.shrink());
@@ -440,7 +439,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('onboarding-scan')));
     await tester.pumpAndSettle();
     expect(
-      find.text(OnboardingStrings(const Locale('en'))('cameraUnavailable')),
+      find.text(lookupAppLocalizations(const Locale('en')).cameraUnavailable),
       findsOneWidget,
     );
     final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
@@ -449,7 +448,7 @@ void main() {
     );
     await tester.pump();
     expect(
-      find.text(OnboardingStrings(const Locale('en'))('invalidQr')),
+      find.text(lookupAppLocalizations(const Locale('en')).invalidQr),
       findsOneWidget,
     );
     await tester.tap(find.byKey(const ValueKey('scanner-manual')));
@@ -480,7 +479,7 @@ void main() {
       );
       await host.connect('https://synthetic.example.test');
       await _mount(tester, host, location: '/sessions');
-      final o = OnboardingStrings(const Locale('en'));
+      final o = lookupAppLocalizations(const Locale('en'));
       await tester.tap(find.byKey(const ValueKey('catalog-search')));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -488,7 +487,7 @@ void main() {
         'missing title',
       );
       await tester.pumpAndSettle();
-      expect(find.text(o('noSearchResults')), findsOneWidget);
+      expect(find.text(o.noSearchResults), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
       await tester.pumpAndSettle();
       expect(find.text('Synthetic conversation'), findsOneWidget);
@@ -501,14 +500,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text(o('noFilterResults')), findsOneWidget);
+      expect(find.text(o.noFilterResults), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
       await tester.pumpAndSettle();
       expect(find.text('Synthetic conversation'), findsOneWidget);
       client.empty = true;
       await host.refresh();
       await tester.pumpAndSettle();
-      expect(find.text(o('noSessions')), findsOneWidget);
+      expect(find.text(o.noSessions), findsOneWidget);
       expect(
         find.byKey(const ValueKey('catalog-empty-create')),
         findsOneWidget,
@@ -531,8 +530,8 @@ void main() {
         });
       };
       await _mount(tester, host, location: '/history');
-      final o = OnboardingStrings(const Locale('en'));
-      expect(find.text(o('historyStart')), findsOneWidget);
+      final o = lookupAppLocalizations(const Locale('en'));
+      expect(find.text(o.historyStart), findsOneWidget);
       await tester.enterText(
         find.descendant(
           of: find.byKey(const ValueKey('history-query')),
@@ -542,13 +541,13 @@ void main() {
       );
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      expect(find.text(o('noHistoryResults')), findsOneWidget);
+      expect(find.text(o.noHistoryResults), findsOneWidget);
       expect(lastQuery?.archived, false);
-      await tester.ensureVisible(find.text(o('clearFilters')));
-      await tester.tap(find.text(o('clearFilters')));
+      await tester.ensureVisible(find.text(o.clearFilters));
+      await tester.tap(find.text(o.clearFilters));
       await tester.pumpAndSettle();
       expect(lastQuery?.archived, isNull);
-      expect(find.text(o('clearSearch')), findsOneWidget);
+      expect(find.text(o.clearSearch), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

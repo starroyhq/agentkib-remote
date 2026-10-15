@@ -3,9 +3,9 @@ import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:agentkib_remote/history/history_search_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'files_test_support.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 Widget shell(
   Widget home, {
@@ -19,7 +19,7 @@ Widget shell(
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
     Locale('ja'),
   ],
-  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
     child: child!,

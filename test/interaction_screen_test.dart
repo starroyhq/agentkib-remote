@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 Approval _approval(Map<String, Object?> extra) => Approval.fromJson({
   'requestId': 'a',
@@ -132,7 +133,10 @@ void main() {
       await controller.initialize();
       client.ready();
       await tester.pumpWidget(
-        MaterialApp(home: InteractionScreen(controller: controller)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InteractionScreen(controller: controller),
+        ),
       );
       await tester.pumpAndSettle();
       addTearDown(() async {

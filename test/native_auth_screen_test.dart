@@ -3,18 +3,17 @@ import 'dart:convert';
 
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/account/auth_screen.dart';
-import 'package:agentkib_remote/account/auth_strings.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 const _password = 'isolated native password 902';
 final _codes = List.generate(10, (i) => i.toRadixString(16).padLeft(32, '0'));
@@ -82,7 +81,7 @@ Future<AccountRepository> _mount(
           Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
           Locale('ja'),
         ],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         themeMode: theme,
         theme: ThemeData.light(),
         darkTheme: ThemeData.dark(),
@@ -151,7 +150,7 @@ void main() {
     await _tap(tester, 'submit');
     expect(requests, isEmpty);
     expect(
-      find.text(const AuthStrings(Locale('en'))('required')),
+      find.text(lookupAppLocalizations(const Locale('en')).fieldRequired),
       findsOneWidget,
     );
     await _credentials(tester);
@@ -243,7 +242,7 @@ void main() {
       await _tap(tester, 'submit');
       expect(calls, 0);
       expect(
-        find.text(const AuthStrings(Locale('en'))('passwordMismatch')),
+        find.text(lookupAppLocalizations(const Locale('en')).passwordMismatch),
         findsOneWidget,
       );
       await _enter(tester, 'confirm-password', _password);
@@ -303,7 +302,9 @@ void main() {
     expect(_key('recovery-codes'), findsNothing);
     expect(_key('mode-signup'), findsOneWidget);
     expect(
-      find.text(const AuthStrings(Locale('en'))('authentication_required')),
+      find.text(
+        lookupAppLocalizations(const Locale('en')).authenticationRequired,
+      ),
       findsOneWidget,
     );
     await tester.binding.handlePopRoute();
@@ -342,7 +343,11 @@ void main() {
           isEmpty,
         );
         expect(
-          find.text(const AuthStrings(Locale('en'))('${mode}Unknown')),
+          find.text(
+            mode == 'signup'
+                ? lookupAppLocalizations(const Locale('en')).signupUnknown
+                : lookupAppLocalizations(const Locale('en')).resetUnknown,
+          ),
           findsOneWidget,
         );
         await _tap(tester, 'mode-login');
@@ -376,7 +381,7 @@ void main() {
     await _tap(tester, 'submit');
     expect(repository.profile, isNull);
     expect(
-      find.text(const AuthStrings(Locale('en'))('resetDone')),
+      find.text(lookupAppLocalizations(const Locale('en')).resetDone),
       findsOneWidget,
     );
     expect(
@@ -423,7 +428,7 @@ void main() {
     expect(_key('mode-signup'), findsNothing);
     expect(_key('mode-reset'), findsOneWidget);
     expect(
-      find.text(const AuthStrings(Locale('en'))('signupDisabled')),
+      find.text(lookupAppLocalizations(const Locale('en')).signupDisabled),
       findsOneWidget,
     );
   });
@@ -433,7 +438,7 @@ void main() {
     (tester) async {
       await _mount(tester, configError: 'not_found');
       expect(
-        find.text(const AuthStrings(Locale('en'))('serviceUpdate')),
+        find.text(lookupAppLocalizations(const Locale('en')).serviceUpdate),
         findsOneWidget,
       );
       expect(_key('password'), findsNothing);
@@ -456,11 +461,11 @@ void main() {
     await _tap(tester, 'submit');
     expect(repository.error, 'request_failed');
     expect(
-      find.text(const AuthStrings(Locale('en'))('rateError')),
+      find.text(lookupAppLocalizations(const Locale('en')).rateError),
       findsOneWidget,
     );
     expect(
-      find.text(const AuthStrings(Locale('en'))('requestError')),
+      find.text(lookupAppLocalizations(const Locale('en')).requestError),
       findsNothing,
     );
     await tester.pump(const Duration(seconds: 30));

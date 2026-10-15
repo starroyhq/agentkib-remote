@@ -212,7 +212,7 @@ class ApprovalCard extends StatelessWidget {
                     ),
                     child: StatusTag(
                       AppStatus.waiting,
-                      label: statusLabel ?? s('awaitingApproval'),
+                      label: statusLabel ?? s.awaitingApproval,
                     ),
                   ),
                 ],
@@ -244,7 +244,7 @@ class ApprovalCard extends StatelessWidget {
                         Icons.folder_outlined,
                         size: 14,
                         color: colors.textTertiary,
-                        semanticLabel: s('workingDirectory'),
+                        semanticLabel: s.workingDirectory,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -264,7 +264,7 @@ class ApprovalCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 14, bottom: 4),
                 child: Text(
-                  s('details'),
+                  s.details,
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: colors.textSecondary,
                   ),
@@ -286,7 +286,7 @@ class ApprovalCard extends StatelessWidget {
             const SizedBox(height: 10),
             if (!supported)
               Text(
-                s('unsupported'),
+                s.unsupported,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
                 ),
@@ -310,7 +310,7 @@ class ApprovalCard extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Flexible(child: Text(s('moreOptions'))),
+                          Flexible(child: Text(s.moreOptions)),
                           const SizedBox(width: 2),
                           const Icon(
                             Icons.chevron_right,

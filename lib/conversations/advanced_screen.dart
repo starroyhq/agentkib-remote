@@ -29,7 +29,7 @@ Future<void> showSessionSettings(
   }
   await showAppSheet<void>(
     context,
-    title: AdvancedStrings.of(context)('settings'),
+    title: context.strings.settings,
     builder: (_) => _SettingsSheet(controller: c, initial: settings),
   );
   if (c.valid) await c.refreshSettings();
@@ -192,7 +192,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     if (result.accepted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(context.strings('accepted'))));
+      ).showSnackBar(SnackBar(content: Text(context.strings.accepted)));
     }
     if (action == 'inspect') setState(() => inspection = result.context);
     if ({'rename', 'archive', 'unarchive', 'fork'}.contains(action)) {
@@ -240,9 +240,9 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     if (!mounted || values == null || !c.valid || readRevision == null) return;
     if (!allowed(action, revision: readRevision) ||
         action == 'steer' && c.live?.turnId != readTurn) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AdvancedStrings.of(context)('staleDraft'))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
       return;
     }
     await _run(
@@ -269,7 +269,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     if (!mounted || !c.valid || goal == null) return;
     await showAppSheet<void>(
       context,
-      title: AdvancedStrings.of(context)('goals'),
+      title: context.strings.goals,
       builder: (_) => _GoalSheet(controller: c, initial: goal),
     );
     if (mounted) await _load();
@@ -310,11 +310,11 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
         return;
       }
     }
-    final s = AdvancedStrings.of(context);
+    final s = context.strings;
     final confirmed = await confirmAction(
       context,
-      s(release ? 'release' : 'adopt'),
-      s(release ? 'releaseHint' : 'handoffConfirm'),
+      release ? s.release : s.adopt,
+      release ? s.releaseHint : s.handoffConfirm,
     );
     if (!mounted ||
         !confirmed ||
@@ -384,7 +384,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
   );
   @override
   Widget build(BuildContext context) {
-    final s = AdvancedStrings.of(context), q = queue;
+    final s = context.strings, q = queue;
     final session =
         c.host.catalog?.sessions
             .where((item) => item.id == c.session.id)
@@ -399,21 +399,21 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     return Scaffold(
       appBar: appNavigationBar(
         context,
-        title: s('controls'),
+        title: s.controls,
         actions: [
           LiquidGlassAction(
             id: 'refresh',
             onPressed: loading || !c.valid ? null : _load,
-            label: s('refresh'),
+            label: s.refresh,
             icon: Icons.refresh,
             sfSymbol: 'arrow.clockwise',
           ),
         ],
       ),
       body: !c.valid
-          ? EmptyState(icon: Icons.link_off, message: s('hostChanged'))
+          ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
           : !supported || !c.client.supportsControl
-          ? EmptyState(icon: Icons.visibility_outlined, message: s('readOnly'))
+          ? EmptyState(icon: Icons.visibility_outlined, message: s.readOnly)
           : ListView(
               padding: const EdgeInsets.all(AppSpace.gutter),
               children: [
@@ -421,19 +421,19 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                 if (error != null) ErrorNotice(error!, retry: _load),
                 if (c.error != null) ErrorNotice(c.error!),
                 if (c.pending.isNotEmpty)
-                  _section(s('pendingRequests'), [
-                    Text(s('pendingHint')),
+                  _section(s.pendingRequests, [
+                    Text(s.pendingHint),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: TextButton(
                         onPressed: c.acting
                             ? null
                             : () => perform(context, c.reconcile),
-                        child: Text(s('reconcile')),
+                        child: Text(s.reconcile),
                       ),
                     ),
                   ]),
-                _section(s('details'), [
+                _section(s.details, [
                   Text(session.title),
                   const SizedBox(height: 8),
                   Wrap(
@@ -443,17 +443,17 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       if (has('rename'))
                         _button(
                           'rename',
-                          s('rename'),
+                          s.rename,
                           actionCallback: () => _textAction(
                             'rename',
-                            s('rename'),
+                            s.rename,
                             initial: session.title,
                           ),
                         ),
                       if (has(session.archived ? 'unarchive' : 'archive'))
                         _button(
                           session.archived ? 'unarchive' : 'archive',
-                          s(session.archived ? 'unarchive' : 'archive'),
+                          session.archived ? s.unarchive : s.archive,
                           actionCallback: () async {
                             final action = session.archived
                                 ? 'unarchive'
@@ -461,26 +461,25 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                             if (action == 'archive' &&
                                 !await confirmAction(
                                   context,
-                                  s('archive'),
-                                  s('archiveHint'),
+                                  s.archive,
+                                  s.archiveHint,
                                 )) {
                               return;
                             }
                             if (mounted) await _run(action);
                           },
                         ),
-                      if (has('fork')) _button('fork', s('fork')),
+                      if (has('fork')) _button('fork', s.fork),
                       if (has('steer'))
                         _button(
                           'steer',
-                          s('steer'),
-                          actionCallback: () =>
-                              _textAction('steer', s('steer')),
+                          s.steer,
+                          actionCallback: () => _textAction('steer', s.steer),
                         ),
                     ],
                   ),
                 ]),
-                _section(s('settings'), [
+                _section(s.settings, [
                   if (c.effectiveSettings?.current.modelId != null)
                     Text(c.effectiveSettings!.current.modelId!),
                   if (c.session.agent == 'codex' ||
@@ -490,11 +489,11 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       alignment: AlignmentDirectional.centerStart,
                       child: TextButton(
                         onPressed: loading || !c.valid ? null : _openSettings,
-                        child: Text(s('settings')),
+                        child: Text(s.settings),
                       ),
                     )
                   else
-                    Text(s('unsupported')),
+                    Text(s.unsupported),
                 ]),
                 if (c.session.agent == 'codex' ||
                     [
@@ -504,27 +503,27 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       'goal-resume',
                       'goal-clear',
                     ].any(has))
-                  _section(s('goals'), [
+                  _section(s.goals, [
                     if (c.live?.goal != null) ...[
                       Text(c.live!.goal!.objective),
-                      Text(s(c.live!.goal!.status)),
+                      Text(s.advancedStatus(c.live!.goal!.status)),
                     ],
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: TextButton(
                         onPressed: loading || !c.valid ? null : _openGoal,
-                        child: Text(s('goals')),
+                        child: Text(s.goals),
                       ),
                     ),
                   ]),
                 if (queueReadable)
-                  _section(s('queue'), [
+                  _section(s.queue, [
                     if (q?.requiresResume == true)
-                      Text(s('queueRecovery'))
+                      Text(s.queueRecovery)
                     else if (q?.paused == true)
-                      Text(s('queuePaused')),
-                    if (q != null && q.items.isEmpty) Text(s('empty')),
-                    if (q != null && !queueFresh) Text(s('staleDraft')),
+                      Text(s.queuePaused),
+                    if (q != null && q.items.isEmpty) Text(s.empty),
+                    if (q != null && !queueFresh) Text(s.staleDraft),
                     if (q != null)
                       for (final item in q.items)
                         Padding(
@@ -534,17 +533,16 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                             children: [
                               Text(item.text, softWrap: true),
                               Text(
-                                s(item.status),
+                                s.advancedStatus(item.status),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
-                              if (item.hasAttachments)
-                                Text(s('queueAttachments')),
+                              if (item.hasAttachments) Text(s.queueAttachments),
                               Wrap(
                                 spacing: 8,
                                 children: [
                                   _button(
                                     'queue-update',
-                                    s('edit'),
+                                    s.edit,
                                     revision: queueRevision,
                                     itemEnabled:
                                         queueFresh &&
@@ -553,14 +551,14 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                                         item.attachmentIds.isEmpty,
                                     actionCallback: () => _textAction(
                                       'queue-update',
-                                      s('edit'),
+                                      s.edit,
                                       initial: item.text,
                                       item: item,
                                     ),
                                   ),
                                   _button(
                                     'queue-delete',
-                                    s('remove'),
+                                    s.remove,
                                     revision: queueRevision,
                                     itemEnabled:
                                         queueFresh && pendingItem(item),
@@ -568,8 +566,8 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                                       final revision = queueRevision;
                                       if (await confirmAction(
                                             context,
-                                            s('remove'),
-                                            s('deleteQueueHint'),
+                                            s.remove,
+                                            s.deleteQueueHint,
                                           ) &&
                                           mounted) {
                                         await _run(
@@ -588,7 +586,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                                       0)
                                     _button(
                                       'queue-reorder',
-                                      s('moveUp'),
+                                      s.moveUp,
                                       revision: queueRevision,
                                       itemEnabled: queueFresh,
                                       actionCallback: () {
@@ -621,15 +619,15 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       children: [
                         _button(
                           'queue-add',
-                          s('addQueue'),
+                          s.addQueue,
                           actionCallback: () =>
-                              _textAction('queue-add', s('addQueue')),
+                              _textAction('queue-add', s.addQueue),
                         ),
                         if (c.session.agent == 'codex' &&
                             q?.items.isNotEmpty == true)
                           _button(
                             'queue-start',
-                            s('start'),
+                            s.start,
                             itemEnabled: queueFresh && c.live?.status == 'idle',
                             revision: queueRevision,
                           ),
@@ -642,24 +640,22 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                             q.paused || q.requiresResume
                                 ? 'queue-resume'
                                 : 'queue-pause',
-                            s(
-                              q.paused || q.requiresResume ? 'resume' : 'pause',
-                            ),
+                            q.paused || q.requiresResume ? s.resume : s.pause,
                             itemEnabled: queueFresh,
                             revision: queueRevision,
                           ),
                       ],
                     ),
                   ]),
-                _section(s('ownership'), [
-                  Text(s(managed ? 'managed' : 'external')),
+                _section(s.ownership, [
+                  Text(managed ? s.managed : s.externalControl),
                   if (c.host.access?.device?.manage == true &&
                       c.host.access?.experimentalEnabled == true)
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: TextButton(
                         onPressed: manageReady ? _manage : null,
-                        child: Text(s(managed ? 'release' : 'adopt')),
+                        child: Text(managed ? s.release : s.adopt),
                       ),
                     ),
                   if (managed &&
@@ -670,27 +666,25 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       child: TextButton(
                         key: const ValueKey('managed-reconcile'),
                         onPressed: c.acting ? null : _reconcileManaged,
-                        child: Text(s('reconcileManaged')),
+                        child: Text(s.reconcileManaged),
                       ),
                     ),
                   if (managedReconciled != null)
                     Text(
-                      s(
-                        managedReconciled!
-                            ? 'managedConfirmed'
-                            : 'managedUnconfirmed',
-                      ),
+                      managedReconciled!
+                          ? s.managedConfirmed
+                          : s.managedUnconfirmed,
                     ),
                   if (c.session.agent == 'codex' && has('resume'))
                     _button(
                       'resume',
-                      s('resume'),
+                      s.resume,
                       actionCallback: () async {
                         final revision = c.live?.revision;
                         if (await confirmAction(
                               context,
-                              s('resume'),
-                              s('handoffConfirm'),
+                              s.resume,
+                              s.handoffConfirm,
                             ) &&
                             mounted) {
                           await _run(
@@ -703,11 +697,13 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                     ),
                 ]),
                 ExpansionTile(
-                  title: Text(s('diagnostics')),
+                  title: Text(s.advancedDiagnostics),
                   children: [
                     ListTile(
                       title: Text(c.capabilities?.executionMode ?? '—'),
-                      subtitle: Text(s(c.capabilities?.status ?? 'unknown')),
+                      subtitle: Text(
+                        s.advancedStatus(c.capabilities?.status ?? 'unknown'),
+                      ),
                     ),
                     for (final entry
                         in c.capabilities?.features.entries ??
@@ -717,10 +713,10 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                           dense: true,
                           title: Text(entry.key),
                           subtitle: SelectableText(
-                            entry.value.reason ?? s('unsupported'),
+                            entry.value.reason ?? s.unsupported,
                           ),
                         ),
-                    if (has('inspect')) _button('inspect', s('inspect')),
+                    if (has('inspect')) _button('inspect', s.inspect),
                     if (inspection != null)
                       Padding(
                         padding: const EdgeInsets.all(16),
@@ -887,11 +883,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     ValueChanged<String> change, {
     bool allowDefault = false,
   }) {
-    final s = AdvancedStrings.of(context),
+    final s = context.strings,
         choices = {for (final option in options) option.id: option.name};
-    if (allowDefault) choices[''] = s('inherit');
+    if (allowDefault) choices[''] = s.inherit;
     if (!choices.containsKey(value)) {
-      choices[value] = value.isEmpty ? s('unknown') : value;
+      choices[value] = value.isEmpty ? s.unknown : value;
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -923,7 +919,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: c,
     builder: (context, _) {
-      final s = AdvancedStrings.of(context),
+      final s = context.strings,
           settings = draft.settings,
           options = settings.options;
       final stale = settings.revision != c.live?.revision;
@@ -936,47 +932,47 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             readRevision: settings.revision,
           );
       return AppSheetPage(
-        title: s('settings'),
+        title: s.settings,
         actions: [
           LiquidGlassAction(
             id: 'settings-close',
-            label: s('close'),
+            label: s.close,
             onPressed: () => Navigator.pop(context),
           ),
           LiquidGlassAction(
             id: 'settings-reload',
-            label: s('reloadDraft'),
+            label: s.reloadDraft,
             onPressed: loading || !c.valid ? null : _reload,
           ),
           if (draft.writable('restoreDefaults'))
             LiquidGlassAction(
               id: 'settings-restore',
-              label: s('restoreDefaults'),
+              label: s.restoreDefaults,
               onPressed: canSave ? () => _save(restore: true) : null,
             ),
           LiquidGlassAction(
             id: 'settings-save',
-            label: s('save'),
+            label: s.save,
             onPressed: canSave && draft.parameters().isNotEmpty ? _save : null,
           ),
         ],
         children: [
           if (!c.valid)
-            Text(s('hostChanged'))
+            Text(s.hostChanged)
           else ...[
             if (loading || c.acting) const LinearProgressIndicator(),
             if (error != null) ErrorNotice(error!),
-            if (!settings.available) Text(s('unsupported')),
-            if (stale) Text(s('staleDraft')),
-            if (c.live?.status != 'idle') Text(s('settingsWhileRunning')),
+            if (!settings.available) Text(s.unsupported),
+            if (stale) Text(s.staleDraft),
+            if (c.live?.status != 'idle') Text(s.settingsWhileRunning),
             if (settings.applicationStatus == 'pending')
-              Text(s('settingsPending')),
+              Text(s.settingsPending),
             if (settings.applicationStatus == 'unknown')
-              Text(s('settingsUnknown')),
+              Text(s.settingsUnknown),
             const SizedBox(height: 12),
             _select(
               'model',
-              s('model'),
+              s.model,
               draft.model,
               options.models,
               draft.setModel,
@@ -984,7 +980,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             ),
             _select(
               'effort',
-              s('effort'),
+              s.effort,
               draft.effort,
               [
                 for (final v in draft.modelOption?.efforts ?? <String>[])
@@ -996,7 +992,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             if (draft.claude)
               _select(
                 'permissionMode',
-                s('permission'),
+                s.permission,
                 draft.permission,
                 options.permissionModes
                     .where(
@@ -1008,7 +1004,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             else ...[
               _select(
                 'mode',
-                s('mode'),
+                s.mode,
                 draft.mode,
                 options.collaborationModes
                     .where((v) => {'default', 'plan'}.contains(v.id))
@@ -1017,7 +1013,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               _select(
                 'serviceTier',
-                s('serviceTier'),
+                s.serviceTier,
                 draft.tier,
                 options.serviceTiers
                     .where(
@@ -1032,7 +1028,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               _select(
                 'policy',
-                s('policy'),
+                s.policy,
                 draft.policy,
                 options.policies,
                 (v) => draft.policy = v,
@@ -1104,8 +1100,8 @@ class _GoalSheetState extends State<_GoalSheet> {
     if (action == 'clear' &&
         !await confirmAction(
           context,
-          AdvancedStrings.of(context)('clear'),
-          AdvancedStrings.of(context)('clearGoalHint'),
+          context.strings.clear,
+          context.strings.clearGoalHint,
         )) {
       return;
     }
@@ -1142,8 +1138,7 @@ class _GoalSheetState extends State<_GoalSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: c,
     builder: (context, _) {
-      final s = AdvancedStrings.of(context),
-          parsed = int.tryParse(budget.text.trim());
+      final s = context.strings, parsed = int.tryParse(budget.text.trim());
       final validBudget =
           budget.text.trim().isEmpty ||
           parsed != null && parsed > 0 && parsed <= 9007199254740991;
@@ -1155,39 +1150,39 @@ class _GoalSheetState extends State<_GoalSheet> {
         'budget-exhausted',
       }.contains(goal.goal?.status);
       return AppSheetPage(
-        title: s('goals'),
+        title: s.goals,
         actions: [
           LiquidGlassAction(
             id: 'goal-close',
-            label: s('close'),
+            label: s.close,
             onPressed: () => Navigator.pop(context),
           ),
           LiquidGlassAction(
             id: 'goal-reload',
-            label: s('reloadDraft'),
+            label: s.reloadDraft,
             onPressed: loading || !c.valid ? null : _reload,
           ),
           if (goal.goal != null)
             LiquidGlassAction(
               id: 'goal-clear',
-              label: s('clear'),
+              label: s.clear,
               onPressed: enabled('clear') ? () => _run('clear') : null,
             ),
           if (paused)
             LiquidGlassAction(
               id: 'goal-resume',
-              label: s('resume'),
+              label: s.resume,
               onPressed: enabled('resume') ? () => _run('resume') : null,
             )
           else if (goal.goal?.status == 'active')
             LiquidGlassAction(
               id: 'goal-pause',
-              label: s('pause'),
+              label: s.pause,
               onPressed: enabled('pause') ? () => _run('pause') : null,
             ),
           LiquidGlassAction(
             id: 'goal-save',
-            label: s('save'),
+            label: s.save,
             onPressed:
                 enabled('set') &&
                     objective.text.trim().isNotEmpty &&
@@ -1199,15 +1194,15 @@ class _GoalSheetState extends State<_GoalSheet> {
         children: [
           if (loading || c.acting) const LinearProgressIndicator(),
           if (!c.valid)
-            Text(s('hostChanged'))
+            Text(s.hostChanged)
           else ...[
             if (error != null) ErrorNotice(error!),
-            if (!goal.available) Text(s('unsupported')),
-            if (goal.revision != c.live?.revision) Text(s('staleDraft')),
+            if (!goal.available) Text(s.unsupported),
+            if (goal.revision != c.live?.revision) Text(s.staleDraft),
             if (goal.goal != null) ...[
-              Text(s(goal.goal!.status)),
+              Text(s.advancedStatus(goal.goal!.status)),
               if (goal.goal!.tokensUsed != null)
-                Text('${s('tokensUsed')}: ${goal.goal!.tokensUsed}'),
+                Text('${s.tokensUsed}: ${goal.goal!.tokensUsed}'),
             ],
             const SizedBox(height: 12),
             TextField(
@@ -1215,7 +1210,7 @@ class _GoalSheetState extends State<_GoalSheet> {
               enabled: enabled('set'),
               minLines: 3,
               maxLines: 8,
-              decoration: InputDecoration(labelText: s('objective')),
+              decoration: InputDecoration(labelText: s.objective),
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 12),
@@ -1224,8 +1219,8 @@ class _GoalSheetState extends State<_GoalSheet> {
               enabled: enabled('set'),
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
-                labelText: s('tokenBudget'),
-                errorText: validBudget ? null : s('positiveInteger'),
+                labelText: s.tokenBudget,
+                errorText: validBudget ? null : s.positiveInteger,
               ),
               onChanged: (_) => setState(() {}),
             ),

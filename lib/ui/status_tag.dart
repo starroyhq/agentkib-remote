@@ -8,22 +8,32 @@ import 'tokens.dart';
 /// A status that a row, card or strip reports. Colour never stands alone:
 /// every status has a label, and [StatusTag] always shows it.
 enum AppStatus {
-  waiting(StatusTone.waiting, 'statusWaiting'),
-  running(StatusTone.running, 'running'),
-  completed(StatusTone.completed, 'completed'),
-  failed(StatusTone.failed, 'failed'),
-  verify(StatusTone.verify, 'statusVerify'),
-  idle(StatusTone.neutral, 'statusIdle'),
-  offline(StatusTone.neutral, 'offline');
+  waiting(StatusTone.waiting),
+  running(StatusTone.running),
+  completed(StatusTone.completed),
+  failed(StatusTone.failed),
+  verify(StatusTone.verify),
+  idle(StatusTone.neutral),
+  offline(StatusTone.neutral);
 
-  const AppStatus(this.tone, this._label);
+  const AppStatus(this.tone);
 
   /// The colour family in [AppColors].
   final StatusTone tone;
-  final String _label;
 
   /// The default label, such as "Needs you" or "Running".
-  String label(BuildContext context) => context.strings(_label);
+  String label(BuildContext context) {
+    final s = context.strings;
+    return switch (this) {
+      waiting => s.statusWaiting,
+      running => s.running,
+      completed => s.completed,
+      failed => s.failed,
+      verify => s.statusVerify,
+      idle => s.statusIdle,
+      offline => s.offline,
+    };
+  }
 }
 
 /// Whether moving decorations should hold still: the app preference and the

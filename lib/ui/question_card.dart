@@ -150,7 +150,7 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                     child: StatusTag(
                       AppStatus.waiting,
-                      label: widget.statusLabel ?? s('awaitingAnswer'),
+                      label: widget.statusLabel ?? s.awaitingAnswer,
                     ),
                   ),
                 ],
@@ -179,7 +179,7 @@ class _QuestionCardState extends State<QuestionCard> {
             const SizedBox(height: 10),
             if (!widget.supported)
               Text(
-                s('unsupported'),
+                s.unsupported,
                 style: AppText.rowSubtitle.copyWith(
                   color: colors.textSecondary,
                 ),
@@ -202,7 +202,7 @@ class _QuestionCardState extends State<QuestionCard> {
                         Icons.edit_outlined,
                         size: AppIconSize.tiny,
                       ),
-                      label: Text(s('customAnswer')),
+                      label: Text(s.customAnswer),
                     ),
                   FilledButton(
                     onPressed: _answerable
@@ -211,7 +211,7 @@ class _QuestionCardState extends State<QuestionCard> {
                               q.id: [...?selected[q.id]],
                           })
                         : null,
-                    child: Text(s('submit')),
+                    child: Text(s.submit),
                   ),
                 ],
               ),

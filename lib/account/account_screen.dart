@@ -6,9 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../core/providers.dart';
 import '../hosts/computers_screen.dart';
 import '../hosts/host_repository.dart';
-import '../core/diagnostic_strings.dart';
-import '../core/diagnostics_screen.dart';
 import '../core/strings.dart';
+import '../core/diagnostics_screen.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/pickers.dart';
@@ -27,16 +26,16 @@ Future<bool> verifyAccount(
   final scope = identity ?? AccountIdentity(repository);
   if (!scope.valid) return false;
   final s = context.strings;
-  final fields = await accountInputDialog(context, scope, s('reauth'), [
+  final fields = await accountInputDialog(context, scope, s.reauth, [
     InputField(
       'password',
-      s('password'),
+      s.password,
       secret: true,
       required: true,
       maxLength: 256,
     ),
-    InputField('totp', s('totp'), numeric: true, maxLength: 6),
-    InputField('recoveryCode', s('recoveryCode'), secret: true, maxLength: 128),
+    InputField('totp', s.totp, numeric: true, maxLength: 6),
+    InputField('recoveryCode', s.recoveryCode, secret: true, maxLength: 128),
   ]);
   if (fields == null || !context.mounted || !scope.valid) return false;
   final verified =
@@ -69,7 +68,7 @@ class AccountScreen extends ConsumerWidget {
       ),
       children: [
         AppLargeTitle(
-          s('account'),
+          s.account,
           padding: const EdgeInsets.only(top: 12, bottom: 8),
         ),
         if (account.busy) const LinearProgressIndicator(),
@@ -85,7 +84,7 @@ class AccountScreen extends ConsumerWidget {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(s('uncertain')),
+              child: Text(s.uncertain),
             ),
           ),
         if (account.profile == null)
@@ -101,7 +100,7 @@ class AccountScreen extends ConsumerWidget {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 8),
-                Text(s('loginHint')),
+                Text(s.loginHint),
                 const SizedBox(height: 20),
                 LiquidGlassButton(
                   prominent: true,
@@ -111,7 +110,7 @@ class AccountScreen extends ConsumerWidget {
                       : () => openAccountAuthentication(context),
                   icon: Icons.login,
                   sfSymbol: 'person.crop.circle',
-                  label: s('login'),
+                  label: s.login,
                 ),
               ],
             ),
@@ -122,14 +121,14 @@ class AccountScreen extends ConsumerWidget {
             leading: const CircleAvatar(child: Icon(Icons.person_outline)),
             title: Text(account.profile!.username),
             subtitle: Text(
-              '${s('computers')} ${account.profile!.deviceCount} / ${account.profile!.deviceLimit}',
+              '${s.computers} ${account.profile!.deviceCount} / ${account.profile!.deviceLimit}',
             ),
           ),
           const SizedBox(height: 20),
           _tile(
             context,
             Icons.shield_outlined,
-            s('security'),
+            s.security,
             () => Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute<void>(
                 builder: (_) => SecurityScreen(identity: identity),
@@ -139,7 +138,7 @@ class AccountScreen extends ConsumerWidget {
           _tile(
             context,
             Icons.devices,
-            s('loginSessions'),
+            s.loginSessions,
             () => Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute<void>(
                 builder: (_) => const AccountListScreen(sessions: true),
@@ -149,7 +148,7 @@ class AccountScreen extends ConsumerWidget {
           _tile(
             context,
             Icons.history,
-            s('activity'),
+            s.activity,
             () => Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute<void>(
                 builder: (_) => const AccountListScreen(sessions: false),
@@ -161,7 +160,7 @@ class AccountScreen extends ConsumerWidget {
           key: const ValueKey('account-computers'),
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.laptop_mac_outlined),
-          title: Text(s('computers')),
+          title: Text(s.computers),
           subtitle: ref.watch(hostProvider).current == null
               ? null
               : Text(ref.watch(hostProvider).current!.name),
@@ -169,32 +168,39 @@ class AccountScreen extends ConsumerWidget {
           onTap: () => context.push(ComputersScreen.path),
         ),
         const SizedBox(height: 24),
-        Text(s('appearance'), style: Theme.of(context).textTheme.titleMedium),
+        Text(s.appearance, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 12),
         LiquidGlassSegmentedControl<ThemeMode>(
           segments: [
             for (final mode in ThemeMode.values)
-              LiquidGlassSegment(value: mode, label: s(mode.name)),
+              LiquidGlassSegment(
+                value: mode,
+                label: switch (mode) {
+                  ThemeMode.system => s.system,
+                  ThemeMode.light => s.light,
+                  ThemeMode.dark => s.dark,
+                },
+              ),
           ],
           selected: preferences.theme,
           onChanged: (value) => preferences.update(theme: value),
         ),
         _SwitchRow(
-          label: s('opaque'),
+          label: s.opaque,
           value: preferences.reduceTransparency,
           onChanged: (value) => preferences.update(opaque: value),
         ),
         _SwitchRow(
-          label: s('reduceMotion'),
+          label: s.reduceMotion,
           value: preferences.reduceMotion,
           onChanged: (value) => preferences.update(motion: value),
         ),
         const SizedBox(height: 12),
         AppPickerField<String>(
-          label: s('language'),
+          label: s.language,
           value: preferences.locale?.toLanguageTag() ?? 'system',
           choices: {
-            'system': s('system'),
+            'system': s.system,
             'zh-Hans': '简体中文',
             'zh-Hant': '繁體中文',
             'en': 'English',
@@ -206,7 +212,7 @@ class AccountScreen extends ConsumerWidget {
         _tile(
           context,
           Icons.monitor_heart_outlined,
-          DiagnosticStrings.of(context)('diagnostics'),
+          context.strings.diagnostics,
           () => Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
           ),
@@ -217,18 +223,14 @@ class AccountScreen extends ConsumerWidget {
             onPressed: account.busy
                 ? null
                 : () async {
-                    if (await confirmAction(
-                          context,
-                          s('logout'),
-                          s('logoutHint'),
-                        ) &&
+                    if (await confirmAction(context, s.logout, s.logoutHint) &&
                         context.mounted &&
                         identity.valid) {
                       await perform(context, account.logout);
                     }
                   },
             icon: const Icon(Icons.logout),
-            label: Text(s('logout')),
+            label: Text(s.logout),
           ),
         ],
       ],
@@ -301,7 +303,7 @@ class SecurityScreen extends ConsumerWidget {
     final enabled =
         account.profile != null && !account.busy && !account.uncertain;
     return Scaffold(
-      appBar: appNavigationBar(context, title: s('security')),
+      appBar: appNavigationBar(context, title: s.security),
       body: AccountIdentityGuard(
         identity: identity,
         child: ListView(
@@ -316,18 +318,18 @@ class SecurityScreen extends ConsumerWidget {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.password),
-              title: Text(s('changePassword')),
+              title: Text(s.changePassword),
               onTap: !enabled
                   ? null
                   : () async {
                       final value = await accountInputDialog(
                         context,
                         identity,
-                        s('changePassword'),
+                        s.changePassword,
                         [
                           InputField(
                             'password',
-                            s('newPassword'),
+                            s.newPassword,
                             secret: true,
                             required: true,
                             maxLength: 256,
@@ -351,11 +353,9 @@ class SecurityScreen extends ConsumerWidget {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.phonelink_lock),
               title: Text(
-                s(
-                  account.profile?.totpEnabled == true
-                      ? 'disableTotp'
-                      : 'enableTotp',
-                ),
+                account.profile?.totpEnabled == true
+                    ? s.disableTotp
+                    : s.enableTotp,
               ),
               onTap: !enabled
                   ? null
@@ -364,8 +364,8 @@ class SecurityScreen extends ConsumerWidget {
                       if (disable &&
                           !await confirmAction(
                             context,
-                            s('disableTotp'),
-                            s('reauth'),
+                            s.disableTotp,
+                            s.reauth,
                             destructive: true,
                           )) {
                         return;
@@ -385,17 +385,17 @@ class SecurityScreen extends ConsumerWidget {
                           final value = await accountInputDialog(
                             context,
                             identity,
-                            s('enableTotp'),
+                            s.enableTotp,
                             [
                               InputField(
                                 'code',
-                                s('code'),
+                                s.code,
                                 required: true,
                                 numeric: true,
                                 maxLength: 6,
                               ),
                             ],
-                            message: '${s('totpSecret')}\n\n${setup['secret']}',
+                            message: '${s.totpSecret}\n\n${setup['secret']}',
                           );
                           if (value == null || !identity.valid) return;
                           await repository.mutate('/v1/account/totp', {
@@ -410,14 +410,14 @@ class SecurityScreen extends ConsumerWidget {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.key),
-              title: Text(s('regenerate')),
+              title: Text(s.regenerate),
               onTap: !enabled
                   ? null
                   : () async {
                       if (!await confirmAction(
                             context,
-                            s('regenerate'),
-                            s('recoveryHint'),
+                            s.regenerate,
+                            s.recoveryHint,
                             destructive: true,
                           ) ||
                           !context.mounted) {
@@ -433,7 +433,7 @@ class SecurityScreen extends ConsumerWidget {
                             .toList();
                         await showAppSheet<void>(
                           context,
-                          title: s('recoveryCodes'),
+                          title: s.recoveryCodes,
                           dismissible: false,
                           builder: (_) => AccountIdentityGuard(
                             identity: identity,
@@ -453,14 +453,14 @@ class SecurityScreen extends ConsumerWidget {
                 Icons.delete_forever,
                 color: Theme.of(context).colorScheme.error,
               ),
-              title: Text(s('deleteAccount')),
+              title: Text(s.deleteAccount),
               onTap: !enabled
                   ? null
                   : () async {
                       if (!await confirmAction(
                             context,
-                            s('deleteAccount'),
-                            s('deleteHint'),
+                            s.deleteAccount,
+                            s.deleteHint,
                             destructive: true,
                           ) ||
                           !context.mounted) {
@@ -500,16 +500,16 @@ class _RecoveryCodesState extends State<_RecoveryCodes> {
   Widget build(BuildContext context) => PopScope(
     canPop: saved,
     child: AppSheetPage(
-      title: context.strings('recoveryCodes'),
+      title: context.strings.recoveryCodes,
       actions: [
         LiquidGlassAction(
           id: 'recovery-continue',
-          label: context.strings('continue'),
+          label: context.strings.continueAction,
           onPressed: saved ? () => Navigator.pop(context) : null,
         ),
       ],
       children: [
-        Text(context.strings('recoveryHint')),
+        Text(context.strings.recoveryHint),
         const SizedBox(height: 16),
         SelectableText(widget.codes.join('\n'), style: appMono),
         Align(
@@ -518,14 +518,14 @@ class _RecoveryCodesState extends State<_RecoveryCodes> {
             onPressed: () =>
                 Clipboard.setData(ClipboardData(text: widget.codes.join('\n'))),
             icon: const Icon(Icons.copy),
-            label: Text(context.strings('copy')),
+            label: Text(context.strings.copy),
           ),
         ),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           value: saved,
           onChanged: (value) => setState(() => saved = value ?? false),
-          title: Text(context.strings('savedCodes')),
+          title: Text(context.strings.savedCodes),
         ),
       ],
     ),
@@ -560,15 +560,17 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final account = ref.watch(accountProvider), s = AccountStrings.of(context);
+    final account = ref.watch(accountProvider), s = context.strings;
     return Scaffold(
       appBar: appNavigationBar(
         context,
-        title: context.strings(widget.sessions ? 'loginSessions' : 'activity'),
+        title: widget.sessions
+            ? context.strings.loginSessions
+            : context.strings.activity,
         actions: [
           LiquidGlassAction(
             id: 'refresh',
-            label: s('refresh'),
+            label: s.refresh,
             onPressed: _identity.valid ? () => setState(_load) : null,
             icon: Icons.refresh,
             sfSymbol: 'arrow.clockwise',
@@ -596,7 +598,7 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
             if (snapshot.data!.isEmpty) {
               return EmptyState(
                 icon: Icons.history,
-                message: context.strings('empty'),
+                message: context.strings.empty,
               );
             }
             return ListView.builder(
@@ -604,17 +606,17 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
               itemBuilder: (context, index) {
                 final item = snapshot.data![index];
                 final label = widget.sessions
-                    ? '${s.session(item)}${item['current'] == true ? ' · ${context.strings('current')}' : ''}'
-                    : s.event(item['type']);
+                    ? '${s.sessionClient(item)}${item['current'] == true ? ' · ${context.strings.current}' : ''}'
+                    : s.accountEvent(item['type']);
                 final detail = widget.sessions
-                    ? '${s('created')}: ${displayTime(context, item['createdAt'])}\n${s('expires')}: ${displayTime(context, item['expiresAt'])}'
+                    ? '${s.created}: ${displayTime(context, item['createdAt'])}\n${s.expires}: ${displayTime(context, item['expiresAt'])}'
                     : '${displayTime(context, item['at'])}${item['deviceId'] is String ? '\n${item['deviceId']}' : ''}';
                 return ListTile(
                   title: Text(label),
                   subtitle: Text(detail),
                   trailing: widget.sessions
                       ? IconButton(
-                          tooltip: context.strings('revoke'),
+                          tooltip: context.strings.revoke,
                           icon: const Icon(Icons.logout),
                           onPressed:
                               account.busy ||
@@ -624,8 +626,8 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
                               : () async {
                                   if (!await confirmAction(
                                         context,
-                                        context.strings('revoke'),
-                                        '$label\n\n${s('sessionHint')}',
+                                        context.strings.revoke,
+                                        '$label\n\n${s.sessionHint}',
                                         destructive: true,
                                       ) ||
                                       !context.mounted ||

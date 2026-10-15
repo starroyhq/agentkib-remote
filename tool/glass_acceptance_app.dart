@@ -3,9 +3,9 @@
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'preview_app.dart' as pages;
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 Future<void> main() async {
   if (!kDebugMode ||
@@ -65,7 +65,7 @@ class _GlassAcceptanceAppState extends State<GlassAcceptanceApp> {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: const Locale('en', 'US'),
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     navigatorObservers: [_observer],
     theme: _theme(Brightness.light),
     darkTheme: _theme(Brightness.dark),

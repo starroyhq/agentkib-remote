@@ -8,7 +8,6 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/pickers.dart';
 import 'artifact_preview_screen.dart';
-import 'content_strings.dart';
 import 'files_controller.dart';
 import '../ui/tokens.dart';
 
@@ -62,19 +61,19 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
       return Scaffold(
         appBar: appNavigationBar(
           context,
-          title: s('files'),
+          title: s.files,
           actions: [
             LiquidGlassAction(
               id: 'files-refresh',
               onPressed: model.busy || !model.current ? null : model.load,
-              label: s('refresh'),
+              label: s.refresh,
               icon: Icons.refresh,
               sfSymbol: 'arrow.clockwise',
             ),
           ],
         ),
         body: !model.current
-            ? EmptyState(icon: Icons.lock_outline, message: s('hostChanged'))
+            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
             : RefreshIndicator(
                 onRefresh: model.load,
                 child: ListView(
@@ -108,7 +107,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
                         model.workspaces.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(32),
-                        child: Center(child: Text(s('empty'))),
+                        child: Center(child: Text(s.empty)),
                       ),
                   ],
                 ),
@@ -189,14 +188,14 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      String c(String key) => contentString(context, key);
+      final c = context.strings;
       final items = tab == 'directory'
           ? model.listing?.entries ?? <ArtifactEntry>[]
           : model.artifacts;
       return Scaffold(
         appBar: appNavigationBar(
           context,
-          title: s('files'),
+          title: s.files,
           actions: [
             LiquidGlassAction(
               id: 'files-workspaces',
@@ -208,21 +207,21 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                         builder: (_) => FilesScreen(host: widget.host),
                       ),
                     ),
-              label: s('workspace'),
+              label: s.workspace,
               icon: Icons.drive_file_move_outline,
               sfSymbol: 'folder',
             ),
             LiquidGlassAction(
               id: 'files-refresh',
               onPressed: model.busy || !model.current ? null : _load,
-              label: s('refresh'),
+              label: s.refresh,
               icon: Icons.refresh,
               sfSymbol: 'arrow.clockwise',
             ),
           ],
         ),
         body: !model.current
-            ? EmptyState(icon: Icons.lock_outline, message: s('hostChanged'))
+            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
             : Column(
                 children: [
                   Padding(
@@ -236,17 +235,14 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                       segments: [
                         LiquidGlassSegment(
                           value: 'directory',
-                          label: c('directory'),
+                          label: c.directory,
                         ),
                         if (widget.sessionId != null)
                           LiquidGlassSegment(
                             value: 'artifacts',
-                            label: c('artifacts'),
+                            label: c.artifacts,
                           ),
-                        LiquidGlassSegment(
-                          value: 'changes',
-                          label: c('changes'),
-                        ),
+                        LiquidGlassSegment(value: 'changes', label: c.changes),
                       ],
                       selected: tab,
                       onChanged: (value) {
@@ -263,17 +259,14 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                       child: ListView(
                         padding: const EdgeInsets.all(AppSpace.gutter),
                         children: [
-                          Text(c('diffNote')),
+                          Text(c.diffNote),
                           AppPickerField<String>(
-                            label: c('changes'),
+                            label: c.changes,
                             value: kind,
                             choices: {
-                              for (final value in [
-                                'worktree',
-                                'staged',
-                                'commit',
-                              ])
-                                value: c(value),
+                              'worktree': c.worktree,
+                              'staged': c.staged,
+                              'commit': c.commit,
                             },
                             onChanged: (value) {
                               setState(() => kind = value);
@@ -287,7 +280,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                   child: TextField(
                                     controller: commit,
                                     decoration: InputDecoration(
-                                      labelText: c('commitId'),
+                                      labelText: c.commitId,
                                     ),
                                     maxLength: 64,
                                     autocorrect: false,
@@ -296,7 +289,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                 ),
                                 IconButton(
                                   onPressed: _load,
-                                  tooltip: s('open'),
+                                  tooltip: s.open,
                                   icon: const Icon(Icons.arrow_forward),
                                 ),
                               ],
@@ -310,7 +303,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: Text(
-                                  c('diffLimited'),
+                                  c.diffLimited,
                                   style: TextStyle(
                                     color: Theme.of(context).colorScheme.error,
                                   ),
@@ -344,9 +337,9 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                 style: appMono.copyWith(fontSize: 12),
                               )
                             else
-                              Text(s('empty')),
+                              Text(s.empty),
                           ] else if (!model.busy && model.error == null)
-                            Text(s('empty')),
+                            Text(s.empty),
                         ],
                       ),
                     )
@@ -370,7 +363,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                 leading: const Icon(
                                   Icons.drive_folder_upload_outlined,
                                 ),
-                                title: Text(c('parent')),
+                                title: Text(c.parent),
                                 onTap: model.busy
                                     ? null
                                     : () => model.list(
@@ -392,7 +385,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                 ),
                                 subtitle: Text(
                                   entry.kind == 'directory'
-                                      ? c('directory')
+                                      ? c.directory
                                       : '${formatBytes(entry.size)} · ${displayTime(context, entry.modifiedAt)}',
                                 ),
                                 trailing: const Icon(
@@ -406,7 +399,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                 model.error == null)
                               Padding(
                                 padding: const EdgeInsets.all(32),
-                                child: Center(child: Text(s('empty'))),
+                                child: Center(child: Text(s.empty)),
                               ),
                             if (tab == 'artifacts' && model.cursor != null)
                               Padding(
@@ -415,7 +408,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                                   onPressed: model.busy
                                       ? null
                                       : () => model.loadArtifacts(more: true),
-                                  child: Text(c('more')),
+                                  child: Text(c.more),
                                 ),
                               ),
                           ],

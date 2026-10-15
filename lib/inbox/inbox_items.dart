@@ -90,7 +90,7 @@ class InboxItems extends StatelessWidget {
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: s('needsYou')),
+                  TextSpan(text: s.needsYou),
                   if (count > 0)
                     TextSpan(
                       text: '  $count',
@@ -106,7 +106,7 @@ class InboxItems extends StatelessWidget {
           Padding(padding: const EdgeInsets.only(bottom: 12), child: card),
         if (inbox.overflow > 0)
           Text(
-            s('inboxOverflow').replaceAll('{n}', '${inbox.overflow}'),
+            s.inboxOverflow(inbox.overflow),
             key: const ValueKey('inbox-overflow'),
             style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
           ),
@@ -171,7 +171,7 @@ class _ApprovalItem extends StatelessWidget {
           ),
         if (once != null)
           ApprovalDecision(
-            s('allowOnce'),
+            s.allowOnce,
             ApprovalDecisionRole.allow,
             current ? () => _send(context, once) : null,
           ),
@@ -209,7 +209,7 @@ class _QuestionItem extends StatelessWidget {
       request: question,
       agent: controller.session.agent,
       title: _title(controller),
-      subtitle: _subtitle(context, controller, s('questionKind')),
+      subtitle: _subtitle(context, controller, s.questionKind),
       enabled: current,
       supported: questionRenderable(question),
       onSubmit: send,
@@ -239,13 +239,13 @@ class _DoneCard extends StatelessWidget {
         ? colors.neutral
         : colors.completed;
     final title = switch (done.outcome) {
-      InboxOutcome.allowed => s('doneAllowed'),
-      InboxOutcome.denied => s('doneDenied'),
-      InboxOutcome.answered => s('doneAnswered'),
+      InboxOutcome.allowed => s.doneAllowed,
+      InboxOutcome.denied => s.doneDenied,
+      InboxOutcome.answered => s.doneAnswered,
     };
     final scope = switch (done.scope) {
-      'session' => s('scopeSession'),
-      'persistent' => s('scopePersistent'),
+      'session' => s.scopeSession,
+      'persistent' => s.scopePersistent,
       _ => null,
     };
     final session = done.session.title.isEmpty
@@ -297,7 +297,7 @@ class _DoneCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                s('leavingSoon'),
+                s.leavingSoon,
                 style: AppText.meta.copyWith(color: colors.textTertiary),
               ),
             ],
@@ -332,7 +332,7 @@ class _FailedCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    s('inboxLoadFailed'),
+                    s.inboxLoadFailed,
                     style: AppText.meta.copyWith(color: colors.textSecondary),
                   ),
                 ],
@@ -340,7 +340,7 @@ class _FailedCard extends StatelessWidget {
             ),
             OutlinedButton(
               onPressed: controller.valid ? controller.initialize : null,
-              child: Text(s('refresh')),
+              child: Text(s.refresh),
             ),
           ],
         ),

@@ -4,6 +4,7 @@ import 'package:agentkib_remote/ui/agent_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 const _agents = {
   'codex': 'Codex',
@@ -51,6 +52,7 @@ void main() {
     for (final brightness in Brightness.values) {
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           theme: ThemeData(brightness: brightness),
           home: Scaffold(
             body: Row(
@@ -92,6 +94,7 @@ void main() {
       try {
         await tester.pumpWidget(
           const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             home: Scaffold(
               body: Column(
                 children: [

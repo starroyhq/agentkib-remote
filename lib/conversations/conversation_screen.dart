@@ -264,7 +264,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            context.strings(result.accepted ? 'accepted' : 'uncertain'),
+            result.accepted
+                ? context.strings.accepted
+                : context.strings.uncertain,
           ),
         ),
       );
@@ -298,7 +300,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          context.strings(result.accepted ? 'accepted' : 'uncertain'),
+          result.accepted
+              ? context.strings.accepted
+              : context.strings.uncertain,
         ),
       ),
     );
@@ -310,20 +314,20 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       context: context,
       useRootNavigator: true,
       style: LiquidGlassAlertStyle.actionSheet,
-      title: Text(context.strings('attach')),
+      title: Text(context.strings.attach),
       actions: [
         LiquidGlassAlertAction(
           icon: Icons.insert_drive_file_outlined,
-          label: context.strings('attach'),
+          label: context.strings.attach,
           value: 'files',
         ),
         LiquidGlassAlertAction(
           icon: Icons.photo_outlined,
-          label: context.strings('photo'),
+          label: context.strings.photo,
           value: 'photo',
         ),
         LiquidGlassAlertAction(
-          label: context.strings('cancel'),
+          label: context.strings.cancel,
           value: 'cancel',
           cancel: true,
         ),
@@ -414,7 +418,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       if (controller.host.access?.historySearch == true)
         LiquidGlassAction(
           id: 'conversation-history',
-          label: s('historySearch'),
+          label: s.historySearch,
           sfSymbol: 'magnifyingglass',
           icon: Icons.manage_search,
           onPressed: controller.valid ? _history : null,
@@ -422,7 +426,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       if (access?.files == true)
         LiquidGlassAction(
           id: 'conversation-files',
-          label: s('files'),
+          label: s.files,
           sfSymbol: 'folder',
           icon: Icons.folder_open_outlined,
           onPressed: !controller.valid
@@ -440,7 +444,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         ),
       LiquidGlassAction(
         id: 'conversation-controls',
-        label: s('controls'),
+        label: s.controls,
         sfSymbol: 'ellipsis',
         icon: Icons.more_horiz,
         onPressed: !controller.valid
@@ -459,7 +463,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           children: [
             _ConversationHeader(
               title: widget.session.title.isEmpty
-                  ? s('sessions')
+                  ? s.sessions
                   : widget.session.title,
               agent: widget.session.agent,
               detail:
@@ -477,10 +481,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               const LinearProgressIndicator(minHeight: 2),
             if (!controller.valid)
               Expanded(
-                child: EmptyState(
-                  icon: Icons.link_off,
-                  message: s('hostChanged'),
-                ),
+                child: EmptyState(icon: Icons.link_off, message: s.hostChanged),
               )
             else ...[
               if (controller.error != null)
@@ -493,10 +494,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               if (controller.pending.isNotEmpty || controller.hasUncertainSend)
                 AppBanner(
                   icon: Icons.pending_actions,
-                  title: s('pendingRequests'),
-                  subtitle: s('pendingHint'),
+                  title: s.pendingRequests,
+                  subtitle: s.pendingHint,
                   trailing: IconButton(
-                    tooltip: s('reconcile'),
+                    tooltip: s.reconcile,
                     onPressed: controller.acting
                         ? null
                         : () => perform(context, controller.reconcile),
@@ -509,7 +510,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 AppBanner(
                   icon: Icons.pending_actions,
                   title:
-                      '${s('approvals')} (${live!.approvals.length + live.questions.length})',
+                      '${s.approvals} (${live!.approvals.length + live.questions.length})',
                   trailing: const Icon(
                     Icons.chevron_right,
                     size: AppIconSize.small,
@@ -547,7 +548,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                       onPressed: controller.loadingMore
                                           ? null
                                           : _more,
-                                      child: Text(s('loadMore')),
+                                      child: Text(s.loadMore),
                                     ),
                                   );
                           }
@@ -579,11 +580,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         right: 8,
                         bottom: 8,
                         child: Tooltip(
-                          message: s('jumpLatest'),
+                          message: s.jumpLatest,
                           child: LiquidGlassButton.icon(
                             icon: Icons.arrow_downward,
                             sfSymbol: 'arrow.down',
-                            semanticLabel: s('jumpLatest'),
+                            semanticLabel: s.jumpLatest,
                             onPressed: _bottom,
                           ),
                         ),
@@ -600,9 +601,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      ComposerStrings.of(
-                        context,
-                      ).status(controller.composerAvailability),
+                      context.strings.composerStatus(
+                        controller.composerAvailability,
+                      ),
                       key: const ValueKey('composer-status'),
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
@@ -619,7 +620,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         ),
                       ),
                       IconButton(
-                        tooltip: s('cancel'),
+                        tooltip: s.cancel,
                         onPressed: controller.uploadCancellation?.cancel,
                         icon: const Icon(Icons.close),
                       ),
@@ -648,7 +649,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         for (final item in controller.references)
                           InputChip(
                             label: Text(
-                              '${s('reference')} · ${item.recordId}',
+                              '${s.reference} · ${item.recordId}',
                               maxLines: 1,
                             ),
                             onDeleted: controller.acting
@@ -657,7 +658,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           ),
                         for (final id in controller.resourceIds)
                           InputChip(
-                            label: Text(s('resources')),
+                            label: Text(s.resources),
                             onDeleted: controller.acting
                                 ? null
                                 : () => controller.toggleResource(id),
@@ -686,7 +687,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           enabled: !controller.acting,
                           textInputAction: TextInputAction.newline,
                           decoration: InputDecoration(
-                            hintText: s('message'),
+                            hintText: s.message,
                             counterText: '',
                             filled: false,
                             border: InputBorder.none,
@@ -707,7 +708,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                 if (access?.attachments == true)
                                   LiquidGlassAction(
                                     id: 'composer-attach',
-                                    label: s('attach'),
+                                    label: s.attach,
                                     sfSymbol: 'plus',
                                     icon: Icons.add,
                                     onPressed: canAttach ? _attach : null,
@@ -718,7 +719,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                     true)
                                   LiquidGlassAction(
                                     id: 'composer-resources',
-                                    label: s('resources'),
+                                    label: s.resources,
                                     sfSymbol: 'folder',
                                     icon: Icons.folder_open_outlined,
                                     onPressed: controller.canControl
@@ -738,10 +739,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                             _draftActions()
                           else if (controller.canStop)
                             Tooltip(
-                              message: s('stop'),
+                              message: s.stop,
                               child: LiquidGlassButton(
                                 key: const ValueKey('composer-stop'),
-                                semanticLabel: s('stop'),
+                                semanticLabel: s.stop,
                                 sfSymbol: 'stop.fill',
                                 prominent: true,
                                 onPressed: () => perform(
@@ -753,10 +754,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                             )
                           else
                             Tooltip(
-                              message: s('send'),
+                              message: s.send,
                               child: LiquidGlassButton(
                                 key: const ValueKey('composer-send'),
-                                semanticLabel: s('send'),
+                                semanticLabel: s.send,
                                 sfSymbol: 'arrow.up',
                                 prominent: true,
                                 onPressed:
@@ -793,7 +794,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _draftActions() {
     final s = context.strings;
-    final label = ComposerStrings.of(context)['draftActions'];
+    final label = s.draftActions;
     return LiquidGlassMenuButton<String>(
       key: const ValueKey('composer-submit-menu'),
       semanticLabel: label,
@@ -806,7 +807,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           if (controller.capabilities?.features.containsKey(action) == true)
             LiquidGlassMenuItem(
               value: action,
-              label: ComposerStrings.of(context)[action],
+              label: action == 'steer' ? s.steer : s.queueAdd,
               enabled:
                   controller.canSubmitDraft(action) &&
                   controller.validDraft(composer.text) &&
@@ -839,7 +840,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             if (controller.canStop)
               LiquidGlassAction(
                 id: 'composer-stop',
-                label: s('stop'),
+                label: s.stop,
                 icon: Icons.stop,
                 sfSymbol: 'stop.fill',
                 onPressed: () => perform(
@@ -850,7 +851,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             else
               LiquidGlassAction(
                 id: 'composer-send',
-                label: s('send'),
+                label: s.send,
                 icon: Icons.arrow_upward,
                 sfSymbol: 'arrow.up',
                 onPressed:
@@ -891,13 +892,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   String _modelLabel(BuildContext context) {
-    final s = ComposerStrings.of(context);
+    final s = context.strings;
     final settings = controller.effectiveSettings;
     final current = settings?.current;
     return [
-      current?.modelId ?? s['unknownModel'],
+      current?.modelId ?? s.unknownModel,
       if (current?.effort?.isNotEmpty == true) current!.effort!,
-      if (settings?.applicationStatus == 'pending') s['pendingModel'],
+      if (settings?.applicationStatus == 'pending') s.pendingModel,
     ].join(' · ');
   }
 }
@@ -1019,10 +1020,10 @@ class SafeMarkdown extends StatelessWidget {
             child: Image.network(
               uri.toString(),
               semanticLabel: alt,
-              errorBuilder: (_, _, _) => Text(alt ?? context.strings('photo')),
+              errorBuilder: (_, _, _) => Text(alt ?? context.strings.photo),
             ),
           )
-        : Text(alt ?? context.strings('photo')),
+        : Text(alt ?? context.strings.photo),
     styleSheet: appMarkdownStyle(context),
   );
 }
@@ -1133,47 +1134,26 @@ class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
       ? 'ready'
       : 'unavailable';
   String copy(String key, {BuildContext? from}) {
-    final locale = Localizations.localeOf(from ?? context);
-    final index = locale.languageCode == 'ja'
-        ? 3
-        : locale.languageCode == 'zh'
-        ? (locale.scriptCode == 'Hant' ||
-                  ['TW', 'HK', 'MO'].contains(locale.countryCode)
-              ? 2
-              : 1)
-        : 0;
-    return {
-      'ready': ['Latest report', '最新报告', '最新報告', '最新のレポート'],
-      'stale': ['Previous report', '历史报告', '歷史報告', '以前のレポート'],
-      'pending': ['Waiting for report', '等待报告', '等待報告', 'レポート待ち'],
-      'unavailable': ['Unavailable', '不可用', '不可用', '利用不可'],
-      'compacting': ['Compacting', '正在压缩上下文', '正在壓縮上下文', 'コンテキストを圧縮中'],
-      'offline': [
-        'Disconnected. These values are from an earlier report',
-        '连接已断开，以下数值来自历史报告',
-        '連線已中斷，以下數值來自歷史報告',
-        '切断されています。値は以前のレポートです',
-      ],
-      'tokens': [
-        'Tokens used / context window',
-        '已用 Token / 上下文窗口',
-        '已用 Token / 上下文視窗',
-        '使用トークン / コンテキスト上限',
-      ],
-    }[key]![index];
+    final s = (from ?? context).strings;
+    return switch (key) {
+      'ready' => s.contextReportReady,
+      'stale' => s.contextReportStale,
+      'pending' => s.contextReportPending,
+      'compacting' => s.contextReportCompacting,
+      'offline' => s.contextReportOffline,
+      'tokens' => s.contextReportTokens,
+      _ => s.contextReportUnavailable,
+    };
   }
 
   void details() => showLiquidGlassAlert<bool>(
     context: context,
-    title: Text(context.strings('contextUsage')),
-    semanticLabel: context.strings('contextUsage'),
+    title: Text(context.strings.contextUsage),
+    semanticLabel: context.strings.contextUsage,
     content: ListenableBuilder(
       listenable: widget.controller,
       builder: (dialogContext, _) => !widget.controller.valid
-          ? Text(
-              dialogContext.strings('hostChanged'),
-              textAlign: TextAlign.center,
-            )
+          ? Text(dialogContext.strings.hostChanged, textAlign: TextAlign.center)
           : Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1224,7 +1204,7 @@ class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
   Widget build(BuildContext context) => status == 'unavailable'
       ? const SizedBox.shrink()
       : Tooltip(
-          message: context.strings('contextUsage'),
+          message: context.strings.contextUsage,
           child: TextButton.icon(
             onPressed: widget.controller.valid ? details : null,
             icon: const Icon(Icons.speed_outlined, size: AppIconSize.tiny),
@@ -1286,7 +1266,7 @@ class MessageCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(left: 6),
                     child: Text(
-                      context.strings(item.toolStatus!),
+                      context.strings.toolStatusLabel(item.toolStatus!),
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -1330,7 +1310,7 @@ class MessageCard extends StatelessWidget {
                   if (item.content.length > 40000)
                     TextButton(
                       onPressed: () => _details(context),
-                      child: Text(context.strings('details')),
+                      child: Text(context.strings.details),
                     ),
                   if (item.attachmentCount > 0)
                     Padding(
@@ -1342,7 +1322,7 @@ class MessageCard extends StatelessWidget {
                     ),
                   if (item.truncated)
                     Text(
-                      context.strings('truncated'),
+                      context.strings.truncated,
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                 ],
@@ -1365,13 +1345,13 @@ class _MessageDetails extends StatelessWidget {
       appBar: appNavigationBar(
         context,
         title: controller?.valid == false
-            ? context.strings('details')
-            : item.toolName ?? context.strings('details'),
+            ? context.strings.details
+            : item.toolName ?? context.strings.details,
       ),
       body: controller?.valid == false
           ? EmptyState(
               icon: Icons.lock_outline,
-              message: context.strings('hostChanged'),
+              message: context.strings.hostChanged,
             )
           : ListView(
               padding: const EdgeInsets.all(AppSpace.gutter),
@@ -1379,7 +1359,7 @@ class _MessageDetails extends StatelessWidget {
                 if (item.truncated)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(context.strings('truncated')),
+                    child: Text(context.strings.truncated),
                   ),
                 SelectableText(item.content, style: appMono),
               ],
@@ -1408,13 +1388,13 @@ class _ResourcePickerState extends State<ResourcePicker> {
   );
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: appNavigationBar(context, title: context.strings('resources')),
+    appBar: appNavigationBar(context, title: context.strings.resources),
     body: ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) => !widget.controller.valid
           ? EmptyState(
               icon: Icons.link_off,
-              message: context.strings('hostChanged'),
+              message: context.strings.hostChanged,
             )
           : FutureBuilder<SessionResources>(
               future: data,
@@ -1449,7 +1429,7 @@ class _ResourcePickerState extends State<ResourcePicker> {
                         ),
                         title: Text(item.name),
                         subtitle: !item.available
-                            ? Text(context.strings('unsupported'))
+                            ? Text(context.strings.unsupported)
                             : null,
                         trailing: item.navigationId != null
                             ? const Icon(

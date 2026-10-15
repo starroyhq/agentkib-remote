@@ -37,12 +37,12 @@ class VerifyCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          title ?? s('pendingRequests'),
+          title ?? s.pendingRequests,
           style: AppText.rowTitle.copyWith(color: colors.textPrimary),
         ),
         const SizedBox(height: 2),
         Text(
-          message ?? s('pendingHint'),
+          message ?? s.pendingHint,
           style: AppText.meta.copyWith(
             height: 1.45,
             color: colors.textSecondary,
@@ -52,7 +52,7 @@ class VerifyCard extends StatelessWidget {
     );
     final button = OutlinedButton(
       onPressed: onVerify,
-      child: Text(s('reconcile')),
+      child: Text(s.reconcile),
     );
     return Card(
       child: Padding(

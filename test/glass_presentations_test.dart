@@ -1,8 +1,8 @@
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('confirmation cancel and back never authorize an action', (
@@ -14,6 +14,7 @@ void main() {
     final results = <bool>[];
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         navigatorKey: root,
         navigatorObservers: [observer],
         home: Navigator(
@@ -85,7 +86,7 @@ void main() {
               darkTheme: ThemeData.dark(),
               locale: locale,
               supportedLocales: [locale],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
               navigatorObservers: [observer],
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(

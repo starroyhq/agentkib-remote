@@ -11,6 +11,7 @@ import 'support/fakes.dart';
 import 'support/glass_back.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'support/sheet_actions.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 void main() {
   late HostRepository host;
@@ -44,6 +45,7 @@ void main() {
       ProviderScope(
         overrides: [hostProvider.overrideWith((ref) => host)],
         child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           builder: textScale == 1
               ? null
               : (context, child) => MediaQuery(
@@ -162,7 +164,10 @@ void main() {
       await c.initialize();
       client.ready();
       await tester.pumpWidget(
-        MaterialApp(home: InteractionScreen(controller: c)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InteractionScreen(controller: c),
+        ),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Choose targets'));
@@ -264,7 +269,10 @@ void main() {
       await c.initialize();
       client.ready();
       await tester.pumpWidget(
-        MaterialApp(home: InteractionScreen(controller: c)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InteractionScreen(controller: c),
+        ),
       );
       await tester.pumpAndSettle();
       final details = tester
@@ -304,6 +312,7 @@ void main() {
       client.ready();
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: Scaffold(body: ContextUsageIndicator(controller: c)),
         ),
       );

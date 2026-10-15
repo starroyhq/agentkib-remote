@@ -8,15 +8,22 @@ import 'tokens.dart';
 
 /// The state of the current computer as the switcher reports it.
 enum ComputerConnection {
-  online(StatusTone.completed, 'online'),
-  connecting(StatusTone.running, 'connecting'),
-  pairing(StatusTone.waiting, 'awaitingPairing'),
-  offline(StatusTone.neutral, 'offline');
+  online(StatusTone.completed),
+  connecting(StatusTone.running),
+  pairing(StatusTone.waiting),
+  offline(StatusTone.neutral);
 
-  const ComputerConnection(this.tone, this._label);
+  const ComputerConnection(this.tone);
   final StatusTone tone;
-  final String _label;
-  String label(BuildContext context) => context.strings(_label);
+  String label(BuildContext context) {
+    final s = context.strings;
+    return switch (this) {
+      online => s.online,
+      connecting => s.connecting,
+      pairing => s.awaitingPairing,
+      offline => s.offline,
+    };
+  }
 }
 
 /// The capsule under a tab's large title naming the current computer and
@@ -117,7 +124,7 @@ class _ComputerSwitcherState extends State<ComputerSwitcher> {
       button: true,
       enabled: enabled,
       label: '${widget.name}, $state',
-      hint: s('switchComputer'),
+      hint: s.switchComputer,
       excludeSemantics: true,
       onTap: widget.onPressed,
       child: GestureDetector(

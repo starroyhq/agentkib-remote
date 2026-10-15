@@ -1,7 +1,7 @@
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 Future<String> _format(
   WidgetTester tester,
@@ -14,7 +14,7 @@ Future<String> _format(
     MaterialApp(
       locale: locale,
       supportedLocales: [locale],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: Builder(
         builder: (context) {
           text = displayTime(context, value, now: now);

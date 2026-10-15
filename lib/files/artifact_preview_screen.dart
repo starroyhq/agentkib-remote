@@ -17,7 +17,6 @@ import '../ui/common.dart';
 import '../ui/markdown.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
-import 'content_strings.dart';
 import '../ui/tokens.dart';
 
 class ArtifactPreviewScreen extends StatefulWidget {
@@ -104,14 +103,14 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      String c(String key) => contentString(context, key);
+      final c = context.strings;
       final code = model.error is ApiException
           ? (model.error as ApiException).code
           : '';
       return Scaffold(
         appBar: appNavigationBar(
           context,
-          title: model.current ? widget.entry.name : s('files'),
+          title: model.current ? widget.entry.name : s.files,
           actions: [
             LiquidGlassAction(
               id: 'preview-refresh',
@@ -119,14 +118,14 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                   model.busy || model.exporting || _exporting || !model.current
                   ? null
                   : model.load,
-              label: s('refresh'),
+              label: s.refresh,
               icon: Icons.refresh,
               sfSymbol: 'arrow.clockwise',
             ),
           ],
         ),
         body: !model.current
-            ? EmptyState(icon: Icons.lock_outline, message: s('hostChanged'))
+            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
             : Column(
                 children: [
                   if (model.busy) const LinearProgressIndicator(),
@@ -144,13 +143,11 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                               code == 'artifact_changed' ||
                               code == 'artifact_too_large'
                           ? Text(
-                              c(
-                                code == 'artifact_expired'
-                                    ? 'previewExpired'
-                                    : code == 'artifact_changed'
-                                    ? 'fileChanged'
-                                    : 'largeFile',
-                              ),
+                              code == 'artifact_expired'
+                                  ? c.previewExpired
+                                  : code == 'artifact_changed'
+                                  ? c.fileChanged
+                                  : c.largeFile,
                             )
                           : ErrorNotice(model.error!),
                     ),
@@ -168,7 +165,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                                 ? null
                                 : () => _export(false),
                             icon: const Icon(Icons.save_alt),
-                            label: Text(c('saveFile')),
+                            label: Text(c.saveFile),
                           ),
                           FilledButton.icon(
                             onPressed:
@@ -176,7 +173,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                                 ? null
                                 : () => _export(true),
                             icon: const Icon(Icons.ios_share),
-                            label: Text(c('shareFile')),
+                            label: Text(c.shareFile),
                           ),
                         ],
                       ),
@@ -241,7 +238,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       }
       return EmptyState(
         icon: Icons.insert_drive_file_outlined,
-        message: contentString(context, 'previewLimited'),
+        message: context.strings.previewLimited,
       );
     }
     return const SizedBox.shrink();
@@ -405,7 +402,9 @@ class _MediaPreviewState extends State<_MediaPreview>
             ),
             IconButton(
               onPressed: state.isPlaying ? value.pause : value.play,
-              tooltip: context.strings(state.isPlaying ? 'pause' : 'start'),
+              tooltip: state.isPlaying
+                  ? context.strings.pause
+                  : context.strings.start,
               icon: Icon(state.isPlaying ? Icons.pause : Icons.play_arrow),
             ),
           ],

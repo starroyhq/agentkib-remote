@@ -1,0 +1,70 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/core/strings.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Set<String> _messages(String locale) {
+  final arb =
+      jsonDecode(File('lib/l10n/app_$locale.arb').readAsStringSync())
+          as Map<String, Object?>;
+  return arb.keys.where((key) => !key.startsWith('@')).toSet();
+}
+
+void main() {
+  test('every language defines every message of the English template', () {
+    final template = _messages('en');
+    for (final locale in ['zh', 'zh_Hant', 'ja']) {
+      expect(_messages(locale), template, reason: locale);
+    }
+  });
+
+  test('the app locales pick their own text', () {
+    String computers(Locale locale) => lookupAppLocalizations(locale).computers;
+    expect(computers(const Locale('en')), 'Computers');
+    expect(
+      computers(
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+      ),
+      '电脑',
+    );
+    expect(
+      computers(
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      ),
+      '電腦',
+    );
+    expect(computers(const Locale('ja')), 'コンピュータ');
+  });
+
+  test('English counts read in the singular for one', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(en.sessionCount(1), '1 conversation');
+    expect(en.sessionCount(3), '3 conversations');
+    expect(en.filesCount(1), '1 file');
+    expect(en.filesCount(2), '2 files');
+    expect(en.inboxOverflow(1), startsWith('1 more conversation is'));
+    expect(en.inboxOverflow(4), startsWith('4 more conversations are'));
+    final zh = lookupAppLocalizations(const Locale('zh'));
+    expect(zh.sessionCount(1), '1 个会话');
+    expect(zh.filesCount(2), '2 个文件');
+  });
+
+  test('error codes map to their message, others to a generic one', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(
+      en.errorText(const ApiException('stale_revision')),
+      en.staleRevision,
+    );
+    expect(
+      en.errorText(Exception('request_in_progress')),
+      en.requestInProgress,
+    );
+    expect(
+      en.errorText(const ApiException('not_a_known_code')),
+      en.requestFailed,
+    );
+  });
+}

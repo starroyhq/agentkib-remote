@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 import 'support/glass_back.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 // These tests validate the app's real screens with synthetic state. Widget
 // tests use the Flutter renderer; UIKit composition is a separate device check.
@@ -208,6 +209,7 @@ void main() {
               brightness: value.$1,
             );
             return MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
               navigatorObservers: [observer],
               theme: ThemeData(colorScheme: scheme),
               builder: (context, child) => LiquidGlassTheme(

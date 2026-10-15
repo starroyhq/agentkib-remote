@@ -1,7 +1,7 @@
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 const appLocales = [
   Locale('en'),
@@ -39,7 +39,7 @@ Future<void> pumpComponent(
           : ThemeMode.light,
       locale: locale,
       supportedLocales: appLocales,
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       builder: (context, page) => MediaQuery(
         data: MediaQuery.of(
           context,

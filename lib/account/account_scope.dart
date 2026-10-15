@@ -38,13 +38,13 @@ class AccountIdentityGuard extends StatelessWidget {
     listenable: identity.repository,
     builder: (context, _) {
       if (identity.valid) return child;
-      final message = context.strings('authentication_required');
+      final message = context.strings.authenticationRequired;
       return dialog
           ? AppSheetPage(
               actions: [
                 LiquidGlassAction(
                   id: 'identity-close',
-                  label: context.strings('close'),
+                  label: context.strings.close,
                   onPressed: () => Navigator.pop(context),
                 ),
               ],

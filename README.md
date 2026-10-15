@@ -54,6 +54,7 @@ dependency_overrides:
 - `lib/hosts/`：独立电脑凭据、配对、目录、切换与权限撤销。
 - `lib/conversations/`：分页聊天、可靠控制、审批、问答和高级操作。
 - `lib/files/`、`lib/history/`：主机签发的文件引用与预览、历史搜索和上下文引用。
+- `lib/l10n/`：四语言界面文案（`app_en.arb` 为模板），由 `flutter gen-l10n` 生成 `AppLocalizations`；生成的 Dart 文件不入库，`flutter pub get`、`run`、`build`、`test` 会自动重新生成。
 - `packages/agentkib_client/`：纯 Dart HTTP/SSE 客户端、协议 v2 归约器、历史合并和请求回执。
 - `flutter_adaptive_liquid_glass`：独立仓库的原生/fallback 玻璃组件、iOS 桥接、测试与双端示例；业务代码不依赖上游类型。
 

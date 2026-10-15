@@ -12,7 +12,6 @@ import '../ui/common.dart';
 import 'computer_switcher_sheet.dart';
 import 'computers_screen.dart';
 import 'host_repository.dart';
-import 'onboarding_strings.dart';
 
 /// Connecting and pairing a computer from a page: scan or type an address,
 /// confirm it, pair, and leave for the inbox once the computer approves.
@@ -131,8 +130,8 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     if (connection == null || !mounted) return;
     if (!await confirmAction(
           context,
-          context.strings('connect'),
-          '${connection.baseUri.origin}\n\n${connection.isLan ? context.strings('lanWarning') : context.strings('pairHint')}',
+          context.strings.connect,
+          '${connection.baseUri.origin}\n\n${connection.isLan ? context.strings.lanWarning : context.strings.pairHint}',
         ) ||
         !mounted) {
       return;
@@ -184,7 +183,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
   /// approval, or the way into its conversations, with disconnect and ending
   /// this device's access.
   Widget currentComputerSection(HostRepository host) {
-    final s = context.strings, o = OnboardingStrings.of(context);
+    final s = context.strings;
     final hostGeneration = host.generation;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 24),
@@ -218,18 +217,18 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
               onPressed: () => context.go('/sessions'),
               icon: Icons.chat_bubble_outline,
               sfSymbol: 'bubble.left.and.bubble.right',
-              label: s('sessions'),
+              label: s.sessions,
             ),
             Text(
-              '${s('paired')} · ${host.access!.device?.name ?? ''}',
+              '${s.paired} · ${host.access!.device?.name ?? ''}',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ] else if (host.access?.status == 'pending') ...[
-            Text(s('pendingPair')),
+            Text(s.pendingPair),
             const SizedBox(height: 8),
-            Text(o('pendingHint')),
+            Text(s.onboardingPendingHint),
             const SizedBox(height: 16),
             SelectableText(
               host.access?.pending?.verification ?? '',
@@ -242,7 +241,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                   TextButton.icon(
                     onPressed: () => perform(context, host.refresh),
                     icon: const Icon(Icons.refresh),
-                    label: Text(s('refresh')),
+                    label: Text(s.refresh),
                   ),
                   TextButton(
                     key: const ValueKey('pair-cancel'),
@@ -252,7 +251,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                             cancelConnectionFlow();
                             perform(context, host.cancelPairing);
                           },
-                    child: Text(s('cancel')),
+                    child: Text(s.cancel),
                   ),
                 ],
               ),
@@ -277,8 +276,8 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                   onPressed: () async {
                     if (await confirmAction(
                           context,
-                          s('disconnect'),
-                          s('noStopHint'),
+                          s.disconnect,
+                          s.noStopHint,
                         ) &&
                         mounted &&
                         host.generation == hostGeneration) {
@@ -286,15 +285,15 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                       host.disconnect();
                     }
                   },
-                  child: Text(s('disconnect')),
+                  child: Text(s.disconnect),
                 ),
                 if (host.access?.approved == true)
                   TextButton(
                     onPressed: () async {
                       if (await confirmAction(
                             context,
-                            s('forgetPairing'),
-                            s('noStopHint'),
+                            s.forgetPairing,
+                            s.noStopHint,
                             destructive: true,
                           ) &&
                           mounted &&
@@ -302,7 +301,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                         await perform(context, host.endAccess);
                       }
                     },
-                    child: Text(s('forgetPairing')),
+                    child: Text(s.forgetPairing),
                   ),
               ],
             ),
@@ -340,7 +339,7 @@ class _PairFormState extends State<PairForm> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(context.strings('pairHint')),
+      Text(context.strings.pairHint),
       const SizedBox(height: 12),
       TextField(
         key: const ValueKey('pair-name'),
@@ -348,9 +347,9 @@ class _PairFormState extends State<PairForm> {
         enabled: !widget.busy,
         onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
-          labelText: context.strings('deviceName'),
+          labelText: context.strings.deviceName,
           errorText: _name.text.trim().isEmpty
-              ? OnboardingStrings.of(context)('nameRequired')
+              ? context.strings.nameRequired
               : null,
           errorMaxLines: 3,
         ),
@@ -362,8 +361,8 @@ class _PairFormState extends State<PairForm> {
         enabled: !widget.busy,
         onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
-          labelText: context.strings('pairCode'),
-          helperText: OnboardingStrings.of(context)('codeHint'),
+          labelText: context.strings.pairCode,
+          helperText: context.strings.codeHint,
           helperMaxLines: 3,
         ),
         keyboardType: TextInputType.number,
@@ -386,7 +385,7 @@ class _PairFormState extends State<PairForm> {
                 await widget.onPair(_code.text, _name.text.trim());
                 if (mounted) setState(_code.clear);
               },
-        label: context.strings('pair'),
+        label: context.strings.pair,
       ),
     ],
   );
