@@ -347,11 +347,13 @@ void main() {
       final fallback = RouteFixture(original);
       final lan = RouteFixture(original);
       var probes = 0, publicPools = 0;
+      var now = DateTime.utc(2026, 1, 1);
       final client = AgentKibClient(
         connection: HostConnection.https(control),
         httpClient: public,
         enableDirectConnections: true,
         requestTimeout: const Duration(seconds: 2),
+        now: () => now,
         directHttpClientFactory: (_, _) => ++probes == 1
             ? RouteFixture({...original, 'bootId': 'obsolete'})
             : lan,
@@ -363,6 +365,8 @@ void main() {
       await until(() => probes == 1);
       // Let the initial mismatched probe finish without selecting LAN.
       await Future<void>.delayed(const Duration(milliseconds: 10));
+      // Recovery may reuse the cached locator after its rejection cools down.
+      now = now.add(const Duration(seconds: 30));
       public.loseCatalog = true;
       await expectLater(
         client.catalog(),
@@ -537,6 +541,105 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(client.routeState, ConnectionRouteState.public);
       expect(client.accessState!.bootId, fixture('access')['bootId']);
+    },
+  );
+
+  for (final mismatch in ['authorization', 'boot', 'device', 'protocol']) {
+    test(
+      'rejected $mismatch probe cools down until expiry or network change',
+      () async {
+        final access = accessWithDirect();
+        final rejected = {
+          ...access,
+          ...switch (mismatch) {
+            'authorization' => {'status': 'ended'},
+            'boot' => {'bootId': 'other-boot'},
+            'device' => {
+              'device': {...jsonObject(access['device']), 'id': 'other-device'},
+            },
+            _ => {'protocolVersion': 99},
+          },
+        };
+        var now = DateTime.utc(2026, 1, 1);
+        final probes = <RouteFixture>[];
+        final client = AgentKibClient(
+          connection: HostConnection.https(control),
+          httpClient: RouteFixture(access),
+          enableDirectConnections: true,
+          now: () => now,
+          directRefreshInterval: const Duration(hours: 1),
+          publicHttpClientFactory: () => RouteFixture(access),
+          directHttpClientFactory: (_, _) {
+            final probe = RouteFixture(rejected);
+            probes.add(probe);
+            return probe;
+          },
+        );
+        addTearDown(client.close);
+        await client.connect();
+        await until(() => probes.length == 1 && probes.single.closed);
+
+        now = now.add(const Duration(seconds: 29));
+        await client.access();
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          probes,
+          hasLength(1),
+          reason: 'safe access reads retain cooldown',
+        );
+        expect(client.routeState, ConnectionRouteState.public);
+        expect(sameJson(client.accessState!.json, access), true);
+
+        now = now.add(const Duration(seconds: 1));
+        await client.access();
+        await until(() => probes.length == 2 && probes.last.closed);
+        expect(client.routeState, ConnectionRouteState.public);
+
+        await client.networkChanged();
+        await until(() => probes.length == 3 && probes.last.closed);
+        expect(client.routeState, ConnectionRouteState.public);
+        expect(sameJson(client.accessState!.json, access), true);
+      },
+    );
+  }
+
+  test(
+    'late rejected probe does not cool down a newer authorized probe',
+    () async {
+      final access = accessWithDirect();
+      final first = Completer<http.Response>();
+      final second = Completer<http.Response>();
+      var probes = 0;
+      final client = AgentKibClient(
+        connection: HostConnection.https(control),
+        httpClient: RouteFixture(access),
+        enableDirectConnections: true,
+        directRefreshInterval: const Duration(hours: 1),
+        directHttpClientFactory: (_, _) {
+          final probe = ++probes;
+          return MockClient(
+            (_) => switch (probe) {
+              1 => first.future,
+              2 => second.future,
+              _ => Future.value(response(access)),
+            },
+          );
+        },
+      );
+      addTearDown(() {
+        client.close();
+        if (!second.isCompleted) second.complete(response(access));
+      });
+      await client.connect();
+      await until(() => probes == 1);
+      await client
+          .access(); // Cancels the first probe and validates a new grant.
+      await until(() => probes == 2);
+      first.complete(response({...access, 'bootId': 'superseded-boot'}));
+      await Future<void>.delayed(Duration.zero);
+      await client.access();
+      await until(() => client.routeState == ConnectionRouteState.lan);
+      expect(probes, 3, reason: 'cancelled results cannot impose a cooldown');
     },
   );
 

@@ -7,6 +7,7 @@ import 'package:agentkib_remote/files/artifact_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'artifact_preview_policy.dart';
 import 'files_test_support.dart';
 
 const _token = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -17,11 +18,19 @@ final _bodies = {
   'index.html': _html,
   'script.js': _script,
   'data.json': '{"ok":true}',
+  'style.css': 'body { color: green }',
+  'pixel.png': 'synthetic image bytes',
+  'icons.ttf': 'synthetic font bytes',
+  'nested.html': '<!doctype html><p>Nested document</p>',
 };
 const _mimes = {
   'index.html': 'text/html',
   'script.js': 'text/javascript',
   'data.json': 'application/json',
+  'style.css': 'text/css',
+  'pixel.png': 'image/png',
+  'icons.ttf': 'font/ttf',
+  'nested.html': 'text/html',
 };
 
 ArtifactTicket _ticket({
@@ -48,17 +57,11 @@ ArtifactTicket _ticket({
       ],
 });
 
-String _policy(Uri request, {bool html = true}) {
-  final base = request
-      .replace(pathSegments: ['p', request.pathSegments[1], ''], query: '')
-      .toString()
-      .replaceFirst(RegExp(r'\?$'), '');
-  return "default-src 'none'; script-src 'unsafe-inline' $base; "
-      "style-src 'unsafe-inline' $base; img-src $base data: blob:; "
-      "connect-src $base; object-src 'none'; worker-src 'none'; frame-src 'none'; "
-      "base-uri 'none'; form-action 'none'; ${html ? 'sandbox allow-scripts; ' : ''}"
-      'frame-ancestors ${_control.origin}';
-}
+String _policy(Uri request) => desktopArtifactPreviewPolicy(
+  request,
+  mime: _mimes[request.pathSegments.last]!,
+  controlOrigin: _control,
+);
 
 http.Response _resource(
   http.Request request, {
@@ -88,6 +91,38 @@ Future<ArtifactPreviewBridge> _start(
 );
 
 void main() {
+  test(
+    'HTML bundle resources retain the host MIME-specific CSP without sandbox',
+    () async {
+      final transport = ArtifactTransport(
+        client: MockClient((request) async => _resource(request)),
+      );
+      final bridge = await _start(transport);
+      final browser = http.Client();
+      addTearDown(() async {
+        browser.close();
+        await bridge.close();
+        transport.close();
+      });
+      for (final path in _bodies.keys) {
+        final response = await browser.get(bridge.documentUrl.resolve(path));
+        expect(response.statusCode, 200, reason: path);
+        expect(response.body, _bodies[path]);
+        expect(response.headers['content-type'], startsWith(_mimes[path]!));
+        final policy = response.headers['content-security-policy']!;
+        expect(policy, contains("default-src 'none'"));
+        expect(policy, contains('frame-ancestors ${bridge.wrapperUrl.origin}'));
+        if (_mimes[path] == 'text/html') {
+          expect(policy, contains('sandbox allow-scripts'));
+          expect(policy, contains(bridge.documentUrl.resolve('./').toString()));
+        } else {
+          expect(policy, isNot(contains('sandbox')));
+          expect(policy, isNot(contains('unsafe-inline')));
+        }
+      }
+    },
+  );
+
   test('HTML validates entry revision independently of bundle revision', () {
     validateArtifactTicket(_ticket(), _control, 'entry-a');
     expect(
@@ -120,6 +155,60 @@ void main() {
       requireHtmlBundle: false,
     );
   });
+
+  for (final (name, kind, mime, usesBridge) in [
+    ('index.html', 'html', 'text/html', true),
+    ('drawing.svg', 'image', 'image/svg+xml', true),
+    ('pixel.png', 'image', 'image/png', false),
+  ]) {
+    test('controller selects the correct presentation for $mime', () async {
+      final client = ContentClient()
+        ..readTicket = (_) async => kind == 'html'
+            ? _ticket()
+            : ArtifactTicket.fromJson({
+                'url': 'https://preview.example.test/p/$_token/$name',
+                'kind': kind,
+                'revision': 'entry-a',
+                'expiresAt': DateTime.now()
+                    .add(const Duration(minutes: 1))
+                    .millisecondsSinceEpoch,
+              });
+      final host = contentHost(client);
+      var downloaded = false;
+      final model = ArtifactPreviewController(
+        host,
+        workspaceId: 'workspace-a',
+        entry: ArtifactEntry.fromJson({
+          'id': name,
+          'name': name,
+          'kind': 'file',
+          'mime': mime,
+          'size': kind == 'html' ? _html.length : 4,
+          'revision': 'entry-a',
+          'previewKind': kind,
+        }),
+        transport: ArtifactTransport(
+          client: MockClient((_) async {
+            downloaded = true;
+            return http.Response.bytes([1, 2, 3, 4], 200);
+          }),
+        ),
+      );
+      addTearDown(() {
+        model.dispose();
+        host.dispose();
+      });
+      expect(model.usesContentBridge, isFalse);
+      await model.load();
+      expect(model.error, isNull);
+      expect(model.usesContentBridge, usesBridge);
+      expect(model.previewUrl != null, usesBridge);
+      expect(downloaded, !usesBridge);
+      expect(model.bytes, usesBridge ? isNull : [1, 2, 3, 4]);
+      model.clearPrivate();
+      expect(model.usesContentBridge, isFalse);
+    });
+  }
 
   test(
     'controller retains ticket across foreground but closes each old capability',
@@ -361,88 +450,93 @@ void main() {
     },
   );
 
-  test(
-    'range, HEAD and controlled CORS preflight retain their semantics',
-    () async {
-      final seen = <http.Request>[];
-      final transport = ArtifactTransport(
-        client: MockClient((request) async {
-          seen.add(request);
-          if (request.method == 'OPTIONS') return http.Response('', 204);
-          if (request.method == 'HEAD') {
+  for (final path in ['index.html', 'data.json']) {
+    test(
+      'range, HEAD and controlled CORS preflight retain their semantics for $path',
+      () async {
+        final body = _bodies[path]!;
+        final seen = <http.Request>[];
+        final transport = ArtifactTransport(
+          client: MockClient((request) async {
+            seen.add(request);
+            if (request.method == 'OPTIONS') return http.Response('', 204);
+            if (request.method == 'HEAD') {
+              return http.Response(
+                '',
+                200,
+                headers: {
+                  'content-type': _mimes[path]!,
+                  'content-security-policy': _policy(request.url),
+                  'content-length': '${body.length}',
+                },
+              );
+            }
             return http.Response(
-              '',
-              200,
+              body.substring(0, 4),
+              206,
               headers: {
-                'content-type': 'text/html',
+                'content-type': _mimes[path]!,
                 'content-security-policy': _policy(request.url),
-                'content-length': '${_html.length}',
+                'content-range': 'bytes 0-3/${body.length}',
+                'accept-ranges': 'bytes',
               },
             );
-          }
-          return http.Response(
-            _html.substring(0, 4),
-            206,
-            headers: {
-              'content-type': 'text/html',
-              'content-security-policy': _policy(request.url),
-              'content-range': 'bytes 0-3/${_html.length}',
-              'accept-ranges': 'bytes',
-            },
-          );
-        }),
-      );
-      final bridge = await _start(transport);
-      final browser = http.Client();
-      addTearDown(() async {
-        browser.close();
-        await bridge.close();
-        transport.close();
-      });
-      final range = await browser.get(
-        bridge.documentUrl,
-        headers: {
-          'origin': 'null',
-          'range': 'bytes=0-3',
-          'if-range': '"bundle-a"',
-        },
-      );
-      expect(range.statusCode, 206);
-      expect(range.body, _html.substring(0, 4));
-      expect(range.headers['content-range'], 'bytes 0-3/${_html.length}');
-      expect(seen.last.headers['range'], 'bytes=0-3');
-      expect(seen.last.headers['if-range'], '"bundle-a"');
-      final head = await browser.head(bridge.documentUrl);
-      expect(head.statusCode, 200);
-      expect(head.body, isEmpty);
-      final request = http.Request('OPTIONS', bridge.documentUrl)
-        ..headers.addAll({
-          'origin': bridge.wrapperUrl.origin,
-          'access-control-request-method': 'GET',
-          'access-control-request-headers': 'Range, If-Range',
+          }),
+        );
+        final bridge = await _start(transport);
+        final browser = http.Client();
+        addTearDown(() async {
+          browser.close();
+          await bridge.close();
+          transport.close();
         });
-      final preflight = await browser.send(request);
-      await preflight.stream.drain<void>();
-      expect(preflight.statusCode, 204);
-      expect(
-        preflight.headers['access-control-allow-origin'],
-        bridge.wrapperUrl.origin,
-      );
-      expect(seen.last.headers['origin'], 'null');
-      final rejected = http.Request('OPTIONS', bridge.documentUrl)
-        ..headers.addAll({
-          'origin': 'null',
-          'access-control-request-method': 'POST',
-        });
-      expect(
-        (await http.Response.fromStream(
-          await browser.send(rejected),
-        )).statusCode,
-        403,
-      );
-      expect(seen.length, 3);
-    },
-  );
+        final range = await browser.get(
+          bridge.documentUrl.resolve(path),
+          headers: {
+            'origin': 'null',
+            'range': 'bytes=0-3',
+            'if-range': '"bundle-a"',
+          },
+        );
+        expect(range.statusCode, 206);
+        expect(range.body, body.substring(0, 4));
+        expect(range.headers['content-range'], 'bytes 0-3/${body.length}');
+        expect(seen.last.headers['range'], 'bytes=0-3');
+        expect(seen.last.headers['if-range'], '"bundle-a"');
+        final head = await browser.head(bridge.documentUrl.resolve(path));
+        expect(head.statusCode, 200);
+        expect(head.body, isEmpty);
+        final request =
+            http.Request('OPTIONS', bridge.documentUrl.resolve(path))
+              ..headers.addAll({
+                'origin': bridge.wrapperUrl.origin,
+                'access-control-request-method': 'GET',
+                'access-control-request-headers': 'Range, If-Range',
+              });
+        final preflight = await browser.send(request);
+        await preflight.stream.drain<void>();
+        expect(preflight.statusCode, 204);
+        expect(
+          preflight.headers['access-control-allow-origin'],
+          bridge.wrapperUrl.origin,
+        );
+        expect(seen.last.headers['origin'], 'null');
+        final rejected =
+            http.Request('OPTIONS', bridge.documentUrl.resolve(path))
+              ..headers.addAll({
+                'origin': 'null',
+                'access-control-request-method': 'POST',
+              });
+        expect(
+          (await http.Response.fromStream(
+            await browser.send(rejected),
+          )).statusCode,
+          403,
+        );
+        expect(seen.length, 3);
+      },
+    );
+  }
 
   test(
     'redirects, missing policy and hostile frame ancestors fail closed',
@@ -490,6 +584,68 @@ void main() {
       }
     },
   );
+
+  test('every HTML document requires sandbox with an opaque origin', () async {
+    for (final path in ['index.html', 'nested.html']) {
+      for (final sandbox in ['', 'sandbox allow-scripts allow-same-origin;']) {
+        final transport = ArtifactTransport(
+          client: MockClient(
+            (request) async => _resource(
+              request,
+              extra: {
+                'content-security-policy': _policy(
+                  request.url,
+                ).replaceFirst('sandbox allow-scripts;', sandbox),
+              },
+            ),
+          ),
+        );
+        final bridge = await _start(transport);
+        final browser = http.Client();
+        try {
+          expect(
+            (await browser.get(bridge.documentUrl.resolve(path))).statusCode,
+            502,
+            reason: path,
+          );
+        } finally {
+          browser.close();
+          await bridge.close();
+          transport.close();
+        }
+      }
+    }
+  });
+
+  test('a resource MIME cannot bypass the authorized manifest', () async {
+    final transport = ArtifactTransport(
+      client: MockClient(
+        (request) async => _resource(
+          request,
+          extra: {
+            'content-type': 'text/javascript',
+            'content-security-policy': desktopArtifactPreviewPolicy(
+              request.url,
+              mime: 'text/javascript',
+              controlOrigin: _control,
+            ),
+          },
+        ),
+      ),
+    );
+    final bridge = await _start(transport);
+    final browser = http.Client();
+    addTearDown(() async {
+      browser.close();
+      await bridge.close();
+      transport.close();
+    });
+    expect((await browser.get(bridge.documentUrl)).statusCode, 502);
+    expect(
+      (await browser.get(bridge.documentUrl.resolve('nested.html'))).statusCode,
+      502,
+    );
+  });
 
   test(
     'ticket rotation preserves URL while changing only the signed upstream',

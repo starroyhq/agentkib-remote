@@ -215,9 +215,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       );
     }
     if (model.ticket case final ticket?) {
-      if (ticket.kind == 'html' ||
-          ticket.kind == 'image' &&
-              widget.entry.mime.split(';').first.trim() == 'image/svg+xml') {
+      if (model.usesContentBridge) {
         final url = model.previewUrl;
         return url == null
             ? const SizedBox.shrink()

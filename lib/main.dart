@@ -51,7 +51,6 @@ class AgentKibApp extends ConsumerStatefulWidget {
 
 class _AgentKibAppState extends ConsumerState<AgentKibApp>
     with WidgetsBindingObserver {
-  int _lifecycleEpoch = 0;
   final rootObserver = LiquidGlassNavigatorObserver(),
       shellObserver = LiquidGlassNavigatorObserver();
   late final GoRouter router = GoRouter(
@@ -183,17 +182,14 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
-      ++_lifecycleEpoch;
       ref.read(hostProvider).setForeground(false);
     }
   }
 
   Future<void> _restore() async {
-    final host = ref.read(hostProvider),
-        account = ref.read(accountProvider),
-        epoch = ++_lifecycleEpoch;
+    final host = ref.read(hostProvider), account = ref.read(accountProvider);
     await Future.wait([
-      host.refresh().catchError((Object _) {
+      host.resume().catchError((Object _) {
         /* HostRepository exposes the error. */
       }),
       if (account.profile != null && !account.busy)
@@ -201,7 +197,6 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           /* AccountRepository exposes the error. */
         }),
     ]);
-    if (mounted && epoch == _lifecycleEpoch) host.setForeground(true);
   }
 
   @override

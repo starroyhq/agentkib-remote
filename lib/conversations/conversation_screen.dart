@@ -221,20 +221,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
       controller.suspend();
     }
     if (state == AppLifecycleState.resumed) unawaited(_resume());
   }
 
-  Future<void> _resume() async {
-    try {
-      await controller.host.refresh();
-      if (mounted && controller.valid) await controller.initialize();
-    } catch (e) {
-      if (mounted && controller.valid) controller.reportResumeFailure(e);
-    }
-  }
+  Future<void> _resume() => controller.resume();
 
   Future<void> _more() async {
     final offset = scroll.hasClients ? scroll.offset : 0.0;

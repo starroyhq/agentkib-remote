@@ -31,6 +31,7 @@ class ArtifactPreviewController extends HostContentScope {
   bool _foreground = true;
   bool _resumeContent = false;
   Uri? get previewUrl => bridge?.wrapperUrl;
+  bool get usesContentBridge => ticket != null && _usesBridge(ticket!);
   @override
   void clearPrivate() {
     _request++;

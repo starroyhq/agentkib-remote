@@ -300,7 +300,11 @@ class ArtifactPreviewBridge {
         }
         response.headers.set(
           'content-security-policy',
-          _mappedPolicy(incoming.headers['content-security-policy'], snapshot),
+          _mappedPolicy(
+            incoming.headers['content-security-policy'],
+            snapshot,
+            htmlDocument: mime == 'text/html',
+          ),
         );
       }
       response.statusCode = incoming.statusCode;
@@ -365,7 +369,11 @@ class ArtifactPreviewBridge {
     }
   }
 
-  String _mappedPolicy(String? value, ArtifactTicket ticket) {
+  String _mappedPolicy(
+    String? value,
+    ArtifactTicket ticket, {
+    required bool htmlDocument,
+  }) {
     if (value == null || value.length > 16384 || value.contains(',')) {
       throw const ApiException('invalid_preview_policy');
     }
@@ -398,7 +406,10 @@ class ArtifactPreviewBridge {
     if (!ancestors || !names.contains('default-src')) {
       throw const ApiException('invalid_preview_policy');
     }
-    if (ticket.kind == 'html' &&
+    // A bundle's scripts, styles and images have the host's strict non-HTML
+    // policy. Require sandbox only for documents, after matching their MIME to
+    // the authorized manifest, including HTML resources other than the entry.
+    if (htmlDocument &&
         (!names.contains('sandbox') || value.contains('allow-same-origin'))) {
       throw const ApiException('invalid_preview_policy');
     }

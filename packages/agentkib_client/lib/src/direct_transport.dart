@@ -77,6 +77,18 @@ final class ConnectionRouteFailure {
 typedef DirectConnectionHttpClientFactory =
     http.Client Function(DirectConnectionCandidate candidate, bool preview);
 
+/// Anonymous previews use the same request restrictions even when the control
+/// connection has no automatic routing (including legacy HTTP LAN hosts).
+http.Client anonymousPreviewHttpClient({
+  required Uri controlOrigin,
+  required http.Client Function() publicFactory,
+  void Function(http.Client)? onClosed,
+}) => _PreviewHttpClient(
+  controlOrigin: controlOrigin,
+  publicFactory: publicFactory,
+  onClosed: onClosed,
+);
+
 /// Each physical route owns its connection pool. The HTTP URL remains the
 /// authenticated HTTPS origin; only TCP's destination is replaced.
 http.Client directConnectionHttpClient(
@@ -192,7 +204,12 @@ class RoutedHostHttpClient extends http.BaseClient {
 
   http.Client createPreviewClient() {
     if (_closed) throw http.ClientException('Connection closed');
-    final client = _PreviewHttpClient(this);
+    final client = _PreviewHttpClient(
+      controlOrigin: controlOrigin,
+      publicFactory: publicFactory,
+      owner: this,
+      onClosed: _previews.remove,
+    );
     _previews.add(client);
     return client;
   }
@@ -279,8 +296,16 @@ class _RoutePool {
 }
 
 class _PreviewHttpClient extends http.BaseClient {
-  _PreviewHttpClient(this.owner);
-  final RoutedHostHttpClient owner;
+  _PreviewHttpClient({
+    required this.controlOrigin,
+    required this.publicFactory,
+    this.owner,
+    this.onClosed,
+  });
+  final Uri controlOrigin;
+  final http.Client Function() publicFactory;
+  final RoutedHostHttpClient? owner;
+  final void Function(http.Client)? onClosed;
   final Map<String, _RoutePool> _pools = {};
   final Set<_RoutePool> _retired = {};
   bool _closed = false;
@@ -295,12 +320,13 @@ class _PreviewHttpClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (_closed || owner._closed) {
+    final route = owner;
+    if (_closed || route?._closed == true) {
       throw http.ClientException('Connection closed');
     }
     if (request.url.scheme != 'https' ||
         request.url.userInfo.isNotEmpty ||
-        request.url.origin == owner.controlOrigin.origin ||
+        request.url.origin == controlOrigin.origin ||
         request.headers.keys.any(
           (key) => {
             'cookie',
@@ -311,15 +337,15 @@ class _PreviewHttpClient extends http.BaseClient {
       throw http.ClientException('Invalid anonymous preview request');
     }
     request.followRedirects = false;
-    final candidate = owner.candidate;
-    final generation = owner.generation;
+    final candidate = route?.candidate;
+    final generation = route?.generation;
     final direct =
-        candidate != null && request.url.origin == owner.previewOrigin?.origin;
+        candidate != null && request.url.origin == route?.previewOrigin?.origin;
     final key = '${request.url.origin}|${direct ? generation : 'public'}';
     final pool = _pools.putIfAbsent(
       key,
       () => _RoutePool(
-        direct ? owner.directFactory(candidate, true) : owner.publicFactory(),
+        direct ? route!.directFactory(candidate, true) : publicFactory(),
       ),
     );
     return pool.send(request, (category) {
@@ -328,10 +354,10 @@ class _PreviewHttpClient extends http.BaseClient {
       // Only the current pool on the current route can trigger recovery.
       if (!_closed &&
           direct &&
-          owner.generation == generation &&
-          owner.candidate == candidate &&
+          route!.generation == generation &&
+          route.candidate == candidate &&
           identical(_pools[key], pool)) {
-        owner.onFailure(category);
+        route.onFailure(category);
       }
     });
   }
@@ -345,6 +371,6 @@ class _PreviewHttpClient extends http.BaseClient {
     }
     _pools.clear();
     _retired.clear();
-    owner._previews.remove(this);
+    onClosed?.call(this);
   }
 }

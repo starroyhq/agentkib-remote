@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../test/artifact_preview_policy.dart';
 import '../test/files_test_support.dart';
 
 const _html = '''<!doctype html><html><head>
@@ -134,10 +135,11 @@ class _PreviewClient extends ContentClient {
     if (request.method == 'OPTIONS') return http.Response('', 204);
     final bytes = files[path];
     if (bytes == null) return http.Response('', 404);
-    final base = '${request.url.origin}/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/';
-    final policy = path == 'drawing.svg'
-        ? "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${connection.baseUri.origin}"
-        : "default-src 'none'; script-src 'unsafe-inline' $base; style-src 'unsafe-inline' $base; img-src $base data: blob:; media-src $base blob:; font-src $base data:; connect-src $base; object-src 'none'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts; frame-ancestors ${connection.baseUri.origin}";
+    final policy = desktopArtifactPreviewPolicy(
+      request.url,
+      mime: mimes[path]!,
+      controlOrigin: connection.baseUri,
+    );
     final range = request.headers['range'] == 'bytes=0-3';
     return http.Response.bytes(
       range ? bytes.sublist(0, 4) : bytes,

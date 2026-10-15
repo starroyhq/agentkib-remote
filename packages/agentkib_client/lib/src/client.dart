@@ -47,13 +47,14 @@ class AgentKibClient {
        _pendingStore = pendingStore ?? MemoryPendingControlStore(),
        _now = now ?? DateTime.now,
        _requestId = requestIdFactory ?? const Uuid().v4 {
+    http.Client publicFactory() =>
+        publicHttpClientFactory?.call() ??
+        IOClient(
+          HttpClient(context: directSecurityContext)
+            ..connectionTimeout = directProbeTimeout,
+        );
+    _previewFactory = publicFactory;
     if (enableDirectConnections && !connection.isLan) {
-      http.Client publicFactory() =>
-          publicHttpClientFactory?.call() ??
-          IOClient(
-            HttpClient(context: directSecurityContext)
-              ..connectionTimeout = directProbeTimeout,
-          );
       _directFactory =
           directHttpClientFactory ??
           (candidate, preview) => directConnectionHttpClient(
@@ -87,6 +88,8 @@ class AgentKibClient {
       directRefreshInterval,
       directFailureCooldown;
   RoutedHostHttpClient? _routed;
+  late final http.Client Function() _previewFactory;
+  final Set<http.Client> _publicPreviews = {};
   DirectConnectionHttpClientFactory? _directFactory;
   DirectConnectionInfo? _directInfo;
   final _routeChanges = StreamController<ConnectionRouteState>.broadcast();
@@ -127,8 +130,17 @@ class AgentKibClient {
   bool get isClosed => _closed;
   bool get supportsControl => _access?.protocolVersion == 2;
 
-  http.Client createPreviewHttpClient() =>
-      _routed?.createPreviewClient() ?? http.Client();
+  http.Client createPreviewHttpClient() {
+    if (_closed) throw http.ClientException('Connection closed');
+    if (_routed case final routed?) return routed.createPreviewClient();
+    final client = anonymousPreviewHttpClient(
+      controlOrigin: connection.baseUri,
+      publicFactory: _previewFactory,
+      onClosed: _publicPreviews.remove,
+    );
+    _publicPreviews.add(client);
+    return client;
+  }
 
   void _publishRoute(ConnectionRouteState state) {
     if (_closed) return;
@@ -191,6 +203,56 @@ class AgentKibClient {
     } else {
       if (!_foregroundSignal.isCompleted) _foregroundSignal.complete();
       unawaited(_recoverRoute());
+    }
+  }
+
+  /// Foreground consumers can use whichever route is verified first. A stale
+  /// public request must not hold up a LAN grant that has already been checked.
+  Future<Access> accessWhenAvailable() async {
+    _ensureOpen();
+    if (_routed == null) return access();
+    if (!_foreground) throw const ApiException('foreground_paused');
+    final completion = Completer<Access>();
+    void available() {
+      if (completion.isCompleted) return;
+      if (!_foreground) {
+        completion.completeError(const ApiException('foreground_paused'));
+      } else if (_access != null &&
+          (!_access!.approved ||
+              _routeState != ConnectionRouteState.recovering)) {
+        completion.complete(_access!);
+      }
+    }
+
+    final subscription = routeChanges.listen(
+      (_) => available(),
+      onDone: () {
+        if (!completion.isCompleted) {
+          completion.completeError(const ApiException('client_closed'));
+        }
+      },
+    );
+    try {
+      if (_routeState != ConnectionRouteState.recovering) {
+        unawaited(
+          access().then(
+            (value) {
+              if (!completion.isCompleted && _foreground) {
+                completion.complete(value);
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              if (!completion.isCompleted &&
+                  _routeState != ConnectionRouteState.recovering) {
+                completion.completeError(error, stack);
+              }
+            },
+          ),
+        );
+      }
+      return await completion.future.timeout(requestTimeout);
+    } finally {
+      await subscription.cancel();
     }
   }
 
@@ -488,12 +550,17 @@ class AgentKibClient {
                   ? ConnectionRouteFailureCategory.invalidResponse
                   : ConnectionRouteFailureCategory.identityMismatch,
             );
+            _cooldowns[candidate.key] = _now().add(directFailureCooldown);
             continue;
           }
           chosen = true;
           transferred = true;
           _access = result;
           _accessVersion++;
+          // This validated grant supersedes an access read still draining on
+          // the old route; foreground consumers must not join that old flight.
+          _accessReads++;
+          _accessFlight = null;
           _routeEpoch++;
           _restartStreams();
           _routed!.select(candidate, preparedClient: probe);
@@ -2236,6 +2303,9 @@ class AgentKibClient {
     _livePublications.clear();
     _liveReadsIssued.clear();
     _liveReadsApplied.clear();
+    for (final preview in _publicPreviews.toList()) {
+      preview.close();
+    }
     _http.close();
   }
 

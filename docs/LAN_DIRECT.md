@@ -16,6 +16,8 @@
 
 主动切线先验证新线路，旧有限请求继续完成，SSE 单独取消后从最后已应用 cursor 恢复。会话收到有效 ready 前不能发送控制或新上传。已派发的控制始终按原 requestId 核对；未知结果及 not-found 不会触发自动重发。线路变化不调用切换电脑，也不清除草稿、已完成附件、阅读位置或未决请求。
 
+前台恢复通过 `HostRepository.resume()` 先启用线路探测，再等待首先验证成功的授权线路并刷新目录。已验证的 LAN 不等待旧公网请求超时，迟到公网结果不能覆盖新线路授权。当前可见会话在全离线后恢复网络时自动重建 SSE；离页或再次进入后台会取消恢复意图。
+
 旧线路 GET 响应因切线而过期时，客户端在当前线路最多补发两次，全部尝试共用原请求超时，避免首次目录加载中断后未能建立目录订阅。只补发纯换线引起的 GET；主机身份、设备权限或授权读取顺序变化，以及后台、关闭、取消后都不补发。POST 不自动重放。
 
 电脑页和会话列表显示「局域网直连」「公网中继」「正在恢复连接」。诊断只记录线路状态和匿名错误类别，不记录候选 IP、URL、Cookie 或正文。`routeFailure` 事件仅含匿名电脑编号及线路、阶段（候选探测／网络验证／传输／恢复）、错误类别（TLS／超时／网络／授权／无效响应／身份不符／未知）。取消和已过期探测不记为线路故障。
@@ -28,11 +30,14 @@ HTML／SVG 由每张预览独立的 `127.0.0.1` 随机端口内容桥呈现。�
 
 新桌面 ticket 接收可选 `expectedRevision`，返回实际入口快照的 `sourceRevision`。原 `revision` 仍是 HTML 整包 hash。续期只有入口、整包版本和 manifest 都一致才替换票据；旧主机缺少 HTML `sourceRevision` 时明确提示更新主机。
 
+桥按已匹配 manifest 的实际 MIME 校验 CSP：HTML 文档必须保留 sandbox，包括整包内非入口 HTML；JS、CSS、图片、字体和 JSON 保留桌面的非 HTML 策略，不额外要求 sandbox。测试 fixture 与真实桌面契约保持相同区分。
+
 ## 可复现检查
 
 ```sh
 flutter analyze
 flutter test
+AGENTKIB_SOURCE=/absolute/path/to/agentkib flutter test test/artifact_preview_real_service_test.dart
 cd packages/agentkib_client
 dart test
 AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/real_service_test.dart
@@ -84,6 +89,24 @@ Release 使用正常的 `flutter build apk --release --flavor prod` 和 `flutter
 2026-10-15，修复首次目录读取与 LAN 探测竞态、补齐路线失败诊断，并统一控制就绪判断。`flutter analyze --no-pub`、协议 `dart analyze` 均通过；App 测试 401/401、协议测试 115/115、真实隔离服务测试 2/2 通过，独立代码审查未发现新增缺陷。
 
 新增回归覆盖目录补读及 SSE 后续刷新、连续换线补发上限、共用原超时、授权读取被取代、取消／后台／撤权／身份变化不补发、控制只派发一次，以及诊断脱敏和旧连接事件隔离。以上是代码与自动测试结果，未重新打包或替代真机换网验收。
+
+### 第二轮审查闭环
+
+2026-10-15，以功能前 `9826f73` 为固定基线，审查至 `76edf57` 并叠加本轮未提交修复。修复匿名预览在关闭直连时未应用安全限制、前台恢复等待坏公网及可见会话未自动续连、HTML 子资源错误要求 sandbox、页面重复判断 HTML/SVG 四项问题。复审又发现验证被拒绝的 LAN 候选未进入冷却，已补齐与异常失败相同的 30 秒冷却。
+
+新增测试先复现 JS 返回 502、四种候选拒绝绕过冷却，再验证修复。覆盖匿名预览真实 TLS 重定向及凭据隔离、六项前台恢复/撤销/迟到响应、HTML 与非 HTML MIME 策略、30 秒冷却边界及网络事件提前重试。真实桌面服务到生产内容桥的新增测试验证 HTML/JS/CSS、Range、manifest 拒绝及同一预览 URL 跨 LAN/公网继续读取。
+
+| 最终检查 | 结果 |
+| --- | --- |
+| App `flutter analyze --no-pub`、协议 `dart analyze` | 通过 |
+| App `flutter test --no-pub` | 414 项通过；真实服务桥测试默认跳过，另行显式运行 |
+| 协议 `dart test` | 129/129 通过 |
+| 真实隔离桌面服务协议测试 | 2/2 通过 |
+| 真实隔离桌面服务内容桥测试 | 1/1 通过 |
+| iOS 26.5、iOS 18.6、Android API 35 专用模拟器 | 各 2/2 通过，使用修正后的真实 MIME/CSP fixture |
+| 独立 Standards / Spec 最终复审 | 各 0 finding |
+
+本轮只修改 Remote，桌面仅作为真实契约及隔离测试服务使用；未改云端和组件，未自动提交、推送、部署或安装正式 App。此次模拟器 WebView 验证不替代下面的真实 Wi-Fi/蜂窝、权限和长时性能验收。
 
 ## 真机换网待验收步骤
 

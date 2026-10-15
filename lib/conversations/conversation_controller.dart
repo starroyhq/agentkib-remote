@@ -44,6 +44,7 @@ class ConversationController extends ChangeNotifier {
       hostGeneration = host.generation,
       _bootId = host.access?.bootId,
       _deviceId = host.access?.device?.id,
+      _routeRecovery = host.routeRecovery,
       _historyScope = host.access?.historySearchScope {
     host.addListener(_hostChanged);
   }
@@ -167,6 +168,10 @@ class ConversationController extends ChangeNotifier {
       connected = false,
       resolvingReferences = false;
   bool _disposed = false, _ended = false, _suspended = false;
+  bool _resumeRequested = false, _resumeRetryPending = false;
+  Future<void>? _resumeFlight;
+  int _resumeEpoch = 0;
+  int _routeRecovery;
   int _loadEpoch = 0,
       _referenceEpoch = 0,
       _capabilityEpoch = 0,
@@ -276,6 +281,39 @@ class ConversationController extends ChangeNotifier {
     _changed();
   }
 
+  /// Kept separate from suspension: an off-page draft must never reopen SSE,
+  /// while a visible page awaiting network recovery should resume itself.
+  Future<void> resume() {
+    if (!valid) return Future<void>.value();
+    if (_resumeFlight != null) return _resumeFlight!;
+    _resumeRequested = true;
+    final epoch = ++_resumeEpoch;
+    bool current() => valid && epoch == _resumeEpoch && host.isForeground;
+    final operation = () async {
+      try {
+        await host.resume();
+        if (!current()) return;
+        await initialize();
+        if (current() && error == null) _resumeRequested = false;
+      } catch (e) {
+        if (current()) reportResumeFailure(e);
+      }
+    }();
+    _resumeFlight = operation;
+    return operation.whenComplete(() {
+      if (!identical(_resumeFlight, operation)) return;
+      _resumeFlight = null;
+      final retry = _resumeRetryPending;
+      _resumeRetryPending = false;
+      if (retry &&
+          current() &&
+          _resumeRequested &&
+          client.routeState != ConnectionRouteState.recovering) {
+        unawaited(resume());
+      }
+    });
+  }
+
   void invalidate() {
     _end();
     _changed();
@@ -337,6 +375,10 @@ class ConversationController extends ChangeNotifier {
   void _end() {
     if (_ended || _disposed) return;
     _ended = true;
+    _resumeRequested = false;
+    _resumeRetryPending = false;
+    _resumeFlight = null;
+    ++_resumeEpoch;
     ++_loadEpoch;
     ++_referenceEpoch;
     ++_capabilityEpoch;
@@ -366,6 +408,8 @@ class ConversationController extends ChangeNotifier {
   }
 
   void _hostChanged() {
+    final recovered = _routeRecovery != host.routeRecovery;
+    _routeRecovery = host.routeRecovery;
     if (!valid) _end();
     if (valid &&
         (_historyScope != host.access?.historySearchScope ||
@@ -381,6 +425,13 @@ class ConversationController extends ChangeNotifier {
       uploadCancellation?.cancel();
       attachments = [];
       invalidAttachmentIds.clear();
+    }
+    if (valid && _resumeRequested && recovered && host.isForeground) {
+      if (_resumeFlight != null) {
+        _resumeRetryPending = true;
+      } else {
+        unawaited(resume());
+      }
     }
     _changed();
   }
@@ -575,6 +626,10 @@ class ConversationController extends ChangeNotifier {
   void suspend() {
     if (_disposed) return;
     _suspended = true;
+    _resumeRequested = false;
+    _resumeRetryPending = false;
+    _resumeFlight = null;
+    ++_resumeEpoch;
     host.diagnostics.recordConnection(
       hostKey: client.connection.baseUri.origin,
       sessionKey: session.id,

@@ -33,7 +33,11 @@ HTTPS 直接读取 `/access`，使用独立、严格限制主机与路径的 coo
 
 App 将系统网络事件传给 `networkChanged()`（内置 250ms 防抖），将前后台状态传给 `setForeground(bool)`。前台每 30 秒重新读取授权，候选最多并发 2 个、3 秒超时、失败冷却 30 秒；网络变化先验证当前线路，健康线路不会重启 SSE 或中断在途 POST。`routeChanges` 也在权限快照更新时通知，即使线路值未变化，调用方应读取 `accessState` 同步权限。`routeState` 为 `public`、`lan` 或 `recovering`，具体会话控制还需等待其 SSE ready。
 
+前台恢复先调用 `setForeground(true)`，再用 `accessWhenAvailable()` 等待首先验证成功的线路；LAN 已通过授权验证时不会等待失效公网请求超时。此方法不返回未经重新验证的缓存授权，后台和关闭会终止等待。调用方需要保留可见会话的恢复意图，在离线后收到线路恢复通知时重试安全读取；离页必须取消该意图，不可自动重放控制。
+
 `createPreviewHttpClient()` 返回单独拥有连接池的匿名客户端，只有当前认证过的 preview origin 继承 LAN 选路；其他 HTTPS 仍走公网以兼容旧票据。它拒绝控制 origin、控制认证头及重定向，关闭它不会关闭控制连接。HTML/WebView 不会自动继承 Dart 路由，App 必须通过隔离内容桥使用该客户端。`artifactTicket(expectedRevision: ...)` 可绑定文件版本，返回的 `sourceRevision` 是入口文件版本，`revision` 是整包版本，`manifest` 限定包内资源。
+
+匿名预览限制同样适用于未开启直连及旧 HTTP LAN 主机；预览始终要求 HTTPS，不继承控制 Cookie 或 Bearer。主客户端关闭时会释放它创建的所有预览客户端。
 
 `Access.protocolVersion != 2` 的旧主机可以读取 catalog、events 和 receipt，不能提交控制或订阅 SSE；界面应跳过不一定存在的 `/live`，保留历史阅读能力。功能按钮由 `Access.device` 和 `SessionCapabilities` 决定，服务端仍是权限与可用性的最终裁决者。
 
