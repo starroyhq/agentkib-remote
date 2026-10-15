@@ -65,11 +65,27 @@ http.Client createDevelopmentHttpClient({
     'AGENTKIB_TEST_CA_PEM_BASE64',
   ),
 }) {
-  if (testCaPemBase64.isEmpty) return http.Client();
+  final context = developmentSecurityContext(
+    development: development,
+    testCaPemBase64: testCaPemBase64,
+  );
+  return context == null
+      ? http.Client()
+      : IOClient(HttpClient(context: context));
+}
+
+/// Shares the explicit test trust configuration with direct TLS connections.
+/// Null means the normal platform trust roots, including production builds.
+SecurityContext? developmentSecurityContext({
+  required bool development,
+  String testCaPemBase64 = const String.fromEnvironment(
+    'AGENTKIB_TEST_CA_PEM_BASE64',
+  ),
+}) {
+  if (testCaPemBase64.isEmpty) return null;
   if (!development) {
     throw StateError('A test CA is only permitted in a development build.');
   }
   final pemBytes = base64Decode(testCaPemBase64);
-  final context = createDevelopmentSecurityContext(pemBytes);
-  return IOClient(HttpClient(context: context));
+  return createDevelopmentSecurityContext(pemBytes);
 }

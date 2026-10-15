@@ -153,6 +153,7 @@ class ContentClient extends AgentKibClient {
     String workspaceId,
     String artifactId, {
     bool download = false,
+    String? expectedRevision,
   }) async => readTicket == null ? contentTicket() : readTicket!(download);
   @override
   Future<HistorySearchStatus> historyStatus() async => index;

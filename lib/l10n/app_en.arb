@@ -1,5 +1,8 @@
 {
   "@@locale": "en",
+  "routeLan": "Local network direct",
+  "routePublic": "Public relay",
+  "routeRecovering": "Restoring connection",
   "accept": "Allow once",
   "allow": "Allow",
   "decline": "Deny",
@@ -443,6 +446,7 @@
   "previewExpired": "Preview expired. Refresh to reopen",
   "fileChanged": "File changed. Return and reload the list",
   "previewLimited": "Preview unavailable. Save or share this file to open it",
+  "previewHostUpdate": "Update AgentKib on this computer to preview this document",
   "saveFile": "Save file",
   "shareFile": "Share file",
   "largeFile": "This file exceeds the 64 MiB mobile download limit",

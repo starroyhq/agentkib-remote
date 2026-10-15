@@ -11,10 +11,7 @@ abstract class HostContentScope extends ChangeNotifier {
       hostGeneration = host.generation {
     _identity = _key(host.access);
     host.addListener(_hostChanged);
-    _timer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => unawaited(verifyAccess()),
-    );
+    setVerificationActive(true);
   }
   final HostRepository host;
   final AgentKibClient? client;
@@ -25,6 +22,18 @@ abstract class HostContentScope extends ChangeNotifier {
   bool ended = false, disposed = false;
   Future<bool>? _accessFlight;
   Object? error;
+
+  /// Presentation owners suspend periodic reads while their private view is
+  /// backgrounded. Explicit foreground verification still uses verifyAccess.
+  void setVerificationActive(bool active) {
+    _timer?.cancel();
+    _timer = active && !disposed && !ended
+        ? Timer.periodic(
+            const Duration(seconds: 5),
+            (_) => unawaited(verifyAccess()),
+          )
+        : null;
+  }
 
   String _key(Access? access) =>
       access?.approved == true &&

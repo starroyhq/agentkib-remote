@@ -6,6 +6,7 @@
 - Keychain access groups follow the selected bundle identifier. Account login, registration and recovery are Flutter-native; authentication URL schemes are no longer registered.
 - Camera, selected photo and local network usage descriptions are in `Runner/Info.plist`. No background mode, Bonjour discovery or multicast entitlement is enabled.
 - ATS keeps arbitrary loads disabled. RFC1918 CIDR exceptions support explicit LAN HTTP on iOS 17+; iOS 16 permits numeric IP connections by default. Dart still enforces private IPv4 addresses, explicit ports, confirmation and no redirects. See [Apple ATS exceptions](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsexceptiondomains).
+- Automatic LAN routing uses HTTPS with the original host's SNI and certificate validation, not the legacy LAN HTTP mode. The exact `127.0.0.1` ATS exception serves the per-preview HTML/SVG content bridge only. See [LAN routing and validation](../docs/LAN_DIRECT.md).
 - No development team or distribution signing identity is stored. Choose an authorized team locally for physical device or distribution builds.
 - Permission explanations are localized in English, Simplified Chinese, Traditional Chinese and Japanese. App icons are resized from the existing AgentKib desktop `apps/desktop/resources/assets/app-icon-source.png`, flattened on white without alpha; the brand is unchanged.
 

@@ -1,5 +1,8 @@
 {
   "@@locale": "zh",
+  "routeLan": "局域网直连",
+  "routePublic": "公网中继",
+  "routeRecovering": "正在恢复连接",
   "accept": "本次允许",
   "allow": "允许",
   "decline": "拒绝",
@@ -398,6 +401,7 @@
   "previewExpired": "预览已过期，请刷新重新打开",
   "fileChanged": "文件已变化，请返回刷新列表",
   "previewLimited": "无法内嵌预览，可保存或分享文件后打开",
+  "previewHostUpdate": "请更新电脑端 AgentKib 后预览此文档",
   "saveFile": "保存文件",
   "shareFile": "分享文件",
   "largeFile": "文件超过移动端 64 MiB 下载上限",

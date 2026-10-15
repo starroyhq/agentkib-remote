@@ -1,10 +1,10 @@
 // Test-only harness: actual WebAccessService + ConversationHub, isolated state,
 // ephemeral loopback TLS, and a synthetic runtime that never launches a model.
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { createServer as httpServer, request as httpRequest } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import { execFileSync } from 'node:child_process';
@@ -20,7 +20,13 @@ const { createJiti } = require(join(source, 'node_modules/.pnpm/node_modules/jit
 const jiti = createJiti(import.meta.url, { fsCache: false });
 const { WebAccessService, createWebControlState } = await jiti.import(join(source, 'apps/desktop/electron/main/web/service.ts'));
 const { ConversationHub } = await jiti.import(join(source, 'apps/desktop/electron/main/conversation-hub.ts'));
+const directTest = process.env.AGENTKIB_TEST_DIRECT === '1';
 const dir = await mkdtemp(join(tmpdir(), 'agentkib-flutter-integration-'));
+const workspace = join(dir, 'workspace');
+await mkdir(workspace);
+await writeFile(join(workspace, 'preview.html'), '<!doctype html><link rel="stylesheet" href="style.css"><p>LAN fixture</p><script src="app.js"></script>');
+await writeFile(join(workspace, 'style.css'), 'p { color: rgb(0, 128, 0) }');
+await writeFile(join(workspace, 'app.js'), 'document.body.dataset.ready = "yes";');
 // Also remove a fixture whose certificate/listener initialization fails before
 // the normal async shutdown hooks have been installed.
 process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
@@ -35,9 +41,21 @@ const reservation = httpServer();
 await new Promise((ok) => reservation.listen(0, '127.0.0.1', ok));
 const backendPort = reservation.address().port;
 await new Promise((ok) => reservation.close(ok));
-const tls = httpsServer({ key: await readFile(key), cert: await readFile(certificate) }, (req, res) => {
-  const upstream = httpRequest({ hostname: '127.0.0.1', port: backendPort,
+const tlsOptions = { key: await readFile(key), cert: await readFile(certificate) };
+const routeRequests = { public: 0, direct: 0, previewPublic: 0, previewDirect: 0 };
+let publicEnabled = true, directEnabled = false, dropNextSendResponse = false;
+const routeServers = new Set(), routeSockets = new Map();
+function proxy(port, route) {
+  const server = httpsServer(tlsOptions, (req, res) => {
+  routeRequests[route]++;
+  if (route === 'public' && !publicEnabled || (route === 'direct' || route === 'previewDirect') && !directEnabled) {
+    req.socket.destroy(); return;
+  }
+  const drop = req.method === 'POST' && req.url?.endsWith('/send') && dropNextSendResponse;
+  if (drop) dropNextSendResponse = false;
+  const upstream = httpRequest({ hostname: '127.0.0.1', port,
     path: req.url, method: req.method, headers: req.headers }, (response) => {
+    if (drop) { response.resume(); response.once('end', () => res.destroy()); return; }
     res.writeHead(response.statusCode ?? 502, response.headers);
     response.pipe(res);
   });
@@ -45,12 +63,17 @@ const tls = httpsServer({ key: await readFile(key), cert: await readFile(certifi
   req.on('aborted', () => upstream.destroy());
   res.on('close', () => upstream.destroy());
   req.pipe(upstream);
-});
+  });
+  const sockets = new Set(); routeServers.add(server); routeSockets.set(server, sockets);
+  server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+  return server;
+}
+const tls = proxy(backendPort, 'public');
 await new Promise((ok, reject) => {
   tls.once('error', reject);
   tls.listen(fixtureConfig.port ?? 0, fixtureConfig.bindHost ?? '127.0.0.1', ok);
 });
-const origin = `https://${fixtureConfig.publicHost ?? '127.0.0.1'}:${tls.address().port}`;
+const origin = `https://${fixtureConfig.publicHost ?? (directTest ? 'localhost' : '127.0.0.1')}:${tls.address().port}`;
 const sessionId = 'integration-session', workspaceId = 'integration-workspace';
 let revision = 4, seq = 0, subscriptions = 0, sendCount = 0;
 const active = new Set(), receipts = new Map();
@@ -100,7 +123,7 @@ hub = new ConversationHub(async (method, params) => {
 });
 const service = new WebAccessService({ dataDir: dir, staticDir: dir, runtimeRequest,
   conversationHub: hub, sharedControl: createWebControlState(), verifiedCodex: true,
-  workspaceRequest: async () => [{ id: workspaceId, name: 'Synthetic workspace', path: dir }],
+  workspaceRequest: async () => [{ id: workspaceId, name: 'Synthetic workspace', path: workspace }],
   receiptRequest: async ({ requestId, deviceId }) => {
     const receipt = receipts.get(requestId);
     return receipt?.deviceId === deviceId ? receipt : { found: false, requestId };
@@ -110,8 +133,11 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return; stopping = true;
   await service.shutdown();
-  tls.closeAllConnections();
-  await new Promise((ok) => tls.close(ok));
+  for (const server of routeServers) {
+    for (const socket of routeSockets.get(server)) socket.destroy();
+    server.closeAllConnections();
+  }
+  await Promise.all([...routeServers].map(server => new Promise(ok => server.close(ok))));
   await rm(dir, { recursive: true, force: true });
 }
 process.once('SIGTERM', () => void shutdown().finally(() => process.exit(0)));
@@ -119,6 +145,31 @@ process.once('SIGINT', () => void shutdown().finally(() => process.exit(0)));
 await service.initialize();
 await service.request({ operation: 'configure', enabled: true, port: backendPort,
   externalOrigin: origin, experimentalEnabled: true, allowedWorkspaceIds: [workspaceId] });
+let directServers = [], directConnection;
+if (directTest) {
+  const address = Object.values(networkInterfaces()).flat().find(item => item &&
+    item.family === 'IPv4' && !item.internal &&
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(item.address))?.address;
+  if (!address) throw new Error('Direct fixture requires an assigned private IPv4 interface');
+  const targets = service.relayTargets();
+  const previewPublic = proxy(targets.preview.port, 'previewPublic');
+  await new Promise((ok, reject) => { previewPublic.once('error', reject); previewPublic.listen(0, '127.0.0.1', ok); });
+  const previewOrigin = `https://localhost:${previewPublic.address().port}`;
+  await service.setRelayOrigins(origin, previewOrigin);
+  for (const [name, target] of [['direct', targets.control], ['previewDirect', targets.preview]]) {
+    const server = proxy(target.port, name);
+    await new Promise((ok, reject) => { server.once('error', reject); server.listen(0, address, ok); });
+    directServers.push(server);
+  }
+  directConnection = { version: 1, controlOrigin: origin, previewOrigin,
+    candidates: [{ address, controlPort: directServers[0].address().port, previewPort: directServers[1].address().port }] };
+  // The production RelayManager has separate real-TLS tests. This isolated
+  // fixture supplies only discovery metadata, never contacts a cloud broker.
+  const { RelayManager } = await jiti.import(join(source, 'apps/desktop/electron/main/web/relay/manager.ts'));
+  const relay = new RelayManager({ stateDirectory: dir, frpcPath: '/unused', target: targets.control, preview: targets.preview });
+  Object.defineProperty(relay, 'directConnection', { get: () => directConnection });
+  service.relay = relay;
+}
 const status = await service.request({ operation: 'generate-code', access: 'full' });
 // This stdout pipe is consumed in memory by the Dart test; never print it to a log.
 process.stdout.write(`${JSON.stringify({ event: 'ready', origin,
@@ -140,9 +191,21 @@ lines.on('line', (line) => {
         process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, code: next.code.value })}\n`);
         return;
       }
-      if (command.operation === 'revoke') await service.request({ operation: 'revoke', id: command.id });
+      if (command.operation === 'route') {
+        if (!directTest) throw new Error('Direct fixture is disabled');
+        if (typeof command.direct === 'boolean') {
+          directEnabled = command.direct;
+          if (!directEnabled) for (const server of directServers) for (const socket of routeSockets.get(server)) socket.destroy();
+        }
+        if (typeof command.public === 'boolean') {
+          publicEnabled = command.public;
+          if (!publicEnabled) for (const socket of routeSockets.get(tls)) socket.destroy();
+        }
+        if (command.dropNextSendResponse === true) dropNextSendResponse = true;
+      }
+      else if (command.operation === 'revoke') await service.request({ operation: 'revoke', id: command.id });
       else if (command.operation !== 'stats') throw new Error('Unknown fixture command');
-      process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount })}\n`);
+      process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount, routeRequests })}\n`);
     } catch {
       if (pairingRequest) process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, failed: true })}\n`);
       process.stderr.write('Fixture admin command failed\n');

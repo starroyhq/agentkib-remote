@@ -166,17 +166,24 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     if (!_disposed) notifyListeners();
   }
 
+  /// Like the conversation page: streams stop while the app is hidden, and
+  /// coming back recovers each conversation through
+  /// [ConversationController.resume], which waits for the host to restore
+  /// its route before reading the live state again.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
       _foreground = false;
       for (final controller in _sessions.values) {
         controller.suspend();
       }
     } else if (state == AppLifecycleState.resumed && !_foreground) {
       _foreground = true;
-      unawaited(_reload());
+      for (final controller in _sessions.values.toList()) {
+        if (controller.valid) unawaited(controller.resume());
+      }
     }
   }
 

@@ -29,6 +29,16 @@ client.close();
 
 HTTPS 直接读取 `/access`，使用独立、严格限制主机与路径的 cookie jar、同源 `Origin`、CSRF 和协议头。LAN 只接受带显式端口的 RFC1918 IPv4 HTTP 地址，先校验 `/info`，使用托管页面 Origin 与 bearer，不发送 cookie。LAN 附件上传不可用。HTTP 重定向不跟随；预览票据返回独立 HTTPS URL，客户端不向它传递控制凭证或自动请求它。
 
+公网 HTTPS 连接可显式设置 `enableDirectConnections: true`，根据已批准 `/access` 返回的 `directConnection` 自动探测局域网 HTTPS。逻辑 origin、凭证和 `storageKey` 始终不变，TCP 连接候选私有 IPv4，TLS 仍验证逻辑域名。每条物理线路有独立连接池；主动切换让旧有限请求排空，SSE 从最后已应用 cursor 重连，匹配 ready 前控制继续受阻。旧主机没有此可选字段时保持公网。
+
+App 将系统网络事件传给 `networkChanged()`（内置 250ms 防抖），将前后台状态传给 `setForeground(bool)`。前台每 30 秒重新读取授权，候选最多并发 2 个、3 秒超时、失败冷却 30 秒；网络变化先验证当前线路，健康线路不会重启 SSE 或中断在途 POST。`routeChanges` 也在权限快照更新时通知，即使线路值未变化，调用方应读取 `accessState` 同步权限。`routeState` 为 `public`、`lan` 或 `recovering`，具体会话控制还需等待其 SSE ready。
+
+前台恢复先调用 `setForeground(true)`，再用 `accessWhenAvailable()` 等待首先验证成功的线路；LAN 已通过授权验证时不会等待失效公网请求超时。此方法不返回未经重新验证的缓存授权，后台和关闭会终止等待。调用方需要保留可见会话的恢复意图，在离线后收到线路恢复通知时重试安全读取；离页必须取消该意图，不可自动重放控制。
+
+`createPreviewHttpClient()` 返回单独拥有连接池的匿名客户端，只有当前认证过的 preview origin 继承 LAN 选路；其他 HTTPS 仍走公网以兼容旧票据。它拒绝控制 origin、控制认证头及重定向，关闭它不会关闭控制连接。HTML/WebView 不会自动继承 Dart 路由，App 必须通过隔离内容桥使用该客户端。`artifactTicket(expectedRevision: ...)` 可绑定文件版本，返回的 `sourceRevision` 是入口文件版本，`revision` 是整包版本，`manifest` 限定包内资源。
+
+匿名预览限制同样适用于未开启直连及旧 HTTP LAN 主机；预览始终要求 HTTPS，不继承控制 Cookie 或 Bearer。主客户端关闭时会释放它创建的所有预览客户端。
+
 `Access.protocolVersion != 2` 的旧主机可以读取 catalog、events 和 receipt，不能提交控制或订阅 SSE；界面应跳过不一定存在的 `/live`，保留历史阅读能力。功能按钮由 `Access.device` 和 `SessionCapabilities` 决定，服务端仍是权限与可用性的最终裁决者。
 
 所有控制在发送前持久化 UUID、操作、会话/工作区身份，绝不保存提示词、审批输入或答案。超时、连接断开等不确定写入返回 `ApiException(controlOutcome: 'unknown')`，保留 pending 且不自动重发。`reconcilePending()` 仅在精确 requestId、operation、目标匹配的明确回执或合法 legacy-prepared 回执到达后解锁；accepted 仅表示请求被接收。创建命令允许回执引入新会话 ID。不同主机、设备的 pending 隔离。

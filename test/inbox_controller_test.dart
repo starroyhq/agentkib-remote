@@ -114,8 +114,11 @@ class _InboxClient extends FakeHostClient {
     ],
   });
 
+  final sessionLiveReads = <String, int>{};
+
   @override
   Future<LiveState> live(String sessionId) async {
+    sessionLiveReads[sessionId] = (sessionLiveReads[sessionId] ?? 0) + 1;
     await liveGate?.future;
     return lives[sessionId]!;
   }
@@ -404,6 +407,31 @@ void main() {
     expect(find.text('Which navigation style?'), findsNothing);
     expect(find.text('All caught up'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('hiding the app stops the inbox; coming back reads it again', (
+    tester,
+  ) async {
+    final (host, client) = await _mount(tester);
+    final before = Map.of(client.sessionLiveReads);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    final inbox = ProviderScope.containerOf(
+      tester.element(find.byType(AgentKibApp)),
+    ).read(inboxProvider);
+    expect(inbox.sessions.every((c) => !c.connected), isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    for (final id in ['approve-session', 'question-session']) {
+      expect(client.sessionLiveReads[id], greaterThan(before[id]!), reason: id);
+    }
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(find.text('Which navigation style?'), findsOneWidget);
+    expect(_badge('2'), findsOneWidget);
+    expect(host.pending, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a file change approval lists its files and folders', (

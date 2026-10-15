@@ -1,5 +1,8 @@
 {
   "@@locale": "zh_Hant",
+  "routeLan": "區域網路直連",
+  "routePublic": "公網中繼",
+  "routeRecovering": "正在恢復連線",
   "accept": "本次允許",
   "allow": "允許",
   "decline": "拒絕",
@@ -398,6 +401,7 @@
   "previewExpired": "預覽已過期，請重新整理後開啟",
   "fileChanged": "檔案已變更，請返回重新整理清單",
   "previewLimited": "無法內嵌預覽，可儲存或分享檔案後開啟",
+  "previewHostUpdate": "請更新電腦端 AgentKib 後預覽此文件",
   "saveFile": "儲存檔案",
   "shareFile": "分享檔案",
   "largeFile": "檔案超過行動端 64 MiB 下載上限",

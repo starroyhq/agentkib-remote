@@ -9,6 +9,7 @@ import '../core/providers.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
+import '../hosts/connection_route_label.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/pickers.dart';
@@ -351,6 +352,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       ),
                   ],
                 ),
+                ConnectionRouteLabel(host: host),
                 if (searching)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),

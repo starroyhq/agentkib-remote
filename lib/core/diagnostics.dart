@@ -345,6 +345,21 @@ class AppDiagnostics extends ChangeNotifier {
     if (capabilities != null) 'capabilities': capabilities.toJson(),
   });
 
+  void recordRoute({
+    required String hostKey,
+    required ConnectionRouteState route,
+  }) => _record('route', {..._identity(hostKey, null), 'state': route.name});
+
+  void recordRouteFailure({
+    required String hostKey,
+    required ConnectionRouteFailure failure,
+  }) => _record('routeFailure', {
+    ..._identity(hostKey, null),
+    'route': failure.route.name,
+    'stage': failure.stage.name,
+    'category': failure.category.name,
+  });
+
   void recordReceipt({
     required String hostKey,
     String? sessionKey,

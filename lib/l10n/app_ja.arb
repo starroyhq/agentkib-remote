@@ -1,5 +1,8 @@
 {
   "@@locale": "ja",
+  "routeLan": "ローカルネットワーク接続",
+  "routePublic": "インターネット中継",
+  "routeRecovering": "接続を復旧中",
   "accept": "今回のみ許可",
   "allow": "許可",
   "decline": "拒否",
@@ -398,6 +401,7 @@
   "previewExpired": "プレビューの期限が切れました。更新してください",
   "fileChanged": "ファイルが変更されました。一覧を更新してください",
   "previewLimited": "保存または共有してファイルを開いてください",
+  "previewHostUpdate": "この文書を表示するにはコンピュータの AgentKib を更新してください",
   "saveFile": "ファイルを保存",
   "shareFile": "ファイルを共有",
   "largeFile": "モバイルのダウンロード上限 64 MiB を超えています",

@@ -7,3 +7,4 @@ export 'src/conversation.dart';
 export 'src/history.dart';
 export 'src/storage.dart';
 export 'src/sse.dart';
+export 'src/direct_transport.dart';

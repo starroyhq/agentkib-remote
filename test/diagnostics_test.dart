@@ -113,6 +113,16 @@ void main() {
       ]) {
         log.recordError(error, hostKey: private, sessionKey: private);
       }
+      for (final category in ConnectionRouteFailureCategory.values) {
+        log.recordRouteFailure(
+          hostKey: private,
+          failure: ConnectionRouteFailure(
+            route: ConnectionRouteState.lan,
+            stage: ConnectionRouteFailureStage.candidateProbe,
+            category: category,
+          ),
+        );
+      }
       log.recordReceipt(
         hostKey: private,
         operation: DiagnosticOperation.fromWire(private),
@@ -143,6 +153,22 @@ void main() {
         hasLength(6),
       );
       expect(events(log).last['operation'], 'other');
+      final routeFailures = events(
+        log,
+      ).where((e) => e['kind'] == 'routeFailure');
+      expect(
+        routeFailures,
+        hasLength(ConnectionRouteFailureCategory.values.length),
+      );
+      expect(routeFailures.first.keys.toSet(), {
+        'at',
+        'kind',
+        'computer',
+        'route',
+        'stage',
+        'category',
+      });
+      expect(routeFailures.first['category'], 'tls');
       expect(DiagnosticDisconnectReason.fromWire(private), isNull);
     },
   );

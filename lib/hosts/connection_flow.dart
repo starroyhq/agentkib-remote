@@ -11,6 +11,7 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import 'computer_switcher_sheet.dart';
 import 'computers_screen.dart';
+import 'connection_route_label.dart';
 import 'host_repository.dart';
 
 /// Connecting and pairing a computer from a page: scan or type an address,
@@ -225,6 +226,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
+            ConnectionRouteLabel(host: host),
           ] else if (host.access?.status == 'pending') ...[
             Text(s.pendingPair),
             const SizedBox(height: 8),
