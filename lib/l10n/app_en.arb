@@ -760,5 +760,112 @@
   "scanAuto": "It’s read as soon as it’s in the frame",
   "flashlight": "Flashlight",
   "needsPairing": "Needs pairing",
-  "continuePairing": "Continue pairing"
+  "continuePairing": "Continue pairing",
+  "quickReplies": "Quick replies",
+  "quickRepliesHint": "Tap one to fill it in. Nothing is sent",
+  "quickRepliesNote": "Drag the handle to reorder. Quick replies are saved on this device and work in every conversation",
+  "quickRepliesEdit": "Edit quick replies",
+  "quickReplyAdd": "Add quick reply",
+  "quickReplyNew": "New quick reply",
+  "quickReplyRemove": "Remove {text}",
+  "@quickReplyRemove": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "quickReplyMove": "Reorder {text}",
+  "@quickReplyMove": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "quickReplyFillHint": "Fills in the message without sending",
+  "quickRepliesRestore": "Restore defaults",
+  "quickRepliesRestoreHint": "Replace your quick replies with the defaults?",
+  "quickRepliesFull": "You can keep up to {n} quick replies",
+  "@quickRepliesFull": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "quickReplyTooLong": "The message is too long to add this",
+  "quickReplyContinue": "Continue",
+  "quickReplyRunTests": "Run the tests first",
+  "quickReplyExplain": "Explain this change",
+  "quickReplySummarize": "Summarize progress so far",
+  "turnCompleted": "Turn complete",
+  "turnEnded": "Turn ended",
+  "turnTook": "took {duration}",
+  "@turnTook": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "durationSecondsShort": "{n} s",
+  "@durationSecondsShort": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "durationMinutesShort": "{n} min",
+  "@durationMinutesShort": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "durationHoursShort": "{h} h {m} min",
+  "@durationHoursShort": {
+    "placeholders": {
+      "h": {
+        "type": "int"
+      },
+      "m": {
+        "type": "int"
+      }
+    }
+  },
+  "viewChanges": "View changes",
+  "commandFailed": "Command failed",
+  "fileChangeFailed": "File change failed",
+  "toolFailed": "Tool call failed",
+  "exitCode": "Exit code {code}",
+  "@exitCode": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "outputLastLines": "{n, plural, =1{Last line of output} other{Last {n} lines of output}}",
+  "@outputLastLines": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "viewFullLog": "View full log",
+  "askAgentToFix": "Ask agent to fix",
+  "fixCommandPrompt": "The command above failed. Please find out why and fix it",
+  "fixFileChangePrompt": "The file change above failed. Please find out why and fix it",
+  "fixToolPrompt": "The {tool} call above failed. Please find out why and fix it",
+  "@fixToolPrompt": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  }
 }

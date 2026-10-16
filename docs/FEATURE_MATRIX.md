@@ -13,6 +13,7 @@
 | 会话来源标识 | `AgentMark` / `agentName` 复用 Web 的 9 种图标与名称，列表、来源筛选、会话页头及历史搜索统一呈现；未知来源保留名称与通用图标 | `agent_identity_test`、`catalog_visibility_test`；深浅色图标资源、可读名称及实际 Agent ID 筛选 |
 | 历史分页、流式文本、Markdown/代码、工具活动、用量 | `ConversationController/Screen`、`ConversationHistory` | UTF-16、重复/乱序/缺口/墓碑/缓存epoch、历史与实时覆盖测试；300条消息模拟器流程 |
 | 发送、停止、审批、问答、回执 | `ConversationController.run`、对话页状态条与输入区上方的审批／提问／核对卡片（`ApprovalPrompt`、`QuestionPrompt`、`VerifyCard`）、`InteractionScreen`、客户端持久 pending store | 未知响应不重发、并发发送、过期问答/审批、精确回执、权限撤销测试；真实服务合成send/SSE/receipt |
+| 本轮小结、失败卡、快捷回复 | 对话末尾的 `TurnSummaryCard`／`FailureCard`（`latestTurn` 只用会话里电脑给出的轮次 ID、时间戳、工具名与状态、内容）；输入区上方的 `QuickReplyBar` 与 `showQuickReplyEditor`（本机偏好设置）；只填入草稿、不发送、无重试。计划进度没有数据来源，不显示 | `turn_summary_test`（缺时间戳、无补丁、多轮不串、旧页、失败判定、输出截断）、`conversation_flow10_test`（看着结束才显示小结、未报告结果为「本轮结束」、停止不显示、归档／查看变更按权限、修复只预填、各状态下快捷回复显隐、追加不覆盖、编辑后持久化与恢复默认、320 宽 1.8 倍字号） |
 | 托管新建、检查、接管、释放、核对 | 新建会话弹层（Agent、电脑、工作区、第一条消息，高级设置里的模型／effort／权限）：先创建，就绪后发送一次第一条消息，草稿被改动或 30 秒内未就绪则留作草稿；对话页“更多”菜单的接管／释放、“会话控制”页（`AdvancedScreen`：执行控制权核对、检查）、独立 `reconcileManaged` | `catalog_create_test`、`conversation_redesign_test`（第一条消息只发一次、失败留草稿）；Agent路由契约；Claude fingerprint+显式确认；未知核对不重发，`reconciled:false`保留未确认状态；无真实付费模型任务 |
 | 模型、effort、权限、协作模式、service tier | 会话设置弹层（“更多”菜单与输入区模型胶囊共用，`showSessionSettings`） | 只提交已编辑且writable字段；绑定读取revision；Codex与Claude分开处理 |
 | 插入、队列、目标、命名、归档、分叉 | 运行中发送菜单（插入、加入队列）；“更多”菜单与 `ConversationControls`（目标、队列弹层、重命名、归档、分叉） | 高级控制测试及协议路由；队列只排序pending项目，Claude暂停/继续与Codex启动各自门控 |

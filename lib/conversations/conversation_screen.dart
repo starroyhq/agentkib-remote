@@ -16,15 +16,20 @@ import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import '../ui/popover_menu.dart';
+import '../ui/quick_reply.dart';
+import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
+import '../ui/turn_cards.dart';
 import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
 import 'chat_composer.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'conversation_status.dart';
+import 'quick_replies.dart';
 import 'request_prompts.dart';
 import 'conversation_state_store.dart';
+import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 export 'interaction_screen.dart';
@@ -72,6 +77,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   /// Folded tool runs the person opened, by the first call's ID.
   final _expandedTools = <String>{};
+
+  /// Whether a turn was seen running on this page, and whether one then
+  /// finished here. The turn summary is shown only for a turn the person
+  /// watched finish, not for an idle conversation opened later.
+  bool _sawRun = false, _turnFinished = false;
   @override
   void initState() {
     super.initState();
@@ -204,8 +214,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _restoring = false;
   }
 
+  void _trackTurn() {
+    final status = controller.live?.status;
+    if (status == null) return;
+    if (status != 'idle') {
+      _sawRun = true;
+      _turnFinished = false;
+    } else if (_sawRun) {
+      _sawRun = false;
+      _turnFinished = true;
+    }
+  }
+
   void _changed() {
     if (!mounted) return;
+    _trackTurn();
     if (!_nearBottom) _captureReading();
     if (!controller.valid) composer.clear();
     if (_acknowledgement != controller.draftAcknowledgement) {
@@ -642,6 +665,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ],
                   ),
                 ),
+              // Quick replies only while the conversation waits for the
+              // person: not while it runs, waits on a request, is being
+              // verified or is read-only.
+              if (controller.composerAvailability == ComposerAvailability.ready)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+                  child: QuickReplyBar(
+                    replies: ref.watch(quickRepliesProvider).items(s),
+                    onSelected: _fill,
+                    onEdit: () => showQuickReplyEditor(context),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                 child: _composer(context),
@@ -650,6 +685,116 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ],
         ),
       ),
+    );
+  }
+
+  /// Adds [text] to the draft without sending it. Text already typed stays;
+  /// the addition goes on a new line after it.
+  void _fill(String text) {
+    final next = appendToDraft(composer.text, text);
+    if (!validMessage(next)) {
+      showAppToast(
+        context,
+        context.strings.quickReplyTooLong,
+        icon: Icons.error_outline,
+        success: false,
+      );
+      return;
+    }
+    composer.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    setState(() {});
+  }
+
+  /// The card after the conversation's last item: a failed last tool call
+  /// of the latest turn, or the summary of a turn that finished while the
+  /// page was open. Nothing while the conversation runs or waits on the
+  /// person.
+  Widget? _endCard(BuildContext context) {
+    final live = controller.live;
+    if (live == null ||
+        live.status != 'idle' ||
+        live.approvals.isNotEmpty ||
+        live.questions.isNotEmpty ||
+        controller.visibleStreamText.isNotEmpty) {
+      return null;
+    }
+    final facts = latestTurn(
+      controller.items,
+      hasOlder: controller.nextCursor != null,
+    );
+    if (facts == null) return null;
+    final s = context.strings;
+    final ready = controller.composerAvailability == ComposerAvailability.ready;
+    String? time(DateTime? value) =>
+        value == null ? null : displayTime(context, value.toIso8601String());
+    if (facts.failure case final failure?) {
+      final tool = failure.item.toolName;
+      final kind = failure.kind;
+      final detail = [
+        if (failure.exitCode != null) s.exitCode(failure.exitCode!),
+        ?tool,
+        ?time(failure.item.timestamp),
+      ].join(' · ');
+      return FailureCard(
+        title: switch (kind) {
+          ToolKind.command => s.commandFailed,
+          ToolKind.fileChange => s.fileChangeFailed,
+          ToolKind.other => s.toolFailed,
+        },
+        subtitle: detail.isEmpty ? null : detail,
+        output: failure.output,
+        onViewLog: failure.hasLog
+            ? () => showMessageDetails(
+                context,
+                failure.item,
+                controller: controller,
+              )
+            : null,
+        onFix: ready
+            ? () => _fill(switch (kind) {
+                ToolKind.command => s.fixCommandPrompt,
+                ToolKind.fileChange => s.fixFileChangePrompt,
+                ToolKind.other => s.fixToolPrompt(tool ?? s.toolFailed),
+              })
+            : null,
+      );
+    }
+    if (!_turnFinished || live.lastOutcome == 'cancelled') return null;
+    final completed = live.lastOutcome == 'succeeded';
+    final duration = facts.duration;
+    final archived = controls.session.archived;
+    final files = controller.host.access?.device?.files == true;
+    return TurnSummaryCard(
+      completed: completed,
+      title: [
+        completed ? s.turnCompleted : s.turnEnded,
+        if (duration != null) s.turnTook(turnDuration(s, duration)),
+      ].join(' · '),
+      subtitle: [
+        agentName(widget.session.agent),
+        ?time(facts.endedAt),
+      ].join(' · '),
+      changes: facts.fileChanges > 0 ? s.toolFiles(facts.fileChanges) : null,
+      additions: facts.additions,
+      deletions: facts.deletions,
+      onArchive: !archived && controls.allowed('archive')
+          ? () => controls.toggleArchive(context)
+          : null,
+      onViewChanges: facts.fileChanges > 0 && files
+          ? () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => FilesScreen(
+                  host: controller.host,
+                  workspaceId: widget.session.workspaceId,
+                  sessionId: widget.session.id,
+                ),
+              ),
+            )
+          : null,
     );
   }
 
@@ -679,8 +824,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             key: _viewport,
             controller: scroll,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            itemCount: rows.length + 2,
+            itemCount: rows.length + 3,
             itemBuilder: (context, index) {
+              if (index == rows.length + 2) {
+                final card = _endCard(context);
+                return card == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 8, bottom: 4),
+                        child: card,
+                      );
+              }
               if (index == 0) {
                 return controller.nextCursor == null
                     ? const SizedBox(height: 8)

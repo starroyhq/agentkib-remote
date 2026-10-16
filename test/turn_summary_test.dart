@@ -1,0 +1,250 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/turn_summary.dart';
+import 'package:agentkib_remote/core/strings.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+ConversationItem _item(
+  String id,
+  String kind, {
+  String? turn,
+  String? at,
+  String content = '',
+  String? tool,
+  String? status,
+  bool truncated = false,
+}) => ConversationItem.fromJson({
+  'id': id,
+  'kind': kind,
+  'turn_id': ?turn,
+  'timestamp': ?at,
+  'content': content,
+  'tool_name': ?tool,
+  'tool_status': ?status,
+  'truncated': truncated,
+});
+
+ConversationItem _user(String id, {String? turn, String? at}) =>
+    _item(id, 'user-message', turn: turn, at: at, content: 'Do it');
+
+ConversationItem _agent(String id, {String? turn, String? at}) =>
+    _item(id, 'agent-message', turn: turn, at: at, content: 'Done');
+
+ConversationItem _tool(
+  String id,
+  String name, {
+  String? turn,
+  String? at,
+  String content = '',
+  String status = 'completed',
+  bool truncated = false,
+}) => _item(
+  id,
+  'tool-summary',
+  turn: turn,
+  at: at,
+  content: content,
+  tool: name,
+  status: status,
+  truncated: truncated,
+);
+
+const _patch = '''
+diff --git a/lib/a.dart b/lib/a.dart
+index 1111111..2222222 100644
+--- a/lib/a.dart
++++ b/lib/a.dart
+@@ -1,2 +1,3 @@
+ one
+-two
++three
++four
+''';
+
+void main() {
+  test('the turn is the items sharing the last turn ID', () {
+    final facts = latestTurn([
+      _user('u1', turn: 't1', at: '2026-10-15T06:00:00Z'),
+      _tool('a', 'apply_patch', turn: 't1', at: '2026-10-15T06:01:00Z'),
+      _agent('m1', turn: 't1', at: '2026-10-15T06:02:00Z'),
+      _user('u2', turn: 't2', at: '2026-10-15T07:00:00Z'),
+      _tool('b', 'exec_command', turn: 't2', at: '2026-10-15T07:00:30Z'),
+      _tool('c', 'apply_patch', turn: 't2', at: '2026-10-15T07:03:00Z'),
+      _agent('m2', turn: 't2', at: '2026-10-15T07:12:00Z'),
+    ])!;
+    expect(facts.turnId, 't2');
+    // The first turn's file change is not counted again.
+    expect(facts.fileChanges, 1);
+    expect(facts.duration, const Duration(minutes: 12));
+    expect(facts.endedAt, DateTime.parse('2026-10-15T07:12:00Z'));
+    expect(facts.failure, isNull);
+  });
+
+  test('missing or identical timestamps leave the duration out', () {
+    final none = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'Bash', turn: 't'),
+      _agent('m', turn: 't'),
+    ])!;
+    expect(none.duration, isNull);
+    expect(none.endedAt, isNull);
+    // A history read again stamps every item with the time of the read.
+    final same = latestTurn([
+      _user('u', turn: 't', at: '2026-10-15T06:00:00Z'),
+      _agent('m', turn: 't', at: '2026-10-15T06:00:00Z'),
+    ])!;
+    expect(same.duration, isNull);
+    final one = latestTurn([
+      _user('u', turn: 't'),
+      _agent('m', turn: 't', at: '2026-10-15T06:00:00Z'),
+    ])!;
+    expect(one.duration, isNull);
+  });
+
+  test('without turn IDs the turn follows the last message and has no '
+      'duration', () {
+    final facts = latestTurn([
+      _user('u1', at: '2026-10-15T06:00:00Z'),
+      _tool('a', 'Edit', at: '2026-10-15T06:01:00Z'),
+      _user('u2', at: '2026-10-15T07:00:00Z'),
+      _tool('b', 'Write', at: '2026-10-15T07:01:00Z'),
+      _tool('c', 'Edit', at: '2026-10-15T07:02:00Z'),
+      _agent('m', at: '2026-10-15T07:03:00Z'),
+    ])!;
+    expect(facts.turnId, isNull);
+    expect(facts.fileChanges, 2);
+    expect(facts.duration, isNull);
+    expect(facts.endedAt, DateTime.parse('2026-10-15T07:03:00Z'));
+  });
+
+  test('line counts need a readable patch on every file change', () {
+    final none = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'apply_patch', turn: 't'),
+      _agent('m', turn: 't'),
+    ])!;
+    expect(none.fileChanges, 1);
+    expect(none.additions, isNull);
+    expect(none.deletions, isNull);
+
+    final whole = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'apply_patch', turn: 't', content: _patch),
+      _tool('b', 'apply_patch', turn: 't', content: _patch),
+    ])!;
+    expect((whole.additions, whole.deletions), (4, 2));
+
+    final partial = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'apply_patch', turn: 't', content: _patch),
+      _tool('b', 'apply_patch', turn: 't'),
+    ])!;
+    expect(partial.additions, isNull);
+
+    final cut = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'apply_patch', turn: 't', content: _patch, truncated: true),
+    ])!;
+    expect(cut.additions, isNull);
+  });
+
+  test('a turn that may have begun on an older page is not summarised', () {
+    final items = [
+      _tool('a', 'exec_command', turn: 't'),
+      _agent('m', turn: 't'),
+    ];
+    expect(latestTurn(items, hasOlder: true), isNull);
+    expect(latestTurn(items), isNotNull);
+    expect(latestTurn([_agent('m')], hasOlder: true), isNull);
+    // The person's message at the top starts the turn.
+    expect(
+      latestTurn([_user('u', turn: 't'), ...items], hasOlder: true),
+      isNotNull,
+    );
+  });
+
+  test('nothing after the last message is not a turn yet', () {
+    expect(latestTurn(const []), isNull);
+    expect(latestTurn([_agent('m'), _user('u')]), isNull);
+  });
+
+  test('only a failed last tool call is the failure', () {
+    final failed = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'exec_command', turn: 't', status: 'failed'),
+      _agent('m', turn: 't'),
+    ])!;
+    expect(failed.failure?.item.id, 'a');
+    // Recovered by a later call.
+    final recovered = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'exec_command', turn: 't', status: 'failed'),
+      _tool('b', 'exec_command', turn: 't'),
+    ])!;
+    expect(recovered.failure, isNull);
+    // A refused request is the person's decision, not a failure.
+    final declined = latestTurn([
+      _user('u', turn: 't'),
+      _tool('a', 'exec_command', turn: 't', status: 'declined'),
+    ])!;
+    expect(declined.failure, isNull);
+  });
+
+  test('the failure keeps the last three output lines and an exit code', () {
+    final failure = ToolFailure(
+      _tool(
+        'a',
+        'shell',
+        status: 'failed',
+        content:
+            'Building com.example.app for device…\n\n'
+            'Compiling 12 files\n'
+            'Error: No signing certificate "iOS Development" found\n'
+            'Encountered error while building for device.\n'
+            'Exit code: 1\n',
+      ),
+    );
+    expect(failure.output, [
+      'Error: No signing certificate "iOS Development" found',
+      'Encountered error while building for device.',
+      'Exit code: 1',
+    ]);
+    expect(failure.exitCode, 1);
+    expect(failure.hasLog, isTrue);
+
+    final empty = ToolFailure(_tool('b', 'Bash', status: 'failed'));
+    expect(empty.output, isEmpty);
+    expect(empty.exitCode, isNull);
+    expect(empty.hasLog, isFalse);
+  });
+
+  test('additions go after the draft and never replace it', () {
+    expect(appendToDraft('', 'Continue'), 'Continue');
+    expect(appendToDraft('  ', 'Continue'), 'Continue');
+    expect(
+      appendToDraft('Fix login', 'Run the tests first'),
+      'Fix login\nRun the tests first',
+    );
+    expect(appendToDraft('Fix login\n', 'Run'), 'Fix login\nRun');
+  });
+
+  testWidgets('durations read in whole units', (tester) async {
+    late AppLocalizations s;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            s = context.strings;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(turnDuration(s, const Duration(milliseconds: 300)), '1 s');
+    expect(turnDuration(s, const Duration(seconds: 45)), '45 s');
+    expect(turnDuration(s, const Duration(minutes: 12, seconds: 40)), '12 min');
+    expect(turnDuration(s, const Duration(hours: 1, minutes: 5)), '1 h 5 min');
+  });
+}
