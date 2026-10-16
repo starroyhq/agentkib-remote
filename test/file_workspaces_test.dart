@@ -46,6 +46,8 @@ void main() {
       expect(find.text('Workspace without conversations'), findsOneWidget);
       await tester.tap(find.text('Workspace without conversations'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Files'));
+      await tester.pumpAndSettle();
       expect(client.openedWorkspace, 'empty-workspace');
       expect(find.text('report.txt'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -53,6 +53,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // Changes come first; the workspace's files are the last segment.
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('files-tabs')),
+          matching: find.text(lookupAppLocalizations(locale).directory),
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('report.txt'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(
@@ -65,66 +73,74 @@ void main() {
       host.dispose();
     });
   }
-  testWidgets('history glass filters support consecutive tap and long press', (
+  testWidgets('history filters apply from the sheet and clear from chips', (
     tester,
   ) async {
-    final semantics = tester.ensureSemantics();
-    void expectFilterLabel(String label) {
-      expect(
-        find.bySemanticsLabel(RegExp(RegExp.escape(label))),
-        findsOneWidget,
-      );
-      // The same complete label is forwarded to the native capsule, where it
-      // replaces UIKit's accessibility label rather than merging with text.
-      final button = tester.widget<LiquidGlassButton>(
-        find.byWidgetPredicate(
-          (widget) => widget is LiquidGlassButton && widget.label == label,
-        ),
-      );
-      expect(button.semanticLabel, label);
-    }
-
     final client = ContentClient();
+    final queries = <HistorySearchQuery>[];
+    client.searchHistory = (query) async {
+      queries.add(query);
+      return HistorySearchResult.fromJson({
+        'hits': [contentHit().json],
+        'status': contentStatus().json,
+      });
+    };
     final host = contentHost(client);
     await tester.pumpWidget(shell(HistorySearchScreen(host: host)));
     await tester.pumpAndSettle();
-    expectFilterLabel('Workspace: All');
-    await tester.longPress(find.text('Workspace: All'));
+    await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
+    expect(queries.last.workspaceIds, isNull);
+    expect(queries.last.archived, false);
+    expect(find.text('Filter'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('search-filters')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filter-workspace')));
+    await tester.pumpAndSettle();
+    // The menu is the newest route, so its row is the last match.
     await tester.tap(find.text('Workspace').last);
     await tester.pumpAndSettle();
+    expect(queries.last.workspaceIds, ['workspace-a']);
+    await tester.tap(find.byKey(const ValueKey('filter-agent')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Codex').last);
+    await tester.pumpAndSettle();
+    expect(queries.last.agents, ['codex']);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Filter · 2'), findsOneWidget);
     expect(find.text('Workspace: Workspace'), findsOneWidget);
-    expectFilterLabel('Workspace: Workspace');
-    await tester.tap(find.text('Agent: All'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Codex'));
-    await tester.pumpAndSettle();
     expect(find.text('Agent: Codex'), findsOneWidget);
-    expectFilterLabel('Agent: Codex');
-    await tester.longPress(find.text('Workspace: Workspace'));
+    expect(find.text('Message type: All'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('chip-workspace')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('All'));
-    await tester.pumpAndSettle();
-    expect(find.text('Workspace: All'), findsOneWidget);
-    expectFilterLabel('Workspace: All');
+    expect(find.text('Workspace: Workspace'), findsNothing);
+    expect(find.text('Filter · 1'), findsOneWidget);
+    expect(queries.last.workspaceIds, isNull);
+    expect(queries.last.agents, ['codex']);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     host.dispose();
-    semantics.dispose();
   });
 
-  testWidgets('history filter closes when its host is revoked', (tester) async {
+  testWidgets('history filters close when the host is revoked', (tester) async {
     final client = ContentClient();
     final host = contentHost(client);
     await tester.pumpWidget(shell(HistorySearchScreen(host: host)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Agent: All'));
+    await tester.tap(find.byKey(const ValueKey('search-filters')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filter-agent')));
     await tester.pumpAndSettle();
     expect(find.text('Codex'), findsOneWidget);
     client.identity = contentAccess(approved: false);
     host.synchronizeAccess();
     await tester.pumpAndSettle();
     expect(find.text('Codex'), findsNothing);
+    expect(find.byKey(const ValueKey('filter-agent')), findsNothing);
     expect(find.byType(LiquidGlassSearchField), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

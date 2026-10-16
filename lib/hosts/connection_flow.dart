@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,12 +6,18 @@ import 'package:go_router/go_router.dart';
 import '../account/account_scope.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
-import '../ui/chrome.dart';
+import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/computer_row.dart';
+import '../ui/group.dart';
+import '../ui/toast.dart';
+import '../ui/tokens.dart';
+import 'computer_details_screen.dart';
 import 'computer_switcher_sheet.dart';
 import 'computers_screen.dart';
 import 'connection_route_label.dart';
 import 'host_repository.dart';
+import 'pairing_sheet.dart';
 
 /// Connecting and pairing a computer from a page: scan or type an address,
 /// confirm it, pair, and leave for the inbox once the computer approves.
@@ -111,8 +116,45 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
         return;
       }
       cancelConnectionFlow();
+      // The toast sits on the root overlay, above the inbox it leads to.
+      final name = host.current?.name;
+      if (name != null) {
+        showAppToast(context, context.strings.connectedTo(name));
+      }
       context.go('/inbox');
     });
+  }
+
+  /// Opens the pairing sheet for the current computer when it still needs
+  /// this device paired or approved, then leaves for the inbox once it
+  /// approves.
+  Future<void> openPairing(HostRepository host) async {
+    if (!mounted || host.current == null || host.access?.approved == true) {
+      return;
+    }
+    final generation = host.generation;
+    await showPairingSheet(
+      context,
+      host: host,
+      onPair: (code, name) async {
+        if (host.generation != generation) return;
+        _startNavigation(host);
+        try {
+          await host.pair(code, name);
+        } catch (_) {
+          // The sheet shows the repository's error.
+        }
+      },
+      onCancel: () {
+        cancelConnectionFlow();
+        if (host.generation == generation) host.disconnect();
+      },
+      onCancelPairing: () {
+        cancelConnectionFlow();
+        perform(context, host.cancelPairing);
+      },
+    );
+    if (mounted) navigateWhenApproved(host);
   }
 
   Future<void> connectTo(
@@ -146,7 +188,15 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     );
     _startNavigation(repository, address: connection.baseUri.origin);
     await work;
-    if (mounted) navigateWhenApproved(repository);
+    if (!mounted) return;
+    if (repository.current?.address == connection.baseUri.origin &&
+        repository.access != null &&
+        repository.access!.approved != true &&
+        repository.access!.status != 'ended') {
+      await openPairing(repository);
+    } else {
+      navigateWhenApproved(repository);
+    }
   }
 
   /// Asks for an address typed by hand, then connects.
@@ -180,106 +230,106 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     ScanComputer() => connectByScan(),
   };
 
-  /// The connected computer: its name and address, then pairing, waiting for
-  /// approval, or the way into its conversations, with disconnect and ending
-  /// this device's access.
+  /// The current computer on a page: once approved, a row that opens its
+  /// details; before that, where pairing stands, with the way back into the
+  /// pairing sheet, cancelling a pending request or disconnecting.
   Widget currentComputerSection(HostRepository host) {
     final s = context.strings;
+    final colors = AppColors.of(context);
+    final computer = host.current!;
+    final access = host.access;
     final hostGeneration = host.generation;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.computer_outlined, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  host.current!.name,
-                  style: Theme.of(context).textTheme.titleMedium,
+    if (access?.approved == true) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppGroup(
+              children: [
+                ComputerRow(
+                  key: const ValueKey('current-computer'),
+                  name: computer.name,
+                  tone: StatusTone.completed,
+                  state: s.online,
+                  detail: access!.device?.name,
+                  selected: true,
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    size: AppIconSize.small,
+                    color: colors.textTertiary,
+                  ),
+                  onTap: () => context.push(ComputerDetailsScreen.path),
                 ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              child: ConnectionRouteLabel(host: host),
+            ),
+          ],
+        ),
+      );
+    }
+    final pending = access?.status == 'pending';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppGroup(
+            children: [
+              ComputerRow(
+                key: const ValueKey('pairing-computer'),
+                name: computer.name,
+                tone: pending ? StatusTone.waiting : StatusTone.neutral,
+                state: host.busy
+                    ? s.connecting
+                    : pending
+                    ? s.awaitingPairing
+                    : s.needsPairing,
+                detail: computer.address,
+                hint: pending
+                    ? '${s.verificationDigits} ${access?.pending?.verification ?? ''}'
+                    : null,
               ),
-              if (host.access?.approved == true)
-                const Icon(Icons.check_circle_outline, size: 20),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            host.current!.address,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
-          if (host.access?.approved == true) ...[
-            LiquidGlassButton(
-              key: const ValueKey('computer-conversations'),
-              prominent: true,
-              onPressed: () => context.go('/sessions'),
-              icon: Icons.chat_bubble_outline,
-              sfSymbol: 'bubble.left.and.bubble.right',
-              label: s.sessions,
-            ),
-            Text(
-              '${s.paired} · ${host.access!.device?.name ?? ''}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            ConnectionRouteLabel(host: host),
-          ] else if (host.access?.status == 'pending') ...[
-            Text(s.pendingPair),
-            const SizedBox(height: 8),
-            Text(s.onboardingPendingHint),
-            const SizedBox(height: 16),
-            SelectableText(
-              host.access?.pending?.verification ?? '',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            AlignToGutter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextButton.icon(
-                    onPressed: () => perform(context, host.refresh),
-                    icon: const Icon(Icons.refresh),
-                    label: Text(s.refresh),
-                  ),
-                  TextButton(
-                    key: const ValueKey('pair-cancel'),
-                    onPressed: host.busy
-                        ? null
-                        : () {
-                            cancelConnectionFlow();
-                            perform(context, host.cancelPairing);
-                          },
-                    child: Text(s.cancel),
-                  ),
-                ],
-              ),
-            ),
-          ] else if (host.access != null)
-            PairForm(
-              key: ValueKey(hostGeneration),
-              onPair: (code, name) async {
-                if (host.generation != hostGeneration) return;
-                _startNavigation(host);
-                await perform(context, () => host.pair(code, name));
-                if (mounted) navigateWhenApproved(host);
-              },
-              busy: host.busy,
-            ),
-          const SizedBox(height: 8),
-          AlignToGutter(
-            child: Wrap(
-              spacing: 8,
-              children: [
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (access != null)
+                LiquidGlassButton(
+                  key: const ValueKey('pair-open'),
+                  id: 'pair-open',
+                  prominent: true,
+                  icon: Icons.link,
+                  sfSymbol: 'link',
+                  label: s.continuePairing,
+                  onPressed: host.busy ? null : () => openPairing(host),
+                ),
+              if (pending)
                 TextButton(
+                  key: const ValueKey('pair-cancel-inline'),
+                  onPressed: host.busy
+                      ? null
+                      : () {
+                          cancelConnectionFlow();
+                          perform(context, host.cancelPairing);
+                        },
+                  child: Text(s.cancelPairing),
+                )
+              else
+                TextButton(
+                  key: const ValueKey('pair-disconnect'),
                   onPressed: () async {
                     if (await confirmAction(
                           context,
                           s.disconnect,
-                          s.noStopHint,
+                          s.disconnectHint,
                         ) &&
                         mounted &&
                         host.generation == hostGeneration) {
@@ -289,106 +339,10 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                   },
                   child: Text(s.disconnect),
                 ),
-                if (host.access?.approved == true)
-                  TextButton(
-                    onPressed: () async {
-                      if (await confirmAction(
-                            context,
-                            s.forgetPairing,
-                            s.noStopHint,
-                            destructive: true,
-                          ) &&
-                          mounted &&
-                          host.generation == hostGeneration) {
-                        await perform(context, host.endAccess);
-                      }
-                    },
-                    child: Text(s.forgetPairing),
-                  ),
-              ],
-            ),
+            ],
           ),
         ],
       ),
     );
   }
-}
-
-/// The pairing code and this device's name, for a computer that awaits a
-/// pairing request.
-class PairForm extends StatefulWidget {
-  const PairForm({super.key, required this.onPair, required this.busy});
-  final Future<void> Function(String, String) onPair;
-  final bool busy;
-  @override
-  State<PairForm> createState() => _PairFormState();
-}
-
-class _PairFormState extends State<PairForm> {
-  final _code = TextEditingController(),
-      _name = TextEditingController(text: 'AgentKib');
-  bool get _valid =>
-      RegExp(r'^\d{8}$').hasMatch(_code.text) && _name.text.trim().isNotEmpty;
-  @override
-  void dispose() {
-    _code.clear();
-    _code.dispose();
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(context.strings.pairHint),
-      const SizedBox(height: 12),
-      TextField(
-        key: const ValueKey('pair-name'),
-        controller: _name,
-        enabled: !widget.busy,
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: context.strings.deviceName,
-          errorText: _name.text.trim().isEmpty
-              ? context.strings.nameRequired
-              : null,
-          errorMaxLines: 3,
-        ),
-        maxLength: 80,
-      ),
-      TextField(
-        key: const ValueKey('pair-code'),
-        controller: _code,
-        enabled: !widget.busy,
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: context.strings.pairCode,
-          helperText: context.strings.codeHint,
-          helperMaxLines: 3,
-        ),
-        keyboardType: TextInputType.number,
-        inputFormatters: [
-          FilteringTextInputFormatter.digitsOnly,
-          LengthLimitingTextInputFormatter(8),
-        ],
-        autofillHints: const [AutofillHints.oneTimeCode],
-      ),
-      const SizedBox(height: 16),
-      LiquidGlassButton(
-        key: const ValueKey('pair-submit'),
-        prominent: true,
-        loading: widget.busy,
-        sfSymbol: 'link',
-        icon: Icons.link,
-        onPressed: widget.busy || !_valid
-            ? null
-            : () async {
-                await widget.onPair(_code.text, _name.text.trim());
-                if (mounted) setState(_code.clear);
-              },
-        label: context.strings.pair,
-      ),
-    ],
-  );
 }

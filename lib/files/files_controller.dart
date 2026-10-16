@@ -1,4 +1,5 @@
 import 'package:agentkib_client/agentkib_client.dart';
+import 'diff.dart';
 import 'host_content_scope.dart';
 
 class FileWorkspacesController extends HostContentScope {
@@ -48,6 +49,13 @@ class FilesController extends HostContentScope {
   List<ArtifactEntry> artifacts = [];
   String? cursor;
   GitDiff? patch;
+
+  /// The files of [patch].
+  List<DiffFile> diffFiles = const [];
+
+  /// When the last diff arrived. Set with a null [patch], the workspace is
+  /// not a Git repository.
+  DateTime? diffAt;
   bool busy = false;
   int _request = 0;
   @override
@@ -57,6 +65,8 @@ class FilesController extends HostContentScope {
     artifacts = [];
     cursor = null;
     patch = null;
+    diffFiles = const [];
+    diffAt = null;
     busy = false;
     error = null;
   }
@@ -111,10 +121,17 @@ class FilesController extends HostContentScope {
       cursor = result.nextCursor;
     }
   });
-  Future<void> loadDiff({String kind = 'worktree', String? oid}) =>
-      _load((request) async {
-        patch = null;
-        final result = await client!.diff(workspaceId, kind: kind, oid: oid);
-        if (await _accept(request)) patch = result;
-      });
+  Future<void> loadDiff({String kind = 'worktree', String? oid}) => _load((
+    request,
+  ) async {
+    patch = null;
+    diffFiles = const [];
+    diffAt = null;
+    final result = await client!.diff(workspaceId, kind: kind, oid: oid);
+    if (await _accept(request)) {
+      patch = result;
+      diffFiles = result == null ? const [] : parseUnifiedDiff(result.patch);
+      diffAt = DateTime.now();
+    }
+  });
 }

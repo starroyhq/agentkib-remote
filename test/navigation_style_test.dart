@@ -138,13 +138,18 @@ void main() {
         find.descendant(of: catalog, matching: find.byType(Card)),
         findsNothing,
       );
-      expect(find.byKey(const ValueKey('catalog-files')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget.key is ValueKey<String> &&
+              (widget.key! as ValueKey<String>).value.startsWith(
+                'catalog-files:',
+              ),
+        ),
+        findsWidgets,
+      );
       expect(find.text('Build a quieter mobile interface'), findsOneWidget);
       expect(find.text('Archived notes'), findsNothing);
-      expect(
-        tester.getSize(find.byKey(const ValueKey('catalog-search'))),
-        const Size(48, 48),
-      );
       expect(
         tester.getSize(find.byKey(const ValueKey('catalog-create'))),
         const Size(48, 48),
@@ -167,22 +172,9 @@ void main() {
         });
       }
 
-      await tester.tap(find.byKey(const ValueKey('catalog-search')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('catalog-query')),
-        'quieter',
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Review the connection flow'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('catalog-search')));
-      await tester.pumpAndSettle();
-      expect(find.text('Review the connection flow'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('catalog-filters')));
-      await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
-          of: find.byType(LiquidGlassSegmentedControl<String>),
+          of: find.byKey(const ValueKey('catalog-archive')),
           matching: find.text('Archived'),
         ),
       );
@@ -190,19 +182,18 @@ void main() {
       expect(find.text('Archived notes'), findsOneWidget);
       expect(find.text('Build a quieter mobile interface'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('catalog-create')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Codex'));
       await tester.pump();
-      // The creation workflow keeps an indeterminate progress indicator behind
-      // the dialog; settling all animation frames cannot finish while it is open.
+      // The sheet reads the agent's options behind an indeterminate
+      // indicator; settling every frame cannot finish while it loads.
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(AppSheetPage), findsOneWidget);
+      // The first message is the sheet's only text field.
       expect(
         find.descendant(
           of: find.byType(AppSheetPage),
-          matching: find.byType(TextField),
+          matching: find.byKey(const ValueKey('create-message')),
         ),
-        findsNothing,
+        findsOneWidget,
       );
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
@@ -252,8 +243,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(LiquidGlassTabBar), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const ValueKey('catalog-filters')));
-      await tester.pumpAndSettle();
+      for (final key in ['catalog-archive', 'catalog-create']) {
+        expect(find.byKey(ValueKey(key)).hitTestable(), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

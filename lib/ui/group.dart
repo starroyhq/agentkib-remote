@@ -68,3 +68,37 @@ class AppGroup extends StatelessWidget {
     );
   }
 }
+
+/// A section heading such as "Needs you" with an optional count after it in
+/// the tertiary text colour.
+class AppSectionTitle extends StatelessWidget {
+  const AppSectionTitle(this.title, {super.key, this.count});
+  final String title;
+
+  /// Shown after the title, such as "30+" when more results can be loaded.
+  final String? count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 10),
+      child: Semantics(
+        header: true,
+        child: Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: title),
+              if (count != null)
+                TextSpan(
+                  text: '  $count',
+                  style: TextStyle(color: colors.textTertiary),
+                ),
+            ],
+          ),
+          style: AppText.sectionTitle.copyWith(color: colors.textPrimary),
+        ),
+      ),
+    );
+  }
+}

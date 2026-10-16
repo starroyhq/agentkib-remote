@@ -14,6 +14,7 @@ import 'core/diagnostics.dart';
 import 'account/account_repository.dart';
 import 'core/strings.dart';
 import 'core/session_visibility.dart';
+import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
 import 'inbox/inbox_controller.dart';
 import 'inbox/inbox_screen.dart';
@@ -84,6 +85,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         path: ComputersScreen.path,
         builder: (_, _) => const ComputersScreen(),
       ),
+      GoRoute(
+        path: ComputerDetailsScreen.path,
+        builder: (_, _) => const ComputerDetailsScreen(),
+      ),
       GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
       GoRoute(
         path: '/conversation/:id',
@@ -110,9 +115,14 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
               ),
             );
           }
+          final launch = state.extra;
           return ConversationScreen(
             key: ValueKey('${host.generation}:${session.id}'),
             session: session,
+            firstMessage:
+                launch is ConversationLaunch && launch.session.id == session.id
+                ? launch.firstMessage
+                : null,
           );
         },
       ),
@@ -157,7 +167,9 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         .where((session) => session.id == id)
         .firstOrNull;
     final extra = state.extra;
-    return latest ?? (extra is SessionSummary && extra.id == id ? extra : null);
+    final routed = extra is ConversationLaunch ? extra.session : extra;
+    return latest ??
+        (routed is SessionSummary && routed.id == id ? routed : null);
   }
 
   // Peer tabs replace one another atomically. A detail-page transition would

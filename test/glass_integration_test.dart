@@ -123,11 +123,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('catalog-create')));
     await tester.pumpAndSettle();
     final sheetRoute = ModalRoute.of(tester.element(find.text('Codex')))!;
-    expect(sheetRoute, isA<PopupRoute<String>>());
+    expect(sheetRoute, isA<PopupRoute<Object?>>());
     expect(sheetRoute.navigator, same(rootNavigator));
     expect(rootRoute.isCurrent, isFalse);
     expect(find.text('Claude Code'), findsOneWidget);
-    // Cancel before choosing an agent: no managed session or model invocation.
+    // Cancel the new-conversation sheet: no managed session or model
+    // invocation.
     rootNavigator.pop();
     await tester.pumpAndSettle();
     expect(rootRoute.isCurrent, isTrue);

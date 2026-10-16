@@ -29,9 +29,25 @@ import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 export 'interaction_screen.dart';
 
-class ConversationScreen extends ConsumerStatefulWidget {
-  const ConversationScreen({super.key, required this.session});
+/// Opens a conversation created a moment ago together with the message the
+/// person wrote for it.
+class ConversationLaunch {
+  const ConversationLaunch(this.session, {required this.firstMessage});
   final SessionSummary session;
+  final String firstMessage;
+}
+
+class ConversationScreen extends ConsumerStatefulWidget {
+  const ConversationScreen({
+    super.key,
+    required this.session,
+    this.firstMessage,
+  });
+  final SessionSummary session;
+
+  /// Sent once, as soon as the new conversation can send, unless the person
+  /// edits it first. It stays in the composer as the draft otherwise.
+  final String? firstMessage;
   @override
   ConsumerState<ConversationScreen> createState() => _ConversationScreenState();
 }
@@ -68,6 +84,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? 0
           : controller.readingPosition.scrollOffset,
     );
+    final first = widget.firstMessage?.trim() ?? '';
+    if (first.isNotEmpty && controller.draftText.trim().isEmpty) {
+      controller.updateDraft(first);
+    }
     composer.text = controller.draftText;
     _nearBottom = controller.readingPosition.followLatest;
     _restoring = !_nearBottom && controller.items.isNotEmpty;
@@ -92,6 +112,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           (_) => mounted ? controls.load(capabilities: false) : null,
         ),
       );
+      if (first.isNotEmpty) _sendFirstMessage(first);
     });
   }
 
@@ -460,8 +481,40 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  VoidCallback? _firstMessageListener;
+
+  /// Sends the new conversation's first message once it can send. Nothing is
+  /// sent if the person changes the draft first or the conversation does not
+  /// become ready in time; the message then simply stays as the draft.
+  void _sendFirstMessage(String message) {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    void stop() {
+      if (_firstMessageListener != null) {
+        controller.removeListener(_firstMessageListener!);
+        _firstMessageListener = null;
+      }
+    }
+
+    void check() {
+      if (!mounted || _firstMessageListener == null) return;
+      if (composer.text != message || DateTime.now().isAfter(deadline)) {
+        stop();
+      } else if (controller.canSend) {
+        stop();
+        unawaited(_send());
+      }
+    }
+
+    _firstMessageListener = check;
+    controller.addListener(check);
+    check();
+  }
+
   @override
   void dispose() {
+    if (_firstMessageListener != null) {
+      controller.removeListener(_firstMessageListener!);
+    }
     _captureReading();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_changed);
@@ -485,8 +538,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       body: SafeArea(
         child: Column(
           children: [
-            _ConversationHeader(
+            AppPageHeader(
               title: title,
+              actionsKey: const ValueKey('conversation-actions'),
               detail: [
                 agentName(widget.session.agent),
                 if (computer != null && computer.isNotEmpty) computer,
@@ -945,71 +999,6 @@ String attachmentMime(String name) =>
 /// "More". It is part of the body rather than a fixed-height app bar, so it
 /// grows with the text instead of cutting it. [actions] receives the
 /// capsule's context so menus can anchor to it.
-class _ConversationHeader extends StatelessWidget {
-  const _ConversationHeader({
-    required this.title,
-    required this.detail,
-    required this.actions,
-  });
-  final String title, detail;
-  final List<LiquidGlassAction> Function(BuildContext anchor) actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Row(
-        children: [
-          LiquidGlassButton(
-            semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
-            sfSymbol: 'chevron.left',
-            icon: Icons.arrow_back_ios_new,
-            onPressed: () => Navigator.maybePop(context),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detail,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Builder(
-            builder: (anchor) => LiquidGlassButtonGroup(
-              key: const ValueKey('conversation-actions'),
-              actions: actions(anchor),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class SafeMarkdown extends StatelessWidget {
   const SafeMarkdown(this.text, {super.key});
   final String text;

@@ -5,10 +5,10 @@ import '../account/account_repository.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/computer_row.dart';
 import '../ui/computer_switcher.dart';
 import '../ui/group.dart';
 import '../ui/sheets.dart';
-import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
 
@@ -150,7 +150,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
             ];
             final rows = [
               if (current != null)
-                _ComputerRow(
+                ComputerRow(
                   name: current.name,
                   tone: computerConnection(host).tone,
                   state: computerConnection(host).label(context),
@@ -158,7 +158,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                   selected: true,
                 ),
               for (final saved in others)
-                _ComputerRow(
+                ComputerRow(
                   name: saved.name,
                   tone: StatusTone.neutral,
                   state: s.paired,
@@ -167,7 +167,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                       choose(ConnectComputer(saved.address, name: saved.name)),
                 ),
               for (final device in devices)
-                _ComputerRow(
+                ComputerRow(
                   name: device.id,
                   tone: device.revoked
                       ? StatusTone.neutral
@@ -199,7 +199,10 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (rows.isNotEmpty)
-                  AppGroup(separatorIndent: 14 + 40 + 12, children: rows),
+                  AppGroup(
+                    separatorIndent: ComputerRow.textInset,
+                    children: rows,
+                  ),
                 if (snapshot.hasError)
                   ErrorNotice(snapshot.error!)
                 else if (_devices != null && !snapshot.hasData)
@@ -220,110 +223,6 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
           },
         ),
       ],
-    );
-  }
-}
-
-class _ComputerRow extends StatelessWidget {
-  const _ComputerRow({
-    required this.name,
-    required this.tone,
-    required this.state,
-    this.detail,
-    this.hint,
-    this.selected = false,
-    this.onTap,
-  });
-  final String name, state;
-  final StatusTone tone;
-  final String? detail, hint;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final row = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            SizedBox.square(
-              dimension: 40,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surface2,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                ),
-                child: Icon(
-                  Icons.laptop_mac_outlined,
-                  size: AppIconSize.small,
-                  color: colors.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.rowTitle.copyWith(
-                      color: onTap == null && !selected
-                          ? colors.textSecondary
-                          : colors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      StatusMark(tone),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          detail == null ? state : '$state · $detail',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.rowSubtitle.copyWith(
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (hint != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        hint!,
-                        style: AppText.meta.copyWith(
-                          color: colors.textTertiary,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (selected)
-              Icon(
-                Icons.check,
-                size: AppIconSize.small,
-                color: colors.textPrimary,
-              ),
-          ],
-        ),
-      ),
-    );
-    return MergeSemantics(
-      child: Semantics(
-        selected: selected,
-        button: onTap != null,
-        child: onTap == null ? row : InkWell(onTap: onTap, child: row),
-      ),
     );
   }
 }

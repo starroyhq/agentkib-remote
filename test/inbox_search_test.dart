@@ -19,6 +19,35 @@ class _SearchClient extends FakeHostClient {
   }
 
   @override
+  Future<HistorySearchStatus> historyStatus() async => _status;
+
+  @override
+  Future<HistorySearchResult> historySearch(
+    HistorySearchQuery query, {
+    CancellationToken? cancellation,
+  }) async => HistorySearchResult.fromJson({
+    'hits': [
+      {
+        'location': {
+          'sessionId': 'session-other',
+          'recordId': 'record-1',
+          'chunkId': 'chunk-1',
+          'sourceRevision': 'source-1',
+        },
+        'workspaceId': 'workspace-test',
+        'agent': 'claude',
+        'title': 'Release notes draft',
+        'kind': 'assistant',
+        'snippet': 'Collect the notes for the release',
+        'matchRanges': [
+          [12, 17],
+        ],
+      },
+    ],
+    'status': _status.json,
+  });
+
+  @override
   Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
     'sessions': [
       testSession().json,
@@ -35,6 +64,12 @@ class _SearchClient extends FakeHostClient {
     ],
   });
 }
+
+final _status = HistorySearchStatus.fromJson({
+  'enabled': true,
+  'generation': 'index-1',
+  'coverage': {'total': 2, 'ready': 1, 'building': 1},
+});
 
 Future<HostRepository> _mount(
   WidgetTester tester, {
@@ -137,13 +172,26 @@ void main() {
         find.byKey(const ValueKey('search-query')),
         'notes',
       );
+      // Full text is searched once typing pauses.
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('search-full-text-unavailable')),
         historySearch ? findsNothing : findsOneWidget,
       );
+      // Titles match either way; messages only when the computer allows.
       expect(
-        find.byKey(const ValueKey('search-full-text')),
+        find.byKey(const ValueKey('search-session:session-other')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('search-hit:0')),
+        historySearch ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text(
+          'Indexed 1 of 2 conversations; the rest can’t be searched yet',
+        ),
         historySearch ? findsOneWidget : findsNothing,
       );
       expect(tester.takeException(), isNull);

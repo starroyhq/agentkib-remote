@@ -133,7 +133,17 @@ Future<GoRouter> _mount(
   return router;
 }
 
+/// Opens the pairing sheet from the page's card unless it is already open.
+Future<void> _openPairing(WidgetTester tester) async {
+  if (find.byKey(const ValueKey('pair-code')).evaluate().isNotEmpty) return;
+  final open = find.byKey(const ValueKey('pair-open'));
+  await tester.ensureVisible(open);
+  await tester.tap(open);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _pair(WidgetTester tester) async {
+  await _openPairing(tester);
   final code = find.byKey(const ValueKey('pair-code'));
   await tester.ensureVisible(code);
   await tester.enterText(code, '12345678');
@@ -233,6 +243,7 @@ void main() {
   ) async {
     final (host, client) = await _pairHost();
     await _mount(tester, host);
+    await _openPairing(tester);
     final submit = find.byKey(const ValueKey('pair-submit'));
     expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
     await tester.enterText(find.byKey(const ValueKey('pair-code')), '123');
@@ -468,53 +479,36 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'catalog separates empty, search and filter states with working actions',
-    (tester) async {
-      late _CatalogClient client;
-      final host = HostRepository(
-        MemorySecrets(),
-        clientFactory: (connection, _, _) =>
-            client = _CatalogClient(connection),
-      );
-      await host.connect('https://synthetic.example.test');
-      await _mount(tester, host, location: '/sessions');
-      final o = lookupAppLocalizations(const Locale('en'));
-      await tester.tap(find.byKey(const ValueKey('catalog-search')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('catalog-query')),
-        'missing title',
-      );
-      await tester.pumpAndSettle();
-      expect(find.text(o.noSearchResults), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
-      await tester.pumpAndSettle();
-      expect(find.text('Synthetic conversation'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('catalog-filters')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(LiquidGlassSegmentedControl<String>),
-          matching: find.text('Archived'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text(o.noFilterResults), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
-      await tester.pumpAndSettle();
-      expect(find.text('Synthetic conversation'), findsOneWidget);
-      client.empty = true;
-      await host.refresh();
-      await tester.pumpAndSettle();
-      expect(find.text(o.noSessions), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('catalog-empty-create')),
-        findsOneWidget,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  testWidgets('catalog separates empty and filter states with working actions', (
+    tester,
+  ) async {
+    late _CatalogClient client;
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) => client = _CatalogClient(connection),
+    );
+    await host.connect('https://synthetic.example.test');
+    await _mount(tester, host, location: '/sessions');
+    final o = lookupAppLocalizations(const Locale('en'));
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('catalog-archive')),
+        matching: find.text('Archived'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(o.noFilterResults), findsOneWidget);
+    // "Show all" opens the tab that has conversations.
+    await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
+    await tester.pumpAndSettle();
+    expect(find.text('Synthetic conversation'), findsOneWidget);
+    client.empty = true;
+    await host.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text(o.noSessions), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-empty-create')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'history explains initial search and offers wider retry after no hits',

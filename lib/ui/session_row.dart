@@ -57,13 +57,11 @@ class SessionRow extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // The agent is read after the title, below.
                 SizedBox.square(
                   dimension: 32,
                   child: Center(
-                    child: Semantics(
-                      label: agentName(agent),
-                      child: AgentMark(agent: agent),
-                    ),
+                    child: ExcludeSemantics(child: AgentMark(agent: agent)),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -98,6 +96,12 @@ class SessionRow extends StatelessWidget {
                             ],
                           ],
                         ),
+                      ),
+                      // Read after the title, so a row is found by what it
+                      // is called.
+                      Semantics(
+                        label: agentName(agent),
+                        child: const SizedBox.shrink(),
                       ),
                       if (subtitle != null)
                         Padding(
@@ -203,12 +207,16 @@ class WorkspaceGroupHeader extends StatelessWidget {
     required this.name,
     this.count,
     this.onFiles,
+    this.filesKey,
   });
   final String name;
   final int? count;
 
   /// Opens the workspace's files. Leave null when files are not granted.
   final VoidCallback? onFiles;
+
+  /// Identifies the files entry, for tests and UI automation.
+  final Key? filesKey;
 
   @override
   Widget build(BuildContext context) {
@@ -263,6 +271,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
                 button: true,
                 excludeSemantics: true,
                 child: TextButton(
+                  key: filesKey,
                   onPressed: onFiles,
                   style: TextButton.styleFrom(
                     minimumSize: const Size(48, 48),

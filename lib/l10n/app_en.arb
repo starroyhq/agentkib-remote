@@ -117,7 +117,7 @@
   "settings": "Settings",
   "queue": "Queue",
   "goals": "Goal",
-  "files": "Files & artifacts",
+  "files": "Files & changes",
   "historySearch": "Search history",
   "attach": "Attach files",
   "photo": "Photo",
@@ -217,14 +217,6 @@
   "searchFullText": "Full text",
   "searchTitlesHint": "Search conversation titles",
   "fullTextUnavailable": "Full-text search is not enabled on this computer",
-  "fullTextGo": "Search the history for “{q}”",
-  "@fullTextGo": {
-    "placeholders": {
-      "q": {
-        "type": "String"
-      }
-    }
-  },
   "needsYou": "Needs you",
   "inboxOverflow": "{n, plural, =1{1 more conversation is waiting. Open it from Conversations} other{{n} more conversations are waiting. Open them from Conversations}}",
   "@inboxOverflow": {
@@ -344,7 +336,6 @@
   "invalidQr": "This is not an AgentKib computer address. Scan its remote-access QR code or enter the address manually",
   "cameraUnavailable": "Camera unavailable. Allow camera access in system settings, or enter the computer address manually",
   "noSessions": "No conversations on this computer yet. Create one here if allowed, or open a workspace conversation in AgentKib on the computer and refresh",
-  "noSearchResults": "No matching conversations. Try another title or clear the search",
   "noFilterResults": "No conversations match these filters. Show all conversations to include archived ones",
   "clearSearch": "Clear search",
   "showAll": "Show all conversations",
@@ -432,15 +423,13 @@
   "pendingModel": "Pending application",
   "queueAdd": "Add to queue",
   "draftActions": "Message actions",
-  "artifacts": "Conversation artifacts",
-  "directory": "Workspace files",
+  "artifacts": "Artifacts",
+  "directory": "Files",
   "changes": "Changes",
   "worktree": "Working tree",
   "staged": "Staged",
   "commit": "Commit",
   "commitId": "Full commit SHA",
-  "diffNote": "Read-only changes reported by this computer",
-  "diffLimited": "Binary, submodule, truncated or lossy content may be omitted",
   "parent": "Parent folder",
   "more": "Load more",
   "previewExpired": "Preview expired. Refresh to reopen",
@@ -469,7 +458,6 @@
   "selectText": "Select the source text to reference (up to 8 KiB)",
   "selectAll": "Select all",
   "invalidReference": "Select a non-empty range of at most 8 KiB. The source must still match",
-  "backResults": "Back to results",
   "contextReportReady": "Latest report",
   "contextReportStale": "Previous report",
   "contextReportPending": "Waiting for report",
@@ -542,5 +530,235 @@
   "effortLow": "Low",
   "effortMedium": "Medium",
   "effortHigh": "High",
-  "effortXhigh": "Extra high"
+  "effortXhigh": "Extra high",
+  "allAgents": "All agents",
+  "newSessionHint": "Start a new agent conversation on the computer",
+  "computer": "Computer",
+  "firstMessage": "First message",
+  "firstMessageHint": "Optional. Sent once the conversation starts",
+  "advancedSettings": "Advanced settings",
+  "filters": "Filter",
+  "filterValue": "{name}: {value}",
+  "@filterValue": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "listAnd2": "{a} and {b}",
+  "@listAnd2": {
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      }
+    }
+  },
+  "listAnd3": "{a}, {b} and {c}",
+  "@listAnd3": {
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      },
+      "c": {
+        "type": "String"
+      }
+    }
+  },
+  "messageKind": "Message type",
+  "matchingSessions": "Matching conversations",
+  "matchingMessages": "Matching messages",
+  "noTitleMatches": "No conversation titles match",
+  "indexCoverage": "Indexed {ready} of {total} conversations",
+  "@indexCoverage": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "indexCoveragePartial": "Indexed {ready} of {total} conversations; the rest can’t be searched yet",
+  "@indexCoveragePartial": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "resultPosition": "Result {index} of {total}",
+  "@resultPosition": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "openInConversation": "View in conversation",
+  "previousResult": "Previous",
+  "nextResult": "Next",
+  "quoteToConversation": "Quote in conversation",
+  "quote": "Quote",
+  "selectedChars": "{count, plural, =1{1 character selected, up to 8 KiB} other{{count} characters selected, up to 8 KiB}}",
+  "@selectedChars": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectionTooLong": "The selection is over 8 KiB",
+  "nearbyRecords": "Nearby records",
+  "share": "Share",
+  "done": "Done",
+  "folder": "Folder",
+  "switchWorkspace": "Switch workspace",
+  "changeSource": "Changes from",
+  "worktreeHint": "Changes not yet staged",
+  "stagedHint": "Added with git add, waiting to be committed",
+  "chooseCommit": "Specific commit…",
+  "commitHint": "Enter a full commit SHA to see its changes",
+  "commitLabel": "Commit {sha}",
+  "@commitLabel": {
+    "placeholders": {
+      "sha": {
+        "type": "String"
+      }
+    }
+  },
+  "view": "View",
+  "diffReadOnly": "Read-only · From {computer}, refreshed {time}",
+  "@diffReadOnly": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "diffEditHint": "To change files, ask the agent in a conversation",
+  "fileModified": "Modified",
+  "fileAdded": "Added",
+  "fileDeleted": "Deleted",
+  "fileRenamed": "Renamed",
+  "fileCopied": "Copied",
+  "renamedFrom": "Renamed from {path}",
+  "@renamedFrom": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "filePosition": "File {index} of {total}",
+  "@filePosition": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "unchangedLines": "{n, plural, =1{1 unchanged line} other{{n} unchanged lines}}",
+  "@unchangedLines": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "previousFile": "Previous file",
+  "nextFile": "Next file",
+  "wrapLines": "Wrap lines",
+  "noWrap": "Don’t wrap lines",
+  "binaryDiff": "Binary file; there are no text changes to show",
+  "noTextChanges": "No text changes",
+  "diffTruncated": "The changes are too large; only the first part is shown",
+  "diffLossy": "Some content is not UTF-8 and may show incorrectly",
+  "diffSubmodule": "Submodule changes are shown as commit IDs",
+  "noChanges": "No changes",
+  "notGitRepository": "This workspace is not a Git repository",
+  "accountSignedIn": "AgentKib account · Signed in",
+  "notSignedIn": "Not signed in",
+  "connectNewComputer": "Connect computer",
+  "accountGroup": "Account",
+  "preferences": "Preferences",
+  "support": "Support",
+  "totpOn": "Two-step verification on",
+  "totpOff": "Two-step verification off",
+  "opaqueHint": "Glass controls use solid backgrounds",
+  "aboutLicenses": "About and open-source licenses",
+  "computerDetails": "Computer details",
+  "currentComputer": "Current computer",
+  "connectionInfo": "Connection",
+  "connectionRoute": "Route",
+  "grantedPermissions": "What this computer allows this device",
+  "permView": "View conversations",
+  "permSend": "Send and stop",
+  "permApprove": "Approvals",
+  "permExtended": "Wider approvals",
+  "permExtendedOff": "Approvals can only be allowed once",
+  "permFiles": "Files and artifacts",
+  "permAttachments": "Attachments",
+  "permManage": "Start and take over conversations",
+  "permOffHint": "Turn on in AgentKib on the computer",
+  "permissionsNote": "Permissions are set in AgentKib’s Remote access on the computer; this phone can only show them",
+  "allowed": "Allowed",
+  "notAllowed": "Not allowed",
+  "disconnectHint": "Disconnecting doesn’t stop tasks on the computer. The pairing stays, so you can reconnect any time",
+  "dangerZone": "Danger zone",
+  "endAccessHint": "The computer revokes this device’s access. To connect again, scan and pair again",
+  "notPaired": "Not paired",
+  "connectTo": "Connect to {name}",
+  "@connectTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "lanUnencrypted": "This local connection isn’t encrypted; use it only on a network you trust",
+  "pairCodeLabel": "Pairing code",
+  "pairCodeWhere": "The code is below the QR code in Remote access on the computer",
+  "deviceNameHint": "The computer lists this phone by this name, so you can recognise and revoke it later",
+  "waitingApproval": "Waiting for the computer",
+  "verificationDigits": "Verification number",
+  "verifyOnComputer": "Check these numbers on the computer and approve",
+  "waitingApprovalProgress": "Waiting for approval…",
+  "mismatchHint": "Numbers don’t match? Cancel pairing and decline on the computer",
+  "cancelPairing": "Cancel pairing",
+  "connectedTo": "Connected to {name}",
+  "@connectedTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "scanTitle": "Scan the QR code in AgentKib’s Remote access on the computer",
+  "scanAuto": "It’s read as soon as it’s in the frame",
+  "flashlight": "Flashlight",
+  "needsPairing": "Needs pairing",
+  "continuePairing": "Continue pairing"
 }

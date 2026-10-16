@@ -108,6 +108,8 @@ void main() {
     Map<String, Object?> features = const {},
     Size? size,
     double textScale = 1,
+    String? firstMessage,
+    bool ready = true,
   }) async {
     host = HostRepository(
       MemorySecrets(),
@@ -143,13 +145,18 @@ void main() {
             ),
             child: child!,
           ),
-          home: ConversationScreen(session: testSession()),
+          home: ConversationScreen(
+            session: testSession(),
+            firstMessage: firstMessage,
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    client.ready();
-    await tester.pumpAndSettle();
+    if (ready) {
+      client.ready();
+      await tester.pumpAndSettle();
+    }
   }
 
   Finder inStrip(String text) => find.descendant(
@@ -282,6 +289,58 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a new conversation sends its first message once it can', (
+    tester,
+  ) async {
+    await open(tester, firstMessage: 'Start with the tests', ready: false);
+    // Not sent before the conversation is ready; it waits as the draft.
+    expect(client.sends, 0);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Start with the tests',
+    );
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+  });
+
+  testWidgets('a first message that fails stays as the draft, unsent again', (
+    tester,
+  ) async {
+    await open(tester, firstMessage: 'Start with the tests', ready: false);
+    client.onSend = () async => throw const ApiException(
+      'stale_revision',
+      controlOutcome: 'not-dispatched',
+    );
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Start with the tests',
+    );
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+  });
+
+  testWidgets('an edited first message is left for the person to send', (
+    tester,
+  ) async {
+    await open(tester, firstMessage: 'Start with the tests', ready: false);
+    await tester.enterText(find.byType(TextField), 'Start with the docs');
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(client.sends, 0);
+  });
 
   testWidgets('menus explain what the computer has not granted', (
     tester,

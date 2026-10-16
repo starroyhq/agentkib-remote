@@ -117,11 +117,15 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
     required this.value,
     required this.choices,
     required this.onChanged,
+    this.icon,
   });
   final String label;
   final T? value;
   final Map<T, String> choices;
   final ValueChanged<T>? onChanged;
+
+  /// Leads the row like a `SettingsRow` icon, for groups that mix both.
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -156,35 +160,48 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 52),
                 child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 12, 8),
-                  child: Row(
-                    children: [
-                      Text(
-                        label,
-                        style: AppText.rowTitle.copyWith(
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          shown ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: AppText.rowTitle.copyWith(
-                            fontWeight: FontWeight.w400,
-                            color: colors.textSecondary,
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    icon == null ? 16 : 14,
+                    8,
+                    12,
+                    8,
+                  ),
+                  child: _PickerRowLayout(
+                    // When the label leaves too little room for the value,
+                    // as with large text on a narrow screen, the value goes
+                    // under the label instead of squeezing both.
+                    stacked: _stacked(context, constraints, shown),
+                    icon: icon == null
+                        ? null
+                        : Icon(
+                            icon,
+                            size: AppIconSize.small,
+                            color: colors.textPrimary,
                           ),
-                        ),
+                    label: Text(
+                      label,
+                      style: AppText.rowTitle.copyWith(
+                        // Among `SettingsRow`s, which lead with an icon too,
+                        // the label has their regular weight.
+                        fontWeight: icon == null ? null : FontWeight.w400,
+                        color: colors.textPrimary,
                       ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.unfold_more,
-                        size: AppIconSize.small,
-                        color: colors.textTertiary,
+                    ),
+                    value: Text(
+                      shown ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: AppText.rowTitle.copyWith(
+                        fontWeight: FontWeight.w400,
+                        color: colors.textSecondary,
                       ),
-                    ],
+                    ),
+                    mark: Icon(
+                      Icons.unfold_more,
+                      size: AppIconSize.small,
+                      color: colors.textTertiary,
+                    ),
                   ),
                 ),
               ),
@@ -193,5 +210,84 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+extension on AppPickerRow {
+  bool _stacked(
+    BuildContext context,
+    BoxConstraints constraints,
+    String? shown,
+  ) {
+    if (!constraints.maxWidth.isFinite) return false;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: AppText.rowTitle.copyWith(
+          fontWeight: icon == null ? null : FontWeight.w400,
+        ),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final labelWidth = painter.width;
+    painter.dispose();
+    // Padding, the icon, the gap and the unfold mark.
+    final fixed = (icon == null ? 16 : 14 + 20 + 12) + 12 + 12 + 4 + 20;
+    // The value keeps at least a short word's width beside the label.
+    return labelWidth + fixed + (shown == null || shown.isEmpty ? 0 : 72) >
+        constraints.maxWidth;
+  }
+}
+
+/// The label, then the value and the unfold mark at the end; [stacked], the
+/// value line goes below the label.
+class _PickerRowLayout extends StatelessWidget {
+  const _PickerRowLayout({
+    required this.stacked,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.mark,
+  });
+  final bool stacked;
+  final Widget? icon;
+  final Widget label, value, mark;
+
+  @override
+  Widget build(BuildContext context) {
+    final lead = [
+      if (icon != null) ...[icon!, const SizedBox(width: 12)],
+    ];
+    final end = [const SizedBox(width: 4), mark];
+    return stacked
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  ...lead,
+                  Expanded(child: label),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(child: value),
+                  ...end,
+                ],
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              ...lead,
+              label,
+              const SizedBox(width: 12),
+              Expanded(child: value),
+              ...end,
+            ],
+          );
   }
 }

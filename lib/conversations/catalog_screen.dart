@@ -10,13 +10,23 @@ import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/connection_route_label.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/group.dart';
 import '../ui/pickers.dart';
+import '../ui/session_row.dart';
+import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
+import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
+import '../ui/verify_card.dart';
+import 'conversation_screen.dart' show ConversationLaunch;
 
+/// The conversations of the current computer: active or archived, by
+/// agent, grouped by workspace with a way into each workspace's files.
+/// Searching lives on the tab bar.
 class CatalogScreen extends ConsumerStatefulWidget {
   const CatalogScreen({super.key});
   @override
@@ -28,45 +38,38 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   @override
   String get flowPath => '/sessions';
 
-  String query = '', agent = '', archive = 'active';
-  bool pendingOnly = false,
-      creating = false,
-      searching = false,
-      filtering = false;
+  String agent = '', archive = 'active';
+  bool creating = false;
 
-  Widget _emptyCatalog(HostRepository host, {required bool hasConversations}) {
+  Widget _emptyCatalog(
+    HostRepository host, {
+    required bool hasConversations,
+    required bool otherArchive,
+  }) {
     final s = context.strings;
     final canCreate =
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
         host.client?.supportsControl == true;
-    final hasQuery = query.trim().isNotEmpty;
     return EmptyState(
-      icon: hasQuery ? Icons.search : Icons.chat_bubble_outline,
-      message: !hasConversations
-          ? s.noSessions
-          : hasQuery
-          ? s.noSearchResults
-          : s.noFilterResults,
+      icon: Icons.chat_bubble_outline,
+      message: hasConversations ? s.noFilterResults : s.noSessions,
       action: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (hasConversations)
             TextButton.icon(
               key: const ValueKey('catalog-clear-empty'),
+              // Clears the agent filter and, when only the other tab has
+              // conversations, opens that tab.
               onPressed: () => setState(() {
-                query = '';
-                searching = false;
-                if (!hasQuery) {
-                  agent = '';
-                  pendingOnly = false;
-                  archive = 'all';
+                agent = '';
+                if (otherArchive) {
+                  archive = archive == 'active' ? 'archived' : 'active';
                 }
               }),
-              icon: Icon(
-                hasQuery ? Icons.close : Icons.filter_alt_off_outlined,
-              ),
-              label: Text(hasQuery ? s.clearSearch : s.showAll),
+              icon: const Icon(Icons.filter_alt_off_outlined),
+              label: Text(s.showAll),
             )
           else ...[
             if (canCreate)
@@ -75,7 +78,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 onPressed: creating || host.pending.isNotEmpty || host.busy
                     ? null
                     : _create,
-                icon: const Icon(Icons.edit_square),
+                icon: const Icon(Icons.add),
                 label: Text(s.newSession),
               ),
             TextButton.icon(
@@ -93,99 +96,56 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   Widget _header(HostRepository host) {
     final s = context.strings;
-    final connected = host.access?.approved == true;
+    final canCreate =
+        host.access?.approved == true &&
+        host.access?.experimentalEnabled == true &&
+        host.access?.device?.manage == true &&
+        host.client?.supportsControl == true;
     return AppLargeTitle(
       s.sessions,
-      actions: connected
-          ? [
-              LiquidGlassAction(
-                id: 'catalog-search',
-                icon: searching ? Icons.close : Icons.search,
-                sfSymbol: searching ? 'xmark' : 'magnifyingglass',
-                label: searching ? s.close : s.search,
-                onPressed: () => setState(() {
-                  searching = !searching;
-                  if (!searching) query = '';
-                }),
-              ),
-              if (host.access?.experimentalEnabled == true &&
-                  host.access?.device?.manage == true &&
-                  host.client?.supportsControl == true)
-                LiquidGlassAction(
-                  id: 'catalog-create',
-                  icon: Icons.edit_square,
-                  sfSymbol: 'square.and.pencil',
-                  label: s.newSession,
-                  onPressed: creating || host.pending.isNotEmpty || host.busy
-                      ? null
-                      : _create,
-                ),
-            ]
-          : const [],
+      actions: [
+        if (canCreate)
+          LiquidGlassAction(
+            id: 'catalog-create',
+            icon: Icons.add,
+            sfSymbol: 'plus',
+            label: s.newSession,
+            onPressed: creating || host.pending.isNotEmpty || host.busy
+                ? null
+                : _create,
+          ),
+      ],
     );
   }
 
+  /// Creates a conversation from the sheet, then opens it. A first message
+  /// is sent by the conversation once it can send; if that does not happen,
+  /// the message stays there as the draft.
   Future<void> _create() async {
-    final host = ref.read(hostProvider), client = ref.read(hostProvider).client;
-    if (client == null ||
-        host.pending.isNotEmpty ||
-        host.access?.approved != true ||
-        host.access?.experimentalEnabled != true ||
-        host.access?.device?.manage != true ||
-        creating) {
+    final host = ref.read(hostProvider), client = host.client;
+    bool allowed() =>
+        client != null &&
+        host.pending.isEmpty &&
+        host.access?.approved == true &&
+        host.access?.experimentalEnabled == true &&
+        host.access?.device?.manage == true;
+    if (!allowed() || creating) return;
+    final epoch = host.generation;
+    final values = await showAppSheet<_NewConversation>(
+      context,
+      title: context.strings.newSession,
+      builder: (_) => _CreateSheet(client: client!, computer: host.current),
+    );
+    if (values == null || !mounted || host.generation != epoch || !allowed()) {
       return;
     }
-    final epoch = host.generation;
-    final chosen = await showLiquidGlassAlert<String>(
-      context: context,
-      useRootNavigator: true,
-      style: LiquidGlassAlertStyle.actionSheet,
-      title: Text(context.strings.newSession),
-      actions: [
-        for (final name in ['codex', 'claude-code'])
-          LiquidGlassAlertAction(label: agentName(name), value: name),
-        LiquidGlassAlertAction(
-          label: context.strings.cancel,
-          value: 'cancel',
-          cancel: true,
-        ),
-      ],
-    );
-    if (chosen == null || !mounted || host.generation != epoch) return;
     setState(() => creating = true);
     try {
-      final options = await perform(
-        context,
-        () => client.managedOptions(agent: chosen),
-      );
-      if (!mounted || host.generation != epoch || options == null) return;
-      if (!options.available) {
-        await confirmAction(
-          context,
-          context.strings.newSession,
-          context.strings.unsupported,
-        );
-        return;
-      }
-      final values = await showAppSheet<_NewConversation>(
-        context,
-        title: context.strings.newSession,
-        builder: (_) => _CreateSheet(options: options),
-      );
-      if (values == null ||
-          !mounted ||
-          host.generation != epoch ||
-          host.access?.approved != true ||
-          host.access?.experimentalEnabled != true ||
-          host.access?.device?.manage != true ||
-          host.pending.isNotEmpty) {
-        return;
-      }
       final result = await perform(
         context,
-        () => client.managedAction(
+        () => client!.managedAction(
           'create',
-          agent: chosen,
+          agent: values.agent,
           workspaceId: values.workspace,
           model: values.model,
           effort: values.effort,
@@ -197,25 +157,42 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       if (!mounted || host.generation != epoch || result?.sessionId == null) {
         return;
       }
+      final session =
+          host.catalog?.sessions
+              .where((session) => session.id == result!.sessionId)
+              .firstOrNull ??
+          SessionSummary.fromJson({
+            'id': result!.sessionId,
+            'workspace_id': values.workspace,
+            'agent': values.agent,
+            'title': context.strings.newSession,
+            'availability': 'readable',
+          });
+      final message = values.message.trim();
       context.push(
-        '/conversation/${Uri.encodeComponent(result!.sessionId!)}',
-        extra:
-            host.catalog?.sessions
-                .where((session) => session.id == result.sessionId)
-                .firstOrNull ??
-            SessionSummary.fromJson({
-              'id': result.sessionId,
-              'workspace_id': values.workspace,
-              'agent': chosen,
-              'title': context.strings.newSession,
-              'availability': 'readable',
-            }),
+        '/conversation/${Uri.encodeComponent(session.id)}',
+        extra: message.isEmpty
+            ? session
+            : ConversationLaunch(session, firstMessage: message),
       );
     } finally {
       if (mounted && host.generation == epoch) {
         await perform(context, host.refreshPending);
       }
       if (mounted) setState(() => creating = false);
+    }
+  }
+
+  void _open(SessionSummary item) {
+    if (item.readable) {
+      context.push(
+        '/conversation/${Uri.encodeComponent(item.id)}',
+        extra: item,
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.strings.unavailableSession)),
+      );
     }
   }
 
@@ -248,25 +225,15 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final visibleSessions = (catalog?.sessions ?? [])
         .where(isSessionVisible)
         .toList();
+    bool matches(SessionSummary item, String archive) =>
+        (agent.isEmpty || item.agent == agent) &&
+        (archive == 'archived') == item.archived;
     final sessions =
-        visibleSessions
-            .where(
-              (item) =>
-                  (query.trim().isEmpty ||
-                      item.title.toLowerCase().contains(
-                        query.trim().toLowerCase(),
-                      )) &&
-                  (agent.isEmpty || item.agent == agent) &&
-                  (!pendingOnly || item.pendingInteraction) &&
-                  (archive == 'all' ||
-                      (archive == 'archived') == item.archived),
-            )
-            .toList()
-          ..sort(
-            (a, b) => (b.updatedAt ?? DateTime(1970)).compareTo(
-              a.updatedAt ?? DateTime(1970),
-            ),
-          );
+        visibleSessions.where((item) => matches(item, archive)).toList()..sort(
+          (a, b) => (b.updatedAt ?? DateTime(1970)).compareTo(
+            a.updatedAt ?? DateTime(1970),
+          ),
+        );
     final agents =
         visibleSessions
             .map((v) => v.agent)
@@ -281,6 +248,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     for (final item in sessions) {
       groups.putIfAbsent(item.workspaceId, () => []).add(item);
     }
+    final files = host.access?.device?.files == true;
     return RefreshIndicator(
       onRefresh: () async {
         await perform(context, host.refresh);
@@ -300,107 +268,81 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   ),
                 if (host.busy || creating) const LinearProgressIndicator(),
                 if (host.pending.isNotEmpty)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(s.pendingRequests),
-                    subtitle: Text(s.pendingHint),
-                    trailing: IconButton(
-                      tooltip: s.reconcile,
-                      icon: const Icon(Icons.sync),
-                      onPressed: () => perform(context, host.reconcile),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: VerifyCard(
+                      key: const ValueKey('catalog-verify'),
+                      onVerify: () => perform(context, host.reconcile),
                     ),
                   ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: CurrentComputerSwitcher(
-                        host: host,
-                        account: ref.watch(accountProvider),
-                        onChoice: handleComputerChoice,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      key: const ValueKey('catalog-filters'),
-                      tooltip: s.filterConversations,
-                      isSelected:
-                          filtering ||
-                          archive != 'active' ||
-                          pendingOnly ||
-                          agent.isNotEmpty,
-                      icon: const Icon(Icons.tune, size: AppIconSize.small),
-                      onPressed: () => setState(() => filtering = !filtering),
-                    ),
-                    if (host.access?.historySearch == true)
-                      IconButton(
-                        tooltip: s.historySearch,
-                        icon: const Icon(
-                          Icons.manage_search,
-                          size: AppIconSize.small,
-                        ),
-                        onPressed: () => context.push('/history'),
-                      ),
-                    if (host.access?.device?.files == true)
-                      IconButton(
-                        key: const ValueKey('catalog-files'),
-                        tooltip: s.files,
-                        icon: const Icon(
-                          Icons.folder_open_outlined,
-                          size: AppIconSize.small,
-                        ),
-                        onPressed: () => context.push('/files'),
-                      ),
-                  ],
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: CurrentComputerSwitcher(
+                    host: host,
+                    account: ref.watch(accountProvider),
+                    onChoice: handleComputerChoice,
+                  ),
                 ),
                 ConnectionRouteLabel(host: host),
-                if (searching)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: LiquidGlassSearchField(
-                      key: const ValueKey('catalog-query'),
-                      autofocus: true,
-                      hintText: s.search,
-                      onChanged: (v) => setState(() => query = v),
-                    ),
-                  ),
-                if (filtering) ...[
-                  const SizedBox(height: 8),
-                  LiquidGlassSegmentedControl<String>(
-                    segments: [
-                      for (final (name, label) in [
-                        ('active', s.active),
-                        ('archived', s.archived),
-                        ('all', s.all),
-                      ])
-                        LiquidGlassSegment(value: name, label: label),
-                    ],
-                    selected: archive,
-                    onChanged: (value) => setState(() => archive = value),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilterChip(
-                        label: Text(s.approvals),
-                        selected: pendingOnly,
-                        onSelected: (v) => setState(() => pendingOnly = v),
-                      ),
-                      if (agents.length > 1)
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final segments = LiquidGlassSegmentedControl<String>(
+                      key: const ValueKey('catalog-archive'),
+                      segments: [
+                        LiquidGlassSegment(value: 'active', label: s.active),
+                        LiquidGlassSegment(
+                          value: 'archived',
+                          label: s.archived,
+                        ),
+                      ],
+                      selected: archive,
+                      onChanged: (value) => setState(() => archive = value),
+                    );
+                    if (agents.isEmpty) return segments;
+                    final menu = LiquidGlassMenuButton<String>(
+                      key: const ValueKey('catalog-agent'),
+                      label: agent.isEmpty ? s.allAgents : agentName(agent),
+                      icon: Icons.filter_list,
+                      sfSymbol: 'line.3.horizontal.decrease',
+                      semanticLabel: s.filterConversations,
+                      menuIndicator: true,
+                      onSelected: (value) => setState(() => agent = value),
+                      items: [
                         for (final name in ['', ...agents])
-                          ChoiceChip(
-                            avatar: name.isEmpty
-                                ? null
-                                : AgentMark(agent: name, size: 18),
-                            label: Text(name.isEmpty ? s.all : agentName(name)),
+                          LiquidGlassMenuItem<String>(
+                            value: name,
+                            label: name.isEmpty ? s.allAgents : agentName(name),
                             selected: agent == name,
-                            onSelected: (_) => setState(() => agent = name),
                           ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
+                      ],
+                    );
+                    // Side by side when both fit; on a narrow screen or with
+                    // large text the agent menu goes below the tabs.
+                    final roomy =
+                        constraints.maxWidth >= 330 &&
+                        MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+                    return roomy
+                        ? Row(
+                            children: [
+                              Expanded(child: segments),
+                              const SizedBox(width: 8),
+                              menu,
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              segments,
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: menu,
+                              ),
+                            ],
+                          );
+                  },
+                ),
               ],
             ),
           ),
@@ -414,6 +356,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               child: _emptyCatalog(
                 host,
                 hasConversations: visibleSessions.isNotEmpty,
+                otherArchive: visibleSessions.any(
+                  (item) => matches(
+                    item,
+                    archive == 'active' ? 'archived' : 'active',
+                  ),
+                ),
               ),
             ),
           for (final group in groups.entries) ...[
@@ -421,92 +369,52 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpace.gutter,
-                  18,
-                  AppSpace.gutter - 14,
-                  0,
+                  14,
+                  AppSpace.gutter - 8,
+                  4,
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        workspaces[group.key]?.name ?? group.key,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    if (host.access?.device?.files == true)
-                      IconButton(
-                        tooltip: s.files,
-                        icon: const Icon(
-                          Icons.folder_open_outlined,
-                          size: AppIconSize.small,
-                        ),
-                        onPressed: () => context.push(
+                child: WorkspaceGroupHeader(
+                  name: workspaces[group.key]?.name ?? group.key,
+                  count: group.value.length,
+                  filesKey: ValueKey('catalog-files:${group.key}'),
+                  onFiles: files
+                      ? () => context.push(
                           '/workspace/${Uri.encodeComponent(group.key)}/files',
-                        ),
+                        )
+                      : null,
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
+              sliver: SliverToBoxAdapter(
+                child: AppGroup(
+                  separatorIndent: SessionRow.textInset,
+                  children: [
+                    for (final item in group.value)
+                      SessionRow(
+                        key: ValueKey('session:${item.id}'),
+                        title: item.title.isEmpty ? item.id : item.title,
+                        agent: item.agent,
+                        // The catalog reports only whether a conversation
+                        // waits for the person; other states need its live
+                        // state and are not shown here.
+                        status: item.pendingInteraction && !item.archived
+                            ? AppStatus.waiting
+                            : null,
+                        meta: [
+                          if (item.gitBranch?.isNotEmpty == true)
+                            item.gitBranch!,
+                          displayTime(
+                            context,
+                            item.updatedAt?.toIso8601String(),
+                          ),
+                        ].join(' · '),
+                        onTap: () => _open(item),
                       ),
                   ],
                 ),
               ),
-            ),
-            SliverList.builder(
-              itemCount: group.value.length,
-              itemBuilder: (context, index) {
-                final item = group.value[index];
-                return ListTile(
-                  leading: AgentMark(agent: item.agent),
-                  minLeadingWidth: 24,
-                  horizontalTitleGap: 12,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpace.gutter,
-                    vertical: 2,
-                  ),
-                  title: Text(
-                    item.title.isEmpty ? item.id : item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  subtitle: Text(
-                    '${agentName(item.agent)} · ${displayTime(context, item.updatedAt?.toIso8601String())}${item.gitBranch == null ? '' : ' · ${item.gitBranch}'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  trailing: item.pendingInteraction
-                      ? Tooltip(
-                          message: s.approvals,
-                          child: const Icon(
-                            Icons.pending_actions,
-                            size: AppIconSize.small,
-                          ),
-                        )
-                      : item.archived
-                      ? Tooltip(
-                          message: s.archived,
-                          child: const Icon(
-                            Icons.archive_outlined,
-                            size: AppIconSize.small,
-                          ),
-                        )
-                      : null,
-                  onTap: () {
-                    if (item.readable) {
-                      context.push(
-                        '/conversation/${Uri.encodeComponent(item.id)}',
-                        extra: item,
-                      );
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(s.unavailableSession)),
-                      );
-                    }
-                  },
-                );
-              },
             ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
@@ -517,113 +425,290 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 }
 
 class _NewConversation {
-  const _NewConversation(
-    this.workspace,
+  const _NewConversation({
+    required this.agent,
+    required this.workspace,
+    required this.message,
     this.model,
     this.effort,
     this.permission,
-  );
-  final String workspace;
+  });
+  final String agent, workspace, message;
   final String? model, effort, permission;
 }
 
+/// A new conversation: the computer, the workspace, the agent and an
+/// optional first message, with the model, effort and permission under
+/// "Advanced settings". The agent's options are read when it is chosen.
 class _CreateSheet extends StatefulWidget {
-  const _CreateSheet({required this.options});
-  final ManagedOptions options;
+  const _CreateSheet({required this.client, required this.computer});
+  final AgentKibClient client;
+  final SavedHost? computer;
   @override
   State<_CreateSheet> createState() => _CreateSheetState();
 }
 
 class _CreateSheetState extends State<_CreateSheet> {
+  static const _agents = ['codex', 'claude-code'];
+  String agent = 'codex';
   String? workspace, model, effort, permission;
+  bool advanced = false;
+  final message = TextEditingController();
+  final _options = <String, Future<ManagedOptions>>{};
+
+  Future<ManagedOptions> _load(String agent) => _options.putIfAbsent(
+    agent,
+    () => widget.client.managedOptions(agent: agent),
+  );
+
   @override
-  void initState() {
-    super.initState();
-    if (widget.options.workspaces.length == 1) {
-      workspace = widget.options.workspaces.first.id;
-    }
+  void dispose() {
+    message.dispose();
+    super.dispose();
   }
 
-  Widget _field(Widget child) =>
-      Padding(padding: const EdgeInsets.only(bottom: 12), child: child);
+  void _choose(String value) => setState(() {
+    agent = value;
+    workspace = model = effort = permission = null;
+  });
 
   @override
-  Widget build(BuildContext context) {
-    final s = context.strings;
-    final efforts =
-        widget.options.models
-            .where((v) => v.id == model)
-            .firstOrNull
-            ?.efforts ??
-        <String>[];
-    return AppSheetPage(
-      title: s.newSession,
-      actions: [
-        LiquidGlassAction(
-          id: 'create-cancel',
-          label: s.cancel,
-          onPressed: () => Navigator.pop(context),
-        ),
-        LiquidGlassAction(
-          id: 'create-submit',
-          label: s.newSession,
-          onPressed: workspace == null
-              ? null
-              : () => Navigator.pop(
-                  context,
-                  _NewConversation(workspace!, model, effort, permission),
+  Widget build(BuildContext context) => FutureBuilder<ManagedOptions>(
+    future: _load(agent),
+    builder: (context, snapshot) {
+      final s = context.strings, colors = AppColors.of(context);
+      final options = snapshot.data;
+      final available = options?.available == true;
+      final workspaces = options?.workspaces ?? const <WorkspaceSummary>[];
+      final chosenWorkspace =
+          workspace ?? (workspaces.length == 1 ? workspaces.first.id : null);
+      final efforts =
+          options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
+          const <String>[];
+      final permissions = (options?.permissionModes ?? const <NamedOption>[])
+          .where((v) => {'default', 'plan', 'acceptEdits'}.contains(v.id))
+          .toList();
+      final summary = [
+        if (model != null)
+          options?.models.where((v) => v.id == model).firstOrNull?.name ??
+              model!,
+        if (effort != null) s.effortLabel(effort!),
+        if (permission != null)
+          permissions.where((v) => v.id == permission).firstOrNull?.name ??
+              permission!,
+      ];
+      return AppSheetPage(
+        title: s.newSession,
+        actions: [
+          LiquidGlassAction(
+            id: 'create-cancel',
+            label: s.cancel,
+            onPressed: () => Navigator.pop(context),
+          ),
+          LiquidGlassAction(
+            id: 'create-submit',
+            label: s.start,
+            onPressed: !available || chosenWorkspace == null
+                ? null
+                : () => Navigator.pop(
+                    context,
+                    _NewConversation(
+                      agent: agent,
+                      workspace: chosenWorkspace,
+                      message: message.text,
+                      model: model,
+                      effort: effort,
+                      permission: permission,
+                    ),
+                  ),
+          ),
+        ],
+        children: [
+          Text(
+            s.newSessionHint,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 14),
+          AppGroup(
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 14, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        s.computer,
+                        style: AppText.rowTitle.copyWith(
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.computer?.name ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: AppText.rowTitle.copyWith(
+                            fontWeight: FontWeight.w400,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        Icons.lock_outline,
+                        size: AppIconSize.tiny,
+                        color: colors.textTertiary,
+                      ),
+                    ],
+                  ),
                 ),
-        ),
-      ],
-      children: [
-        _field(
-          AppPickerField<String>(
-            label: s.workspace,
-            value: workspace,
-            choices: {for (final v in widget.options.workspaces) v.id: v.name},
-            onChanged: (v) => setState(() => workspace = v),
+              ),
+              AppPickerRow<String>(
+                key: ValueKey('create-workspace:$agent'),
+                label: s.workspace,
+                value: chosenWorkspace,
+                choices: {for (final v in workspaces) v.id: v.name},
+                onChanged: available
+                    ? (v) => setState(() => workspace = v)
+                    : null,
+              ),
+            ],
           ),
-        ),
-        _field(
-          AppPickerField<String>(
-            label: s.model,
-            value: model ?? '',
-            choices: {
-              '': s.inherit,
-              for (final v in widget.options.models) v.id: v.name,
-            },
-            onChanged: (v) => setState(() {
-              model = v == '' ? null : v;
-              effort = null;
-            }),
+          const SizedBox(height: 14),
+          Text(
+            s.agent,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
           ),
-        ),
-        if (efforts.isNotEmpty)
-          _field(
-            AppPickerField<String>(
-              key: ValueKey(model),
-              label: s.effort,
-              value: effort,
-              choices: {for (final v in efforts) v: v},
-              onChanged: (v) => setState(() => effort = v),
+          const SizedBox(height: 8),
+          LiquidGlassSegmentedControl<String>(
+            key: const ValueKey('create-agent'),
+            segments: [
+              for (final name in _agents)
+                LiquidGlassSegment(value: name, label: agentName(name)),
+            ],
+            selected: agent,
+            onChanged: _choose,
+          ),
+          if (snapshot.connectionState != ConnectionState.done)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: LinearProgressIndicator(),
+            )
+          else if (snapshot.hasError)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: ErrorNotice(
+                snapshot.error!,
+                retry: () => setState(() => _options.remove(agent)),
+              ),
+            )
+          else if (!available)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                options?.reason ?? s.unsupported,
+                style: AppText.rowSubtitle.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+          const SizedBox(height: 14),
+          Text(
+            s.firstMessage,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          Material(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    key: const ValueKey('create-message'),
+                    controller: message,
+                    minLines: 3,
+                    maxLines: 6,
+                    maxLength: 16000,
+                    decoration: InputDecoration(
+                      hintText: s.firstMessageHint,
+                      counterText: '',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                  ),
+                  if (summary.isNotEmpty)
+                    Text(
+                      summary.join(' · '),
+                      textAlign: TextAlign.end,
+                      style: AppText.meta.copyWith(color: colors.textTertiary),
+                    ),
+                ],
+              ),
             ),
           ),
-        if (widget.options.permissionModes.isNotEmpty)
-          _field(
-            AppPickerField<String>(
-              label: s.permission,
-              value: permission ?? '',
-              choices: {
-                '': s.inherit,
-                for (final v in widget.options.permissionModes.where(
-                  (v) => {'default', 'plan', 'acceptEdits'}.contains(v.id),
-                ))
-                  v.id: v.name,
-              },
-              onChanged: (v) => setState(() => permission = v == '' ? null : v),
-            ),
+          const SizedBox(height: 14),
+          AppGroup(
+            children: [
+              SettingsRow(
+                key: const ValueKey('create-advanced'),
+                icon: Icons.tune,
+                label: s.advancedSettings,
+                value: summary.isEmpty ? s.inherit : summary.join(' · '),
+                chevron: true,
+                onTap: available
+                    ? () => setState(() => advanced = !advanced)
+                    : null,
+              ),
+              if (advanced && available) ...[
+                AppPickerRow<String>(
+                  label: s.model,
+                  value: model ?? '',
+                  choices: {
+                    '': s.inherit,
+                    for (final v in options!.models) v.id: v.name,
+                  },
+                  onChanged: (v) => setState(() {
+                    model = v.isEmpty ? null : v;
+                    effort = null;
+                  }),
+                ),
+                if (efforts.isNotEmpty)
+                  AppPickerRow<String>(
+                    key: ValueKey('create-effort:$model'),
+                    label: s.effort,
+                    value: effort ?? '',
+                    choices: {
+                      '': s.inherit,
+                      for (final v in efforts) v: s.effortLabel(v),
+                    },
+                    onChanged: (v) =>
+                        setState(() => effort = v.isEmpty ? null : v),
+                  ),
+                if (permissions.isNotEmpty)
+                  AppPickerRow<String>(
+                    label: s.permission,
+                    value: permission ?? '',
+                    choices: {
+                      '': s.inherit,
+                      for (final v in permissions) v.id: v.name,
+                    },
+                    onChanged: (v) =>
+                        setState(() => permission = v.isEmpty ? null : v),
+                  ),
+              ],
+            ],
           ),
-      ],
-    );
-  }
+          const SizedBox(height: 8),
+        ],
+      );
+    },
+  );
 }

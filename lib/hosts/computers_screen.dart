@@ -8,6 +8,7 @@ import '../account/account_scope.dart';
 import '../account/auth_screen.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/sheets.dart';
@@ -404,6 +405,9 @@ class _AddressSheetState extends State<_AddressSheet> {
   }
 }
 
+/// Scans a computer's QR code with the camera full screen: a frame to aim
+/// at, what to scan, and at the bottom the flashlight and typing the address
+/// instead. Returns the scanned or typed address.
 class ScannerScreen extends StatefulWidget {
   const ScannerScreen({super.key});
   @override
@@ -411,9 +415,16 @@ class ScannerScreen extends StatefulWidget {
 }
 
 class _ScannerScreenState extends State<ScannerScreen> {
+  final _camera = MobileScannerController();
   bool _returned = false;
   bool _invalidQr = false;
   bool _enteringAddress = false;
+
+  @override
+  void dispose() {
+    _camera.dispose();
+    super.dispose();
+  }
 
   Future<void> _manual() async {
     setState(() => _enteringAddress = true);
@@ -427,17 +438,46 @@ class _ScannerScreenState extends State<ScannerScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    resizeToAvoidBottomInset: false,
-    appBar: appNavigationBar(context, title: context.strings.scan),
-    body: Column(
-      children: [
-        Expanded(
-          child: MobileScanner(
-            errorBuilder: (context, _) => SingleChildScrollView(
-              child: EmptyState(
-                icon: Icons.no_photography_outlined,
-                message: context.strings.cameraUnavailable,
+  Widget build(BuildContext context) => Theme(
+    // The camera fills the page, so its controls are always the dark ones.
+    data: buildAppTheme(Brightness.dark),
+    child: Builder(builder: _page),
+  );
+
+  Widget _page(BuildContext context) {
+    final s = context.strings;
+    const light = Colors.white;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      resizeToAvoidBottomInset: false,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          MobileScanner(
+            controller: _camera,
+            errorBuilder: (context, _) => Center(
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.no_photography_outlined,
+                        size: 44,
+                        color: light,
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        s.cameraUnavailable,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodyLarge?.copyWith(color: light),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
             onDetect: (capture) {
@@ -457,32 +497,139 @@ class _ScannerScreenState extends State<ScannerScreen> {
               }
             },
           ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
+          // Without a camera the message takes the frame's place.
+          ValueListenableBuilder<MobileScannerState>(
+            valueListenable: _camera,
+            builder: (context, state, _) => state.error != null
+                ? const SizedBox.shrink()
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final side = (constraints.biggest.shortestSide * .66)
+                          .clamp(160.0, 320.0);
+                      return IgnorePointer(
+                        child: Align(
+                          alignment: const Alignment(0, -.2),
+                          child: SizedBox.square(
+                            dimension: side,
+                            child: const CustomPaint(
+                              painter: _ScanFrame(light),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          SafeArea(
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  _invalidQr
-                      ? context.strings.invalidQr
-                      : context.strings.scanHint,
-                  textAlign: TextAlign.center,
+                Align(
+                  alignment: AlignmentDirectional.topStart,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: LiquidGlassButton.icon(
+                      id: 'scanner-close',
+                      icon: Icons.close,
+                      sfSymbol: 'xmark',
+                      semanticLabel: MaterialLocalizations.of(
+                        context,
+                      ).closeButtonLabel,
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 12),
-                TextButton.icon(
-                  key: const ValueKey('scanner-manual'),
-                  onPressed: _enteringAddress ? null : _manual,
-                  icon: const Icon(Icons.link),
-                  label: Text(context.strings.manual),
+                const Spacer(flex: 5),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    children: [
+                      Text(
+                        _invalidQr ? s.invalidQr : s.scanTitle,
+                        textAlign: TextAlign.center,
+                        style: AppText.rowTitle.copyWith(
+                          fontSize: 17,
+                          color: light,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        s.scanAuto,
+                        textAlign: TextAlign.center,
+                        style: AppText.rowSubtitle.copyWith(
+                          color: light.withValues(alpha: .7),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(flex: 2),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: ValueListenableBuilder<MobileScannerState>(
+                    valueListenable: _camera,
+                    builder: (context, state, _) => LiquidGlassButtonGroup(
+                      key: const ValueKey('scanner-actions'),
+                      actions: [
+                        if (state.torchState != TorchState.unavailable)
+                          LiquidGlassAction(
+                            id: 'scanner-torch',
+                            label: s.flashlight,
+                            icon: state.torchState == TorchState.on
+                                ? Icons.flashlight_off_outlined
+                                : Icons.flashlight_on_outlined,
+                            sfSymbol: state.torchState == TorchState.on
+                                ? 'flashlight.on.fill'
+                                : 'flashlight.off.fill',
+                            onPressed: _camera.toggleTorch,
+                          ),
+                        LiquidGlassAction(
+                          id: 'scanner-manual',
+                          label: s.enterAddress,
+                          onPressed: _enteringAddress ? null : _manual,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
+}
+
+/// The four corners of the scanning frame.
+class _ScanFrame extends CustomPainter {
+  const _ScanFrame(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    final arm = size.shortestSide * .18;
+    const r = AppRadius.lg;
+    final w = size.width, h = size.height;
+    for (final (dx, dy) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]) {
+      final sx = dx == 0 ? 1.0 : -1.0, sy = dy == 0 ? 1.0 : -1.0;
+      final path = Path()
+        ..moveTo(dx, dy + sy * arm)
+        ..lineTo(dx, dy + sy * r)
+        ..arcToPoint(
+          Offset(dx + sx * r, dy),
+          radius: const Radius.circular(r),
+          clockwise: sx * sy > 0,
+        )
+        ..lineTo(dx + sx * arm, dy);
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScanFrame oldDelegate) => oldDelegate.color != color;
 }

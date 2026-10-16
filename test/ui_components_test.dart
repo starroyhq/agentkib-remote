@@ -199,8 +199,9 @@ void main() {
       );
       final node = tester.getSemantics(find.byType(SessionRow));
       final data = node.getSemanticsData();
+      // The title comes first, then the agent.
+      expect(data.label, startsWith('Synthetic title'));
       expect(data.label, contains('Codex'));
-      expect(data.label, contains('Synthetic title'));
       expect(data.label, contains('Completed'));
       expect(data.label, contains('Context 42%'));
       expect(data.flagsCollection.isButton, isTrue);

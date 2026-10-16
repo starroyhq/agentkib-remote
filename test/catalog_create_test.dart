@@ -1,0 +1,167 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+class _CreateClient extends FakeHostClient {
+  _CreateClient(super.connection) {
+    identity = Access.fromJson({
+      ...approvedAccess().json,
+      'device': {...approvedAccess().device!.json, 'manage': true},
+    });
+  }
+
+  final creates = <Map<String, Object?>>[];
+  bool created = false;
+
+  LiveState _live(String id) =>
+      LiveState.fromJson({...idleLive().json, 'sessionId': id});
+
+  @override
+  Future<LiveState> live(String sessionId) async => _live(sessionId);
+
+  /// The new conversation's stream becomes ready.
+  void readyFor(String id) => updates.add(
+    ConversationUpdate(
+      state: ConversationState(sessionId: id, live: _live(id), ready: true),
+      event: const HostEvent(type: 'session-ready'),
+    ),
+  );
+
+  @override
+  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    'sessions': [
+      testSession().json,
+      if (created)
+        {
+          'id': 'new-session',
+          'workspace_id': 'workspace-test',
+          'agent': 'codex',
+          'title': 'New conversation',
+          'availability': 'readable',
+        },
+    ],
+    'workspaces': [
+      {'id': 'workspace-test', 'name': 'Synthetic'},
+    ],
+  });
+
+  @override
+  Future<ManagedOptions> managedOptions({String agent = 'codex'}) async =>
+      ManagedOptions.fromJson({
+        'available': true,
+        'workspaces': [
+          {'id': 'workspace-test', 'name': 'Synthetic'},
+        ],
+        'models': [
+          {
+            'id': 'model-a',
+            'name': 'Model A',
+            'efforts': ['low', 'high'],
+          },
+        ],
+      });
+
+  @override
+  Future<ControlResult> managedAction(
+    String operation, {
+    String agent = 'codex',
+    String? sessionId,
+    String? workspaceId,
+    String? name,
+    String? model,
+    String? effort,
+    String? permissionMode,
+    int? expectedRevision,
+    bool? handoffConfirmed,
+    String? handoffFingerprint,
+  }) async {
+    creates.add({
+      'operation': operation,
+      'agent': agent,
+      'workspaceId': workspaceId,
+      'model': model,
+    });
+    created = true;
+    return ControlResult.fromJson({
+      'accepted': true,
+      'sessionId': 'new-session',
+    });
+  }
+}
+
+void main() {
+  testWidgets(
+    'a new conversation is created first, then opened with its message',
+    (tester) async {
+      late _CreateClient client;
+      final secrets = MemorySecrets();
+      final host = HostRepository(
+        secrets,
+        clientFactory: (connection, _, _) => client = _CreateClient(connection),
+      );
+      await host.connect('https://synthetic.example.test', name: 'Studio');
+      final preferences = Preferences()
+        ..locale = const Locale('en')
+        ..reduceTransparency = true
+        ..reduceMotion = true;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            secretStoreProvider.overrideWithValue(secrets),
+            preferencesProvider.overrideWith((_) => preferences),
+            hostProvider.overrideWith((_) => host),
+          ],
+          child: const AgentKibApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.text('Conversations'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('catalog-create')));
+      await tester.pumpAndSettle();
+      // The only workspace is chosen; the computer is the current one.
+      expect(find.text('Synthetic'), findsWidgets);
+      expect(find.text('Studio'), findsWidgets);
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Add the widget tests',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(client.creates, [
+        {
+          'operation': 'create',
+          'agent': 'codex',
+          'workspaceId': 'workspace-test',
+          'model': null,
+        },
+      ]);
+      final screen = tester.widget<ConversationScreen>(
+        find.byType(ConversationScreen),
+      );
+      expect(screen.session.id, 'new-session');
+      expect(screen.firstMessage, 'Add the widget tests');
+      expect(client.sends, 0);
+      client.readyFor('new-session');
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}
