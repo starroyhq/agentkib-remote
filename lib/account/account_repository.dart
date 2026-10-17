@@ -115,11 +115,16 @@ class AccountRepository extends ChangeNotifier {
   int? _refreshGeneration;
   Future<void> _storageTail = Future<void>.value();
   int _generation = 0;
+  int _sessionGeneration = 0;
   int _operationTicket = 0;
   int? _authenticationGeneration;
 
   /// Binds UI dialogs and private snapshots across even same-account relogins.
   int get identityGeneration => _generation;
+
+  /// A failed/canceled credential attempt is not an account identity change.
+  /// Restoring or rotating the same saved login also retains this boundary.
+  int get sessionGeneration => _sessionGeneration;
   bool _disposed = false;
   String get _storageKey =>
       'account.v1.${sha256.convert(utf8.encode('${config.apiOrigin}|${config.clientId}'))}';
@@ -374,7 +379,7 @@ class AccountRepository extends ChangeNotifier {
 
   Future<void> _acceptAuthenticationTokens(Json data, int generation) async {
     try {
-      await _acceptTokens(data, generation);
+      await _acceptTokens(data, generation, newSession: true);
     } catch (failure) {
       _checkIdentity(generation);
       // A storage write can fail after committing. Clear it or invalidate the
@@ -542,7 +547,11 @@ class AccountRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> _acceptTokens(Json data, int generation) async {
+  Future<void> _acceptTokens(
+    Json data,
+    int generation, {
+    bool newSession = false,
+  }) async {
     _checkIdentity(generation);
     final access = data['accessToken'],
         refresh = data['refreshToken'],
@@ -580,6 +589,7 @@ class AccountRepository extends ChangeNotifier {
     _refreshToken = refresh as String;
     _expiresAt = DateTime.now().add(Duration(seconds: expires.toInt()));
     profile = next;
+    if (newSession) ++_sessionGeneration;
     uncertain = false;
     error = null;
     _changed();
@@ -680,6 +690,7 @@ class AccountRepository extends ChangeNotifier {
 
   Future<void> _clear() async {
     ++_generation;
+    ++_sessionGeneration;
     _accessToken = null;
     _refreshToken = null;
     profile = null;

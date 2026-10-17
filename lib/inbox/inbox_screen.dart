@@ -1,3 +1,4 @@
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -35,13 +36,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
 
   Future<void> _refresh() async {
     final host = ref.read(hostProvider);
-    if (host.client == null) return;
-    await perform(
-      context,
-      host.access?.approved == true
-          ? ref.read(inboxProvider).refresh
-          : host.refresh,
-    );
+    if (host.current == null) return;
+    if (host.access?.approved != true ||
+        host.catalogIsStale ||
+        host.routeState == ConnectionRouteState.recovering) {
+      await retryCurrentComputer(host);
+    } else {
+      await perform(context, ref.read(inboxProvider).refresh);
+    }
   }
 
   @override
@@ -51,7 +53,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         inbox = ref.watch(inboxProvider),
         s = context.strings;
     navigateWhenApproved(host);
-    final connected = host.access?.approved == true;
+    final connected =
+        host.client != null &&
+        host.access?.approved == true &&
+        host.hasCatalogSnapshot &&
+        !host.catalogIsStale &&
+        host.routeState != ConnectionRouteState.recovering;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -72,26 +79,26 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             account: account,
             onChoice: handleComputerChoice,
           ),
-          if (host.busy)
+          if (host.busy || host.restoringSelection)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
               child: LinearProgressIndicator(),
             ),
-          if (host.error != null)
+          if (host.error != null && connected)
             ErrorNotice(
               host.error!,
               retry: () => perform(context, host.refresh),
             ),
-          if (host.current == null)
+          if (host.current == null && !host.restoringSelection)
             _Welcome(
               busy: host.busy,
               signedIn: account.profile != null,
               onScan: connectByScan,
               onAddress: connectByAddress,
             )
-          else if (!connected)
+          else if (host.current != null && !connected)
             currentComputerSection(host)
-          else ...[
+          else if (connected) ...[
             InboxItems(inbox: inbox),
             if (!inbox.hasItems)
               inbox.loading

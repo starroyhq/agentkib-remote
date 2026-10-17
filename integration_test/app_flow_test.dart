@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -88,11 +90,22 @@ void _streamUpdate(_TrackedHostClient client, int sequence, String text) {
   );
 }
 
+Finder _historyList() => find
+    .descendant(
+      of: find.byType(ConversationScreen),
+      matching: find.byType(ListView),
+    )
+    .first;
+
 ScrollPosition _historyPosition(WidgetTester tester) =>
-    tester.widget<ListView>(find.byType(ListView).first).controller!.position;
+    tester.widget<ListView>(_historyList()).controller!.position;
+
+ConversationController _controller(WidgetTester tester) => tester
+    .widget<ConversationStatusStrip>(find.byType(ConversationStatusStrip))
+    .controller;
 
 (String, double) _visibleAnchor(WidgetTester tester) {
-  final viewport = tester.getRect(find.byType(ListView).first);
+  final viewport = tester.getRect(_historyList());
   for (final element in find.byType(MessageCard).evaluate()) {
     final bounds = tester.getRect(find.byWidget(element.widget));
     if (bounds.overlaps(viewport)) {
@@ -105,14 +118,82 @@ ScrollPosition _historyPosition(WidgetTester tester) =>
   throw TestFailure('Expected a visible history message');
 }
 
-Future<void> _drainNavigation(WidgetTester tester) async {
-  await tester.pumpAndSettle();
-  // Drain credential-store serialization and stream cancellation as well as
-  // Flutter frames before delivering ready to the replacement subscription.
-  await tester.runAsync(() async {
-    await Future<void>.delayed(Duration.zero);
-  });
-  await tester.pumpAndSettle();
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() complete, {
+  required String description,
+}) async {
+  // Running conversations keep an indeterminate progress animation active.
+  // Wait for the operation under test, independently of unrelated frame work.
+  for (var frame = 0; frame < 200; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (complete()) return;
+  }
+  throw TestFailure('Timed out waiting for $description');
+}
+
+Future<void> _drainNavigation(
+  WidgetTester tester,
+  HostRepository host,
+  _TrackedHostClient client, {
+  required bool conversation,
+}) => _pumpUntil(
+  tester,
+  () {
+    if (host.busy || client.catalogListeners != 1) return false;
+    final screen = find.byType(ConversationScreen);
+    if (!conversation) {
+      return screen.evaluate().isEmpty &&
+          client.conversationListeners == 0 &&
+          find.text('Synthetic conversation').evaluate().length == 1;
+    }
+    if (screen.evaluate().length != 1 || client.conversationListeners != 1) {
+      return false;
+    }
+    final route = ModalRoute.of(tester.element(screen));
+    final controller = _controller(tester);
+    return route?.isCurrent == true &&
+        route?.animation?.status == AnimationStatus.completed &&
+        !controller.suspended &&
+        !controller.loading;
+  },
+  description: conversation
+      ? 'the conversation route, host refresh and replacement subscription'
+      : 'the conversation list and old subscription cancellation',
+);
+
+Future<void> _historyStable(WidgetTester tester) async {
+  (double, double, double)? previous;
+  var stableFrames = 0;
+  await _pumpUntil(tester, () {
+    final position = _historyPosition(tester);
+    final metrics = (
+      position.pixels,
+      position.maxScrollExtent,
+      position.viewportDimension,
+    );
+    if (!position.isScrollingNotifier.value &&
+        metrics == previous &&
+        MediaQuery.viewInsetsOf(
+              tester.element(find.byType(ConversationScreen)),
+            ).bottom ==
+            0) {
+      stableFrames++;
+    } else {
+      stableFrames = 0;
+    }
+    previous = metrics;
+    return stableFrames >= 3;
+  }, description: 'history scrolling, layout and keyboard dismissal');
+}
+
+Future<void> _conversationReady(WidgetTester tester) async {
+  await _pumpUntil(
+    tester,
+    () => _controller(tester).connected && !_controller(tester).loading,
+    description: 'the current conversation subscription to become ready',
+  );
+  await _historyStable(tester);
 }
 
 void main() {
@@ -155,7 +236,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Conversations').last);
+    // UIKit owns the iOS 26 tab labels, so they are not Flutter Text widgets.
+    // This fixture covers the destination and conversation lifecycle; actual
+    // native tab hit testing belongs to the XCTest acceptance suite.
+    tester
+        .widget<LiquidGlassTabBar>(find.byType(LiquidGlassTabBar))
+        .onSelected(1);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Synthetic conversation'));
     await tester.pumpAndSettle();
@@ -213,14 +299,14 @@ void main() {
       final draft = '未发送草稿 $pass 👩🏽‍💻\nContinue after navigation';
       await tester.enterText(find.byType(TextField), draft);
       FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pumpAndSettle();
-      final historyList = find.byType(ListView).first;
+      await _historyStable(tester);
+      final historyList = _historyList();
       if (pass == 0) {
         await tester.fling(historyList, const Offset(0, -1200), 1200);
       } else {
         await tester.drag(historyList, const Offset(0, 420));
       }
-      await tester.pumpAndSettle();
+      await _historyStable(tester);
       final anchor = pass == 0 ? null : _visibleAnchor(tester);
       if (anchor == null) {
         expect(_historyPosition(tester).extentAfter, lessThan(3));
@@ -235,16 +321,16 @@ void main() {
               widget is LiquidGlassButton && widget.semanticLabel == 'Back',
         ),
       );
-      await _drainNavigation(tester);
+      await _drainNavigation(tester, host, client, conversation: false);
       expect(find.byType(ConversationScreen), findsNothing);
       expect(find.text('Synthetic conversation'), findsOneWidget);
       expect(client.conversationListeners, 0);
       expect(client.catalogListeners, 1);
       final offPageRss = ProcessInfo.currentRss;
       await tester.tap(find.text('Synthetic conversation'));
-      await _drainNavigation(tester);
+      await _drainNavigation(tester, host, client, conversation: true);
       client.ready();
-      await tester.pumpAndSettle();
+      await _conversationReady(tester);
       expect(client.conversationListeners, 1);
       expect(client.peakConversationListeners, 1);
       expect(
@@ -259,8 +345,7 @@ void main() {
         );
         expect(card, findsOneWidget);
         final offset =
-            tester.getTopLeft(card).dy -
-            tester.getTopLeft(find.byType(ListView).first).dy;
+            tester.getTopLeft(card).dy - tester.getTopLeft(_historyList()).dy;
         expect(offset, closeTo(anchor.$2, 3));
       }
       for (var tick = 0; tick < 12; tick++) {
@@ -271,7 +356,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 16));
       }
-      await tester.pumpAndSettle();
+      await _historyStable(tester);
       if (anchor == null) {
         expect(_historyPosition(tester).extentAfter, lessThan(3));
       } else {
@@ -280,8 +365,7 @@ void main() {
         );
         expect(card, findsOneWidget);
         final offset =
-            tester.getTopLeft(card).dy -
-            tester.getTopLeft(find.byType(ListView).first).dy;
+            tester.getTopLeft(card).dy - tester.getTopLeft(_historyList()).dy;
         expect(offset, closeTo(anchor.$2, 3));
         expect(find.byTooltip('Latest message'), findsOneWidget);
       }
@@ -311,9 +395,9 @@ void main() {
           'RSS observations only; no forced GC, no physical-device memory-leak or release-performance claim',
     };
     debugPrint('AGENTKIB_BETA_QA_METRICS ${jsonEncode(binding.reportData)}');
-    final list = find.byType(ListView).first;
+    final list = _historyList();
     await tester.drag(list, const Offset(0, 450));
-    await tester.pumpAndSettle();
+    await _historyStable(tester);
     for (final state in [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
@@ -324,19 +408,30 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    await tester.pumpAndSettle();
+    await _drainNavigation(tester, host, client, conversation: true);
     client.ready();
-    await tester.pumpAndSettle();
+    await _conversationReady(tester);
     client.identity = Access.fromJson({'status': 'ended'});
     host.synchronizeAccess();
-    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () =>
+          find.byType(MessageCard).evaluate().isEmpty &&
+          find.byType(TextField).evaluate().isEmpty,
+      description: 'revoked access to remove conversation content',
+    );
     expect(find.byType(MessageCard), findsNothing);
     expect(find.byType(TextField), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
-    // Gives canceled stream subscriptions an event-loop turn to drain.
-    await Future<void>.delayed(Duration.zero);
+    await _pumpUntil(
+      tester,
+      () =>
+          !client.updates.hasListener &&
+          client.conversationListeners == 0 &&
+          client.catalogListeners == 0,
+      description: 'all disposed conversation and catalog subscriptions',
+    );
     expect(client.updates.hasListener, false);
     expect(client.conversationListeners, 0);
     expect(client.catalogListeners, 0);

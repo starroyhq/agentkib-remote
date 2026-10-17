@@ -1,3 +1,4 @@
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
@@ -37,11 +38,16 @@ final class ScanComputer extends ComputerChoice {
 
 /// The current computer's state as the switcher capsule reports it.
 ComputerConnection computerConnection(HostRepository host) {
-  if (host.busy) return ComputerConnection.connecting;
+  if (host.busy ||
+      host.restoringSelection ||
+      host.routeState == ConnectionRouteState.recovering) {
+    return ComputerConnection.connecting;
+  }
+  if (host.requiresAuthorization) return ComputerConnection.pairing;
+  if (host.catalogIsStale) return ComputerConnection.offline;
   final access = host.access;
-  if (access?.approved == true) return ComputerConnection.online;
-  if (access != null && access.status != 'ended') {
-    return ComputerConnection.pairing;
+  if (host.client != null && access?.approved == true) {
+    return ComputerConnection.online;
   }
   return ComputerConnection.offline;
 }
@@ -71,16 +77,14 @@ class CurrentComputerSwitcher extends StatelessWidget {
         connection: current == null
             ? ComputerConnection.offline
             : computerConnection(host),
-        onPressed: host.busy
-            ? null
-            : () async {
-                final choice = await showComputerSwitcher(
-                  context,
-                  host: host,
-                  account: account,
-                );
-                if (choice != null) onChoice(choice);
-              },
+        onPressed: () async {
+          final choice = await showComputerSwitcher(
+            context,
+            host: host,
+            account: account,
+          );
+          if (choice != null) onChoice(choice);
+        },
       ),
     );
   }

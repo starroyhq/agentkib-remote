@@ -97,11 +97,15 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _sync() {
     if (_disposed) return;
-    if (_generation != host.generation || host.access?.approved != true) {
+    if (_generation != host.generation ||
+        host.access?.approved != true ||
+        host.catalogIsStale) {
       _generation = host.generation;
       _clear();
     }
-    if (host.access?.approved != true || host.client == null) {
+    if (host.access?.approved != true ||
+        host.client == null ||
+        host.catalogIsStale) {
       _notify();
       return;
     }

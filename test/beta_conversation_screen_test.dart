@@ -200,16 +200,28 @@ Future<void> _open(
 }) async {
   await tester.tap(find.byKey(const ValueKey('open-conversation')));
   await tester.pumpAndSettle();
-  // HostRepository serializes remembered-host writes onto a Future created
-  // during async setUp. Drain that real-zone chain before delivering SSE ready.
-  await tester.runAsync(() async {
-    await Future<void>.delayed(Duration.zero);
-  });
-  await tester.pumpAndSettle();
+  await _settleHostRefresh(tester);
   if (ready) {
     client.publish();
     await tester.pumpAndSettle();
   }
+}
+
+Future<void> _settleHostRefresh(WidgetTester tester) async {
+  final host = ProviderScope.containerOf(
+    tester.element(find.byType(ConversationScreen)),
+  ).read(hostProvider);
+  // The host and both serialized storage queues are created in async setUp's
+  // real zone. A refresh alternates those queues with widget-test microtasks;
+  // pumpAndSettle alone cannot complete it before an SSE ready event is sent.
+  for (var turn = 0; turn < 10; turn++) {
+    await tester.runAsync(() async {
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pumpAndSettle();
+    if (!host.busy) return;
+  }
+  fail('Host refresh did not complete before publishing conversation updates');
 }
 
 Future<void> _back(WidgetTester tester) async {
@@ -245,6 +257,35 @@ void main() {
     );
     await host.connect('https://synthetic.example.test');
   });
+
+  test(
+    'resume completes serialized storage on the normal event loop',
+    () async {
+      final controller = ConversationController(host, testSession());
+      addTearDown(host.dispose);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      controller.updateDraft('Keep this unsent draft');
+      controller.readingPosition
+        ..followLatest = false
+        ..itemId = 'one'
+        ..viewportOffset = -12
+        ..scrollOffset = 120;
+      controller.suspend();
+
+      await controller.resume().timeout(const Duration(seconds: 2));
+
+      expect(host.busy, isFalse);
+      expect(controller.suspended, isFalse);
+      expect(controller.error, isNull);
+      expect(client.eventReads, 2);
+      expect(controller.draftText, 'Keep this unsent draft');
+      expect(controller.readingPosition.itemId, 'one');
+      expect(controller.readingPosition.viewportOffset, -12);
+      expect(controller.readingPosition.scrollOffset, 120);
+      expect(client.sends, 0);
+    },
+  );
 
   testWidgets(
     'status remains visible with a draft and distinguishes running, reconnecting and read-only',
@@ -445,10 +486,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await Future<void>.delayed(Duration.zero);
-      });
-      await tester.pumpAndSettle();
+      await _settleHostRefresh(tester);
       client.publish();
       await tester.pumpAndSettle();
       expect(client.accessReads, greaterThan(failedReads));

@@ -37,7 +37,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
 
   Future<void> _refresh() async {
     final account = ref.read(accountProvider);
-    if (account.profile != null) setState(() => _devices = account.devices());
+    if (account.profile != null) {
+      setState(() {
+        _devices = account.devices();
+      });
+    }
     if (ref.read(hostProvider).client != null) {
       await perform(context, ref.read(hostProvider).refresh);
     }
@@ -279,11 +283,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                             ),
                                           );
                                           if (result != null &&
-                                              host.current?.address ==
-                                                  device
-                                                      .connectionUri
-                                                      ?.origin) {
-                                            host.disconnect();
+                                              identity.valid &&
+                                              device.connectionUri != null) {
+                                            await host.clearComputerSnapshot(
+                                              device.connectionUri!.origin,
+                                            );
                                           }
                                           if (mounted && identity.valid) {
                                             await _refresh();

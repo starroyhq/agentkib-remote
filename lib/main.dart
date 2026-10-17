@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'account/account_screen.dart';
 import 'conversations/catalog_screen.dart';
+import 'conversations/conversation_connection_gate.dart';
 import 'conversations/conversation_screen.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
@@ -101,29 +102,46 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           }
           return null;
         },
-        builder: (context, state) {
-          final host = ref.read(hostProvider);
-          final session = _routeSession(state);
-          if (session == null ||
-              host.client == null ||
-              host.access?.approved != true) {
-            return Scaffold(
-              appBar: appNavigationBar(context, title: ''),
-              body: EmptyState(
-                icon: Icons.computer,
-                message: context.strings.selectComputer,
-              ),
-            );
-          }
+        pageBuilder: (context, state) {
           final launch = state.extra;
-          return ConversationScreen(
-            key: ValueKey('${host.generation}:${session.id}'),
-            session: session,
+          final id = state.pathParameters['id']!;
+          final gate = ConversationConnectionGate(
+            key: ValueKey('${state.pageKey.value}:$id'),
+            sessionId: id,
+            initialSession: _routeSession(state),
             firstMessage:
-                launch is ConversationLaunch && launch.session.id == session.id
+                launch is ConversationLaunch && launch.session.id == id
                 ? launch.firstMessage
                 : null,
           );
+          // A root replacement has no retained page underneath it. Keeping
+          // an outgoing shell alive for its entrance animation would reuse
+          // the shell's Navigator key if the gate returns before it finishes.
+          final pushed = router.routerDelegate.currentConfiguration.matches.any(
+            (match) =>
+                match is ImperativeRouteMatch && match.pageKey == state.pageKey,
+          );
+          return pushed
+              ? MaterialPage<void>(
+                  key: state.pageKey,
+                  name: state.name ?? state.path,
+                  arguments: {
+                    ...state.pathParameters,
+                    ...state.uri.queryParameters,
+                  },
+                  restorationId: state.pageKey.value,
+                  child: gate,
+                )
+              : NoTransitionPage<void>(
+                  key: state.pageKey,
+                  name: state.name ?? state.path,
+                  arguments: {
+                    ...state.pathParameters,
+                    ...state.uri.queryParameters,
+                  },
+                  restorationId: state.pageKey.value,
+                  child: gate,
+                );
         },
       ),
       GoRoute(
@@ -241,15 +259,19 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
     });
     ref.listen(
       accountProvider.select(
-        (account) => (account.identityGeneration, account.profile?.id),
+        (account) => (account.sessionGeneration, account.profile?.id),
       ),
       (previous, next) {
-        if (previous == null ||
-            previous == next ||
-            previous.$2 == null && next.$2 == null) {
+        if (previous == null || previous == next) {
           return;
         }
-        ref.read(hostProvider).disconnect();
+        // Restoring a saved account only populates the profile. Accepted
+        // sign-in and explicit invalidation advance the session boundary;
+        // failed/canceled attempts must retain independent computer pairings.
+        if (previous.$1 == next.$1 && previous.$2 == null) {
+          return;
+        }
+        ref.read(hostProvider).disconnect(clearCatalogSnapshots: true);
         ref.read(diagnosticsProvider).clear();
         // Initial sign-in owns its route: registration must keep recovery
         // codes visible, and sign-in returns to the page that opened it.
@@ -258,7 +280,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             final account = ref.read(accountProvider);
-            if ((account.identityGeneration, account.profile?.id) == next) {
+            if ((account.sessionGeneration, account.profile?.id) == next) {
               router.go('/inbox');
             }
           });

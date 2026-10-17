@@ -1,3 +1,4 @@
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,6 +102,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
   void navigateWhenApproved(HostRepository host) {
     if (!_ownsFlow(host) ||
         host.busy ||
+        host.catalogIsStale ||
         host.access?.approved != true ||
         _navigationScheduled) {
       return;
@@ -112,7 +114,10 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (serial != _flowSerial) return;
       _navigationScheduled = false;
-      if (!_ownsFlow(host) || host.busy || host.access?.approved != true) {
+      if (!_ownsFlow(host) ||
+          host.busy ||
+          host.catalogIsStale ||
+          host.access?.approved != true) {
         return;
       }
       cancelConnectionFlow();
@@ -129,7 +134,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
   /// this device paired or approved, then leaves for the inbox once it
   /// approves.
   Future<void> openPairing(HostRepository host) async {
-    if (!mounted || host.current == null || host.access?.approved == true) {
+    if (!mounted || host.current == null || !host.requiresAuthorization) {
       return;
     }
     final generation = host.generation;
@@ -190,8 +195,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     await work;
     if (!mounted) return;
     if (repository.current?.address == connection.baseUri.origin &&
-        repository.access != null &&
-        repository.access!.approved != true &&
+        repository.requiresAuthorization &&
         repository.access!.status != 'ended') {
       await openPairing(repository);
     } else {
@@ -230,6 +234,16 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     ScanComputer() => connectByScan(),
   };
 
+  /// Connection failures are represented by the page, so a retry does not
+  /// also show an error dialog on top of the connection state.
+  Future<void> retryCurrentComputer(HostRepository host) async {
+    try {
+      await host.ensureConnected();
+    } catch (_) {
+      // The repository keeps the selected computer and exposes its error.
+    }
+  }
+
   /// The current computer on a page: once approved, a row that opens its
   /// details; before that, where pairing stands, with the way back into the
   /// pairing sheet, cancelling a pending request or disconnecting.
@@ -239,7 +253,13 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     final computer = host.current!;
     final access = host.access;
     final hostGeneration = host.generation;
-    if (access?.approved == true) {
+    final connection = computerConnection(host);
+    final connected =
+        host.client != null &&
+        access?.approved == true &&
+        !host.catalogIsStale &&
+        host.routeState != ConnectionRouteState.recovering;
+    if (!host.requiresAuthorization) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
@@ -250,23 +270,55 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                 ComputerRow(
                   key: const ValueKey('current-computer'),
                   name: computer.name,
-                  tone: StatusTone.completed,
-                  state: s.online,
-                  detail: access!.device?.name,
+                  tone: connection.tone,
+                  state: connection.label(context),
+                  detail: access?.device?.name,
                   selected: true,
-                  trailing: Icon(
-                    Icons.chevron_right,
-                    size: AppIconSize.small,
-                    color: colors.textTertiary,
-                  ),
-                  onTap: () => context.push(ComputerDetailsScreen.path),
+                  trailing: connected
+                      ? Icon(
+                          Icons.chevron_right,
+                          size: AppIconSize.small,
+                          color: colors.textTertiary,
+                        )
+                      : null,
+                  onTap: connected
+                      ? () => context.push(ComputerDetailsScreen.path)
+                      : null,
                 ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-              child: ConnectionRouteLabel(host: host),
-            ),
+            if (connected)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: ConnectionRouteLabel(host: host),
+              )
+            else ...[
+              const SizedBox(height: 12),
+              Text(
+                host.busy ||
+                        host.restoringSelection ||
+                        host.routeState == ConnectionRouteState.recovering
+                    ? s.connectingComputer(computer.name)
+                    : s.computerConnectionUnavailable,
+                style: AppText.rowSubtitle.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: LiquidGlassButton(
+                  key: const ValueKey('computer-retry'),
+                  id: 'computer-retry',
+                  label: s.retryConnection,
+                  icon: Icons.refresh,
+                  sfSymbol: 'arrow.clockwise',
+                  onPressed: host.busy || host.restoringSelection
+                      ? null
+                      : () => retryCurrentComputer(host),
+                ),
+              ),
+            ],
           ],
         ),
       );

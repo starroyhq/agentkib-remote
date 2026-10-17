@@ -77,7 +77,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     query.text = widget.initialQuery?.trim() ?? '';
     // A page bound to one computer keeps its controller, which reports the
     // change; the shared page binds a new one when it is needed.
-    if (widget.fullTextOnly) _bindHistory();
+    if (widget.fullTextOnly && _historyAllowed) _bindHistory();
   }
 
   @override
@@ -92,13 +92,16 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && _historyAllowed) {
       unawaited(history?.refreshStatus());
     }
   }
 
   bool get _historyAllowed =>
+      widget.host.client != null &&
       widget.host.access?.approved == true &&
+      !widget.host.catalogIsStale &&
+      widget.host.routeState != ConnectionRouteState.recovering &&
       widget.host.access?.historySearch == true;
 
   void _bindHistory() {
@@ -125,6 +128,11 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   void _syncHistory() {
     if (widget.fullTextOnly || !mounted) return;
     final model = history;
+    if (!_historyAllowed) {
+      if (model != null) _unbindHistory();
+      setState(() {});
+      return;
+    }
     if (model != null && model.current) return;
     if (model != null) _unbindHistory();
     if (_fullText && _historyAllowed) _bindHistory();
@@ -133,9 +141,10 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
 
   void _hostChanged() {
     if (!mounted) return;
-    if (!widget.fullTextOnly &&
-        _fullText &&
-        (history == null || !history!.current)) {
+    if ((history != null && !_historyAllowed) ||
+        (!widget.fullTextOnly &&
+            _fullText &&
+            (history == null || !history!.current))) {
       // Not while the host notifies its listeners: the old controller is
       // one of them.
       scheduleMicrotask(_syncHistory);
@@ -163,6 +172,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     _debounce?.cancel();
     final model = history, text = query.text.trim();
     if (!_fullText ||
+        !_historyAllowed ||
         model == null ||
         !model.current ||
         model.status?.enabled != true ||
@@ -214,8 +224,8 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   /// Whether the page shows nothing of the computer's, as after it revoked
   /// access.
   bool get _unavailable => widget.fullTextOnly
-      ? history == null || !history!.current
-      : widget.host.access?.approved != true;
+      ? !_historyAllowed || history == null || !history!.current
+      : !widget.host.hasCatalogSnapshot;
 
   Future<void> _openFilters() => showHistoryFilters(
     context,
@@ -230,7 +240,9 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
 
   Future<void> _openHit(int index) async {
     final model = history;
-    if (model == null || !model.current || model.busy) return;
+    if (!_historyAllowed || model == null || !model.current || model.busy) {
+      return;
+    }
     final reference = await Navigator.push<HistoryReference>(
       context,
       MaterialPageRoute(
@@ -239,6 +251,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
           index: index,
           query: searched ?? query.text,
           canReference:
+              _historyAllowed &&
               widget.selectReference &&
               widget.host.access?.device?.send == true,
           conversationLink: !widget.selectReference,
@@ -247,7 +260,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     );
     if (!mounted) return;
     if (identical(history, model) && model.current) model.backToResults();
-    if (reference != null && widget.selectReference) {
+    if (reference != null && widget.selectReference && _historyAllowed) {
       Navigator.pop<HistoryReference>(context, reference);
     }
   }
@@ -362,7 +375,10 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                     key: ValueKey('search-session:${item.id}'),
                     title: item.title.isEmpty ? item.id : item.title,
                     agent: item.agent,
-                    status: item.pendingInteraction && !item.archived
+                    status:
+                        !widget.host.catalogIsStale &&
+                            item.pendingInteraction &&
+                            !item.archived
                         ? AppStatus.waiting
                         : null,
                     meta: [
@@ -403,7 +419,9 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Text(
-              s.fullTextUnavailable,
+              widget.host.catalogIsStale
+                  ? s.computerConnectionUnavailable
+                  : s.fullTextUnavailable,
               key: const ValueKey('search-full-text-unavailable'),
               style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
             ),

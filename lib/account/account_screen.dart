@@ -100,12 +100,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
       ),
     );
     final host = ref.read(hostProvider);
-    if (result != null &&
-        host.current?.address == device.connectionUri?.origin) {
-      host.disconnect();
+    if (result != null && identity.valid && device.connectionUri != null) {
+      await host.clearComputerSnapshot(device.connectionUri!.origin);
     }
     if (mounted && identity.valid) {
-      setState(() => _devices = account.devices());
+      setState(() {
+        _devices = account.devices();
+      });
     }
   }
 

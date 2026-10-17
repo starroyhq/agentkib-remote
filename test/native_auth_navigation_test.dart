@@ -41,7 +41,12 @@ Map<String, Object?> _tokens() => {
 };
 
 Future<({AccountRepository account, HostRepository host, GoRouter router})>
-_mount(WidgetTester tester, {bool signedIn = false}) async {
+_mount(
+  WidgetTester tester, {
+  bool signedIn = false,
+  bool paired = false,
+  bool rejectLogin = false,
+}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -60,7 +65,15 @@ _mount(WidgetTester tester, {bool signedIn = false}) async {
           'nativePasswordAuth': true,
           'signup': {'enabled': true, 'requiresCode': false},
         }),
-        '/v1/auth/native/login' => _response(_tokens()),
+        '/v1/auth/native/login' =>
+          rejectLogin
+              ? http.Response(
+                  jsonEncode({'error': 'invalid_credentials'}),
+                  401,
+                  headers: {'content-type': 'application/json'},
+                )
+              : _response(_tokens()),
+        '/v1/auth/native/reset' => _response({'ok': true}),
         '/v1/auth/native/signup' => _response({
           ..._tokens(),
           'recoveryCodes': _codes,
@@ -73,7 +86,13 @@ _mount(WidgetTester tester, {bool signedIn = false}) async {
   if (signedIn) {
     await account.login(username: 'native_user', password: _password);
   }
-  final host = HostRepository(secrets);
+  final host = HostRepository(
+    secrets,
+    clientFactory: (connection, _, _) => FakeHostClient(connection),
+  );
+  if (paired) {
+    await host.connect('https://paired.example.test', name: 'Paired computer');
+  }
   final preferences = Preferences()
     ..locale = const Locale('en')
     ..reduceTransparency = true
@@ -117,6 +136,58 @@ Future<void> _openAccountAuth(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a failed sign-in retains an independent paired directory', (
+    tester,
+  ) async {
+    final app = await _mount(tester, paired: true, rejectLogin: true);
+    final generation = app.host.generation, catalog = app.host.catalog;
+    final store = app.host.store as MemorySecrets;
+    final snapshots = Map.fromEntries(
+      store.values.entries.where(
+        (entry) => entry.key.startsWith('host.catalog.snapshot.'),
+      ),
+    );
+    expect(snapshots, isNotEmpty);
+    await _openAccountAuth(tester);
+    await _enter(tester, 'username', 'native_user');
+    await _enter(tester, 'password', _password);
+    await _tap(tester, 'submit');
+    expect(app.account.error, 'invalid_credentials');
+    expect(app.account.profile, isNull);
+    expect(app.host.generation, generation);
+    expect(app.host.current?.name, 'Paired computer');
+    expect(app.host.catalog, same(catalog));
+    expect(
+      Map.fromEntries(
+        store.values.entries.where(
+          (entry) => entry.key.startsWith('host.catalog.snapshot.'),
+        ),
+      ),
+      snapshots,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a signed-out password reset preserves the paired directory', (
+    tester,
+  ) async {
+    final app = await _mount(tester, paired: true);
+    final generation = app.host.generation, catalog = app.host.catalog;
+    await app.account.resetPassword(
+      username: 'native_user',
+      password: _password,
+      recoveryCode: _codes.first,
+    );
+    await tester.pumpAndSettle();
+    expect(app.account.profile, isNull);
+    expect(app.host.generation, generation);
+    expect(app.host.current?.name, 'Paired computer');
+    expect(app.host.catalog, same(catalog));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('sign-in from Account returns to Account in the full app', (
     tester,
   ) async {

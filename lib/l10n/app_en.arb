@@ -162,6 +162,34 @@
   "awaitingAnswer": "Awaiting answer",
   "awaitingPairing": "Awaiting approval",
   "connecting": "Connecting",
+  "cachedCatalogUpdated": "Last updated {time}",
+  "@cachedCatalogUpdated": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "computerOffline": "{name} is offline",
+  "@computerOffline": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectingComputer": "Connecting to {name}",
+  "@connectingComputer": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "computerConnectionUnavailable": "This computer is currently unreachable",
+  "retryConnection": "Retry connection",
+  "computerAuthorizationRequired": "This computer needs authorization again",
+  "reauthorizeComputer": "Authorize again",
   "moreOptions": "More options",
   "submit": "Submit",
   "switchComputer": "Switch computer",
@@ -200,7 +228,7 @@
   "noSignInNeeded": "You can connect without signing in",
   "noComputer": "No computer",
   "switchComputerHint": "Inbox and conversations show only the current computer",
-  "offlineComputerHint": "Offline. Conversations are available again once it is online",
+  "offlineComputerHint": "Browse the last synced conversations and connect when you open one",
   "revokedComputerHint": "This device was removed on the computer. Scan again to pair",
   "pairedQuota": "Paired computers {n} / {m} · revoked ones do not count",
   "@pairedQuota": {

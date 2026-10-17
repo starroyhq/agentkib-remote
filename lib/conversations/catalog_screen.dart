@@ -41,6 +41,26 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   String agent = '', archive = 'active';
   bool creating = false;
 
+  bool _canUseComputer(HostRepository host) =>
+      host.client != null &&
+      host.access?.approved == true &&
+      !host.catalogIsStale &&
+      host.routeState != ConnectionRouteState.recovering;
+
+  Future<void> _refreshCatalog(HostRepository host) async {
+    // Cached conversations remain useful when the background refresh fails.
+    // The connection state and an explicit retry cover computers with no cache.
+    try {
+      if (_canUseComputer(host)) {
+        await host.refresh();
+      } else {
+        await host.ensureConnected();
+      }
+    } catch (_) {
+      // Keep the last catalog visible without interrupting browsing.
+    }
+  }
+
   Widget _emptyCatalog(
     HostRepository host, {
     required bool hasConversations,
@@ -48,6 +68,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   }) {
     final s = context.strings;
     final canCreate =
+        _canUseComputer(host) &&
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
         host.client?.supportsControl == true;
@@ -82,9 +103,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 label: Text(s.newSession),
               ),
             TextButton.icon(
-              onPressed: host.busy
-                  ? null
-                  : () => perform(context, host.refresh),
+              onPressed: host.busy ? null : () => _refreshCatalog(host),
               icon: const Icon(Icons.refresh),
               label: Text(s.refresh),
             ),
@@ -97,7 +116,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   Widget _header(HostRepository host) {
     final s = context.strings;
     final canCreate =
-        host.access?.approved == true &&
+        _canUseComputer(host) &&
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
         host.client?.supportsControl == true;
@@ -125,6 +144,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final host = ref.read(hostProvider), client = host.client;
     bool allowed() =>
         client != null &&
+        _canUseComputer(host) &&
         host.pending.isEmpty &&
         host.access?.approved == true &&
         host.access?.experimentalEnabled == true &&
@@ -200,23 +220,40 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider), s = context.strings;
     navigateWhenApproved(host);
-    if (host.access?.approved != true) {
+    if (!host.hasCatalogSnapshot) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(host),
-          Expanded(
-            child: EmptyState(
-              icon: Icons.computer,
-              message: s.selectComputer,
-              action: LiquidGlassButton(
-                prominent: true,
-                icon: Icons.computer,
-                sfSymbol: 'desktopcomputer',
-                onPressed: () => context.go('/inbox'),
-                label: s.inbox,
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
+            child: CurrentComputerSwitcher(
+              host: host,
+              account: ref.watch(accountProvider),
+              onChoice: handleComputerChoice,
             ),
+          ),
+          Expanded(
+            child: host.restoringSelection || host.busy
+                ? const Center(child: CircularProgressIndicator())
+                : host.current != null
+                ? ListView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.gutter,
+                    ),
+                    children: [currentComputerSection(host)],
+                  )
+                : EmptyState(
+                    icon: Icons.computer,
+                    message: s.selectComputer,
+                    action: LiquidGlassButton(
+                      prominent: true,
+                      icon: Icons.computer,
+                      sfSymbol: 'desktopcomputer',
+                      onPressed: () => context.go('/inbox'),
+                      label: s.inbox,
+                    ),
+                  ),
           ),
         ],
       );
@@ -248,11 +285,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     for (final item in sessions) {
       groups.putIfAbsent(item.workspaceId, () => []).add(item);
     }
-    final files = host.access?.device?.files == true;
+    final live = _canUseComputer(host);
+    final files = live && host.access?.device?.files == true;
     return RefreshIndicator(
-      onRefresh: () async {
-        await perform(context, host.refresh);
-      },
+      onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
@@ -261,13 +297,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
               children: [
-                if (host.error != null)
-                  ErrorNotice(
-                    host.error!,
-                    retry: () => perform(context, host.refresh),
-                  ),
-                if (host.busy || creating) const LinearProgressIndicator(),
-                if (host.pending.isNotEmpty)
+                if (creating) const LinearProgressIndicator(),
+                if (live && host.pending.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: VerifyCard(
@@ -283,7 +314,21 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     onChoice: handleComputerChoice,
                   ),
                 ),
-                ConnectionRouteLabel(host: host),
+                if (host.catalogIsStale && host.catalogFetchedAt != null)
+                  Text(
+                    s.cachedCatalogUpdated(
+                      displayTime(
+                        context,
+                        host.catalogFetchedAt!.toIso8601String(),
+                      ),
+                    ),
+                    key: const ValueKey('catalog-cached'),
+                    style: AppText.meta.copyWith(
+                      color: AppColors.of(context).textSecondary,
+                    ),
+                  )
+                else if (live)
+                  ConnectionRouteLabel(host: host),
                 const SizedBox(height: 12),
                 LayoutBuilder(
                   builder: (context, constraints) {
@@ -346,11 +391,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ],
             ),
           ),
-          if (catalog == null && host.error == null)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (catalog != null && sessions.isEmpty)
+          if (sessions.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: _emptyCatalog(
@@ -399,7 +440,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                         // The catalog reports only whether a conversation
                         // waits for the person; other states need its live
                         // state and are not shown here.
-                        status: item.pendingInteraction && !item.archived
+                        status:
+                            live && item.pendingInteraction && !item.archived
                             ? AppStatus.waiting
                             : null,
                         meta: [

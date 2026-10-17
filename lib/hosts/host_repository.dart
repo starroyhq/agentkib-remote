@@ -10,6 +10,7 @@ import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
 import '../core/session_visibility.dart';
 import '../core/network_monitor.dart';
+import 'catalog_snapshot_store.dart';
 
 class SecureHostCredentials implements CredentialStore {
   SecureHostCredentials(this.store);
@@ -65,9 +66,11 @@ class HostRepository extends ChangeNotifier {
     this.clientFactory,
     this.networkChanges,
     AppDiagnostics? diagnostics,
-  }) : diagnostics = diagnostics ?? appDiagnostics;
+  }) : _snapshots = CatalogSnapshotStore(store),
+       diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
   final AppDiagnostics diagnostics;
+  final CatalogSnapshotStore _snapshots;
   final Stream<void>? networkChanges;
   final AgentKibClient Function(
     HostConnection,
@@ -92,6 +95,17 @@ class HostRepository extends ChangeNotifier {
   }
 
   bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
+  bool restoringSelection = false;
+  DateTime? catalogFetchedAt;
+  bool _catalogStale = false, _snapshotInvalidated = false;
+  String? _snapshotBootId, _snapshotDeviceId;
+  bool get requiresAuthorization => access != null && !access!.approved;
+  bool get hasCatalogSnapshot => catalog != null && !requiresAuthorization;
+  bool get catalogIsStale =>
+      _catalogStale ||
+      access?.approved != true ||
+      error != null ||
+      routeState == ConnectionRouteState.recovering;
   List<PendingControl> pending = [];
   List<SavedHost> saved = [];
   bool busy = false;
@@ -107,6 +121,8 @@ class HostRepository extends ChangeNotifier {
   int get routeRecovery => _routeRecovery;
   bool _disposed = false;
   Future<void> _indexWrites = Future<void>.value();
+  Future<void> _snapshotTasks = Future<void>.value();
+  Future<void>? _connectFlight;
   Future<void>? _clientDrain;
   StreamSubscription<void>? _networkSubscription;
   StreamSubscription<ConnectionRouteState>? _routeSubscription;
@@ -127,14 +143,17 @@ class HostRepository extends ChangeNotifier {
       (_) {
         if (_foreground && identical(client, observed)) {
           unawaited(
-            observed.networkChanged().catchError((Object error) {
-              if (!_disposed && identical(client, observed)) {
-                diagnostics.recordError(
-                  error,
-                  source: DiagnosticErrorSource.host,
-                );
-              }
-            }),
+            (observed.accessState == null && !busy
+                    ? refresh()
+                    : observed.networkChanged())
+                .catchError((Object error) {
+                  if (!_disposed && identical(client, observed)) {
+                    diagnostics.recordError(
+                      error,
+                      source: DiagnosticErrorSource.host,
+                    );
+                  }
+                }),
           );
         }
       },
@@ -175,15 +194,17 @@ class HostRepository extends ChangeNotifier {
   void synchronizeAccess() {
     if (_disposed) return;
     access = client?.accessState;
-    if (access?.approved != true) {
+    if (requiresAuthorization) {
       if (current != null) {
         diagnostics.recordConnection(
           hostKey: current!.address,
           state: DiagnosticConnectionState.accessEnded,
         );
       }
-      catalog = null;
+      _invalidateSnapshot();
       pending = [];
+    } else if (access?.approved == true) {
+      _checkSnapshotIdentity(access!);
     }
     _changed();
   }
@@ -285,6 +306,7 @@ class HostRepository extends ChangeNotifier {
           },
           onError: (Object e) {
             if (epoch == generation) {
+              _catalogStale = true;
               error = e;
               _changed();
             }
@@ -300,6 +322,8 @@ class HostRepository extends ChangeNotifier {
 
   Future<void> initialize() async {
     final epoch = generation;
+    restoringSelection = true;
+    _changed();
     try {
       final value = await store.read('host.index.v1');
       if (_disposed || epoch != generation) return;
@@ -312,12 +336,26 @@ class HostRepository extends ChangeNotifier {
           );
         }).toList();
       }
+      final last = await store.read('host.selection.v1');
+      if (_disposed || epoch != generation) return;
+      if (saved.isNotEmpty && current == null) {
+        final selected =
+            saved.where((host) => host.address == last).firstOrNull ??
+            saved.first;
+        unawaited(
+          connect(selected.address, name: selected.name).catchError((Object _) {
+            /* Offline startup retains the selected snapshot. */
+          }),
+        );
+      }
     } catch (_) {
       if (!_disposed && epoch == generation) {
         error = const FormatException('Invalid saved computers');
       }
+    } finally {
+      restoringSelection = false;
+      _changed();
     }
-    _changed();
   }
 
   static HostConnection connection(String value) {
@@ -335,7 +373,32 @@ class HostRepository extends ChangeNotifier {
         : HostConnection.lan(origin);
   }
 
-  Future<void> connect(String address, {String? name}) async {
+  Future<void> connect(String address, {String? name}) {
+    final operation = _connect(address, name: name);
+    _connectFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_connectFlight, operation)) _connectFlight = null;
+    });
+  }
+
+  /// A cached row is navigation metadata, never evidence of current access.
+  Future<void> ensureConnected() async {
+    final epoch = generation;
+    final operation = _connectFlight;
+    if (operation != null) {
+      await operation;
+    } else {
+      await refresh();
+    }
+    if (_disposed || epoch != generation || client == null) {
+      throw const ApiException('connection_closed');
+    }
+    if (access?.approved != true) {
+      throw const ApiException('authentication_required');
+    }
+  }
+
+  Future<void> _connect(String address, {String? name}) async {
     if (_disposed) return;
     final connection = HostRepository.connection(address);
     diagnostics.recordConnection(
@@ -348,12 +411,27 @@ class HostRepository extends ChangeNotifier {
     _catalogSubscription?.cancel();
     _catalogSubscription = null;
     _closeClient();
+    current = SavedHost(
+      address: connection.baseUri.origin,
+      name:
+          name ??
+          saved
+              .where((v) => v.address == connection.baseUri.origin)
+              .firstOrNull
+              ?.name ??
+          connection.baseUri.host,
+    );
     access = null;
-    catalog = null;
+    _resetCatalog();
+    _snapshotInvalidated = false;
     pending = [];
     busy = true;
     error = null;
     _changed();
+    if (saved.any((v) => v.address == current!.address)) {
+      unawaited(_saveSelection(current!.address).catchError((Object _) {}));
+      await _restoreSnapshot(connection, epoch);
+    }
     if (_clientDrain != null) await _clientDrain;
     if (_disposed || epoch != generation) return;
     final credentials = SecureHostCredentials(store),
@@ -370,6 +448,7 @@ class HostRepository extends ChangeNotifier {
     ConnectionRouteState? lastRoute;
     _routeSubscription = next.routeChanges.listen((route) {
       if (_disposed || epoch != generation || !identical(client, next)) return;
+      if (route == ConnectionRouteState.recovering) _catalogStale = true;
       final recovered =
           lastRoute == ConnectionRouteState.recovering &&
           route != ConnectionRouteState.recovering;
@@ -398,12 +477,7 @@ class HostRepository extends ChangeNotifier {
       );
     });
     _watchNetwork();
-    current = SavedHost(
-      address: connection.baseUri.origin,
-      name: name ?? connection.baseUri.host,
-    );
     access = null;
-    catalog = null;
     pending = [];
     error = null;
     busy = true;
@@ -422,18 +496,23 @@ class HostRepository extends ChangeNotifier {
       );
       _watchPairing();
       if (result.approved) {
+        _checkSnapshotIdentity(result);
         await _remember();
         if (epoch != generation) return;
         final data = await next.catalog();
         if (epoch == generation) {
-          catalog = data;
+          await _receiveCatalog(data, result);
+          if (epoch != generation) return;
           final requests = await next.pendingControls();
           if (epoch == generation) pending = requests;
         }
         if (epoch == generation) _watchCatalog();
+      } else {
+        _invalidateSnapshot();
       }
     } catch (e) {
       if (epoch == generation) {
+        _catalogStale = true;
         error = e;
         synchronizeAccess();
       }
@@ -499,6 +578,7 @@ class HostRepository extends ChangeNotifier {
     if (_disposed || !_foreground || connection == null) {
       return Future<void>.value();
     }
+    if (_connectFlight != null) return _connectFlight!;
     final epoch = generation;
     if (_refreshGeneration == epoch && _refreshFlight != null) {
       return _refreshFlight!;
@@ -524,20 +604,27 @@ class HostRepository extends ChangeNotifier {
         _foreground &&
         epoch == generation &&
         foregroundEpoch == _foregroundEpoch;
+    // Approval polling must stay cancellable even if its access read hangs.
+    // Other reads expose recovery progress without discarding the directory.
+    if (access?.status != 'pending') busy = true;
+    error = null;
+    _changed();
     try {
       final identity = await connection.accessWhenAvailable();
       if (!current()) return;
       access = identity;
       if (!identity.approved) {
-        catalog = null;
+        _invalidateSnapshot();
         pending = [];
         _watchPairing();
       } else {
+        _checkSnapshotIdentity(identity);
         await _remember();
         if (!current()) return;
         final next = await connection.catalog();
         if (current()) {
-          catalog = next;
+          await _receiveCatalog(next, identity);
+          if (!current()) return;
           final requests = await connection.pendingControls();
           if (current()) pending = requests;
         }
@@ -546,12 +633,16 @@ class HostRepository extends ChangeNotifier {
       if (current()) error = null;
     } catch (e) {
       if (current()) {
+        _catalogStale = true;
         error = e;
         synchronizeAccess();
       }
       rethrow;
     } finally {
-      if (current()) _changed();
+      if (current()) {
+        busy = false;
+        _changed();
+      }
     }
   }
 
@@ -576,11 +667,133 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
+  Future<T> _snapshotStorage<T>(Future<T> Function() operation) {
+    final work = _snapshotTasks.then((_) => operation());
+    _snapshotTasks = work.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return work;
+  }
+
+  void _resetCatalog() {
+    catalog = null;
+    catalogFetchedAt = null;
+    _catalogStale = false;
+    _snapshotBootId = _snapshotDeviceId = null;
+  }
+
+  Future<void> _restoreSnapshot(HostConnection connection, int epoch) async {
+    try {
+      final snapshot = await _snapshotStorage(() async {
+        // A removed pairing must not regain even its metadata from disk.
+        final credentials = await SecureHostCredentials(
+          store,
+        ).read(connection.storageKey);
+        if (credentials == null ||
+            credentials.bearerToken.isEmpty && credentials.cookies.isEmpty) {
+          await _snapshots.remove(connection.baseUri.origin);
+          return null;
+        }
+        return _snapshots.read(connection.baseUri.origin);
+      });
+      if (_disposed || epoch != generation || snapshot == null) return;
+      catalog = snapshot.catalog;
+      catalogFetchedAt = snapshot.fetchedAt;
+      _snapshotBootId = snapshot.bootId;
+      _snapshotDeviceId = snapshot.deviceId;
+      _catalogStale = true;
+      _changed();
+    } catch (_) {
+      // Optional metadata cannot prevent a fresh authenticated connection.
+    }
+  }
+
+  Future<void> _receiveCatalog(
+    ConversationCatalog next,
+    Access identity,
+  ) async {
+    final address = current!.address;
+    final fetchedAt = DateTime.now().toUtc();
+    catalog = next;
+    catalogFetchedAt = fetchedAt;
+    _catalogStale = false;
+    _snapshotInvalidated = false;
+    _snapshotBootId = identity.bootId;
+    _snapshotDeviceId = identity.device?.id;
+    await _snapshotStorage(
+      () => _snapshots.write(
+        address,
+        next,
+        access: identity,
+        fetchedAt: fetchedAt,
+      ),
+    );
+  }
+
+  void _invalidateSnapshot() {
+    _resetCatalog();
+    if (_snapshotInvalidated || current == null) return;
+    _snapshotInvalidated = true;
+    final address = current!.address;
+    unawaited(_snapshotStorage(() => _snapshots.remove(address)));
+  }
+
+  void _checkSnapshotIdentity(Access identity) {
+    if (_snapshotBootId != null &&
+        (_snapshotBootId != identity.bootId ||
+            _snapshotDeviceId != identity.device?.id)) {
+      _invalidateSnapshot();
+    }
+  }
+
+  Future<void> _clearAllSnapshots(Set<String> addresses) {
+    final pendingIndexWrites = _indexWrites;
+    return _snapshotStorage(() async {
+      await pendingIndexWrites;
+      try {
+        final value = await store.read('host.index.v1');
+        if (value != null) {
+          for (final row in jsonDecode(value) as List<Object?>) {
+            if (row is Map && row['address'] is String) {
+              addresses.add(row['address'] as String);
+            }
+          }
+        }
+      } catch (_) {
+        /* Known addresses are still removed below. */
+      }
+      await _snapshots.clear(addresses);
+    });
+  }
+
+  Future<void> _saveSelection(String address) {
+    final work = _indexWrites.then(
+      (_) => store.write('host.selection.v1', address),
+    );
+    _indexWrites = work.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return work;
+  }
+
   Future<void> _remember() async {
-    final host = current;
+    final host = current, epoch = generation;
     if (host == null) return;
     saved = [host, ...saved.where((value) => value.address != host.address)];
     await _saveIndex();
+    if (_disposed || epoch != generation || current?.address != host.address) {
+      return;
+    }
+    await _saveSelection(host.address);
+  }
+
+  /// Account-side revocation also applies to a saved computer not selected now.
+  Future<void> clearComputerSnapshot(String address) async {
+    final normalized = connection(address).baseUri.origin;
+    if (current?.address == normalized) disconnect();
+    await _snapshotStorage(() => _snapshots.remove(normalized));
   }
 
   Future<void> _saveIndex() {
@@ -623,13 +836,24 @@ class HostRepository extends ChangeNotifier {
     await connection.logout();
     if (_disposed) return;
     if (epoch != generation && current?.address == host.address) return;
+    await _snapshotStorage(() => _snapshots.remove(host.address));
     saved = saved.where((v) => v.address != host.address).toList();
     await _saveIndex();
     if (epoch == generation) disconnect();
   }
 
-  void disconnect() {
+  void disconnect({bool clearCatalogSnapshots = false}) {
+    if (clearCatalogSnapshots) {
+      unawaited(
+        _clearAllSnapshots({
+          for (final host in saved) host.address,
+          if (current != null) current!.address,
+        }),
+      );
+    }
     ++generation;
+    _connectFlight = null;
+    restoringSelection = false;
     _pairTimer?.cancel();
     _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
@@ -637,7 +861,7 @@ class HostRepository extends ChangeNotifier {
     _closeClient();
     current = null;
     access = null;
-    catalog = null;
+    _resetCatalog();
     pending = [];
     busy = false;
     error = null;
