@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
+import 'app_theme.dart';
+import 'tokens.dart';
+
 /// Opens [builder] in the shared glass sheet used for every form and detail
 /// dialog. The sheet is as tall as its content, up to 92% of the space the
 /// keyboard and the system bars leave, and rides above the keyboard. A sheet
@@ -26,17 +29,23 @@ Future<T?> showAppSheet<T>(
 /// and any earlier actions share one quieter glass capsule. Content that must
 /// stay above the keyboard scrolls; the footer stays put unless the window is
 /// too short for both.
+///
+/// A sheet whose only way out is one full-width button, such as recovery
+/// codes, passes that button and whatever must stay beside it as [footer]
+/// instead of [actions].
 class AppSheetPage extends StatelessWidget {
   const AppSheetPage({
     super.key,
     this.title,
     required this.children,
-    required this.actions,
+    this.actions = const [],
+    this.footer,
     this.formKey,
-  });
+  }) : assert(actions.length > 0 || footer != null);
   final String? title;
   final List<Widget> children;
   final List<LiquidGlassAction> actions;
+  final Widget? footer;
 
   /// Wraps the page in a [Form] so fields inside [children] can validate.
   final GlobalKey<FormState>? formKey;
@@ -77,15 +86,109 @@ class AppSheetPage extends StatelessWidget {
             constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
             child: SingleChildScrollView(
               primary: false,
-              child: LiquidGlassActionBar(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                actions: actions,
-              ),
+              child: footer != null
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                      child: footer,
+                    )
+                  : LiquidGlassActionBar(
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+                      actions: actions,
+                    ),
             ),
           ),
         ],
       ),
     );
     return formKey == null ? page : Form(key: formKey, child: page);
+  }
+}
+
+/// The top of a sheet: an optional mark (an icon tile or an agent icon), the
+/// title as a heading, a line below it and a status at the trailing edge.
+class AppSheetHeader extends StatelessWidget {
+  const AppSheetHeader({
+    super.key,
+    required this.title,
+    this.icon,
+    this.leading,
+    this.subtitle,
+    this.children = const [],
+    this.trailing,
+  });
+  final String title;
+
+  /// Drawn white on a black tile, like the pairing sheet's computer mark.
+  final IconData? icon;
+
+  /// Replaces the icon tile, for example with an agent icon.
+  final Widget? leading;
+  final String? subtitle;
+
+  /// More lines below the subtitle.
+  final List<Widget> children;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final mark =
+        leading ??
+        (icon == null
+            ? null
+            : ExcludeSemantics(
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: colors.prominent,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: AppIconSize.regular,
+                    color: colors.onProminent,
+                  ),
+                ),
+              ));
+    return Row(
+      crossAxisAlignment: subtitle == null && children.isEmpty
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
+      children: [
+        if (mark != null) ...[mark, const SizedBox(width: 14)],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: AppText.sectionTitle.copyWith(
+                    fontSize: 22,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle!,
+                  style: AppText.rowSubtitle.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+              if (children.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                ...children,
+              ],
+            ],
+          ),
+        ),
+        if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+      ],
+    );
   }
 }

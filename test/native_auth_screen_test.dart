@@ -5,6 +5,8 @@ import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/account/auth_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/form_fields.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -264,6 +266,68 @@ void main() {
     },
   );
 
+  testWidgets('registration codes ignore taps outside their sheet', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      handler: (request) => _response({..._tokens(), 'recoveryCodes': _codes}),
+    );
+    await _tap(tester, 'mode-signup');
+    await _credentials(tester);
+    await _enter(tester, 'confirm-password', _password);
+    await _enter(tester, 'signup-code', 'i' * 43);
+    await _tap(tester, 'submit');
+    expect(_key('recovery-codes'), findsOneWidget);
+    expect(
+      find.text(
+        lookupAppLocalizations(const Locale('en')).registrationCodesHint,
+      ),
+      findsOneWidget,
+    );
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(_key('recovery-codes'), findsOneWidget);
+    expect(find.byType(AccountAuthenticationScreen), findsOneWidget);
+  });
+
+  testWidgets('a rejected username shows at its field and clears on edit', (
+    tester,
+  ) async {
+    final s = lookupAppLocalizations(const Locale('en'));
+    var calls = 0;
+    await _mount(
+      tester,
+      handler: (request) {
+        calls++;
+        return _response({'error': 'username_unavailable'}, 409);
+      },
+    );
+    await _tap(tester, 'mode-signup');
+    await _credentials(tester);
+    await _enter(tester, 'confirm-password', _password);
+    await _enter(tester, 'signup-code', 'i' * 43);
+    await _tap(tester, 'submit');
+    expect(calls, 1);
+    final field = find.ancestor(
+      of: _key('username'),
+      matching: find.byType(AppTextField),
+    );
+    expect(
+      find.descendant(of: field, matching: find.text(s.usernameError)),
+      findsOneWidget,
+    );
+    // The format hint stays below the error.
+    expect(
+      find.descendant(of: field, matching: find.text(s.usernameHint)),
+      findsOneWidget,
+    );
+    expect(find.byType(ErrorNotice), findsNothing);
+    await _enter(tester, 'username', 'native_user_2');
+    expect(find.text(s.usernameError), findsNothing);
+    expect(calls, 1);
+  });
+
   testWidgets(
     'removing the app cancels pending authentication without a disposal notification',
     (tester) async {
@@ -343,10 +407,13 @@ void main() {
           isEmpty,
         );
         expect(
-          find.text(
-            mode == 'signup'
-                ? lookupAppLocalizations(const Locale('en')).signupUnknown
-                : lookupAppLocalizations(const Locale('en')).resetUnknown,
+          find.descendant(
+            of: find.byType(OutcomeBanner),
+            matching: find.text(
+              mode == 'signup'
+                  ? lookupAppLocalizations(const Locale('en')).signupUnknown
+                  : lookupAppLocalizations(const Locale('en')).resetUnknown,
+            ),
           ),
           findsOneWidget,
         );

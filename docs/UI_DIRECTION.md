@@ -68,7 +68,7 @@
 | 场景 | 使用 | 位置 |
 | --- | --- | --- |
 | 标签页标题 | `AppLargeTitle`：34 / 700 内联大标题，可带玻璃操作胶囊；三个标签页共用，切换时位置不跳动 | `lib/ui/chrome.dart` |
-| 推入页顶栏 | `appNavigationBar`：玻璃返回键、标题与玻璃操作。推入页压在根导航器上，覆盖标签栏 | `lib/ui/chrome.dart` |
+| 推入页顶栏 | `appNavigationBar`：玻璃返回键、标题、可选副标题行（玻璃包 0.5.0 `LiquidGlassNavigationBar.subtitle`，iOS 26 为系统导航栏的副标题）与玻璃操作。推入页压在根导航器上，覆盖标签栏 | `lib/ui/chrome.dart` |
 | 推入页的标题头部 | `AppPageHeader`：玻璃返回键、居中最多两行标题与一行说明、玻璃操作胶囊；没有操作时保留同宽空白让标题居中。放在页面正文里，高度随文字增长，大字号与窄屏不溢出。用于对话页（“智能体 · 电脑”，文件与更多）、搜索结果定位、文件与变更、差异查看、电脑详情 | `lib/ui/chrome.dart` |
 | 页面底部操作行 | `AppBottomBar`：前后两组玻璃控件分在两端；放不下时（窄屏、大字号）整行横向滚动，不压缩按钮。用于搜索结果定位与差异查看 | `lib/ui/chrome.dart` |
 | 分区标题 | `AppSectionTitle`：20 / 700 标题，后面的数量用辅助文字色，如“匹配的会话 1” | `lib/ui/group.dart` |
@@ -81,16 +81,24 @@
 | 弹出菜单 | `showPopoverMenu`：玻璃浮层里的分组行，可带副标题、末尾数值；不可用行置灰，同组相同原因只在组下显示一次。用于更多菜单、＋菜单和运行中发送 | `lib/ui/popover_menu.dart` |
 | 选择行 | `AppPickerRow`：分组列表里的一行，可带前置图标，标签在前，当前值和展开标记在后，点开玻璃菜单；窄屏或大字号时当前值换到标签下方。与 `AppPickerField` 同一菜单 | `lib/ui/pickers.dart` |
 | 确认、提示 | `confirmAction`、`showLiquidGlassAlert` | `lib/ui/common.dart` |
-| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：按内容定高的底部玻璃面板（玻璃包的 `fitContent` sheet），最高占可用空间的 92%，超出后内容滚动、按钮行固定并随键盘上移；确认动作放最后，它是靠右的实心主按钮，其余动作合并为靠左的一个玻璃胶囊（玻璃包的 `LiquidGlassActionBar`）；拖动手柄或点遮罩关闭，`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
+| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：按内容定高的底部玻璃面板（玻璃包的 `fitContent` sheet），最高占可用空间的 92%，超出后内容滚动、按钮行固定并随键盘上移；确认动作放最后，它是靠右的实心主按钮，其余动作合并为靠左的一个玻璃胶囊（玻璃包的 `LiquidGlassActionBar`）；只有一个通栏按钮的弹层（恢复码）把按钮和勾选行放进 `footer`；拖动手柄或点遮罩关闭，`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
+| 弹层标题 | `AppSheetHeader`：黑底白图标的方块（或智能体图标）、标题、副标题，末尾可放状态标签。用于配对、恢复码、设置验证器、重新验证身份 | `lib/ui/sheets.dart` |
+| 表单字段 | `AppTextField`：标签在框上方，白色填充框；错误时红色描边，错误文字带图标、读屏会播报，说明文字留在错误下方（两者相同时只显示错误）；密码框带眼睛按钮，清空后重新遮挡；其他框有内容时带清除按钮。随 `Form` 校验，内容改动后错误消失；`errorText` 显示服务端给出的字段错误。`InputSheet`（`inputDialog`）的输入框也用它 | `lib/ui/form_fields.dart` |
+| 勾选确认 | `AppCheckRow`：整行可点的勾选行，未勾选时后续主按钮不可用（保存恢复码；流程 14 的接管确认）；`AppCheckMark`、`AppRadioMark` 是多选、单选的标记 | `lib/ui/form_fields.dart` |
+| 验证码格 | `CodeField`：一个输入框接收数字，按组分格显示（配对码 4+4、验证器 3+3），支持粘贴与一次性验证码自动填充；当前格加深描边 | `lib/ui/form_fields.dart` |
+| 结果未知提示 | `OutcomeBanner`：白卡片、浅紫圆底的问号与下一步说明；只给出下一步，不提供重试。也用于「密码已重置」这类结果（绿色对勾） | `lib/ui/form_fields.dart` |
+| 恢复码 | `showRecoveryCodesSheet`：遮罩、下拉、返回都关不掉，勾选「我已安全保存恢复码」后「继续」才可用；账号身份结束时自行关闭、不再显示恢复码，关闭后清空。`RecoveryCodeList`：等宽带序号，放得下时两列，「复制」复制全部（每行一个） | `lib/account/recovery_codes_sheet.dart` |
+| 双重验证 | `SecondFactorFields`：「双重验证」与「验证码｜恢复码」分段（大字号或窄屏时分段换到标签下方），下面是所选验证方式的输入框；登录与重新验证身份共用 | `lib/account/factor_fields.dart` |
+| 登录会话、活动 | `LoginSessionRow`：客户端图标方块、名称与「当前」标签、创建与到期时间、末尾操作（「撤销」）；`ActivityRow`：圆形图标、事件、来源与时间，`warning` 时图标和标题为红色 | `lib/ui/account_rows.dart` |
 | 从几项里选一项 | `AppPickerField`：与填充输入框同形，玻璃菜单弹出 | `lib/ui/pickers.dart` |
 | 互斥范围 | `LiquidGlassSegmentedControl` | 玻璃包 |
 | 开关 | `LiquidGlassSwitch` | 玻璃包 |
 | 搜索 | `LiquidGlassSearchField` | 玻璃包 |
 | 页内通知 | `AppBanner`；错误用 `ErrorNotice`，中性底，只有图标带错误色 | `lib/ui/common.dart` |
-| 状态标签 | `StatusTag`：胶囊、圆点（运行中为匀速旋转的四分之三圆环，减少动效时静止）与文字，颜色取自状态色组；`label` 可换成「等待审批」等具体说法 | `lib/ui/status_tag.dart` |
+| 状态标签 | `StatusTag`：胶囊、圆点（运行中为匀速旋转的四分之三圆环，减少动效时静止）与文字，颜色取自状态色组；`label` 可换成「等待审批」等具体说法；`mark: false` 是不带圆点的普通标签，如登录会话的「当前」 | `lib/ui/status_tag.dart` |
 | 会话行 | `SessionRow`：智能体图标、最多两行的标题、可选状态标签、副标题、元信息与上下文用量；整行是一个按钮，读出智能体、标题和状态。放在 `AppGroup` 里，分隔线从 `SessionRow.textInset` 开始 | `lib/ui/session_row.dart` |
 | 工作区分组标题 | `WorkspaceGroupHeader`：文件夹图标、名称、会话数；电脑授予文件权限时才显示「文件」入口 | `lib/ui/session_row.dart` |
-| 分组列表 | `AppGroup`：白色圆角卡片里的多行，细分隔线从行文字处开始，可带小标题 | `lib/ui/group.dart` |
+| 分组列表 | `AppGroup`：白色圆角卡片里的多行，细分隔线从行文字处开始，可带小标题和卡片下方的说明（`footer`） | `lib/ui/group.dart` |
 | 审批卡 | `ApprovalCard`：标题、等待审批标签、命令或文件（`approvalSummary` 提到最前）、工作目录与决定。拒绝在实心的「允许一次」左侧，更大范围的授权各占一行；传入 `onMoreOptions` 时更大范围的授权移到弹层。`explanation`、`risk` 预留给电脑提供的一句话说明和风险等级，默认不显示 | `lib/ui/approval_card.dart` |
 | 提问卡 | `QuestionCard`：问题与选项（单选、多选），选择留在卡片上直到提交；自定义回答打开完整的回答弹层；换成新的请求时清空选择 | `lib/ui/question_card.dart` |
 | 待核对卡 | `VerifyCard`：结果未知的操作与「核对结果」；核对前不重发 | `lib/ui/verify_card.dart` |
@@ -99,13 +107,13 @@
 | 电脑行 | `ComputerRow`：电脑图标、名称、状态圆点与“状态 · 说明”、可选提示；当前电脑带对勾，或由 `trailing` 换成箭头、更多按钮。用于切换电脑弹层、“我的”的电脑分组和页面上的配对卡片 | `lib/ui/computer_row.dart` |
 | 搜索结果 | `HistoryHitRow`（智能体图标、会话标题与时间、高亮片段、“智能体 · 类型”）、`HistoryFilterChips`（已开启的筛选，点按移除，其余维度“全部”）、`showHistoryFilters`（工作区、Agent、消息类型、包含归档，改动立即生效；电脑撤销授权时自行关闭）、`HistoryCoverageNote`（索引覆盖，点开看各状态数量） | `lib/history/history_widgets.dart` |
 | 文件改动 | `FileChangeRow`（状态字母 M/A/D/R、文件名与目录、+/− 行数、箭头）、`DiffStatusBadge`、`DiffCounts`；`DiffScreen` 见“文件与变更” | `lib/files/diff_view.dart` |
-| 配对 | `showPairingSheet`：按电脑状态切换内容的配对弹层；`PairCodeField`：一个输入框接收八位数字，分两组四格显示，支持粘贴与一次性验证码自动填充 | `lib/hosts/pairing_sheet.dart` |
+| 配对 | `showPairingSheet`：按电脑状态切换内容的配对弹层；`PairCodeField`：八位配对码，分两组四格（`CodeField`） | `lib/hosts/pairing_sheet.dart` |
 | 设置行 | `SettingsRow`：图标、标签、说明与值或控件；打开下一页的行带右箭头，断开连接、退出登录这类动作不带（`chevron: false`，`destructive` 默认不带）；`SettingsRow.toggle` 用 `LiquidGlassSwitch`；`destructive` 用红色标签 | `lib/ui/settings_row.dart` |
 | 等宽文字 | `appMono`：iOS 没有 `monospace` 字体族，直接写会静默退回比例字体 | `lib/ui/tokens.dart` |
 | Markdown | `appMarkdownStyle`：聊天与文件预览共用，代码文字与代码块同一底色，避免逐行色条 | `lib/ui/markdown.dart` |
 | 间距、圆角、图标、字号 | `AppSpace`（页面边距 20）、`AppRadius`（8 / 16 / 24 / 28）、`AppIconSize`（16 / 20 / 24）、`AppText` | `lib/ui/tokens.dart` |
 | 颜色 | `AppColors`：中性色与状态色组，浅色与深色各一套 | `lib/ui/app_theme.dart` |
-| 按钮、芯片、输入框、提示条 | 由 `lib/ui/app_theme.dart` 统一：胶囊按钮 48 高，填充输入框带内置标签，提示条浮动且为中性底 | `lib/ui/app_theme.dart` |
+| 按钮、芯片、输入框、提示条 | 由 `lib/ui/app_theme.dart` 统一：胶囊按钮 48 高，填充输入框（表单里用 `AppTextField`，标签在框上方），提示条浮动且为中性底 | `lib/ui/app_theme.dart` |
 
 约定中的取舍：
 
@@ -178,6 +186,18 @@
 
 - “我的”：账号头像（用户名首字母）、用户名与“AgentKib 账号 · 已登录”，右侧“已配对 / 上限”；未登录时说明登录用途并给出登录按钮。随后依次是电脑、账号（账号安全与两步验证状态、登录会话、最近活动）、偏好（外观、减少透明度、减少动态效果、语言）、支持（诊断信息、关于与开源许可及版本号）与退出登录。
 - 电脑详情（当前电脑）：名称与状态标签、“当前电脑”；连接信息（地址可复制、线路、此设备名称）；电脑授予此设备的权限（查看会话、发送与停止、审批、扩大授权、文件与产物、附件、新建与接管会话，来自 `access.device`，未授予的置灰并说明）；“断开连接”（配对保留，可随时重连）；危险区“结束本机访问”，确认后电脑撤销此设备，需重新扫码配对。等待批准时显示校验数字与“取消配对”。
+
+## 账号
+
+- 登录、注册、重置密码是同一推入页的三种状态：顶栏只有返回键，内容里是 34 / 700 的大标题与说明；字段用 `AppTextField`（标签在上）。登录有「双重验证」分段（验证码｜恢复码，只发送所选的一种），主按钮下方是「忘记密码？｜注册账号」；关闭注册时只留「忘记密码？」并说明。注册的用户名、密码下方有规则说明；重置的字段顺序为用户名、恢复码、新密码、确认密码。恢复码输入仍按密码处理（遮挡，可点眼睛查看）。
+- 服务端指明字段的错误显示在该字段下方并加红色描边：注册时用户名无效或已被使用、密码不符合要求、邀请码无效，以及恢复码无效；改动该字段后错误消失。其余错误、结果未知提示和「密码已重置」显示在主按钮下方，出现时滚动到可见处。
+- 结果未知（注册、重置、使用恢复码登录）：清空密码、验证码与恢复码；注册与重置的主按钮置灰，不能再次提交，只能「返回登录」；`OutcomeBanner` 显示现有文案，不提供重试。
+- 注册成功后，恢复码弹层盖在表单上（表单里的密码已清空），用注册时的说明文字；勾选并「继续」后才离开登录页，回到打开它的页面。账号在此期间退出或变化时，弹层自行关闭，表单回到登录并提示重新登录。
+- 账号安全：顶栏标题与用户名，账号头像与“AgentKib 账号 · 已登录”；分组为密码（修改密码）、双重验证（未开启时「设置验证器」；已开启时「验证器 · 已开启两步验证」与「关闭验证器」）、恢复码（重新生成，说明旧码立即失效）、危险区（红色「删除账号」与说明）。每项修改都先重新验证身份；关闭验证器、重新生成恢复码、删除账号还要先确认。「两步验证／双重验证」两种叫法暂按现有文案并存，待统一。
+- 设置验证器弹层：密钥按四个一组等宽显示，可选中，复制按钮复制不带空格的原文；六位验证码用 `CodeField`（3+3），填满后「确认」才可用。弹层不自动弹出键盘，避免挡住密钥。「在验证器中打开」（otpauth 链接）暂不提供。
+- 重新验证身份弹层：密码与 `SecondFactorFields`，只发送所选的一种验证方式；账号变化时内容换成重新登录提示。
+- 登录会话：每行是客户端类型图标（手机、网页、桌面）、名称、创建与到期时间；本机这一条标「当前」，不提供撤销（退出登录即可）；其余行的红色「撤销」先确认（标题为客户端名称，确认按钮为「撤销」），再重新验证身份。列表下方说明撤销不影响电脑配对。下拉刷新。
+- 最近活动：按天分组（今天、昨天、日期），每行是事件、来源与时间；账号服务只给出设备 ID（电脑相关事件），没有登录来源，其余事件不显示来源行。只有「发现令牌重放，已撤销登录」用红色图标和标题。下拉刷新。
 
 ## 扫码与配对
 

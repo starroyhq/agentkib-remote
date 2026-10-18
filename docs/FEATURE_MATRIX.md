@@ -4,9 +4,9 @@
 
 | 模块 | 实现入口 | 对应检查 |
 | --- | --- | --- |
-| 注册、登录、密码恢复 | `AccountAuthenticationScreen` 原生表单；`AccountRepository` 调用原生账号 API；同页互斥验证因子、注册恢复码确认 | 账号仓库、原生表单、完整 App 导航测试及真实本地后端集成；系统自动填充／安全存储真机待验收 |
-| 密码、TOTP、恢复码、删除账号 | `SecurityScreen`、近期认证、恢复码一次展示 | 账号仓库测试、`state_lifecycle_test`；不使用生产账号 |
-| 登录会话、活动、电脑撤销 | `AccountListScreen`；「我的」页的账号分组（账号安全显示两步验证状态、登录会话、最近活动）和电脑分组（账号电脑行的「⋯ › 撤销」，需确认并重新验证账号）；`ComputersScreen` 仅保留旧链接 | 身份 generation 与确认弹窗隔离测试、`account_computers_test`；后端真实 PostgreSQL 旧桌面兼容 |
+| 注册、登录、密码恢复 | `AccountAuthenticationScreen` 原生表单（`AppTextField`、`SecondFactorFields`，服务端字段错误显示在对应字段，结果未知用 `OutcomeBanner`）；`AccountRepository` 调用原生账号 API；同页互斥验证因子；注册后的恢复码弹层 `showRecoveryCodesSheet`（不可关闭，勾选后继续） | 账号仓库、`native_auth_screen_test`（字段错误、弹层不随遮罩关闭、结果未知提示、四语言大字号）、`account_redesign_test`（320 宽 1.8 倍字四语言）、完整 App 导航测试及真实本地后端集成；系统自动填充／安全存储真机待验收 |
+| 密码、TOTP、恢复码、删除账号 | `SecurityScreen`（分组与危险区）、设置验证器弹层（密钥分组、复制、六位 `CodeField`）、重新验证身份弹层、恢复码一次展示 | 账号仓库测试、`state_lifecycle_test`、`account_redesign_test`（恢复码弹层不可关闭与身份结束自行关闭、复制、重新生成需确认与验证、验证器流程只发六位数字、只发送所选验证方式）；不使用生产账号 |
+| 登录会话、活动、电脑撤销 | `AccountListScreen`：登录会话（`LoginSessionRow`，本机为「当前」不可撤销，其余撤销需确认并重新验证）、最近活动（按天分组的 `ActivityRow`，令牌重放为红色）；「我的」页的账号分组和电脑分组（账号电脑行的「⋯ › 撤销」，需确认并重新验证账号）；`ComputersScreen` 仅保留旧链接 | 身份 generation 与确认弹窗隔离测试、`account_computers_test`、`account_snapshot_revocation_test`、`account_redesign_test`（按天分组、红色警示）；后端真实 PostgreSQL 旧桌面兼容 |
 | 多电脑、独立配对、二维码、LAN | `HostRepository`；「我的」电脑分组（当前电脑进入详情，其他已配对电脑与账号电脑点按连接，「连接新电脑」扫码）；`ComputerDetailsScreen`（连接信息、线路、此设备名称、来自 `access.device` 的权限清单、断开连接，危险区「结束本机访问」需二次确认）；`ScannerScreen`（全屏取景框、手电筒、输入地址）；`showPairingSheet`（八位配对码两组、此设备名称、`http` 局域网未加密提示，提交后切换为等待批准与校验数字、取消配对）；批准后进入待处理并显示「已连接」提示；页面上的配对卡片可重新打开配对弹层 | `host_repository_test`、`onboarding_test`（配对流程归属、取消、后台、换电脑）、`pairing_sheet_test`、`account_computers_test`、协议契约、真实 `WebAccessService` HTTPS 配对/撤销；实体相机待验收 |
 | 工作区、筛选、归档、待处理中心 | `CatalogScreen`：活跃／已归档分段、Agent 菜单、按工作区分组（数量与「文件」入口）、只显示目录能给出的状态（`pendingInteraction` 为「需要你」）；标题搜索移到标签栏搜索；主机 catalog invalidation 更新；按 Web 规则排除 `auxiliary` / `execution` | `catalog_visibility_test` 覆盖列表、分组、筛选和空状态；`catalog_selection_test` 覆盖旧链接和刷新后的读取/控制隔离；待处理回执仍可核对 |
 | 待处理首页：审批、提问、待核对 | `InboxController`（最多跟随 6 个等待中的会话，无历史的 `ConversationController`）、`InboxItems`、`showApprovalSheet`、`confirmBroadGrant` | `inbox_controller_test`：精确角标、允许一次只发一次性决定、扩大授权需确认、弹层默认仅本次、未知结果转核对不重发、回答路径、切换电脑后迟到响应丢弃、文件列表、无 extendedApproval、四语言 |

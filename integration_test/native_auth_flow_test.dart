@@ -145,7 +145,11 @@ void main() {
       expect(input['username'], 'device_test');
       expect(input.containsKey('totp'), false);
       expect(field('recovery-codes'), findsOneWidget);
-      expect(field('password'), findsNothing);
+      // The codes sheet covers the form, whose secrets are already wiped.
+      expect(
+        tester.widget<TextFormField>(field('password')).controller!.text,
+        isEmpty,
+      );
       expect(
         tester.widget<LiquidGlassButton>(field('finish')).onPressed,
         isNull,

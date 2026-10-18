@@ -260,7 +260,24 @@ void main() {
   testWidgets(
     'account session snapshots disappear immediately when identity changes',
     (tester) async {
-      final account = _Account();
+      final account = _Account()
+        ..list = Future.value([
+          {
+            'id': 'session-a',
+            'kind': 'mobile',
+            'clientId': 'agentkib-remote-ios-dev',
+            'createdAt': 1000,
+            'expiresAt': 2000,
+            'current': true,
+          },
+          {
+            'id': 'session-b',
+            'kind': 'web',
+            'createdAt': 1000,
+            'expiresAt': 2000,
+            'current': false,
+          },
+        ]);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [accountProvider.overrideWith((ref) => account)],
@@ -271,12 +288,25 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('iOS app · Current'), findsOneWidget);
+      expect(find.text('iOS app'), findsOneWidget);
+      expect(find.text('Current'), findsOneWidget);
+      // This device's own session cannot revoke itself here.
+      expect(
+        find.byKey(const ValueKey('session-revoke-session-a')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('session-revoke-session-b')),
+        findsOneWidget,
+      );
       account.change('account_b');
       await tester.pump();
-      expect(find.text('iOS app · Current'), findsNothing);
+      expect(find.text('iOS app'), findsNothing);
       expect(find.text('Please sign in again'), findsOneWidget);
-      expect(find.byIcon(Icons.logout), findsNothing);
+      expect(
+        find.byKey(const ValueKey('session-revoke-session-b')),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

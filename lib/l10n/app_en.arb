@@ -895,5 +895,10 @@
         "type": "String"
       }
     }
-  }
+  },
+  "sixDigitCode": "6-digit code",
+  "authenticatorApp": "Authenticator",
+  "regenerateHint": "New codes replace the old ones, which stop working at once",
+  "secretKey": "Key",
+  "sessionsFooter": "After a session is revoked, that device must sign in again. Remote computer pairing is not affected and must be revoked separately"
 }

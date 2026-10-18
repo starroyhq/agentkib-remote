@@ -7,8 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers.dart';
 import 'account_repository.dart';
+import 'account_scope.dart';
 import 'auth_strings.dart';
+import 'factor_fields.dart';
+import 'recovery_codes_sheet.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
+import '../ui/common.dart';
+import '../ui/form_fields.dart';
 import '../ui/tokens.dart';
 import '../core/strings.dart';
 
@@ -18,8 +24,6 @@ Future<void> openAccountAuthentication(BuildContext context) =>
     );
 
 enum _AuthMode { signIn, signUp, reset }
-
-enum _Factor { authenticator, recovery }
 
 class AccountAuthenticationScreen extends ConsumerStatefulWidget {
   const AccountAuthenticationScreen({super.key});
@@ -32,6 +36,7 @@ class _AccountAuthenticationScreenState
     extends ConsumerState<AccountAuthenticationScreen> {
   late final AccountRepository _repository;
   var _form = GlobalKey<FormState>();
+  final _messageKey = GlobalKey();
   final _username = TextEditingController();
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
@@ -39,13 +44,19 @@ class _AccountAuthenticationScreenState
   final _recovery = TextEditingController();
   final _invitation = TextEditingController();
   _AuthMode _mode = _AuthMode.signIn;
-  _Factor _factor = _Factor.authenticator;
+  SecondFactor _factor = SecondFactor.authenticator;
   NativeAuthConfig? _config;
-  bool _loading = true, _submitting = false, _showPassword = false;
-  bool _unknown = false, _savedCodes = false;
+  bool _loading = true, _submitting = false;
+  bool _unknown = false;
   bool _closing = false;
   Object? _error;
+
+  /// Server errors that belong to one field, by the field's key.
+  Map<String, Object> _fieldErrors = const {};
   String Function(AppLocalizations s)? _notice;
+
+  /// Whether [_notice] reports an outcome that could not be confirmed.
+  bool _noticeUncertain = false;
   List<String>? _codes;
   int? _codesGeneration;
 
@@ -63,12 +74,13 @@ class _AccountAuthenticationScreenState
       if (_codes != null &&
           (_codesGeneration != _repository.identityGeneration ||
               _repository.profile == null)) {
+        // The recovery-code sheet closes itself; the form starts over.
         _codes = null;
         _codesGeneration = null;
-        _savedCodes = false;
         _clearSecrets();
         _mode = _AuthMode.signIn;
         _form = GlobalKey<FormState>();
+        _fieldErrors = const {};
         _error = const AccountException('authentication_required');
       }
     });
@@ -89,11 +101,12 @@ class _AccountAuthenticationScreenState
     }
   }
 
+  /// Empties every secret field; secret fields hide their text again once
+  /// empty.
   void _clearSecrets() {
     for (final c in [_password, _confirmation, _totp, _recovery, _invitation]) {
       c.clear();
     }
-    _showPassword = false;
   }
 
   @override
@@ -133,10 +146,48 @@ class _AccountAuthenticationScreenState
       _clearSecrets();
       _form = GlobalKey<FormState>();
       _mode = mode;
-      _factor = _Factor.authenticator;
+      _factor = SecondFactor.authenticator;
       _unknown = false;
       _error = null;
+      _fieldErrors = const {};
       _notice = notice;
+      _noticeUncertain = false;
+    });
+  }
+
+  /// The field a rejected request points at, so its message shows there.
+  static String? _errorField(Object error, _AuthMode mode) {
+    if (error is! AccountException || error.uncertain || error.status == 429) {
+      return null;
+    }
+    return switch (error.code) {
+      'invalid_username' ||
+      'username_unavailable' when mode == _AuthMode.signUp => 'username',
+      'password_policy' when mode != _AuthMode.signIn => 'password',
+      'invalid_signup_code' when mode == _AuthMode.signUp => 'signup-code',
+      'invalid_recovery_code' => 'recovery',
+      _ => null,
+    };
+  }
+
+  void _fieldChanged(String key) {
+    if (!_fieldErrors.containsKey(key)) return;
+    setState(() => _fieldErrors = {..._fieldErrors}..remove(key));
+  }
+
+  /// Brings a new message below the submit button into view.
+  void _revealMessage() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _messageKey.currentContext;
+      if (target != null && target.mounted) {
+        unawaited(
+          Scrollable.ensureVisible(
+            target,
+            duration: const Duration(milliseconds: 200),
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ),
+        );
+      }
     });
   }
 
@@ -151,20 +202,23 @@ class _AccountAuthenticationScreenState
     setState(() {
       _submitting = true;
       _error = null;
+      _fieldErrors = const {};
       _notice = null;
+      _noticeUncertain = false;
     });
     final mode = _mode;
+    var showCodes = false;
     try {
       switch (mode) {
         case _AuthMode.signIn:
           await _repository.login(
             username: _username.text.trim(),
             password: _password.text,
-            totp: _factor == _Factor.authenticator && _totp.text.isNotEmpty
+            totp: _factor == SecondFactor.authenticator && _totp.text.isNotEmpty
                 ? _totp.text
                 : null,
             recoveryCode:
-                _factor == _Factor.recovery && _recovery.text.trim().isNotEmpty
+                _factor == SecondFactor.recovery && _recovery.text.trim().isNotEmpty
                 ? _recovery.text.trim()
                 : null,
           );
@@ -187,6 +241,7 @@ class _AccountAuthenticationScreenState
             _codes = codes;
             _codesGeneration = _repository.identityGeneration;
           });
+          showCodes = true;
         case _AuthMode.reset:
           await _repository.resetPassword(
             username: _username.text.trim(),
@@ -196,11 +251,17 @@ class _AccountAuthenticationScreenState
           if (!mounted || _closing) return;
           _submitting = false;
           _changeMode(_AuthMode.signIn, notice: (s) => s.resetDone);
+          _revealMessage();
       }
     } catch (error) {
       if (!mounted || _closing) return;
       setState(() {
-        _error = error;
+        final field = _errorField(error, mode);
+        if (field != null) {
+          _fieldErrors = {field: error};
+        } else {
+          _error = error;
+        }
         if (error is AccountException && error.uncertain) {
           // Explicitly abandon one-time factors; never offer a retry that can
           // silently replay a consumed recovery code or duplicate registration.
@@ -211,12 +272,36 @@ class _AccountAuthenticationScreenState
             _AuthMode.reset => (s) => s.resetUnknown,
             _AuthMode.signIn => (s) => s.loginUnknown,
           };
+          _noticeUncertain = true;
           _error = null;
         }
       });
+      _revealMessage();
     } finally {
       if (mounted && !_closing) setState(() => _submitting = false);
     }
+    if (showCodes && mounted && !_closing) await _presentCodes();
+  }
+
+  /// Shows the new account's recovery codes. The page stays until the user
+  /// confirms they saved them, then returns to where sign-in started.
+  Future<void> _presentCodes() async {
+    final codes = _codes;
+    if (codes == null) return;
+    final confirmed = await showRecoveryCodesSheet(
+      context,
+      codes: codes,
+      message: context.strings.registrationCodesHint,
+      identity: AccountIdentity(_repository),
+      keyPrefix: 'auth-recovery',
+      continueId: 'auth-finish',
+    );
+    if (!confirmed || !mounted || _closing) return;
+    setState(() => _codes = null);
+    // Rebuild PopScope before popping; codes may not be skipped by back.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.pop(context);
+    });
   }
 
   @override
@@ -236,7 +321,8 @@ class _AccountAuthenticationScreenState
         }
       },
       child: Scaffold(
-        appBar: appNavigationBar(context, title: 'AgentKib', back: !codesValid),
+        // The page names itself with a large title below the bar.
+        appBar: appNavigationBar(context, title: '', back: !codesValid),
         body: SafeArea(
           top: false,
           child: Align(
@@ -244,34 +330,21 @@ class _AccountAuthenticationScreenState
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.gutter,
+                  4,
+                  AppSpace.gutter,
+                  32,
+                ),
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                child: _codes != null
-                    ? codesValid
-                          ? _recoveryCodes(s)
-                          : Text(s.authenticationRequired)
-                    : _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _config == null
-                    ? Column(
-                        children: [
-                          _message(
-                            s.authErrorText(
-                              _error ??
-                                  const AccountException(
-                                    'native_auth_unavailable',
-                                  ),
-                            ),
-                            error: true,
-                          ),
-                          const SizedBox(height: 16),
-                          LiquidGlassButton(
-                            onPressed: _loadConfig,
-                            label: s.refresh,
-                          ),
-                        ],
+                child: _loading
+                    ? const Padding(
+                        padding: EdgeInsets.only(top: 80),
+                        child: Center(child: CircularProgressIndicator()),
                       )
+                    : _config == null
+                    ? _unavailable(s)
                     : _credentials(s),
               ),
             ),
@@ -281,285 +354,246 @@ class _AccountAuthenticationScreenState
     );
   }
 
-  Widget _message(String message, {bool error = false}) => Semantics(
-    liveRegion: true,
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Text(
-        message,
-        style: TextStyle(
-          color: error ? Theme.of(context).colorScheme.error : null,
+  Widget _heading(String title, String? description) {
+    final colors = AppColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: AppText.largeTitle.copyWith(color: colors.textPrimary),
+          ),
         ),
-      ),
-    ),
-  );
-
-  Widget _credentials(AppLocalizations s) => AutofillGroup(
-    key: ValueKey(_mode),
-    onDisposeAction: AutofillContextAction.cancel,
-    child: Form(
-      key: _form,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(_title(s), style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 16),
-          if (_mode == _AuthMode.signIn) _message(s.loginHint),
-          if (_mode == _AuthMode.reset) _message(s.resetHint),
-          if (_error != null) _message(s.authErrorText(_error!), error: true),
-          if (_notice != null) _message(_notice!(s)),
-          _field(
-            'username',
-            _username,
-            s.username,
-            autofillHints: const [AutofillHints.username],
-            maxLength: 32,
-            validator: (value) =>
-                RegExp(r'^[A-Za-z0-9_-]{3,32}$').hasMatch(value?.trim() ?? '')
-                ? null
-                : s.usernameHint,
-          ),
-          _field(
-            'password',
-            _password,
-            _mode == _AuthMode.reset ? s.newPassword : s.password,
-            secret: true,
-            autofillHints: [
-              _mode == _AuthMode.signIn
-                  ? AutofillHints.password
-                  : AutofillHints.newPassword,
-            ],
-            helper: _mode == _AuthMode.signIn ? null : s.passwordHint,
-            maxLength: 256,
-            validator: (value) => value == null || value.isEmpty
-                ? s.fieldRequired
-                : _mode != _AuthMode.signIn && value.length < 12
-                ? s.passwordHint
-                : null,
-          ),
-          if (_mode != _AuthMode.signIn)
-            _field(
-              'confirm-password',
-              _confirmation,
-              s.confirmPassword,
-              secret: true,
-              maxLength: 256,
-              autofillHints: const [AutofillHints.newPassword],
-              validator: (value) =>
-                  value == _password.text ? null : s.passwordMismatch,
+        if (description != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            description,
+            style: AppText.rowTitle.copyWith(
+              fontSize: 16,
+              fontWeight: FontWeight.w400,
+              height: 1.45,
+              color: colors.textSecondary,
             ),
-          if (_mode == _AuthMode.signIn) ...[
-            const SizedBox(height: 4),
-            Text(s.verification, style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 12),
-            LiquidGlassSegmentedControl<_Factor>(
-              key: const ValueKey('auth-factor'),
-              segments: [
-                for (final factor in _Factor.values)
-                  LiquidGlassSegment(
-                    value: factor,
-                    label: switch (factor) {
-                      _Factor.authenticator => s.authenticator,
-                      _Factor.recovery => s.recovery,
-                    },
-                  ),
-              ],
-              selected: _factor,
-              onChanged: (value) {
-                if (_submitting) return;
-                setState(() {
+          ),
+        ],
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Widget _unavailable(AppLocalizations s) {
+    final error =
+        _error ?? const AccountException('native_auth_unavailable');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading(s.signIn, null),
+        ErrorNotice(error, message: s.authErrorText(error)),
+        const SizedBox(height: 16),
+        LiquidGlassButton(onPressed: _loadConfig, label: s.refresh),
+      ],
+    );
+  }
+
+  Widget _credentials(AppLocalizations s) {
+    final colors = AppColors.of(context);
+    final enabled = !_submitting && !_unknown;
+    final signIn = _mode == _AuthMode.signIn;
+    String? fieldError(String key) =>
+        _fieldErrors[key] == null ? null : s.authErrorText(_fieldErrors[key]!);
+    final username = AppTextField(
+      fieldKey: const ValueKey('auth-username'),
+      controller: _username,
+      label: s.username,
+      enabled: enabled,
+      autofillHints: const [AutofillHints.username],
+      maxLength: 32,
+      helper: _mode == _AuthMode.signUp ? s.usernameHint : null,
+      errorText: fieldError('username'),
+      onChanged: (_) => _fieldChanged('username'),
+      validator: (value) =>
+          RegExp(r'^[A-Za-z0-9_-]{3,32}$').hasMatch(value?.trim() ?? '')
+          ? null
+          : s.usernameHint,
+    );
+    final password = AppTextField(
+      fieldKey: const ValueKey('auth-password'),
+      controller: _password,
+      label: _mode == _AuthMode.reset ? s.newPassword : s.password,
+      enabled: enabled,
+      secret: true,
+      autofillHints: [
+        signIn ? AutofillHints.password : AutofillHints.newPassword,
+      ],
+      helper: signIn ? null : s.passwordHint,
+      errorText: fieldError('password'),
+      onChanged: (_) => _fieldChanged('password'),
+      maxLength: 256,
+      validator: (value) => value == null || value.isEmpty
+          ? s.fieldRequired
+          : !signIn && value.length < 12
+          ? s.passwordHint
+          : null,
+    );
+    final confirmation = AppTextField(
+      fieldKey: const ValueKey('auth-confirm-password'),
+      controller: _confirmation,
+      label: s.confirmPassword,
+      enabled: enabled,
+      secret: true,
+      maxLength: 256,
+      autofillHints: const [AutofillHints.newPassword],
+      validator: (value) =>
+          value == _password.text ? null : s.passwordMismatch,
+    );
+    return AutofillGroup(
+      key: ValueKey(_mode),
+      onDisposeAction: AutofillContextAction.cancel,
+      child: Form(
+        key: _form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _heading(_title(s), switch (_mode) {
+              _AuthMode.signIn => s.loginHint,
+              _AuthMode.reset => s.resetHint,
+              _AuthMode.signUp => null,
+            }),
+            username,
+            if (_mode == _AuthMode.reset)
+              AppTextField(
+                fieldKey: const ValueKey('auth-recovery'),
+                controller: _recovery,
+                label: s.recovery,
+                enabled: enabled,
+                secret: true,
+                mono: true,
+                maxLength: 128,
+                errorText: fieldError('recovery'),
+                onChanged: (_) => _fieldChanged('recovery'),
+                validator: (value) =>
+                    value?.trim().isNotEmpty == true ? null : s.fieldRequired,
+              ),
+            password,
+            if (!signIn) confirmation,
+            if (signIn)
+              SecondFactorFields(
+                factor: _factor,
+                enabled: enabled,
+                totp: _totp,
+                recovery: _recovery,
+                recoveryError: fieldError('recovery'),
+                onRecoveryChanged: (_) => _fieldChanged('recovery'),
+                onFactorChanged: (value) => setState(() {
                   _factor = value;
                   _totp.clear();
                   _recovery.clear();
-                });
-              },
+                  _fieldErrors = {..._fieldErrors}..remove('recovery');
+                }),
+              ),
+            if (_mode == _AuthMode.signUp && _config!.signupRequiresCode)
+              AppTextField(
+                fieldKey: const ValueKey('auth-signup-code'),
+                controller: _invitation,
+                label: s.invitation,
+                enabled: enabled,
+                maxLength: 256,
+                textInputAction: TextInputAction.done,
+                errorText: fieldError('signup-code'),
+                onChanged: (_) => _fieldChanged('signup-code'),
+                validator: (value) =>
+                    value?.trim().isNotEmpty == true ? null : s.fieldRequired,
+              ),
+            const SizedBox(height: 6),
+            LiquidGlassButton(
+              key: const ValueKey('auth-submit'),
+              prominent: true,
+              loading: _submitting,
+              onPressed: _submitting || _unknown ? null : _submit,
+              label: _title(s),
+            ),
+            KeyedSubtree(
+              key: _messageKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_notice != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: OutcomeBanner(
+                        message: _notice!(s),
+                        icon: _noticeUncertain
+                            ? Icons.help_outline
+                            : Icons.check_circle_outline,
+                        tone: _noticeUncertain
+                            ? StatusTone.verify
+                            : StatusTone.completed,
+                      ),
+                    ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: ErrorNotice(
+                        _error!,
+                        message: s.authErrorText(_error!),
+                      ),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
-            if (_factor == _Factor.authenticator)
-              _field(
-                'totp',
-                _totp,
-                s.authenticator,
-                keyboard: TextInputType.number,
-                autofillHints: const [AutofillHints.oneTimeCode],
-                maxLength: 6,
-                validator: (value) =>
-                    value == null ||
-                        value.isEmpty ||
-                        RegExp(r'^\d{6}$').hasMatch(value)
-                    ? null
-                    : s.totpError,
-              )
-            else
-              _field(
-                'recovery',
-                _recovery,
-                s.recovery,
-                maxLength: 128,
-                secret: true,
-              ),
-            _message(s.verificationHint),
+            _links(s, colors),
           ],
-          if (_mode == _AuthMode.reset)
-            _field(
-              'recovery',
-              _recovery,
-              s.recovery,
-              maxLength: 128,
-              secret: true,
-              validator: (value) =>
-                  value?.trim().isNotEmpty == true ? null : s.fieldRequired,
-            ),
-          if (_mode == _AuthMode.signUp && _config!.signupRequiresCode)
-            _field(
-              'signup-code',
-              _invitation,
-              s.invitation,
-              maxLength: 256,
-              validator: (value) =>
-                  value?.trim().isNotEmpty == true ? null : s.fieldRequired,
-            ),
-          const SizedBox(height: 12),
-          LiquidGlassButton(
-            key: const ValueKey('auth-submit'),
-            prominent: true,
-            loading: _submitting,
-            onPressed: _submitting || _unknown ? null : _submit,
-            label: _title(s),
-          ),
-          const SizedBox(height: 12),
-          if (_mode == _AuthMode.signIn) ...[
-            TextButton(
-              key: const ValueKey('auth-mode-reset'),
-              onPressed: _submitting
-                  ? null
-                  : () => _changeMode(_AuthMode.reset),
-              child: Text(s.forgot),
-            ),
-            if (_config!.signupEnabled)
-              TextButton(
-                key: const ValueKey('auth-mode-signup'),
-                onPressed: _submitting
-                    ? null
-                    : () => _changeMode(_AuthMode.signUp),
-                child: Text(s.signUp),
-              )
-            else
-              _message(s.signupDisabled),
-          ] else
-            TextButton(
-              key: const ValueKey('auth-mode-login'),
-              onPressed: _submitting
-                  ? null
-                  : () => _changeMode(_AuthMode.signIn),
-              child: Text(s.backToLogin),
-            ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
-  Widget _field(
-    String key,
-    TextEditingController controller,
-    String label, {
-    String? helper,
-    bool secret = false,
-    int? maxLength,
-    TextInputType? keyboard,
-    List<String>? autofillHints,
-    String? Function(String?)? validator,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: TextFormField(
-      key: ValueKey('auth-$key'),
-      controller: controller,
-      enabled: !_submitting && !_unknown,
-      obscureText: secret && !_showPassword,
-      autocorrect: false,
-      enableSuggestions: false,
-      smartDashesType: SmartDashesType.disabled,
-      smartQuotesType: SmartQuotesType.disabled,
-      keyboardType:
-          keyboard ??
-          (secret ? TextInputType.visiblePassword : TextInputType.text),
-      textInputAction: TextInputAction.next,
-      autofillHints: autofillHints,
-      maxLength: maxLength,
-      validator: validator,
-      decoration: InputDecoration(
-        labelText: label,
-        helperText: helper,
-        helperMaxLines: 3,
-        errorMaxLines: 3,
-        counterText: '',
-        suffixIcon: secret
-            ? IconButton(
-                tooltip: _showPassword
-                    ? context.strings.hidePassword
-                    : context.strings.showPassword,
-                onPressed: _submitting || _unknown
-                    ? null
-                    : () => setState(() => _showPassword = !_showPassword),
-                icon: Icon(
-                  _showPassword
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
+  /// Switching between signing in, creating an account and resetting the
+  /// password.
+  Widget _links(AppLocalizations s, AppColors colors) {
+    TextButton link(String key, String label, _AuthMode mode) => TextButton(
+      key: ValueKey('auth-mode-$key'),
+      style: TextButton.styleFrom(foregroundColor: colors.textPrimary),
+      onPressed: _submitting ? null : () => _changeMode(mode),
+      child: Text(label),
+    );
+    if (_mode != _AuthMode.signIn) {
+      return Center(child: link('login', s.backToLogin, _AuthMode.signIn));
+    }
+    return Column(
+      children: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            link('reset', s.forgot, _AuthMode.reset),
+            if (_config!.signupEnabled) ...[
+              ExcludeSemantics(
+                child: SizedBox(
+                  height: 16,
+                  child: VerticalDivider(width: 9, color: colors.separator),
                 ),
-              )
-            : null,
-      ),
-    ),
-  );
-
-  Widget _recoveryCodes(AppLocalizations s) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(s.recoveryCodes, style: Theme.of(context).textTheme.headlineMedium),
-      const SizedBox(height: 16),
-      _message(s.registrationCodesHint),
-      SelectableText(
-        _codes!.join('\n'),
-        key: const ValueKey('auth-recovery-codes'),
-        style: Theme.of(
-          context,
-        ).textTheme.titleMedium?.merge(appMono).copyWith(height: 1.8),
-      ),
-      const SizedBox(height: 16),
-      OutlinedButton.icon(
-        onPressed: () async {
-          await Clipboard.setData(ClipboardData(text: _codes!.join('\n')));
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text(s.copied)));
-          }
-        },
-        icon: const Icon(Icons.copy),
-        label: Text(s.copy),
-      ),
-      CheckboxListTile(
-        key: const ValueKey('auth-recovery-confirm'),
-        value: _savedCodes,
-        contentPadding: EdgeInsets.zero,
-        title: Text(s.savedCodes),
-        onChanged: (value) => setState(() => _savedCodes = value == true),
-      ),
-      const SizedBox(height: 12),
-      LiquidGlassButton(
-        key: const ValueKey('auth-finish'),
-        prominent: true,
-        onPressed: !_savedCodes
-            ? null
-            : () {
-                setState(() => _codes = null);
-                // Rebuild PopScope before popping; codes may not be skipped by back.
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) Navigator.pop(context);
-                });
-              },
-        label: s.continueAction,
-      ),
-    ],
-  );
+              ),
+              link('signup', s.signUp, _AuthMode.signUp),
+            ],
+          ],
+        ),
+        if (!_config!.signupEnabled)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              s.signupDisabled,
+              textAlign: TextAlign.center,
+              style: AppText.meta.copyWith(
+                height: 1.4,
+                color: colors.textTertiary,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

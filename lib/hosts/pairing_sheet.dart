@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
@@ -111,57 +111,6 @@ class _PairingSheetState extends State<_PairingSheet> {
   }
 }
 
-/// The computer's mark, a title and a line below it, as at the top of the
-/// pairing sheet.
-class _SheetHeader extends StatelessWidget {
-  const _SheetHeader({required this.title, required this.children});
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: colors.prominent,
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          child: Icon(
-            Icons.laptop_mac_outlined,
-            size: AppIconSize.regular,
-            color: colors.onProminent,
-          ),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: AppText.sectionTitle.copyWith(
-                    fontSize: 22,
-                    color: colors.textPrimary,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              ...children,
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _PairForm extends StatefulWidget {
   const _PairForm({
     required this.host,
@@ -221,7 +170,8 @@ class _PairFormState extends State<_PairForm> {
         ),
       ],
       children: [
-        _SheetHeader(
+        AppSheetHeader(
+          icon: Icons.laptop_mac_outlined,
           title: s.connectTo(computer.name),
           children: [
             Text(
@@ -307,10 +257,8 @@ class _PairFormState extends State<_PairForm> {
   }
 }
 
-/// Eight digits in two groups of four boxes. One text field takes the input,
-/// so typing, pasting and one-time-code autofill work as in any field; the
-/// boxes only show its value.
-class PairCodeField extends StatefulWidget {
+/// Eight digits in two groups of four boxes, see [CodeField].
+class PairCodeField extends StatelessWidget {
   const PairCodeField({
     super.key,
     required this.controller,
@@ -323,136 +271,16 @@ class PairCodeField extends StatefulWidget {
   final ValueChanged<String>? onChanged, onSubmitted;
 
   @override
-  State<PairCodeField> createState() => _PairCodeFieldState();
-}
-
-class _PairCodeFieldState extends State<PairCodeField> {
-  final focus = FocusNode();
-
-  @override
-  void initState() {
-    super.initState();
-    focus.addListener(_changed);
-    widget.controller.addListener(_changed);
-  }
-
-  @override
-  void didUpdateWidget(covariant PairCodeField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_changed);
-      widget.controller.addListener(_changed);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_changed);
-    focus.dispose();
-    super.dispose();
-  }
-
-  void _changed() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
-    final text = widget.controller.text;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const gap = 6.0, dash = 20.0;
-        final width = ((constraints.maxWidth - gap * 6 - dash) / 8).clamp(
-          20.0,
-          52.0,
-        );
-        Widget box(int index) {
-          final active =
-              focus.hasFocus &&
-              (index == text.length || index == 7 && text.length == 8);
-          return Container(
-            width: width,
-            height: width * 1.3,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-              border: Border.all(
-                color: active ? colors.prominent : colors.separator,
-                width: active ? 2 : 1,
-              ),
-            ),
-            child: FittedBox(
-              child: Text(
-                index < text.length ? text[index] : '',
-                style: appMono.copyWith(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
-                ),
-              ),
-            ),
-          );
-        }
-
-        return Stack(
-          alignment: Alignment.center,
-          children: [
-            ExcludeSemantics(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var i = 0; i < 8; i++) ...[
-                    if (i == 4)
-                      SizedBox(
-                        width: dash,
-                        child: Text(
-                          '–',
-                          textAlign: TextAlign.center,
-                          style: AppText.sectionTitle.copyWith(
-                            color: colors.textTertiary,
-                          ),
-                        ),
-                      )
-                    else if (i > 0)
-                      const SizedBox(width: gap),
-                    box(i),
-                  ],
-                ],
-              ),
-            ),
-            // The field covers the boxes and draws nothing itself.
-            Positioned.fill(
-              child: TextField(
-                key: const ValueKey('pair-code'),
-                controller: widget.controller,
-                focusNode: focus,
-                enabled: widget.enabled,
-                autofocus: true,
-                showCursor: false,
-                enableInteractiveSelection: false,
-                keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.done,
-                autofillHints: const [AutofillHints.oneTimeCode],
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(8),
-                ],
-                style: const TextStyle(color: Colors.transparent),
-                decoration: InputDecoration.collapsed(
-                  hintText: s.codeHint,
-                  hintStyle: const TextStyle(color: Colors.transparent),
-                ),
-                onChanged: widget.onChanged,
-                onSubmitted: widget.onSubmitted,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => CodeField(
+    controller: controller,
+    length: 8,
+    groupSize: 4,
+    fieldKey: const ValueKey('pair-code'),
+    semanticLabel: context.strings.codeHint,
+    enabled: enabled,
+    onChanged: onChanged,
+    onSubmitted: onSubmitted,
+  );
 }
 
 /// The computer's verification number while it decides. Matching numbers
@@ -486,7 +314,8 @@ class _WaitingApproval extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _SheetHeader(
+            AppSheetHeader(
+              icon: Icons.laptop_mac_outlined,
               title: s.waitingApproval,
               children: [
                 Text(

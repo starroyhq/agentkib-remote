@@ -132,10 +132,12 @@ class _TurningState extends State<_Turning>
 /// A capsule with a status mark and its label, coloured by the status
 /// tokens. [label] replaces the default text, for example "Awaiting
 /// approval" for [AppStatus.waiting]. The label is the semantic label too.
+/// Without [mark] the capsule is a plain label, such as "Current".
 class StatusTag extends StatelessWidget {
-  const StatusTag(this.status, {super.key, this.label});
+  const StatusTag(this.status, {super.key, this.label, this.mark = true});
   final AppStatus status;
   final String? label;
+  final bool mark;
 
   @override
   Widget build(BuildContext context) {
@@ -151,12 +153,14 @@ class StatusTag extends StatelessWidget {
           shape: const StadiumBorder(),
         ),
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(7, 3, 8, 3),
+          padding: EdgeInsetsDirectional.fromSTEB(mark ? 7 : 8, 3, 8, 3),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              StatusMark(status.tone),
-              const SizedBox(width: 5),
+              if (mark) ...[
+                StatusMark(status.tone),
+                const SizedBox(width: 5),
+              ],
               Flexible(
                 child: Text(
                   text,

@@ -4,16 +4,18 @@ import 'app_theme.dart';
 import 'tokens.dart';
 
 /// A grouped list: rows on one rounded card, separated by hairlines that
-/// start at the row text, with an optional [header] above the card.
+/// start at the row text, with an optional [header] above the card and a
+/// [footer] that explains it below.
 class AppGroup extends StatelessWidget {
   const AppGroup({
     super.key,
     required this.children,
     this.header,
+    this.footer,
     this.separatorIndent = 0,
   });
   final List<Widget> children;
-  final String? header;
+  final String? header, footer;
 
   /// Where separators start, from the card's leading edge. Rows publish the
   /// value that lines up with their text, such as `SessionRow.textInset`.
@@ -45,25 +47,37 @@ class AppGroup extends StatelessWidget {
         ],
       ),
     );
-    if (header == null) return card;
+    if (header == null && footer == null) return card;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 8),
-          child: Semantics(
-            header: true,
+        if (header != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 8),
+            child: Semantics(
+              header: true,
+              child: Text(
+                header!,
+                style: AppText.rowSubtitle.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        card,
+        if (footer != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 0),
             child: Text(
-              header!,
+              footer!,
               style: AppText.rowSubtitle.copyWith(
-                fontWeight: FontWeight.w600,
+                height: 1.45,
                 color: colors.textSecondary,
               ),
             ),
           ),
-        ),
-        card,
       ],
     );
   }

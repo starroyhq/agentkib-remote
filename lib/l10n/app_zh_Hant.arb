@@ -600,5 +600,10 @@
   "askAgentToFix": "讓 Agent 修復",
   "fixCommandPrompt": "上面的命令執行失敗了，請分析原因並修復",
   "fixFileChangePrompt": "上面的檔案修改失敗了，請分析原因並修復",
-  "fixToolPrompt": "上面的 {tool} 呼叫失敗了，請分析原因並修復"
+  "fixToolPrompt": "上面的 {tool} 呼叫失敗了，請分析原因並修復",
+  "sixDigitCode": "6 位驗證碼",
+  "authenticatorApp": "驗證器",
+  "regenerateHint": "重新產生後，舊復原碼會立即失效",
+  "secretKey": "金鑰",
+  "sessionsFooter": "撤銷登入工作階段後，該裝置需要重新登入帳號。電腦遠端配對不受影響，仍需個別撤銷"
 }

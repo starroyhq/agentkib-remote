@@ -54,15 +54,18 @@ class AppLargeTitle extends StatelessWidget {
 }
 
 /// The navigation bar of every pushed page: a glass back action, the title
-/// and optional trailing glass actions. Replaces Material's AppBar so pages
-/// share one header whatever they contain.
+/// with an optional [subtitle] line, and optional trailing glass actions.
+/// Replaces Material's AppBar so pages share one header whatever they
+/// contain.
 LiquidGlassNavigationBar appNavigationBar(
   BuildContext context, {
   required String title,
+  String? subtitle,
   List<LiquidGlassAction> actions = const [],
   bool back = true,
 }) => LiquidGlassNavigationBar(
   title: title,
+  subtitle: subtitle,
   leading: [
     if (back && Navigator.canPop(context))
       LiquidGlassAction(

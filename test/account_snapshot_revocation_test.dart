@@ -171,9 +171,9 @@ Future<void> _openRevocation(
 Future<void> _verifyAndConfirm(WidgetTester tester) async {
   await tester.tap(find.text('Confirm'));
   await tester.pumpAndSettle();
-  final password = find.widgetWithText(TextFormField, 'Password');
+  final password = find.byKey(const ValueKey('reauth-password'));
   await tester.enterText(password, _password);
-  await tapSheetAction(tester, 'input-confirm');
+  await tapSheetAction(tester, 'reauth-confirm');
   await tester.pumpAndSettle();
 }
 

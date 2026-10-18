@@ -600,5 +600,10 @@
   "askAgentToFix": "让 Agent 修复",
   "fixCommandPrompt": "上面的命令执行失败了，请分析原因并修复",
   "fixFileChangePrompt": "上面的文件修改失败了，请分析原因并修复",
-  "fixToolPrompt": "上面的 {tool} 调用失败了，请分析原因并修复"
+  "fixToolPrompt": "上面的 {tool} 调用失败了，请分析原因并修复",
+  "sixDigitCode": "6 位验证码",
+  "authenticatorApp": "验证器",
+  "regenerateHint": "重新生成后，旧恢复码会立即失效",
+  "secretKey": "密钥",
+  "sessionsFooter": "撤销登录会话后，该设备需要重新登录账号。电脑远控配对不受影响，仍需单独撤销"
 }

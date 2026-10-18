@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import 'form_fields.dart';
 import 'sheets.dart';
 import 'tokens.dart';
 
@@ -27,11 +28,14 @@ Future<T?> perform<T>(
   }
 }
 
+/// Asks before an action in a glass alert. [confirmLabel] names the action,
+/// such as "Revoke"; by default the button says "Confirm".
 Future<bool> confirmAction(
   BuildContext context,
   String title,
   String message, {
   bool destructive = false,
+  String? confirmLabel,
 }) async =>
     await showLiquidGlassAlert<bool>(
       context: context,
@@ -46,7 +50,7 @@ Future<bool> confirmAction(
         ),
         LiquidGlassAlertAction(
           value: true,
-          label: context.strings.confirm,
+          label: confirmLabel ?? context.strings.confirm,
           destructive: destructive,
         ),
       ],
@@ -142,27 +146,23 @@ class _InputSheetState extends State<InputSheet> {
           child: SelectableText(widget.message!),
         ),
       for (final field in widget.fields)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: TextFormField(
-            controller: controllers[field.key],
-            decoration: InputDecoration(labelText: field.label),
-            obscureText: field.secret,
-            autocorrect: !field.secret,
-            enableSuggestions: !field.secret,
-            keyboardType: field.numeric
-                ? TextInputType.number
-                : field.lines > 1
-                ? TextInputType.multiline
-                : TextInputType.text,
-            minLines: field.lines,
-            maxLines: field.lines,
-            maxLength: field.maxLength,
-            validator: (value) =>
-                field.required && (value?.trim().isEmpty ?? true)
-                ? field.label
-                : null,
-          ),
+        AppTextField(
+          controller: controllers[field.key]!,
+          label: field.label,
+          secret: field.secret,
+          autocorrect: !field.secret,
+          clearable: field.lines == 1,
+          keyboardType: field.numeric ? TextInputType.number : null,
+          textInputAction: field.lines > 1
+              ? TextInputAction.newline
+              : TextInputAction.next,
+          minLines: field.lines,
+          maxLines: field.lines,
+          maxLength: field.maxLength,
+          validator: (value) =>
+              field.required && (value?.trim().isEmpty ?? true)
+              ? field.label
+              : null,
         ),
     ],
   );
@@ -234,9 +234,13 @@ class AppBanner extends StatelessWidget {
 }
 
 class ErrorNotice extends StatelessWidget {
-  const ErrorNotice(this.error, {super.key, this.retry});
+  const ErrorNotice(this.error, {super.key, this.retry, this.message});
   final Object error;
   final VoidCallback? retry;
+
+  /// Replaces the generic text for [error], for errors of a domain with its
+  /// own messages, such as the account service.
+  final String? message;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -259,7 +263,7 @@ class ErrorNotice extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(context.strings.errorText(error)),
+              child: Text(message ?? context.strings.errorText(error)),
             ),
           ),
           if (retry != null)

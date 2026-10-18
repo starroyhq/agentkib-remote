@@ -600,5 +600,10 @@
   "askAgentToFix": "Agent に修正を依頼",
   "fixCommandPrompt": "上のコマンドが失敗しました。原因を調べて修正してください",
   "fixFileChangePrompt": "上のファイル変更が失敗しました。原因を調べて修正してください",
-  "fixToolPrompt": "上の {tool} の呼び出しが失敗しました。原因を調べて修正してください"
+  "fixToolPrompt": "上の {tool} の呼び出しが失敗しました。原因を調べて修正してください",
+  "sixDigitCode": "6 桁のコード",
+  "authenticatorApp": "認証アプリ",
+  "regenerateHint": "再生成すると、以前のコードはすぐに無効になります",
+  "secretKey": "キー",
+  "sessionsFooter": "ログインセッションを取り消すと、そのデバイスは再度ログインが必要です。コンピュータのペアリングには影響しないため、別途取り消してください"
 }
