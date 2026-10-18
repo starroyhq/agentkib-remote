@@ -940,5 +940,8 @@
   "unavailableActions": "Unavailable actions",
   "backToList": "Back to list",
   "mute": "Mute",
-  "unmute": "Unmute"
+  "unmute": "Unmute",
+  "openInAuthenticator": "Open in authenticator",
+  "noAuthenticatorApp": "No app can open this link. Copy the key and add it in your authenticator",
+  "copyPath": "Copy path"
 }

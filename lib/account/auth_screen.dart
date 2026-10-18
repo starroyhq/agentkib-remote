@@ -18,10 +18,15 @@ import '../ui/form_fields.dart';
 import '../ui/tokens.dart';
 import '../core/strings.dart';
 
-Future<void> openAccountAuthentication(BuildContext context) =>
-    Navigator.of(context, rootNavigator: true).push<void>(
+/// Opens sign-in. Completes with true when the person chose to connect a
+/// computer by scanning instead; the page that opened sign-in owns the
+/// connection flow and starts the scan. A computer paired that way stays
+/// separate from the account.
+Future<bool> openAccountAuthentication(BuildContext context) async =>
+    await Navigator.of(context, rootNavigator: true).push<bool>(
       MaterialPageRoute(builder: (_) => const AccountAuthenticationScreen()),
-    );
+    ) ==
+    true;
 
 enum _AuthMode { signIn, signUp, reset }
 
@@ -218,7 +223,8 @@ class _AccountAuthenticationScreenState
                 ? _totp.text
                 : null,
             recoveryCode:
-                _factor == SecondFactor.recovery && _recovery.text.trim().isNotEmpty
+                _factor == SecondFactor.recovery &&
+                    _recovery.text.trim().isNotEmpty
                 ? _recovery.text.trim()
                 : null,
           );
@@ -329,23 +335,48 @@ class _AccountAuthenticationScreenState
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpace.gutter,
-                  4,
-                  AppSpace.gutter,
-                  32,
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.gutter,
+                    4,
+                    AppSpace.gutter,
+                    32,
+                  ),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: ConstrainedBox(
+                    // A form shorter than the page leaves the way to connect
+                    // without an account at its foot.
+                    constraints: BoxConstraints(
+                      minHeight: (constraints.maxHeight - 36).clamp(
+                        0.0,
+                        double.infinity,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _loading
+                            ? const Padding(
+                                padding: EdgeInsets.only(top: 80),
+                                child: Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              )
+                            : _config == null
+                            ? _unavailable(s)
+                            : _credentials(s),
+                        if (!_loading && _mode == _AuthMode.signIn)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 24),
+                            child: Center(child: _scanEntry(s)),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                child: _loading
-                    ? const Padding(
-                        padding: EdgeInsets.only(top: 80),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    : _config == null
-                    ? _unavailable(s)
-                    : _credentials(s),
               ),
             ),
           ),
@@ -384,8 +415,7 @@ class _AccountAuthenticationScreenState
   }
 
   Widget _unavailable(AppLocalizations s) {
-    final error =
-        _error ?? const AccountException('native_auth_unavailable');
+    final error = _error ?? const AccountException('native_auth_unavailable');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -445,8 +475,7 @@ class _AccountAuthenticationScreenState
       secret: true,
       maxLength: 256,
       autofillHints: const [AutofillHints.newPassword],
-      validator: (value) =>
-          value == _password.text ? null : s.passwordMismatch,
+      validator: (value) => value == _password.text ? null : s.passwordMismatch,
     );
     return AutofillGroup(
       key: ValueKey(_mode),
@@ -548,6 +577,42 @@ class _AccountAuthenticationScreenState
           ],
         ),
       ),
+    );
+  }
+
+  /// Pairing a computer by its QR code needs no account: closes sign-in so
+  /// the page that opened it starts the scan.
+  Widget _scanEntry(AppLocalizations s) {
+    final colors = AppColors.of(context);
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ExcludeSemantics(
+          child: Icon(
+            Icons.qr_code_scanner,
+            size: AppIconSize.small,
+            color: colors.textTertiary,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          s.noSignInNeeded,
+          style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+        ),
+        TextButton(
+          key: const ValueKey('auth-scan'),
+          style: TextButton.styleFrom(
+            foregroundColor: colors.textPrimary,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
+          onPressed: _submitting ? null : () => Navigator.pop(context, true),
+          child: Text(
+            s.scanConnect,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
   }
 

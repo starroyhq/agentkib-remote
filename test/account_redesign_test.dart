@@ -336,6 +336,27 @@ void main() {
       _button(tester, 'totp-copy').onPressed!();
       await tester.pump();
       expect(copied, secret);
+      // The link opens another app; when none can, the sheet says so.
+      final launched = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          launched.add('${(call.arguments as Map)['url']}');
+          return false;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/url_launcher'),
+          null,
+        ),
+      );
+      expect(find.text(_en.openInAuthenticator), findsOneWidget);
+      _button(tester, 'totp-open').onPressed!();
+      await tester.pump();
+      await tester.pump();
+      expect(launched, ['otpauth://totp/synthetic']);
+      expect(find.text(_en.noAuthenticatorApp), findsOneWidget);
       expect(sheetActionEnabled(tester, 'totp-confirm'), isFalse);
       await tester.enterText(_key('totp-code'), '12a3456');
       await tester.pump();
@@ -347,6 +368,23 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
     },
   );
+
+  testWidgets('only an otpauth link is offered to open', (tester) async {
+    final account = _Account()
+      ..answer = (path, body) => body['action'] == 'setup'
+          ? {'secret': 'ABCDEFGH', 'uri': 'https://example.test/otp'}
+          : {'ok': true};
+    await _pump(
+      tester,
+      account,
+      SecurityScreen(identity: AccountIdentity(account)),
+    );
+    await tester.tap(_key('security-totp'));
+    await tester.pumpAndSettle();
+    await _verify(tester);
+    expect(find.text('ABCD EFGH'), findsOneWidget);
+    expect(_key('totp-open'), findsNothing);
+  });
 
   testWidgets(
     'an enabled authenticator shows its state and how to turn it off',

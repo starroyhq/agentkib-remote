@@ -618,5 +618,8 @@
   "unavailableActions": "現在使えない操作",
   "backToList": "一覧に戻る",
   "mute": "消音",
-  "unmute": "消音を解除"
+  "unmute": "消音を解除",
+  "openInAuthenticator": "認証アプリで開く",
+  "noAuthenticatorApp": "このリンクを開けるアプリがありません。キーをコピーして認証アプリに追加してください",
+  "copyPath": "パスをコピー"
 }

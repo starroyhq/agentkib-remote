@@ -5,6 +5,7 @@ import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/preview_parts.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -42,6 +43,7 @@ Future<ContentClient> _preview(
   WidgetTester tester,
   ArtifactEntry entry, {
   Future<ArtifactTicket> Function(bool)? ticket,
+  String? path,
 }) async {
   final client = ContentClient()..readTicket = ticket;
   final host = contentHost(client);
@@ -52,6 +54,7 @@ Future<ContentClient> _preview(
         workspaceId: 'workspace-a',
         entry: entry,
         detail: 'docs',
+        path: path,
       ),
     ),
   );
@@ -109,8 +112,66 @@ void main() {
         expect(find.byKey(const ValueKey('preview-back')), findsOneWidget);
         expect(find.text(_en.backToList), findsOneWidget);
       }
+      // Without a known path there is nothing to copy.
+      expect(find.byKey(const ValueKey('preview-copy-path')), findsNothing);
     });
   }
+
+  testWidgets('a file too large to download copies its path', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await _preview(
+      tester,
+      _entry('file-d', 'demo-full.mov', previewKind: 'video'),
+      ticket: (_) async => throw ApiException('artifact_too_large'),
+      path: '/Users/dev/app/build/demo-full.mov',
+    );
+    expect(find.text(_en.copyPath), findsOneWidget);
+    tester
+        .widget<LiquidGlassButton>(
+          find.byKey(const ValueKey('preview-copy-path')),
+        )
+        .onPressed!();
+    // The toast follows the clipboard reply.
+    await tester.pump();
+    await tester.pump();
+    expect(copied, '/Users/dev/app/build/demo-full.mov');
+    expect(find.text(_en.copied), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  test('a workspace file path uses the folder and separator of its root', () {
+    expect(
+      workspaceFilePath('/Users/dev/app', ['lib', 'ui', 'chrome.dart']),
+      '/Users/dev/app/lib/ui/chrome.dart',
+    );
+    expect(
+      workspaceFilePath('/Users/dev/app/', ['README.md']),
+      '/Users/dev/app/README.md',
+    );
+    expect(
+      workspaceFilePath(r'C:\Users\dev\app', ['lib', 'main.dart']),
+      r'C:\Users\dev\app\lib\main.dart',
+    );
+    expect(workspaceFilePath(r'C:\', ['main.dart']), r'C:\main.dart');
+    expect(workspaceFilePath('/', ['etc', 'hosts']), '/etc/hosts');
+    expect(workspaceFilePath(null, ['lib', 'main.dart']), 'lib/main.dart');
+    expect(workspaceFilePath('  ', ['main.dart']), 'main.dart');
+  });
 
   testWidgets('a file without an inline preview offers save and share', (
     tester,
@@ -177,6 +238,16 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('diff-read-only')), findsOneWidget);
+    await tester.tap(find.text('chrome.dart'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ArtifactPreviewScreen>(find.byType(ArtifactPreviewScreen))
+          .path,
+      'lib/chrome.dart',
+    );
+    Navigator.of(tester.element(find.byType(ArtifactPreviewScreen))).pop();
+    await tester.pumpAndSettle();
     await tester.tap(parent);
     await tester.pumpAndSettle();
     expect(find.text('chrome.dart'), findsNothing);

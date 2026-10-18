@@ -130,7 +130,12 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                           Icons.chevron_right,
                           size: AppIconSize.small,
                         ),
-                        onTap: () => openAccountAuthentication(context),
+                        onTap: () async {
+                          if (await openAccountAuthentication(context) &&
+                              mounted) {
+                            await connectByScan();
+                          }
+                        },
                       ),
                     ListTile(
                       key: const ValueKey('onboarding-scan'),
@@ -174,7 +179,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   Icons.chevron_right,
                   size: AppIconSize.small,
                 ),
-                onTap: () => openAccountAuthentication(context),
+                onTap: () async {
+                  if (await openAccountAuthentication(context) && mounted) {
+                    await connectByScan();
+                  }
+                },
               ),
             if (_devices != null && identity.valid)
               FutureBuilder<List<AccountDevice>>(

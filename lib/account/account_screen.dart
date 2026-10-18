@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/diagnostics.dart';
 import '../core/providers.dart';
 import '../hosts/computer_details_screen.dart';
@@ -155,7 +156,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           ),
         if (preferences.error != null) ErrorNotice(preferences.error!),
         if (account.uncertain) ErrorNotice(s.uncertain),
-        _ProfileHeader(account: account),
+        _ProfileHeader(account: account, onScan: connectByScan),
         const SizedBox(height: AppSpace.section),
         _ComputersSection(
           host: host,
@@ -306,9 +307,16 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
 /// or how to sign in. Without [showComputers] it names the account only, as
 /// at the top of Security.
 class _ProfileHeader extends StatelessWidget {
-  const _ProfileHeader({required this.account, this.showComputers = true});
+  const _ProfileHeader({
+    required this.account,
+    this.showComputers = true,
+    this.onScan,
+  });
   final AccountRepository account;
   final bool showComputers;
+
+  /// Starts pairing a computer by its QR code, when sign-in is left for it.
+  final VoidCallback? onScan;
 
   @override
   Widget build(BuildContext context) {
@@ -368,7 +376,11 @@ class _ProfileHeader extends StatelessWidget {
             loading: account.busy,
             onPressed: account.busy
                 ? null
-                : () => openAccountAuthentication(context),
+                : () async {
+                    if (await openAccountAuthentication(context)) {
+                      onScan?.call();
+                    }
+                  },
             icon: Icons.login,
             sfSymbol: 'person.crop.circle',
             label: s.login,
@@ -756,15 +768,20 @@ class SecurityScreen extends ConsumerWidget {
 
   Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
     final s = context.strings;
-    final value = await accountInputDialog(context, identity, s.changePassword, [
-      InputField(
-        'password',
-        s.newPassword,
-        secret: true,
-        required: true,
-        maxLength: 256,
-      ),
-    ]);
+    final value = await accountInputDialog(
+      context,
+      identity,
+      s.changePassword,
+      [
+        InputField(
+          'password',
+          s.newPassword,
+          secret: true,
+          required: true,
+          maxLength: 256,
+        ),
+      ],
+    );
     if (value == null || !context.mounted || !identity.valid) return;
     await _sensitive(context, ref, (repository) async {
       await repository.mutate('/v1/account/password', {
@@ -804,7 +821,10 @@ class SecurityScreen extends ConsumerWidget {
           builder: (_) => AccountIdentityGuard(
             identity: identity,
             dialog: true,
-            child: _AuthenticatorSetupSheet(secret: '${setup['secret'] ?? ''}'),
+            child: _AuthenticatorSetupSheet(
+              secret: '${setup['secret'] ?? ''}',
+              link: _authenticatorLink(setup['uri']),
+            ),
           ),
         );
         if (code == null || !identity.valid) return;
@@ -976,12 +996,24 @@ class SecurityScreen extends ConsumerWidget {
   }
 }
 
+/// Only an `otpauth:` link is handed to another app; anything else from the
+/// account service is ignored.
+Uri? _authenticatorLink(Object? value) {
+  final link = value is String ? Uri.tryParse(value) : null;
+  return link != null && link.scheme == 'otpauth' ? link : null;
+}
+
 /// Sets up an authenticator: the key to add, in groups of four with a copy
-/// button, and the six-digit code the authenticator then shows. Returns the
-/// code.
+/// button, a button that opens the key in an authenticator on this phone
+/// when there is a link, and the six-digit code the authenticator then
+/// shows. Returns the code.
 class _AuthenticatorSetupSheet extends StatefulWidget {
-  const _AuthenticatorSetupSheet({required this.secret});
+  const _AuthenticatorSetupSheet({required this.secret, this.link});
   final String secret;
+
+  /// The `otpauth:` link that adds the key to an authenticator on this
+  /// phone, when the account service gave one.
+  final Uri? link;
 
   /// "K7QD4XNM…" as "K7QD 4XNM …".
   static String grouped(String value) => [
@@ -1008,6 +1040,20 @@ class _AuthenticatorSetupSheetState extends State<_AuthenticatorSetupSheet> {
 
   void _submit() {
     if (_complete) Navigator.pop(context, _code.text);
+  }
+
+  Future<void> _openAuthenticator() async {
+    final s = context.strings;
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        widget.link!,
+        mode: LaunchMode.externalApplication,
+      );
+    } on PlatformException {
+      // No app handles the link; the key can still be copied by hand.
+    }
+    if (!opened && mounted) showAppToast(context, s.noAuthenticatorApp);
   }
 
   @override
@@ -1081,6 +1127,17 @@ class _AuthenticatorSetupSheetState extends State<_AuthenticatorSetupSheet> {
             ],
           ),
         ),
+        if (widget.link != null) ...[
+          const SizedBox(height: 12),
+          LiquidGlassButton(
+            key: const ValueKey('totp-open'),
+            id: 'totp-open',
+            icon: Icons.open_in_new,
+            sfSymbol: 'arrow.up.forward.app',
+            label: s.openInAuthenticator,
+            onPressed: _openAuthenticator,
+          ),
+        ],
         const SizedBox(height: 20),
         FieldLabel(s.sixDigitCode),
         const SizedBox(height: 8),
@@ -1385,7 +1442,9 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
     final days = <DateTime?, List<(Json, DateTime?)>>{};
     for (final item in items) {
       final time = _eventTime(item['at']);
-      final day = time == null ? null : DateTime(time.year, time.month, time.day);
+      final day = time == null
+          ? null
+          : DateTime(time.year, time.month, time.day);
       (days[day] ??= []).add((item, time));
     }
     String header(DateTime? day) {

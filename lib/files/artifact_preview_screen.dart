@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +17,7 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/preview_parts.dart';
+import '../ui/toast.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
 import 'files_screen.dart' show formatBytes;
@@ -29,6 +30,7 @@ class ArtifactPreviewScreen extends StatefulWidget {
     required this.workspaceId,
     required this.entry,
     this.detail,
+    this.path,
     this.transport,
   });
   final HostRepository host;
@@ -38,6 +40,10 @@ class ArtifactPreviewScreen extends StatefulWidget {
   /// Where the file is, such as its folder or conversation, shown with its
   /// size under the title.
   final String? detail;
+
+  /// The file's path on the computer when the app knows it; a file too
+  /// large to download offers to copy it.
+  final String? path;
 
   /// Replaces the preview transport, for tests and screenshots only.
   @visibleForTesting
@@ -119,8 +125,10 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     final type = dot > 0 && dot < name.length - 1
         ? name.substring(dot + 1).toUpperCase()
         : widget.entry.mime.split(';').first.trim();
-    return [if (type.isNotEmpty) type, formatBytes(widget.entry.size)]
-        .join(' · ');
+    return [
+      if (type.isNotEmpty) type,
+      formatBytes(widget.entry.size),
+    ].join(' · ');
   }
 
   /// A file that has a ticket but no inline preview, such as a PDF.
@@ -176,6 +184,19 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         name: name,
         detail: detail,
         message: s.largeFile,
+        action: widget.path == null
+            ? null
+            : LiquidGlassButton(
+                key: const ValueKey('preview-copy-path'),
+                id: 'preview-copy-path',
+                icon: Icons.copy_outlined,
+                sfSymbol: 'doc.on.doc',
+                label: s.copyPath,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: widget.path!));
+                  if (context.mounted) showAppToast(context, s.copied);
+                },
+              ),
       ),
       'preview_host_update_required' => PreviewStateCard(
         key: const ValueKey('preview-update'),

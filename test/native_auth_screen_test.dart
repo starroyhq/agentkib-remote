@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
+import 'support/glass_back.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 const _password = 'isolated native password 902';
@@ -42,6 +43,9 @@ Map<String, Object?> _tokens() => {
     'totpEnabled': false,
   },
 };
+
+/// What the last sign-in returned: true when the person chose to scan.
+bool? _signInResult;
 
 Future<AccountRepository> _mount(
   WidgetTester tester, {
@@ -98,7 +102,8 @@ Future<AccountRepository> _mount(
           body: Builder(
             builder: (context) => TextButton(
               key: const ValueKey('open-auth'),
-              onPressed: () => openAccountAuthentication(context),
+              onPressed: () async =>
+                  _signInResult = await openAccountAuthentication(context),
               child: const Text('ORIGINAL PAGE'),
             ),
           ),
@@ -106,6 +111,7 @@ Future<AccountRepository> _mount(
       ),
     ),
   );
+  _signInResult = null;
   await tester.tap(find.byKey(const ValueKey('open-auth')));
   await tester.pumpAndSettle();
   return repository;
@@ -114,6 +120,9 @@ Future<AccountRepository> _mount(
 Finder _key(String key) => find.byKey(ValueKey('auth-$key'));
 Future<void> _tap(WidgetTester tester, String key, {bool settle = true}) async {
   await tester.ensureVisible(_key(key));
+  // Let a relayout from the last edit, such as a cleared field error, land
+  // before the tap position is measured.
+  await tester.pump();
   await tester.tap(_key(key));
   if (settle) {
     await tester.pumpAndSettle();
@@ -135,6 +144,35 @@ Future<void> _credentials(WidgetTester tester) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('connecting without an account leaves sign-in for the scan', (
+    tester,
+  ) async {
+    final s = lookupAppLocalizations(const Locale('en'));
+    await _mount(tester);
+    expect(find.text(s.noSignInNeeded), findsOneWidget);
+    expect(find.text(s.scanConnect), findsOneWidget);
+    await _tap(tester, 'scan');
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+    expect(_signInResult, isTrue);
+  });
+
+  testWidgets('only signing in offers the scan, and back is not a scan', (
+    tester,
+  ) async {
+    await _mount(tester);
+    await _tap(tester, 'mode-signup');
+    expect(_key('scan'), findsNothing);
+    await _tap(tester, 'mode-login');
+    await _tap(tester, 'mode-reset');
+    expect(_key('scan'), findsNothing);
+    await _tap(tester, 'mode-login');
+    expect(_key('scan'), findsOneWidget);
+    await tapGlassBack(tester);
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+    expect(_signInResult, isFalse);
+  });
 
   testWidgets('login validates input and permits no second factor', (
     tester,

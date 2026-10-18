@@ -15,6 +15,22 @@ import 'diff_view.dart';
 import 'files_controller.dart';
 import '../ui/tokens.dart';
 
+/// A file's path from the workspace's folder on the computer ([root]) and
+/// the names of the folders and the file below it ([parts]), with the
+/// separator [root] uses. Without a root it is the path below the workspace.
+@visibleForTesting
+String workspaceFilePath(String? root, List<String> parts) {
+  final base = root?.trim() ?? '';
+  if (base.isEmpty) return parts.join('/');
+  final separator = base.contains('\\') && !base.contains('/') ? '\\' : '/';
+  final trimmed = base.endsWith(separator)
+      ? base.substring(0, base.length - 1)
+      : base;
+  return trimmed.isEmpty
+      ? '$separator${parts.join(separator)}'
+      : [trimmed, ...parts].join(separator);
+}
+
 class FilesScreen extends StatelessWidget {
   const FilesScreen({
     super.key,
@@ -204,10 +220,21 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
           workspaceId: widget.workspaceId,
           entry: entry,
           detail: detail == null || detail.isEmpty ? null : detail,
+          path: tab == 'directory' ? _filePath(entry) : null,
         ),
       ),
     );
   }
+
+  /// Where a workspace file is on the computer. The computer refers to files
+  /// by ID only, so this is the path the app walked; artifacts have none.
+  String _filePath(ArtifactEntry entry) => workspaceFilePath(
+    widget.host.catalog?.workspaces
+        ?.where((workspace) => workspace.id == widget.workspaceId)
+        .firstOrNull
+        ?.path,
+    [for (final part in _path) part.name, entry.name],
+  );
 
   String _sourceLabel(AppLocalizations s) => switch (source) {
     _Source.worktree => s.worktree,

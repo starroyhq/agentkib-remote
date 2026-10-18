@@ -285,7 +285,9 @@ class _Welcome extends StatelessWidget {
                   ),
                   TextButton(
                     key: const ValueKey('onboarding-login'),
-                    onPressed: () => openAccountAuthentication(context),
+                    onPressed: () async {
+                      if (await openAccountAuthentication(context)) onScan();
+                    },
                     style: TextButton.styleFrom(
                       foregroundColor: colors.textPrimary,
                       padding: const EdgeInsets.symmetric(horizontal: 6),

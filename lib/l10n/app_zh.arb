@@ -618,5 +618,8 @@
   "unavailableActions": "当前不可用操作",
   "backToList": "返回列表",
   "mute": "静音",
-  "unmute": "取消静音"
+  "unmute": "取消静音",
+  "openInAuthenticator": "在验证器中打开",
+  "noAuthenticatorApp": "没有可以打开此链接的应用，请复制密钥后在验证器中添加",
+  "copyPath": "复制路径"
 }
