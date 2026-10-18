@@ -605,5 +605,18 @@
   "authenticatorApp": "验证器",
   "regenerateHint": "重新生成后，旧恢复码会立即失效",
   "secretKey": "密钥",
-  "sessionsFooter": "撤销登录会话后，该设备需要重新登录账号。电脑远控配对不受影响，仍需单独撤销"
+  "sessionsFooter": "撤销登录会话后，该设备需要重新登录账号。电脑远控配对不受影响，仍需单独撤销",
+  "questionNumber": "问题 {index} / {count}",
+  "singleChoice": "单选",
+  "multipleChoice": "可多选",
+  "tokenBudgetHint": "留空表示不设预算",
+  "goalTokens": "已用 {used} / {budget} Token",
+  "selectedCount": "已选 {n} 项",
+  "noToolOutput": "电脑没有提供这次工具调用的输出",
+  "adoptHint": "接管后由 AgentKib 在电脑上执行此会话。原客户端仍在执行时接管，可能让同一轮次被执行两次",
+  "executionModeLabel": "执行模式",
+  "unavailableActions": "当前不可用操作",
+  "backToList": "返回列表",
+  "mute": "静音",
+  "unmute": "取消静音"
 }

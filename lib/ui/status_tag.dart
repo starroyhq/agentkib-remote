@@ -133,11 +133,20 @@ class _TurningState extends State<_Turning>
 /// tokens. [label] replaces the default text, for example "Awaiting
 /// approval" for [AppStatus.waiting]. The label is the semantic label too.
 /// Without [mark] the capsule is a plain label, such as "Current".
+/// [spinning] false keeps a running status as a dot, for something in
+/// progress that is not working at this moment, such as an active goal.
 class StatusTag extends StatelessWidget {
-  const StatusTag(this.status, {super.key, this.label, this.mark = true});
+  const StatusTag(
+    this.status, {
+    super.key,
+    this.label,
+    this.mark = true,
+    this.spinning,
+  });
   final AppStatus status;
   final String? label;
   final bool mark;
+  final bool? spinning;
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +167,7 @@ class StatusTag extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (mark) ...[
-                StatusMark(status.tone),
+                StatusMark(status.tone, spinning: spinning),
                 const SizedBox(width: 5),
               ],
               Flexible(

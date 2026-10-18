@@ -2,10 +2,15 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
+import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/form_fields.dart';
+import '../ui/sheets.dart';
+import '../ui/tokens.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
 
@@ -320,11 +325,12 @@ class ConversationControls extends ChangeNotifier {
     }
     if (!context.mounted) return;
     final s = context.strings;
-    final confirmed = await confirmAction(
-      context,
-      release ? s.release : s.adopt,
-      release ? s.releaseHint : s.handoffConfirm,
-    );
+    final bool confirmed;
+    if (release) {
+      confirmed = await confirmAction(context, s.release, s.releaseHint);
+    } else {
+      confirmed = await confirmTakeover(context);
+    }
     if (!context.mounted ||
         !confirmed ||
         !manageReady ||
@@ -375,5 +381,71 @@ class ConversationControls extends ChangeNotifier {
     ++_epoch;
     c.removeListener(_changed);
     super.dispose();
+  }
+}
+
+/// Asks before taking over execution: what taking over means, and the
+/// handoff the person confirms by ticking it before "Take control" works.
+Future<bool> confirmTakeover(BuildContext context) async =>
+    await showAppSheet<bool>(
+      context,
+      title: context.strings.adopt,
+      builder: (_) => const _TakeoverSheet(),
+    ) ??
+    false;
+
+class _TakeoverSheet extends StatefulWidget {
+  const _TakeoverSheet();
+
+  @override
+  State<_TakeoverSheet> createState() => _TakeoverSheetState();
+}
+
+class _TakeoverSheetState extends State<_TakeoverSheet> {
+  bool _confirmed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return AppSheetPage(
+      actions: [
+        LiquidGlassAction(
+          id: 'takeover-cancel',
+          label: s.cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        LiquidGlassAction(
+          id: 'takeover-confirm',
+          label: s.adopt,
+          onPressed: _confirmed ? () => Navigator.pop(context, true) : null,
+        ),
+      ],
+      children: [
+        AppSheetHeader(icon: Icons.pan_tool_outlined, title: s.adopt),
+        const SizedBox(height: 14),
+        Text(
+          s.adoptHint,
+          style: AppText.rowTitle.copyWith(
+            fontWeight: FontWeight.w400,
+            color: colors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+          child: AppCheckRow(
+            key: const ValueKey('takeover-check'),
+            value: _confirmed,
+            label: s.handoffConfirm,
+            onChanged: (value) => setState(() => _confirmed = value),
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
   }
 }

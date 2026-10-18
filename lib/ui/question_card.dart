@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/strings.dart';
 import 'agent_identity.dart';
 import 'app_theme.dart';
+import 'form_fields.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -249,11 +250,12 @@ class _Options extends StatelessWidget {
           for (final option in question.options)
             SizedBox(
               width: width,
-              child: _OptionTile(
+              child: ChoiceOption(
                 label: option.label,
                 description: option.description,
                 selected: selected.contains(option.label),
                 multiSelect: question.multiSelect,
+                fill: AppColors.of(context).surface2,
                 onTap: onToggle == null ? null : () => onToggle!(option.label),
               ),
             ),
@@ -261,102 +263,4 @@ class _Options extends StatelessWidget {
       );
     },
   );
-}
-
-class _OptionTile extends StatelessWidget {
-  const _OptionTile({
-    required this.label,
-    required this.description,
-    required this.selected,
-    required this.multiSelect,
-    required this.onTap,
-  });
-  final String label;
-  final String? description;
-  final bool selected, multiSelect;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      side: selected
-          ? BorderSide(color: colors.textPrimary, width: 1.5)
-          : BorderSide.none,
-    );
-    return Semantics(
-      button: true,
-      checked: selected,
-      inMutuallyExclusiveGroup: !multiSelect,
-      enabled: onTap != null,
-      label: description == null ? label : '$label, $description',
-      excludeSemantics: true,
-      onTap: onTap,
-      child: Opacity(
-        opacity: onTap == null ? .48 : 1,
-        child: Material(
-          color: colors.surface2,
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      multiSelect
-                          ? selected
-                                ? Icons.check_box
-                                : Icons.check_box_outline_blank
-                          : selected
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                      size: AppIconSize.small,
-                      color: selected
-                          ? colors.textPrimary
-                          : colors.textTertiary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            style: AppText.rowTitle.copyWith(
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          if (description != null)
-                            Text(
-                              description!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppText.meta.copyWith(
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

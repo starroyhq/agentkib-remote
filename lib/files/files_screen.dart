@@ -6,6 +6,7 @@ import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/file_rows.dart';
 import '../ui/group.dart';
 import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
@@ -154,6 +155,10 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   String tab = 'changes';
   _Source source = _Source.worktree;
   String? oid;
+
+  /// The folders entered from the workspace root, for the path; the host
+  /// lists one folder at a time without names for the folders above it.
+  final _path = <({String id, String name})>[];
   @override
   void initState() {
     super.initState();
@@ -180,15 +185,25 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   void _open(ArtifactEntry entry) {
     if (!model.current) return;
     if (entry.kind == 'directory') {
+      setState(() => _path.add((id: entry.id, name: entry.name)));
       model.list(directoryId: entry.id);
       return;
     }
+    final s = context.strings;
+    final detail = tab == 'directory'
+        ? _folderDetail(s)
+        : widget.host.catalog?.sessions
+              .where((value) => value.id == widget.sessionId)
+              .firstOrNull
+              ?.title
+              .trim();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ArtifactPreviewScreen(
           host: widget.host,
           workspaceId: widget.workspaceId,
           entry: entry,
+          detail: detail == null || detail.isEmpty ? null : detail,
         ),
       ),
     );
@@ -467,52 +482,116 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
             ),
           if (loaded != null && patch != null) ...[
             const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    Icons.visibility_outlined,
-                    size: AppIconSize.tiny,
-                    color: colors.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        key: const ValueKey('diff-read-only'),
-                        s.diffReadOnly(
-                          widget.host.current?.name ?? '',
-                          displayTime(context, loaded.toIso8601String()),
-                        ),
-                        style: note,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        s.diffEditHint,
-                        style: note.copyWith(color: colors.textTertiary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            _readOnlyNote(context, loaded),
           ],
         ],
       ),
     );
   }
 
+  /// Where the file list came from and that it is read only.
+  Widget _readOnlyNote(BuildContext context, DateTime loaded) {
+    final s = context.strings, colors = AppColors.of(context);
+    final note = AppText.rowSubtitle.copyWith(color: colors.textSecondary);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(
+            Icons.visibility_outlined,
+            size: AppIconSize.tiny,
+            color: colors.textSecondary,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                key: const ValueKey('diff-read-only'),
+                s.diffReadOnly(
+                  widget.host.current?.name ?? '',
+                  displayTime(context, loaded.toIso8601String()),
+                ),
+                style: note,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                s.diffEditHint,
+                style: note.copyWith(color: colors.textTertiary),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The workspace's name, the root of the file path.
+  String _workspaceName(AppLocalizations s) =>
+      widget.host.catalog?.workspaces
+          ?.where((workspace) => workspace.id == widget.workspaceId)
+          .firstOrNull
+          ?.name ??
+      s.directory;
+
+  /// The open folder: the path below the workspace, or the workspace.
+  String _folderDetail(AppLocalizations s) => _path.isEmpty
+      ? _workspaceName(s)
+      : _path.map((part) => part.name).join('/');
+
   Widget _entries(BuildContext context) {
     final s = context.strings;
-    final items = tab == 'directory'
+    final directory = tab == 'directory';
+    final items = directory
         ? model.listing?.entries ?? <ArtifactEntry>[]
         : model.artifacts;
-    final parent = tab == 'directory' ? model.listing?.parentId : null;
+    final parent = directory ? model.listing?.parentId : null;
+    final session = widget.host.catalog?.sessions
+        .where((value) => value.id == widget.sessionId)
+        .firstOrNull;
+    String detail(ArtifactEntry entry) =>
+        '${formatBytes(entry.size)} · ${displayTime(context, entry.modifiedAt)}';
+    final rows = [
+      if (parent != null)
+        FileEntryRow(
+          key: const ValueKey('files-parent'),
+          icon: Icons.subdirectory_arrow_left,
+          name: s.parent,
+          detail: _path.length > 1
+              ? _path[_path.length - 2].name
+              : _workspaceName(s),
+          onTap: model.busy
+              ? null
+              : () {
+                  setState(() {
+                    if (_path.isNotEmpty) _path.removeLast();
+                  });
+                  model.list(directoryId: parent);
+                },
+        ),
+      for (final entry in items)
+        entry.kind == 'directory'
+            ? FileEntryRow(
+                key: ValueKey(entry.id),
+                icon: Icons.folder_outlined,
+                name: entry.name,
+                detail: s.folder,
+                chevron: true,
+                onTap: model.busy ? null : () => _open(entry),
+              )
+            : FileEntryRow(
+                key: ValueKey(entry.id),
+                icon: fileIcon(entry.name, kind: entry.previewKind),
+                name: entry.name,
+                detail: detail(entry),
+                tile: !directory,
+                chevron: true,
+                onTap: model.busy ? null : () => _open(entry),
+              ),
+    ];
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -525,39 +604,42 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         ),
         children: [
           if (model.error != null) ErrorNotice(model.error!, retry: _load),
-          if (parent != null || items.isNotEmpty)
+          if (directory) ...[
+            Breadcrumb(
+              key: const ValueKey('files-path'),
+              parts: [_workspaceName(s), for (final part in _path) part.name],
+              onSelect: model.busy
+                  ? null
+                  : (index) {
+                      final target = index == 0 ? null : _path[index - 1].id;
+                      setState(() => _path.removeRange(index, _path.length));
+                      model.list(directoryId: target);
+                    },
+            ),
+            const SizedBox(height: 8),
+          ] else if (items.isNotEmpty)
+            ArtifactGroupHeader(
+              title: session?.title.trim().isNotEmpty == true
+                  ? session!.title.trim()
+                  : s.artifacts,
+              agent: session?.agent,
+              count: items.length,
+            ),
+          if (rows.isNotEmpty)
             AppGroup(
-              separatorIndent: SettingsRow.textInset,
-              children: [
-                if (parent != null)
-                  SettingsRow(
-                    icon: Icons.drive_folder_upload_outlined,
-                    label: s.parent,
-                    onTap: model.busy
-                        ? null
-                        : () => model.list(directoryId: parent),
-                  ),
-                for (final entry in items)
-                  SettingsRow(
-                    key: ValueKey(entry.id),
-                    icon: entry.kind == 'directory'
-                        ? Icons.folder_outlined
-                        : _icon(entry.previewKind),
-                    label: entry.name,
-                    subtitle: entry.kind == 'directory'
-                        ? s.folder
-                        : '${formatBytes(entry.size)} · ${displayTime(context, entry.modifiedAt)}',
-                    onTap: model.busy ? null : () => _open(entry),
-                  ),
-              ],
+              separatorIndent: directory
+                  ? FileEntryRow.textInset
+                  : FileEntryRow.textInset + 20,
+              children: rows,
             ),
           if (items.isEmpty && !model.busy && model.error == null)
             EmptyState(icon: Icons.folder_open_outlined, message: s.empty),
           if (tab == 'artifacts' && model.cursor != null)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.only(top: 16),
               child: Center(
                 child: LiquidGlassButton(
+                  key: const ValueKey('artifacts-more'),
                   id: 'artifacts-more',
                   label: s.more,
                   onPressed: model.busy
@@ -566,19 +648,14 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 ),
               ),
             ),
+          if (model.entriesAt case final loaded? when items.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _readOnlyNote(context, loaded),
+          ],
         ],
       ),
     );
   }
-
-  IconData _icon(String kind) => switch (kind) {
-    'image' => Icons.image_outlined,
-    'video' => Icons.movie_outlined,
-    'audio' => Icons.audiotrack_outlined,
-    'html' => Icons.web,
-    'pdf' => Icons.picture_as_pdf_outlined,
-    _ => Icons.description_outlined,
-  };
 }
 
 String formatBytes(int size) => size < 1024

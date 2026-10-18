@@ -900,5 +900,45 @@
   "authenticatorApp": "Authenticator",
   "regenerateHint": "New codes replace the old ones, which stop working at once",
   "secretKey": "Key",
-  "sessionsFooter": "After a session is revoked, that device must sign in again. Remote computer pairing is not affected and must be revoked separately"
+  "sessionsFooter": "After a session is revoked, that device must sign in again. Remote computer pairing is not affected and must be revoked separately",
+  "questionNumber": "Question {index} of {count}",
+  "@questionNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "singleChoice": "Single choice",
+  "multipleChoice": "Multiple choice",
+  "tokenBudgetHint": "Leave blank for no budget",
+  "goalTokens": "{used} of {budget} tokens used",
+  "@goalTokens": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "budget": {
+        "type": "String"
+      }
+    }
+  },
+  "selectedCount": "{n, plural, =1{1 selected} other{{n} selected}}",
+  "@selectedCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "noToolOutput": "The computer did not provide output for this tool call",
+  "adoptHint": "After taking over, AgentKib runs this conversation on the computer. Taking over while the original client is still running may run the same turn twice",
+  "executionModeLabel": "Execution mode",
+  "unavailableActions": "Unavailable actions",
+  "backToList": "Back to list",
+  "mute": "Mute",
+  "unmute": "Unmute"
 }

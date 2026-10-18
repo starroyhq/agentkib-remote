@@ -18,4 +18,30 @@ extension AdvancedText on AppLocalizations {
     'unknown' => unknown,
     _ => status,
   };
+
+  /// A host feature by its capability key, in the app's words where it has
+  /// them; other keys stay as the host names them.
+  String featureName(String key) => switch (key) {
+    'fork' => fork,
+    'rename' => rename,
+    'archive' => archive,
+    'unarchive' => unarchive,
+    'settings' || 'settings-state' => sessionSettings,
+    'steer' => steer,
+    'goal' || 'goal-set' || 'goal-pause' || 'goal-resume' || 'goal-clear' =>
+      goals,
+    'queue-list' ||
+    'queue-add' ||
+    'queue-update' ||
+    'queue-delete' ||
+    'queue-reorder' ||
+    'queue-start' ||
+    'queue-pause' ||
+    'queue-resume' => queue,
+    'adopt' => adopt,
+    'release' => release,
+    'inspect' => inspect,
+    'resume' => resume,
+    _ => key,
+  };
 }

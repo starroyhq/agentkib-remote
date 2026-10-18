@@ -605,5 +605,18 @@
   "authenticatorApp": "驗證器",
   "regenerateHint": "重新產生後，舊復原碼會立即失效",
   "secretKey": "金鑰",
-  "sessionsFooter": "撤銷登入工作階段後，該裝置需要重新登入帳號。電腦遠端配對不受影響，仍需個別撤銷"
+  "sessionsFooter": "撤銷登入工作階段後，該裝置需要重新登入帳號。電腦遠端配對不受影響，仍需個別撤銷",
+  "questionNumber": "問題 {index} / {count}",
+  "singleChoice": "單選",
+  "multipleChoice": "可複選",
+  "tokenBudgetHint": "留空表示不設預算",
+  "goalTokens": "已用 {used} / {budget} Token",
+  "selectedCount": "已選 {n} 項",
+  "noToolOutput": "電腦沒有提供這次工具呼叫的輸出",
+  "adoptHint": "接管後由 AgentKib 在電腦上執行此對話。原客戶端仍在執行時接管，可能讓同一輪次被執行兩次",
+  "executionModeLabel": "執行模式",
+  "unavailableActions": "目前不可用操作",
+  "backToList": "返回列表",
+  "mute": "靜音",
+  "unmute": "取消靜音"
 }

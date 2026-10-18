@@ -12,11 +12,14 @@ import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/markdown.dart';
+import '../ui/preview_parts.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
+import 'files_screen.dart' show formatBytes;
 import '../ui/tokens.dart';
 
 class ArtifactPreviewScreen extends StatefulWidget {
@@ -25,10 +28,20 @@ class ArtifactPreviewScreen extends StatefulWidget {
     required this.host,
     required this.workspaceId,
     required this.entry,
+    this.detail,
+    this.transport,
   });
   final HostRepository host;
   final String workspaceId;
   final ArtifactEntry entry;
+
+  /// Where the file is, such as its folder or conversation, shown with its
+  /// size under the title.
+  final String? detail;
+
+  /// Replaces the preview transport, for tests and screenshots only.
+  @visibleForTesting
+  final ArtifactTransport? transport;
   @override
   State<ArtifactPreviewScreen> createState() => _ArtifactPreviewScreenState();
 }
@@ -44,6 +57,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       widget.host,
       workspaceId: widget.workspaceId,
       entry: widget.entry,
+      transport: widget.transport,
     );
     WidgetsBinding.instance.addObserver(this);
     model.load();
@@ -98,96 +112,161 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     }
   }
 
+  /// "PDF · 96 KiB": the file's extension, or its media type, and size.
+  String _typeDetail() {
+    final name = widget.entry.name;
+    final dot = name.lastIndexOf('.');
+    final type = dot > 0 && dot < name.length - 1
+        ? name.substring(dot + 1).toUpperCase()
+        : widget.entry.mime.split(';').first.trim();
+    return [if (type.isNotEmpty) type, formatBytes(widget.entry.size)]
+        .join(' · ');
+  }
+
+  /// A file that has a ticket but no inline preview, such as a PDF.
+  bool get _limited {
+    final ticket = model.ticket;
+    return model.text == null &&
+        ticket != null &&
+        !model.usesContentBridge &&
+        !(model.bytes != null &&
+            const ['image', 'video', 'audio'].contains(ticket.kind));
+  }
+
+  /// The card for a preview that cannot be shown, or null to show it.
+  Widget? _stateCard(BuildContext context, String code, bool busy) {
+    final s = context.strings, name = widget.entry.name;
+    final detail = _typeDetail();
+    return switch (code) {
+      'artifact_expired' => PreviewStateCard(
+        key: const ValueKey('preview-expired'),
+        icon: Icons.schedule,
+        name: name,
+        detail: detail,
+        message: s.previewExpired,
+        action: LiquidGlassButton(
+          key: const ValueKey('preview-refresh'),
+          id: 'preview-refresh',
+          prominent: true,
+          icon: Icons.refresh,
+          sfSymbol: 'arrow.clockwise',
+          label: s.refresh,
+          onPressed: busy ? null : model.load,
+        ),
+      ),
+      'artifact_changed' => PreviewStateCard(
+        key: const ValueKey('preview-changed'),
+        icon: Icons.difference_outlined,
+        name: name,
+        detail: detail,
+        message: s.fileChanged,
+        action: LiquidGlassButton(
+          key: const ValueKey('preview-back'),
+          id: 'preview-back',
+          prominent: true,
+          icon: Icons.arrow_back,
+          sfSymbol: 'arrow.left',
+          label: s.backToList,
+          onPressed: () => Navigator.maybePop(context),
+        ),
+      ),
+      'artifact_too_large' => PreviewStateCard(
+        key: const ValueKey('preview-large'),
+        icon: Icons.block,
+        name: name,
+        detail: detail,
+        message: s.largeFile,
+      ),
+      'preview_host_update_required' => PreviewStateCard(
+        key: const ValueKey('preview-update'),
+        icon: Icons.system_update_alt,
+        name: name,
+        detail: detail,
+        message: s.previewHostUpdate,
+      ),
+      _ => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      final c = context.strings;
       final code = model.error is ApiException
           ? (model.error as ApiException).code
           : '';
+      final busy = model.busy || model.exporting || _exporting;
+      final state = model.current ? _stateCard(context, code, busy) : null;
+      final actions = FileActionBar(
+        saveLabel: s.saveFile,
+        shareLabel: s.shareFile,
+        onSave: busy ? null : () => _export(false),
+        onShare: busy ? null : () => _export(true),
+      );
+      final ready =
+          state == null &&
+          model.error == null &&
+          !model.busy &&
+          (model.text != null || model.ticket != null);
       return Scaffold(
         appBar: appNavigationBar(
           context,
           title: model.current ? widget.entry.name : s.files,
-          actions: [
-            LiquidGlassAction(
-              id: 'preview-refresh',
-              onPressed:
-                  model.busy || model.exporting || _exporting || !model.current
-                  ? null
-                  : model.load,
-              label: s.refresh,
-              icon: Icons.refresh,
-              sfSymbol: 'arrow.clockwise',
-            ),
-          ],
+          subtitle: model.current
+              ? [?widget.detail, formatBytes(widget.entry.size)].join(' · ')
+              : null,
         ),
         body: !model.current
             ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
             : Column(
                 children: [
-                  if (model.busy) const LinearProgressIndicator(),
+                  if (model.busy) const LinearProgressIndicator(minHeight: 2),
                   if (model.exporting)
                     LinearProgressIndicator(
+                      minHeight: 2,
                       value: model.totalBytes == null || model.totalBytes == 0
                           ? null
                           : model.loadedBytes / model.totalBytes!,
                     ),
-                  if (model.error != null)
+                  if (model.error != null && state == null)
                     Padding(
-                      padding: const EdgeInsets.all(12),
-                      child:
-                          code == 'artifact_expired' ||
-                              code == 'artifact_changed' ||
-                              code == 'artifact_too_large' ||
-                              code == 'preview_host_update_required'
-                          ? Text(
-                              code == 'artifact_expired'
-                                  ? c.previewExpired
-                                  : code == 'artifact_changed'
-                                  ? c.fileChanged
-                                  : code == 'preview_host_update_required'
-                                  ? c.previewHostUpdate
-                                  : c.largeFile,
-                            )
-                          : ErrorNotice(model.error!),
-                    ),
-                  Expanded(child: _preview(context)),
-                  SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Wrap(
-                        spacing: 12,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed:
-                                model.busy || model.exporting || _exporting
-                                ? null
-                                : () => _export(false),
-                            icon: const Icon(Icons.save_alt),
-                            label: Text(c.saveFile),
-                          ),
-                          FilledButton.icon(
-                            onPressed:
-                                model.busy || model.exporting || _exporting
-                                ? null
-                                : () => _export(true),
-                            icon: const Icon(Icons.ios_share),
-                            label: Text(c.shareFile),
-                          ),
-                        ],
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      child: ErrorNotice(
+                        model.error!,
+                        retry: busy ? null : model.load,
                       ),
                     ),
+                  Expanded(
+                    child:
+                        state ??
+                        (ready && _limited
+                            ? PreviewStateCard(
+                                key: const ValueKey('preview-limited'),
+                                icon: Icons.description_outlined,
+                                name: widget.entry.name,
+                                detail: _typeDetail(),
+                                message: s.previewLimited,
+                                action: actions,
+                              )
+                            : _preview(context)),
                   ),
+                  if (ready && !_limited)
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        child: actions,
+                      ),
+                    ),
                 ],
               ),
       );
     },
   );
+
   Widget _preview(BuildContext context) {
+    final colors = AppColors.of(context);
     if (model.text case final text?) {
       if (RegExp(
         r'\.(md|markdown|mdown)$',
@@ -196,7 +275,12 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         return Markdown(
           data: text,
           styleSheet: appMarkdownStyle(context),
-          padding: const EdgeInsets.all(AppSpace.gutter),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.gutter,
+            8,
+            AppSpace.gutter,
+            24,
+          ),
           selectable: true,
           onTapLink: (_, _, _) {},
           imageBuilder: (_, _, _) =>
@@ -204,32 +288,40 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         );
       }
       return SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpace.gutter),
-        child: SizedBox(
-          width: double.infinity,
-          child: SelectableText(text, style: appMono.copyWith(fontSize: 13)),
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: CodeView(text: text),
       );
     }
     if (model.ticket case final ticket?) {
+      Widget framed(Widget child) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          child: ColoredBox(color: colors.surface, child: child),
+        ),
+      );
       if (model.usesContentBridge) {
         final url = model.previewUrl;
         return url == null
             ? const SizedBox.shrink()
-            : _IsolatedHtml(
-                key: ValueKey(url),
-                url: url,
-                documentUrl: model.bridge!.documentUrl,
+            : framed(
+                _IsolatedHtml(
+                  key: ValueKey(url),
+                  url: url,
+                  documentUrl: model.bridge!.documentUrl,
+                ),
               );
       }
       if (model.bytes case final bytes?) {
         if (ticket.kind == 'image') {
-          return InteractiveViewer(
-            child: Center(
-              child: Image.memory(
-                bytes,
-                errorBuilder: (_, _, _) =>
-                    const Icon(Icons.broken_image_outlined),
+          return framed(
+            InteractiveViewer(
+              child: Center(
+                child: Image.memory(
+                  bytes,
+                  errorBuilder: (_, _, _) =>
+                      const Icon(Icons.broken_image_outlined),
+                ),
               ),
             ),
           );
@@ -243,10 +335,6 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
           );
         }
       }
-      return EmptyState(
-        icon: Icons.insert_drive_file_outlined,
-        message: context.strings.previewLimited,
-      );
     }
     return const SizedBox.shrink();
   }
@@ -439,35 +527,61 @@ class _MediaPreviewState extends State<_MediaPreview>
 
   @override
   Widget build(BuildContext context) {
-    final value = player;
-    if (error != null) return ErrorNotice(error!);
+    final s = context.strings, value = player;
+    if (error != null) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: ErrorNotice(error!),
+      );
+    }
     if (value == null) return const Center(child: CircularProgressIndicator());
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: value,
-      builder: (context, state, _) => Center(
+      builder: (context, state, _) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.audio)
-              const Icon(Icons.audiotrack, size: 64)
-            else
-              Flexible(
-                child: AspectRatio(
-                  aspectRatio: state.aspectRatio,
-                  child: VideoPlayer(value),
-                ),
+            Expanded(
+              child: Center(
+                child: widget.audio
+                    ? Icon(
+                        Icons.audiotrack,
+                        size: 64,
+                        color: AppColors.of(context).textTertiary,
+                      )
+                    : ClipRRect(
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
+                        child: AspectRatio(
+                          aspectRatio: state.aspectRatio,
+                          child: VideoPlayer(value),
+                        ),
+                      ),
               ),
-            VideoProgressIndicator(
-              value,
-              allowScrubbing: true,
-              padding: const EdgeInsets.all(16),
             ),
-            IconButton(
-              onPressed: state.isPlaying ? value.pause : value.play,
-              tooltip: state.isPlaying
-                  ? context.strings.pause
-                  : context.strings.start,
-              icon: Icon(state.isPlaying ? Icons.pause : Icons.play_arrow),
+            const SizedBox(height: 12),
+            MediaControls(
+              playing: state.isPlaying,
+              position: state.position,
+              duration: state.duration,
+              muted: state.volume == 0,
+              playLabel: s.start,
+              pauseLabel: s.pause,
+              muteLabel: s.mute,
+              unmuteLabel: s.unmute,
+              onPlay: () async {
+                if (state.isPlaying) {
+                  await value.pause();
+                  return;
+                }
+                // Play again from the start once the end was reached.
+                if (state.duration > Duration.zero &&
+                    state.position >= state.duration) {
+                  await value.seekTo(Duration.zero);
+                }
+                await value.play();
+              },
+              onSeek: value.seekTo,
+              onMute: () => value.setVolume(state.volume == 0 ? 1 : 0),
             ),
           ],
         ),

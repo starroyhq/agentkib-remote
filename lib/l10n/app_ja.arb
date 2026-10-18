@@ -605,5 +605,18 @@
   "authenticatorApp": "認証アプリ",
   "regenerateHint": "再生成すると、以前のコードはすぐに無効になります",
   "secretKey": "キー",
-  "sessionsFooter": "ログインセッションを取り消すと、そのデバイスは再度ログインが必要です。コンピュータのペアリングには影響しないため、別途取り消してください"
+  "sessionsFooter": "ログインセッションを取り消すと、そのデバイスは再度ログインが必要です。コンピュータのペアリングには影響しないため、別途取り消してください",
+  "questionNumber": "質問 {index} / {count}",
+  "singleChoice": "単一選択",
+  "multipleChoice": "複数選択可",
+  "tokenBudgetHint": "空欄なら予算を設定しません",
+  "goalTokens": "{used} / {budget} トークン使用",
+  "selectedCount": "{n} 件を選択",
+  "noToolOutput": "このツール呼び出しの出力はコンピュータから提供されていません",
+  "adoptHint": "引き継ぐと、AgentKib がコンピュータ上でこの会話を実行します。元のクライアントが実行中のまま引き継ぐと、同じターンが二度実行されることがあります",
+  "executionModeLabel": "実行モード",
+  "unavailableActions": "現在使えない操作",
+  "backToList": "一覧に戻る",
+  "mute": "消音",
+  "unmute": "消音を解除"
 }

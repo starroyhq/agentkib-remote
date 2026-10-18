@@ -10,7 +10,9 @@ import '../ui/group.dart';
 import '../ui/status_tag.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/form_fields.dart';
 import '../ui/pickers.dart';
+import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
@@ -134,164 +136,319 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     super.dispose();
   }
 
-  Widget _section(String title, List<Widget> children) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
-          ...children,
-        ],
-      ),
-    ),
-  );
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controls,
     builder: (context, _) {
-      final s = context.strings;
+      final s = context.strings, colors = AppColors.of(context);
       final managed = controls.managed;
+      final canManage =
+          c.host.access?.device?.manage == true &&
+          c.host.access?.experimentalEnabled == true;
+      final capabilities = c.capabilities;
+      final unavailable = [
+        for (final entry
+            in capabilities?.features.entries ??
+                <MapEntry<String, FeatureAvailability>>[])
+          if (!entry.value.available) entry,
+      ];
+      Widget ownershipButtons() {
+        if (!managed) {
+          return LiquidGlassButton(
+            key: const ValueKey('managed-adopt'),
+            id: 'managed-adopt',
+            icon: Icons.pan_tool_outlined,
+            sfSymbol: 'hand.raised',
+            label: s.adopt,
+            onPressed: controls.manageReady
+                ? () => controls.manage(context)
+                : null,
+          );
+        }
+        final release = LiquidGlassButton(
+          key: const ValueKey('managed-release'),
+          id: 'managed-release',
+          icon: Icons.undo,
+          sfSymbol: 'arrow.uturn.backward',
+          label: s.release,
+          onPressed: controls.manageReady
+              ? () => controls.manage(context)
+              : null,
+        );
+        final reconcile = LiquidGlassButton(
+          key: const ValueKey('managed-reconcile'),
+          id: 'managed-reconcile',
+          icon: Icons.sync,
+          sfSymbol: 'arrow.triangle.2.circlepath',
+          label: s.reconcileManaged,
+          onPressed: c.acting ? null : () => controls.reconcileManaged(context),
+        );
+        // Stacked: "Verify execution state" does not fit half the width in
+        // any language, and a cut-off action label is ambiguous.
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [release, const SizedBox(height: 8), reconcile],
+        );
+      }
+
       return Scaffold(
         appBar: appNavigationBar(
           context,
           title: s.controls,
-          actions: [
-            LiquidGlassAction(
-              id: 'refresh',
-              onPressed: controls.loading || !c.valid ? null : controls.load,
-              label: s.refresh,
-              icon: Icons.refresh,
-              sfSymbol: 'arrow.clockwise',
-            ),
-          ],
+          subtitle: c.valid
+              ? [
+                  if (c.session.title.trim().isNotEmpty) c.session.title.trim(),
+                  agentName(c.session.agent),
+                ].join(' · ')
+              : null,
         ),
         body: !c.valid
             ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
             : !controls.supported || !c.client.supportsControl
             ? EmptyState(icon: Icons.visibility_outlined, message: s.readOnly)
-            : ListView(
-                padding: const EdgeInsets.all(AppSpace.gutter),
-                children: [
-                  if (controls.loading || c.acting)
-                    const LinearProgressIndicator(),
-                  if (controls.error != null)
-                    ErrorNotice(controls.error!, retry: controls.load),
-                  if (c.error != null) ErrorNotice(c.error!),
-                  if (c.pending.isNotEmpty)
-                    _section(s.pendingRequests, [
-                      Text(s.pendingHint),
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          onPressed: c.acting
-                              ? null
-                              : () => perform(context, c.reconcile),
-                          child: Text(s.reconcile),
+            : RefreshIndicator(
+                onRefresh: controls.load,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.gutter,
+                    8,
+                    AppSpace.gutter,
+                    40,
+                  ),
+                  children: [
+                    if (controls.loading || c.acting)
+                      const LinearProgressIndicator(minHeight: 2),
+                    if (controls.error != null)
+                      ErrorNotice(controls.error!, retry: controls.load),
+                    if (c.error != null) ErrorNotice(c.error!),
+                    if (c.pending.isNotEmpty) ...[
+                      AppGroup(
+                        header: s.pendingRequests,
+                        footer: s.pendingHint,
+                        separatorIndent: SettingsRow.textInset,
+                        children: [
+                          SettingsRow(
+                            key: const ValueKey('pending-reconcile'),
+                            icon: Icons.help_outline,
+                            label: s.reconcile,
+                            chevron: false,
+                            onTap: c.acting
+                                ? null
+                                : () => perform(context, c.reconcile),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpace.section),
+                    ],
+                    AppGroup(
+                      header: s.ownership,
+                      footer: managed || !canManage ? null : s.adoptHint,
+                      separatorIndent: SettingsRow.textInset,
+                      children: [
+                        SettingsRow(
+                          key: const ValueKey('ownership-state'),
+                          icon: managed
+                              ? Icons.phone_iphone
+                              : Icons.laptop_mac_outlined,
+                          label: managed ? s.managed : s.externalControl,
                         ),
-                      ),
-                    ]),
-                  _section(s.ownership, [
-                    Text(managed ? s.managed : s.externalControl),
-                    if (c.host.access?.device?.manage == true &&
-                        c.host.access?.experimentalEnabled == true)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          onPressed: controls.manageReady
-                              ? () => controls.manage(context)
-                              : null,
-                          child: Text(managed ? s.release : s.adopt),
+                        if (canManage)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                            child: ownershipButtons(),
+                          ),
+                        if (c.session.agent == 'codex' &&
+                            controls.has('resume'))
+                          SettingsRow(
+                            key: const ValueKey('handoff-resume'),
+                            icon: Icons.restart_alt,
+                            label: s.resume,
+                            chevron: false,
+                            onTap: controls.allowed('resume')
+                                ? () async {
+                                    final revision = c.live?.revision;
+                                    if (await confirmAction(
+                                          context,
+                                          s.resume,
+                                          s.handoffConfirm,
+                                        ) &&
+                                        context.mounted) {
+                                      await controls.run(
+                                        context,
+                                        'resume',
+                                        revision: revision,
+                                        parameters: {'handoffConfirmed': true},
+                                      );
+                                    }
+                                  }
+                                : null,
+                          ),
+                      ],
+                    ),
+                    if (controls.managedReconciled != null) ...[
+                      const SizedBox(height: 12),
+                      controls.managedReconciled!
+                          ? InlineNotice(
+                              key: const ValueKey('managed-confirmed'),
+                              tone: NoticeTone.success,
+                              text: s.managedConfirmed,
+                            )
+                          : OutcomeBanner(
+                              key: const ValueKey('managed-unconfirmed'),
+                              message: s.managedUnconfirmed,
+                            ),
+                    ],
+                    const SizedBox(height: AppSpace.section),
+                    AppGroup(
+                      header: s.advancedDiagnostics,
+                      separatorIndent: SettingsRow.textInset,
+                      children: [
+                        SettingsRow(
+                          icon: Icons.memory,
+                          label: s.executionModeLabel,
+                          subtitle: s.advancedStatus(
+                            capabilities?.status ?? 'unknown',
+                          ),
+                          value: capabilities?.executionMode ?? '—',
                         ),
-                      ),
-                    if (managed &&
-                        c.host.access?.device?.manage == true &&
-                        c.host.access?.experimentalEnabled == true)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          key: const ValueKey('managed-reconcile'),
-                          onPressed: c.acting
-                              ? null
-                              : () => controls.reconcileManaged(context),
-                          child: Text(s.reconcileManaged),
-                        ),
-                      ),
-                    if (controls.managedReconciled != null)
-                      Text(
-                        controls.managedReconciled!
-                            ? s.managedConfirmed
-                            : s.managedUnconfirmed,
-                      ),
-                    if (c.session.agent == 'codex' && controls.has('resume'))
-                      OutlinedButton(
-                        onPressed: controls.allowed('resume')
-                            ? () async {
-                                final revision = c.live?.revision;
-                                if (await confirmAction(
-                                      context,
-                                      s.resume,
-                                      s.handoffConfirm,
-                                    ) &&
-                                    context.mounted) {
-                                  await controls.run(
-                                    context,
-                                    'resume',
-                                    revision: revision,
-                                    parameters: {'handoffConfirmed': true},
-                                  );
-                                }
-                              }
-                            : null,
-                        child: Text(s.resume),
-                      ),
-                  ]),
-                  ExpansionTile(
-                    title: Text(s.advancedDiagnostics),
-                    children: [
-                      ListTile(
-                        title: Text(c.capabilities?.executionMode ?? '—'),
-                        subtitle: Text(
-                          s.advancedStatus(c.capabilities?.status ?? 'unknown'),
-                        ),
-                      ),
-                      for (final entry
-                          in c.capabilities?.features.entries ??
-                              <MapEntry<String, FeatureAvailability>>[])
-                        if (!entry.value.available)
-                          ListTile(
-                            dense: true,
-                            title: Text(entry.key),
-                            subtitle: SelectableText(
-                              entry.value.reason ?? s.unsupported,
+                        if (unavailable.isNotEmpty)
+                          _UnavailableActions(entries: unavailable),
+                      ],
+                    ),
+                    if (controls.has('inspect')) ...[
+                      const SizedBox(height: AppSpace.section),
+                      OverflowBar(
+                        alignment: MainAxisAlignment.spaceBetween,
+                        overflowAlignment: OverflowBarAlignment.end,
+                        overflowSpacing: 8,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 14,
+                              top: 14,
+                            ),
+                            child: Semantics(
+                              header: true,
+                              child: FieldLabel(s.inspect),
                             ),
                           ),
-                      if (controls.has('inspect'))
-                        OutlinedButton(
-                          onPressed: controls.allowed('inspect')
-                              ? () => controls.run(context, 'inspect')
-                              : null,
-                          child: Text(s.inspect),
-                        ),
+                          LiquidGlassButton(
+                            key: const ValueKey('inspect'),
+                            id: 'inspect',
+                            icon: Icons.refresh,
+                            sfSymbol: 'arrow.clockwise',
+                            label: s.inspect,
+                            onPressed: controls.allowed('inspect')
+                                ? () => controls.run(context, 'inspect')
+                                : null,
+                          ),
+                        ],
+                      ),
                       if (controls.inspection != null)
-                        Padding(
+                        Container(
+                          margin: const EdgeInsets.only(top: 8),
                           padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: colors.surface,
+                            borderRadius: BorderRadius.circular(AppRadius.lg),
+                          ),
                           child: SelectableText(
                             const JsonEncoder.withIndent(
                               '  ',
                             ).convert(controls.inspection),
+                            key: const ValueKey('inspection'),
+                            style: appMono.copyWith(
+                              fontSize: 13,
+                              height: 1.45,
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ),
                     ],
-                  ),
-                  const SizedBox(height: 32),
-                ],
+                  ],
+                ),
               ),
       );
     },
   );
+}
+
+/// The host's actions that cannot be used right now, folded into one row
+/// with their count; expanded, each shows its reason.
+class _UnavailableActions extends StatefulWidget {
+  const _UnavailableActions({required this.entries});
+  final List<MapEntry<String, FeatureAvailability>> entries;
+
+  @override
+  State<_UnavailableActions> createState() => _UnavailableActionsState();
+}
+
+class _UnavailableActionsState extends State<_UnavailableActions> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: _open,
+          child: SettingsRow(
+            key: const ValueKey('unavailable-actions'),
+            icon: Icons.block,
+            label: s.unavailableActions,
+            value: '${widget.entries.length}',
+            chevron: false,
+            trailing: Icon(
+              _open ? Icons.expand_less : Icons.expand_more,
+              size: AppIconSize.small,
+              color: colors.textTertiary,
+            ),
+            onTap: () => setState(() => _open = !_open),
+          ),
+        ),
+        if (_open)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              SettingsRow.textInset,
+              0,
+              14,
+              12,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final entry in widget.entries)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: MergeSemantics(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            s.featureName(entry.key),
+                            style: AppText.rowTitle.copyWith(
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          SelectableText(
+                            entry.value.reason ?? s.unsupported,
+                            style: AppText.rowSubtitle.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 /// A draft sends only writable fields the user actually changed. Claude's
@@ -782,6 +939,8 @@ class _GoalSheetState extends State<_GoalSheet> {
           context,
           context.strings.clear,
           context.strings.clearGoalHint,
+          destructive: true,
+          confirmLabel: context.strings.clear,
         )) {
       return;
     }
@@ -818,48 +977,28 @@ class _GoalSheetState extends State<_GoalSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: c,
     builder: (context, _) {
-      final s = context.strings, parsed = int.tryParse(budget.text.trim());
+      final s = context.strings, colors = AppColors.of(context);
+      final parsed = int.tryParse(budget.text.trim());
       final validBudget =
           budget.text.trim().isEmpty ||
           parsed != null && parsed > 0 && parsed <= 9007199254740991;
+      final status = goal.goal?.status;
       final paused = {
         'paused',
         'blocked',
         'budgetLimited',
         'usageLimited',
         'budget-exhausted',
-      }.contains(goal.goal?.status);
+      }.contains(status);
+      final stale = goal.revision != c.live?.revision;
+      final used = goal.goal?.tokensUsed, limit = goal.goal?.tokenBudget;
       return AppSheetPage(
-        title: s.goals,
         actions: [
           LiquidGlassAction(
             id: 'goal-close',
-            label: s.close,
+            label: s.cancel,
             onPressed: () => Navigator.pop(context),
           ),
-          LiquidGlassAction(
-            id: 'goal-reload',
-            label: s.reloadDraft,
-            onPressed: loading || !c.valid ? null : _reload,
-          ),
-          if (goal.goal != null)
-            LiquidGlassAction(
-              id: 'goal-clear',
-              label: s.clear,
-              onPressed: enabled('clear') ? () => _run('clear') : null,
-            ),
-          if (paused)
-            LiquidGlassAction(
-              id: 'goal-resume',
-              label: s.resume,
-              onPressed: enabled('resume') ? () => _run('resume') : null,
-            )
-          else if (goal.goal?.status == 'active')
-            LiquidGlassAction(
-              id: 'goal-pause',
-              label: s.pause,
-              onPressed: enabled('pause') ? () => _run('pause') : null,
-            ),
           LiquidGlassAction(
             id: 'goal-save',
             label: s.save,
@@ -872,41 +1011,206 @@ class _GoalSheetState extends State<_GoalSheet> {
           ),
         ],
         children: [
-          if (loading || c.acting) const LinearProgressIndicator(),
+          AppSheetHeader(
+            title: s.goals,
+            subtitle: [
+              if (c.session.title.trim().isNotEmpty) c.session.title.trim(),
+              agentName(c.session.agent),
+            ].join(' · '),
+            trailing: status == null ? null : goalStatusTag(s, status),
+          ),
+          const SizedBox(height: 16),
+          if (loading || c.acting)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
           if (!c.valid)
-            Text(s.hostChanged)
+            InlineNotice(icon: Icons.link_off, text: s.hostChanged)
           else ...[
             if (error != null) ErrorNotice(error!),
-            if (!goal.available) Text(s.unsupported),
-            if (goal.revision != c.live?.revision) Text(s.staleDraft),
-            if (goal.goal != null) ...[
-              Text(s.advancedStatus(goal.goal!.status)),
-              if (goal.goal!.tokensUsed != null)
-                Text('${s.tokensUsed}: ${goal.goal!.tokensUsed}'),
-            ],
-            const SizedBox(height: 12),
-            TextField(
+            if (!goal.available)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InlineNotice(text: s.unsupported),
+              ),
+            if (stale)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InlineNotice(
+                  key: const ValueKey('goal-stale'),
+                  tone: NoticeTone.warning,
+                  text: s.staleDraft,
+                  actionLabel: s.reloadDraft,
+                  actionKey: const ValueKey('goal-reload'),
+                  onAction: loading || !c.valid ? null : _reload,
+                ),
+              ),
+            AppTextField(
+              fieldKey: const ValueKey('goal-objective'),
               controller: objective,
+              label: s.objective,
               enabled: enabled('set'),
+              autocorrect: true,
+              clearable: false,
               minLines: 3,
               maxLines: 8,
-              decoration: InputDecoration(labelText: s.objective),
+              textInputAction: TextInputAction.newline,
               onChanged: (_) => setState(() {}),
             ),
-            const SizedBox(height: 12),
-            TextField(
+            AppTextField(
+              fieldKey: const ValueKey('goal-budget'),
               controller: budget,
+              label: s.tokenBudget,
               enabled: enabled('set'),
+              mono: true,
               keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: s.tokenBudget,
-                errorText: validBudget ? null : s.positiveInteger,
-              ),
+              helper: s.tokenBudgetHint,
+              errorText: validBudget ? null : s.positiveInteger,
               onChanged: (_) => setState(() {}),
             ),
+            if (used != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: _GoalUsage(used: used, budget: limit, status: status),
+              ),
+            if (goal.goal != null)
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
+                overflowSpacing: 8,
+                children: [
+                  if (paused)
+                    LiquidGlassButton(
+                      key: const ValueKey('goal-resume'),
+                      id: 'goal-resume',
+                      icon: Icons.play_arrow,
+                      sfSymbol: 'play.fill',
+                      label: s.resume,
+                      onPressed: enabled('resume')
+                          ? () => _run('resume')
+                          : null,
+                    )
+                  else if (status == 'active')
+                    LiquidGlassButton(
+                      key: const ValueKey('goal-pause'),
+                      id: 'goal-pause',
+                      icon: Icons.pause,
+                      sfSymbol: 'pause.fill',
+                      label: s.pause,
+                      onPressed: enabled('pause') ? () => _run('pause') : null,
+                    ),
+                  TextButton.icon(
+                    key: const ValueKey('goal-clear'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.failed.main,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: enabled('clear') ? () => _run('clear') : null,
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: AppIconSize.small,
+                    ),
+                    label: Text(s.clear),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 4),
           ],
         ],
       );
     },
   );
+}
+
+/// The status of a goal: in progress, paused, or held by its budget or
+/// usage.
+AppStatus _goalStatus(String status) => switch (status) {
+  'active' => AppStatus.running,
+  'completed' => AppStatus.completed,
+  'failed' => AppStatus.failed,
+  'blocked' ||
+  'budgetLimited' ||
+  'usageLimited' ||
+  'budget-exhausted' => AppStatus.waiting,
+  _ => AppStatus.idle,
+};
+
+/// The status of a goal as a tag.
+StatusTag goalStatusTag(AppLocalizations s, String status) => StatusTag(
+  _goalStatus(status),
+  spinning: false,
+  label: s.advancedStatus(status),
+);
+
+/// Tokens a goal used, against its budget when it has one.
+class _GoalUsage extends StatelessWidget {
+  const _GoalUsage({required this.used, this.budget, this.status});
+  final int used;
+  final int? budget;
+
+  /// Colours the bar like the goal's status tag.
+  final String? status;
+
+  /// 18400 as "18.4K".
+  static String compact(int value) {
+    String trim(double v) => v >= 100
+        ? v.toStringAsFixed(0)
+        : v.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+    if (value < 1000) return '$value';
+    if (value < 1000000) return '${trim(value / 1000)}K';
+    return '${trim(value / 1000000)}M';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final limit = budget != null && budget! > 0 ? budget : null;
+    final progress = limit == null ? null : (used / limit).clamp(0.0, 1.0);
+    final percent = progress == null ? null : '${(progress * 100).round()}%';
+    final label = limit == null
+        ? '${s.tokensUsed} ${compact(used)}'
+        : s.goalTokens(compact(used), compact(limit));
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: AppText.rowTitle.copyWith(
+                    fontWeight: FontWeight.w400,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ),
+              if (percent != null)
+                Text(
+                  percent,
+                  style: AppText.rowTitle.copyWith(color: colors.textPrimary),
+                ),
+            ],
+          ),
+          if (progress != null) ...[
+            const SizedBox(height: 10),
+            LiquidGlassProgressView(
+              progress: progress,
+              color: status == null
+                  ? null
+                  : colors.status(_goalStatus(status!).tone).main,
+              semanticLabel: s.tokensUsed,
+              semanticValue: percent,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

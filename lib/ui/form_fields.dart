@@ -658,3 +658,205 @@ class OutcomeBanner extends StatelessWidget {
     );
   }
 }
+
+/// One option of a question: a radio or check mark, the label, an optional
+/// description and a quiet trailing note. The selected option is outlined;
+/// the whole row toggles it. [fill] is the row's background, white on a
+/// sheet and the inset grey on a card.
+class ChoiceOption extends StatelessWidget {
+  const ChoiceOption({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.multiSelect,
+    required this.onTap,
+    this.description,
+    this.trailing,
+    this.fill,
+  });
+  final String label;
+  final String? description, trailing;
+  final bool selected, multiSelect;
+
+  /// Null disables the option.
+  final VoidCallback? onTap;
+  final Color? fill;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final enabled = onTap != null;
+    return Semantics(
+      button: true,
+      checked: selected,
+      inMutuallyExclusiveGroup: !multiSelect,
+      enabled: enabled,
+      label: description == null ? label : '$label, $description',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Opacity(
+        opacity: enabled ? 1 : .48,
+        child: Material(
+          color: fill ?? colors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            side: selected
+                ? BorderSide(color: colors.textPrimary, width: 1.5)
+                : BorderSide.none,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    if (multiSelect)
+                      AppCheckMark(checked: selected)
+                    else
+                      AppRadioMark(selected: selected),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            style: AppText.rowTitle.copyWith(
+                              fontSize: 16,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          if (description != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                description!,
+                                style: AppText.rowSubtitle.copyWith(
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (trailing != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        trailing!,
+                        style: AppText.rowSubtitle.copyWith(
+                          color: colors.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// How an [InlineNotice] reads: a [warning] asks for action first, such as a
+/// form that went stale; [neutral] explains, such as truncated output.
+enum NoticeTone { warning, neutral, success }
+
+/// A short notice inside a sheet or page: an icon, the text and an optional
+/// action below it. Only the warning tone is tinted.
+class InlineNotice extends StatelessWidget {
+  const InlineNotice({
+    super.key,
+    required this.text,
+    this.icon,
+    this.tone = NoticeTone.neutral,
+    this.actionLabel,
+    this.onAction,
+    this.actionKey,
+  });
+  final String text;
+  final IconData? icon;
+  final NoticeTone tone;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final Key? actionKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final (fill, mark) = switch (tone) {
+      NoticeTone.warning => (colors.waiting.soft, colors.waiting.text),
+      NoticeTone.success => (colors.completed.soft, colors.completed.text),
+      // surface2 matches the page in light mode; the soft grey reads on both.
+      NoticeTone.neutral => (colors.neutral.soft, colors.textSecondary),
+    };
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              icon ??
+                  switch (tone) {
+                    NoticeTone.warning => Icons.warning_amber_rounded,
+                    NoticeTone.success => Icons.check_circle_outline,
+                    NoticeTone.neutral => Icons.info_outline,
+                  },
+              size: AppIconSize.small,
+              color: mark,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    text,
+                    style: AppText.rowTitle.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  if (actionLabel != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: TextButton(
+                        key: actionKey,
+                        onPressed: onAction,
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.textPrimary,
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(48, 40),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                          alignment: AlignmentDirectional.centerStart,
+                        ),
+                        child: Text(actionLabel!),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -11,12 +12,17 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/file_rows.dart';
+import '../ui/form_fields.dart';
+import '../ui/group.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import '../ui/popover_menu.dart';
 import '../ui/quick_reply.dart';
+import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
 import '../ui/turn_cards.dart';
@@ -1299,7 +1305,9 @@ class MessageCard extends StatelessWidget {
   }
 }
 
-/// The full content of a message or tool call on its own page.
+/// The full content of a message or tool call on its own page. A tool call
+/// shows its name, status and duration above its output; when the computer
+/// sends no output the page says so rather than showing an empty box.
 Future<void> showMessageDetails(
   BuildContext context,
   ConversationItem item, {
@@ -1317,36 +1325,213 @@ class _MessageDetails extends StatelessWidget {
   final ConversationController? controller;
   @override
   Widget build(BuildContext context) {
-    Widget page() => Scaffold(
-      appBar: appNavigationBar(
-        context,
-        title: controller?.valid == false
-            ? context.strings.details
-            : item.toolName ?? context.strings.details,
-      ),
-      body: controller?.valid == false
-          ? EmptyState(
-              icon: Icons.lock_outline,
-              message: context.strings.hostChanged,
-            )
-          : ListView(
-              padding: const EdgeInsets.all(AppSpace.gutter),
-              children: [
-                if (item.truncated)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(context.strings.truncated),
-                  ),
-                SelectableText(item.content, style: appMono),
-              ],
-            ),
-    );
+    Widget page() {
+      final s = context.strings, colors = AppColors.of(context);
+      final valid = controller?.valid != false;
+      final tool = isToolItem(item);
+      final session = controller?.session;
+      final content = item.content;
+      return Scaffold(
+        appBar: appNavigationBar(
+          context,
+          title: !valid
+              ? s.details
+              : tool
+              ? s.toolOutput
+              : s.details,
+          subtitle: valid && session != null
+              ? [
+                  if (session.title.trim().isNotEmpty) session.title.trim(),
+                  agentName(session.agent),
+                ].join(' · ')
+              : null,
+          actions: [
+            if (valid && content.trim().isNotEmpty)
+              LiquidGlassAction(
+                id: 'details-copy',
+                label: s.copy,
+                icon: Icons.copy_outlined,
+                sfSymbol: 'doc.on.doc',
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: content));
+                  if (context.mounted) showAppToast(context, s.copied);
+                },
+              ),
+          ],
+        ),
+        body: !valid
+            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.gutter,
+                  8,
+                  AppSpace.gutter,
+                  32,
+                ),
+                children: [
+                  if (tool) ...[
+                    _ToolHeader(item: item),
+                    const SizedBox(height: 12),
+                  ],
+                  if (item.truncated) ...[
+                    InlineNotice(
+                      key: const ValueKey('details-truncated'),
+                      icon: Icons.content_cut,
+                      text: s.truncated,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (content.trim().isEmpty)
+                    Container(
+                      key: const ValueKey('details-empty'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 32,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            tool ? Icons.terminal : Icons.notes,
+                            size: 32,
+                            color: colors.textTertiary,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            tool ? s.noToolOutput : s.empty,
+                            textAlign: TextAlign.center,
+                            style: AppText.rowTitle.copyWith(
+                              fontWeight: FontWeight.w400,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
+                      ),
+                      child: SelectableText(
+                        content,
+                        key: const ValueKey('details-content'),
+                        style: appMono.copyWith(
+                          fontSize: 13,
+                          height: 1.5,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+      );
+    }
+
     return controller == null
         ? page()
         : ListenableBuilder(listenable: controller!, builder: (_, _) => page());
   }
 }
 
+/// A tool call's name, how long it took and its status, above its output.
+class _ToolHeader extends StatelessWidget {
+  const _ToolHeader({required this.item});
+  final ConversationItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final status = item.toolStatus;
+    final tone = switch (status) {
+      'completed' || 'success' || 'succeeded' => AppStatus.completed,
+      'failed' || 'error' || 'declined' => AppStatus.failed,
+      'running' ||
+      'in_progress' ||
+      'inProgress' ||
+      'pending' => AppStatus.running,
+      _ => AppStatus.idle,
+    };
+    final duration = item.durationMs;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            ExcludeSemantics(
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: colors.surface2,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                child: Icon(
+                  switch (toolKind(item)) {
+                    ToolKind.command => Icons.terminal,
+                    ToolKind.fileChange => Icons.edit_note,
+                    ToolKind.other => Icons.build_outlined,
+                  },
+                  size: AppIconSize.regular,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.toolName ?? item.kind,
+                    style: appMono.copyWith(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  if (duration != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        s.turnTook(toolDuration(s, duration)),
+                        style: AppText.rowSubtitle.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (status != null) ...[
+              const SizedBox(width: 8),
+              // Stays at the trailing edge; yields to the name at large text.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * .4,
+                ),
+                child: StatusTag(tone, label: s.toolStatusLabel(status)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Workspace files to send with the next message, a folder at a time with
+/// the path above it. Choices stay here until "Add" hands them to the
+/// composer; leaving without adding changes nothing.
 class ResourcePicker extends StatefulWidget {
   const ResourcePicker({super.key, required this.controller});
   final ConversationController controller;
@@ -1355,84 +1540,168 @@ class ResourcePicker extends StatefulWidget {
 }
 
 class _ResourcePickerState extends State<ResourcePicker> {
-  String? directory;
+  /// The folders entered from the workspace root, for the path.
+  final _path = <({String id, String name})>[];
+  String? _directory;
+  late final Set<String> _chosen = {...widget.controller.resourceIds};
+  final _names = <String, String>{};
   late Future<SessionResources> data = _load();
+
   Future<SessionResources> _load() => widget.controller.client.sessionResources(
     widget.controller.session.id,
     agent: widget.controller.session.agent,
-    directoryId: directory,
+    directoryId: _directory,
   );
+
+  void _go(void Function() change) => setState(() {
+    change();
+    data = _load();
+  });
+
+  /// Hands the choices to the composer; each change is checked there again.
+  void _add() {
+    final c = widget.controller, current = {...c.resourceIds};
+    for (final id in [
+      ...current.difference(_chosen),
+      ..._chosen.difference(current),
+    ]) {
+      c.toggleResource(id);
+    }
+    Navigator.pop(context);
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: appNavigationBar(context, title: context.strings.resources),
-    body: ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, _) => !widget.controller.valid
-          ? EmptyState(
-              icon: Icons.link_off,
-              message: context.strings.hostChanged,
-            )
-          : FutureBuilder<SessionResources>(
-              future: data,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return ErrorNotice(
-                    snapshot.error!,
-                    retry: () => setState(() => data = _load()),
-                  );
-                }
-                final value = snapshot.data;
-                if (value == null) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                return ListView(
-                  children: [
-                    if (value.parentId != null)
-                      ListTile(
-                        leading: const Icon(Icons.arrow_upward),
-                        title: const Text('..'),
-                        onTap: () => setState(() {
-                          directory = value.parentId;
-                          data = _load();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final s = context.strings, c = widget.controller;
+      final workspace = c.host.catalog?.workspaces
+          ?.where((value) => value.id == c.session.workspaceId)
+          .firstOrNull
+          ?.name;
+      final branch = c.session.gitBranch;
+      final allowed =
+          c.canControl && c.capabilities?.allows('resources') == true;
+      final changed =
+          _chosen.length != c.resourceIds.length ||
+          !_chosen.containsAll(c.resourceIds);
+      final names = [for (final id in _chosen) ?_names[id]];
+      return Scaffold(
+        appBar: appNavigationBar(
+          context,
+          title: s.resources,
+          subtitle: [
+            ?workspace,
+            if (branch != null && branch.isNotEmpty) branch,
+          ].join(' · ').ifEmpty,
+        ),
+        bottomNavigationBar: !c.valid
+            ? null
+            : SelectionBar(
+                title: s.selectedCount(_chosen.length),
+                detail: names.isEmpty ? null : names.join('、'),
+                actionLabel: s.add,
+                actionId: 'resources-add',
+                onAction: allowed && changed ? _add : null,
+              ),
+        body: !c.valid
+            ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
+            : FutureBuilder<SessionResources>(
+                future: data,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return ListView(
+                      padding: const EdgeInsets.all(AppSpace.gutter),
+                      children: [
+                        ErrorNotice(
+                          snapshot.error!,
+                          retry: () => setState(() => data = _load()),
+                        ),
+                      ],
+                    );
+                  }
+                  final value = snapshot.data;
+                  if (value == null) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final root = workspace ?? s.resources;
+                  final parentName = _path.length > 1
+                      ? _path[_path.length - 2].name
+                      : root;
+                  return ListView(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.gutter,
+                      0,
+                      AppSpace.gutter,
+                      24,
+                    ),
+                    children: [
+                      Breadcrumb(
+                        parts: [root, for (final part in _path) part.name],
+                        onSelect: (index) => _go(() {
+                          _directory = index == 0 ? null : _path[index - 1].id;
+                          _path.removeRange(index, _path.length);
                         }),
                       ),
-                    for (final item in value.resources)
-                      ListTile(
-                        leading: Icon(
-                          item.navigationId == null
-                              ? Icons.insert_drive_file_outlined
-                              : Icons.folder_outlined,
-                        ),
-                        title: Text(item.name),
-                        subtitle: !item.available
-                            ? Text(context.strings.unsupported)
-                            : null,
-                        trailing: item.navigationId != null
-                            ? const Icon(
-                                Icons.chevron_right,
-                                size: AppIconSize.small,
-                              )
-                            : Checkbox(
-                                value: widget.controller.resourceIds.contains(
-                                  item.id,
-                                ),
-                                onChanged: item.available
-                                    ? (_) => widget.controller.toggleResource(
-                                        item.id,
-                                      )
-                                    : null,
-                              ),
-                        onTap: item.navigationId == null
-                            ? null
-                            : () => setState(() {
-                                directory = item.navigationId;
-                                data = _load();
+                      const SizedBox(height: 8),
+                      AppGroup(
+                        separatorIndent: FileEntryRow.textInset,
+                        children: [
+                          if (value.parentId != null)
+                            FileEntryRow(
+                              key: const ValueKey('resource-parent'),
+                              icon: Icons.subdirectory_arrow_left,
+                              name: s.parent,
+                              detail: parentName,
+                              onTap: () => _go(() {
+                                _directory = value.parentId;
+                                if (_path.isNotEmpty) _path.removeLast();
                               }),
+                            ),
+                          for (final item in value.resources)
+                            if (item.navigationId != null)
+                              FileEntryRow(
+                                key: ValueKey('resource-${item.id}'),
+                                icon: Icons.folder_outlined,
+                                name: item.name,
+                                chevron: true,
+                                onTap: () => _go(() {
+                                  _directory = item.navigationId;
+                                  _path.add((
+                                    id: item.navigationId!,
+                                    name: item.name,
+                                  ));
+                                }),
+                              )
+                            else
+                              FileEntryRow(
+                                key: ValueKey('resource-${item.id}'),
+                                icon: fileIcon(item.name),
+                                name: item.name,
+                                detail: item.available
+                                    ? null
+                                    : item.reason ?? s.unsupported,
+                                selected: _chosen.contains(item.id),
+                                enabled: allowed && item.available,
+                                onTap: () => setState(() {
+                                  _names[item.id] = item.name;
+                                  if (!_chosen.remove(item.id)) {
+                                    _chosen.add(item.id);
+                                  }
+                                }),
+                              ),
+                        ],
                       ),
-                  ],
-                );
-              },
-            ),
-    ),
+                    ],
+                  );
+                },
+              ),
+      );
+    },
   );
+}
+
+extension on String {
+  /// Null instead of an empty line.
+  String? get ifEmpty => isEmpty ? null : this;
 }

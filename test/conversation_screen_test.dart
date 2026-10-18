@@ -9,7 +9,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
-import 'support/glass_back.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'support/sheet_actions.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
@@ -191,6 +190,99 @@ void main() {
       client.state = idleLive(2);
       await tapSheetAction(tester, 'question-submit');
       await tester.pumpAndSettle();
+      expect(client.lastAnswers, isNull);
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+  testWidgets(
+    'several questions take single, multiple and custom answers, then expire',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final question = UserQuestionRequest.fromJson({
+        'requestId': 'question-2',
+        'turnId': 'turn',
+        'supported': true,
+        'method': 'item/tool/requestUserInput',
+        'questions': [
+          {
+            'id': 'bar',
+            'question': 'Which tab bar?',
+            'allowCustom': true,
+            'options': [
+              {'label': 'Native', 'description': 'Recommended'},
+              {'label': 'Drawn'},
+            ],
+          },
+          {
+            'id': 'pages',
+            'question': 'Which pages?',
+            'multiSelect': true,
+            'options': [
+              {'label': 'Composer'},
+              {'label': 'Approvals'},
+            ],
+          },
+        ],
+      });
+      Future<ConversationController> open() async {
+        client.state = LiveState.fromJson({
+          ...idleLive().json,
+          'questions': [question.json],
+        });
+        final c = ConversationController(host, testSession());
+        await c.initialize();
+        client.ready();
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: InteractionScreen(controller: c),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // The list names every question of the request in one row.
+        await tester.tap(find.textContaining('Which tab bar?'));
+        await tester.pumpAndSettle();
+        return c;
+      }
+
+      var c = await open();
+      expect(find.text('Question 1 of 2'), findsOneWidget);
+      expect(find.text('Question 2 of 2'), findsOneWidget);
+      expect(find.text('Single choice'), findsOneWidget);
+      expect(find.text('Multiple choice'), findsOneWidget);
+      expect(sheetActionEnabled(tester, 'question-submit'), isFalse);
+      // The custom answer replaces the single choice and opens its field.
+      await tester.tap(find.text('Native'));
+      await tester.tap(find.byKey(const ValueKey('question-custom-bar')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('question-text-bar')),
+        'Native, drawn below iOS 18',
+      );
+      await tester.tap(find.text('Composer'));
+      await tester.tap(find.text('Approvals'));
+      await tester.pump();
+      expect(sheetActionEnabled(tester, 'question-submit'), isTrue);
+      await tapSheetAction(tester, 'question-submit');
+      await tester.pumpAndSettle();
+      expect(client.lastAnswers, {
+        'bar': ['Native, drawn below iOS 18'],
+        'pages': ['Composer', 'Approvals'],
+      });
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+
+      client.lastAnswers = null;
+      c = await open();
+      await tester.tap(find.text('Drawn'));
+      await tester.pump();
+      client.state = idleLive(2);
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('question-expired')), findsOneWidget);
+      expect(sheetActionEnabled(tester, 'question-submit'), isFalse);
       expect(client.lastAnswers, isNull);
       await tester.pumpWidget(const SizedBox());
       c.dispose();
@@ -462,17 +554,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ResourcePicker), findsOneWidget);
       expect(client.resourceReads, 1);
-      await tester.tap(find.byType(Checkbox));
+      final picker = tester.widget<ResourcePicker>(find.byType(ResourcePicker));
+      await tester.tap(find.byKey(const ValueKey('resource-resource-one')));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<ResourcePicker>(find.byType(ResourcePicker))
-            .controller
-            .resourceIds,
-        ['resource-one'],
-      );
-      await tapGlassBack(tester);
+      // Choices reach the composer only through "Add".
+      expect(picker.controller.resourceIds, isEmpty);
+      tester
+          .widget<LiquidGlassButton>(
+            find.byKey(const ValueKey('resources-add')),
+          )
+          .onPressed!();
       await tester.pumpAndSettle();
+      expect(find.byType(ResourcePicker), findsNothing);
+      expect(picker.controller.resourceIds, ['resource-one']);
       // The queue length for the "More" menu is read once with the page.
       expect(client.queueReads, 1);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));

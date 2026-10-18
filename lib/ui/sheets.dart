@@ -151,44 +151,53 @@ class AppSheetHeader extends StatelessWidget {
                   ),
                 ),
               ));
-    return Row(
-      crossAxisAlignment: subtitle == null && children.isEmpty
-          ? CrossAxisAlignment.center
-          : CrossAxisAlignment.start,
-      children: [
-        if (mark != null) ...[mark, const SizedBox(width: 14)],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: AppText.sectionTitle.copyWith(
-                    fontSize: 22,
-                    color: colors.textPrimary,
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        crossAxisAlignment: subtitle == null && children.isEmpty
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          if (mark != null) ...[mark, const SizedBox(width: 14)],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: AppText.sectionTitle.copyWith(
+                      fontSize: 22,
+                      color: colors.textPrimary,
+                    ),
                   ),
                 ),
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 2),
-                Text(
-                  subtitle!,
-                  style: AppText.rowSubtitle.copyWith(
-                    color: colors.textSecondary,
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: AppText.rowSubtitle.copyWith(
+                      color: colors.textSecondary,
+                    ),
                   ),
-                ),
+                ],
+                if (children.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  ...children,
+                ],
               ],
-              if (children.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                ...children,
-              ],
-            ],
+            ),
           ),
-        ),
-        if (trailing != null) ...[const SizedBox(width: 12), trailing!],
-      ],
+          if (trailing != null) ...[
+            const SizedBox(width: 12),
+            // A status or a control; it yields to the title at large text.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .45),
+              child: trailing,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
