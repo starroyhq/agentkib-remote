@@ -436,6 +436,13 @@ void main() {
         );
         await _tap(tester, 'submit');
         expect(calls, 1);
+        // The way back shows right below the result, not past the bottom.
+        expect(
+          tester.getRect(_key('mode-login')).bottom,
+          lessThanOrEqualTo(
+            tester.view.physicalSize.height / tester.view.devicePixelRatio,
+          ),
+        );
         expect(
           tester.widget<LiquidGlassButton>(_key('submit')).onPressed,
           isNull,

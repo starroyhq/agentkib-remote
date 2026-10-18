@@ -621,5 +621,8 @@
   "unmute": "取消靜音",
   "openInAuthenticator": "在驗證器中開啟",
   "noAuthenticatorApp": "沒有可以開啟此連結的應用程式，請複製金鑰後在驗證器中新增",
-  "copyPath": "複製路徑"
+  "copyPath": "複製路徑",
+  "executionModeFollower": "跟隨原客戶端",
+  "executionModeManaged": "由 AgentKib 託管",
+  "executionModeResume": "待交接給 AgentKib"
 }

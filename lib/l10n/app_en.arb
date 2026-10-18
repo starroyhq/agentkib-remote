@@ -943,5 +943,8 @@
   "unmute": "Unmute",
   "openInAuthenticator": "Open in authenticator",
   "noAuthenticatorApp": "No app can open this link. Copy the key and add it in your authenticator",
-  "copyPath": "Copy path"
+  "copyPath": "Copy path",
+  "executionModeFollower": "Following the original client",
+  "executionModeManaged": "Managed by AgentKib",
+  "executionModeResume": "Ready to hand off to AgentKib"
 }

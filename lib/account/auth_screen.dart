@@ -543,6 +543,8 @@ class _AccountAuthenticationScreenState
               onPressed: _submitting || _unknown ? null : _submit,
               label: _title(s),
             ),
+            // Revealing a result also brings the way on, such as "Back to
+            // sign in" below an unknown outcome, into view.
             KeyedSubtree(
               key: _messageKey,
               child: Column(
@@ -569,11 +571,11 @@ class _AccountAuthenticationScreenState
                         message: s.authErrorText(_error!),
                       ),
                     ),
+                  const SizedBox(height: 12),
+                  _links(s, colors),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            _links(s, colors),
           ],
         ),
       ),

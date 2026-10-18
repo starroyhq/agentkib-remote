@@ -621,5 +621,8 @@
   "unmute": "取消静音",
   "openInAuthenticator": "在验证器中打开",
   "noAuthenticatorApp": "没有可以打开此链接的应用，请复制密钥后在验证器中添加",
-  "copyPath": "复制路径"
+  "copyPath": "复制路径",
+  "executionModeFollower": "跟随原客户端",
+  "executionModeManaged": "由 AgentKib 托管",
+  "executionModeResume": "待交接给 AgentKib"
 }

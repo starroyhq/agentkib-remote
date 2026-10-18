@@ -621,5 +621,8 @@
   "unmute": "消音を解除",
   "openInAuthenticator": "認証アプリで開く",
   "noAuthenticatorApp": "このリンクを開けるアプリがありません。キーをコピーして認証アプリに追加してください",
-  "copyPath": "パスをコピー"
+  "copyPath": "パスをコピー",
+  "executionModeFollower": "元のクライアントに追従",
+  "executionModeManaged": "AgentKib が管理",
+  "executionModeResume": "AgentKib への引き継ぎ待ち"
 }

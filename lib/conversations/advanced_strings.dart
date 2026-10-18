@@ -19,6 +19,17 @@ extension AdvancedText on AppLocalizations {
     _ => status,
   };
 
+  /// Who runs a conversation, by the host's execution mode. A mode the app
+  /// does not know stays as the host names it; inspection shows the raw value.
+  String executionModeName(String mode) => switch (mode) {
+    'codex-follower' || 'claude-follower' => executionModeFollower,
+    'codex-managed' ||
+    'claude-managed' ||
+    'acp-managed' => executionModeManaged,
+    'managed-resume' => executionModeResume,
+    _ => mode,
+  };
+
   /// A host feature by its capability key, in the app's words where it has
   /// them; other keys stay as the host names them.
   String featureName(String key) => switch (key) {
@@ -28,8 +39,11 @@ extension AdvancedText on AppLocalizations {
     'unarchive' => unarchive,
     'settings' || 'settings-state' => sessionSettings,
     'steer' => steer,
-    'goal' || 'goal-set' || 'goal-pause' || 'goal-resume' || 'goal-clear' =>
-      goals,
+    'goal' ||
+    'goal-set' ||
+    'goal-pause' ||
+    'goal-resume' ||
+    'goal-clear' => goals,
     'queue-list' ||
     'queue-add' ||
     'queue-update' ||

@@ -1,5 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
+import 'package:agentkib_remote/conversations/advanced_strings.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_controls.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart'
@@ -698,6 +699,19 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  test('execution modes read as who runs the conversation', () {
+    final s = lookupAppLocalizations(const Locale('en'));
+    for (final mode in ['codex-follower', 'claude-follower']) {
+      expect(s.executionModeName(mode), s.executionModeFollower);
+    }
+    for (final mode in ['codex-managed', 'claude-managed', 'acp-managed']) {
+      expect(s.executionModeName(mode), s.executionModeManaged);
+    }
+    expect(s.executionModeName('managed-resume'), s.executionModeResume);
+    // A mode the app does not know stays as the host names it.
+    expect(s.executionModeName('future-mode'), 'future-mode');
+  });
+
   for (final locale in const [
     Locale('en'),
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
@@ -741,6 +755,15 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('managed-release')), findsOneWidget);
+        // The mode reads as who runs the conversation, not the host's value.
+        expect(
+          find.text(
+            lookupAppLocalizations(locale).executionModeManaged,
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('codex-managed', skipOffstage: false), findsNothing);
         await tester.ensureVisible(
           find.byKey(const ValueKey('unavailable-actions')),
         );

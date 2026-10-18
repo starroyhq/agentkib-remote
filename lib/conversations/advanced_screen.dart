@@ -310,7 +310,9 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                           subtitle: s.advancedStatus(
                             capabilities?.status ?? 'unknown',
                           ),
-                          value: capabilities?.executionMode ?? '—',
+                          value: capabilities == null
+                              ? '—'
+                              : s.executionModeName(capabilities.executionMode),
                         ),
                         if (unavailable.isNotEmpty)
                           _UnavailableActions(entries: unavailable),
