@@ -56,7 +56,8 @@ class CodeView extends StatelessWidget {
   }
 }
 
-/// Save and share for a previewed file, as one glass capsule.
+/// Save and share for a previewed file, as one glass capsule; each shows
+/// its icon followed by its label.
 class FileActionBar extends StatelessWidget {
   const FileActionBar({
     super.key,
@@ -73,15 +74,20 @@ class FileActionBar extends StatelessWidget {
     alignment: Alignment.center,
     groups: [
       [
-        // The capsule shows either an icon or a label; the labels say more.
         LiquidGlassAction(
           id: 'preview-save',
           label: saveLabel,
+          icon: Icons.download_outlined,
+          sfSymbol: 'square.and.arrow.down',
+          showLabel: true,
           onPressed: onSave,
         ),
         LiquidGlassAction(
           id: 'preview-share',
           label: shareLabel,
+          icon: Icons.ios_share,
+          sfSymbol: 'square.and.arrow.up',
+          showLabel: true,
           onPressed: onShare,
         ),
       ],

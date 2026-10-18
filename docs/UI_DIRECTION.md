@@ -94,7 +94,7 @@
 | 弹层内提示 | `InlineNotice`：图标、文字与可选的文字按钮；`warning`（琥珀浅底，例如表单已过期、队列已暂停）、`neutral`（灰底，例如内容被截断）、`success`（例如执行状态已核对） | `lib/ui/form_fields.dart` |
 | 队列条目 | `QueueItemRow`：序号圆点、文字、状态或附件说明，编辑、上移、移除三个图标按钮（移除为红色），不可用时置灰 | `lib/ui/queue_item_row.dart` |
 | 文件列表 | `Breadcrumb`（路径，可点回上层，从行首开始，过长时横向滚动并停在末尾）、`FileEntryRow`（图标或图标方块、名称、说明，可带勾选框与箭头，不可用时置灰）、`ArtifactGroupHeader`、`SelectionBar`（玻璃包 `LiquidGlassSurface` 上的“已选 N 项”与实心主按钮）、`fileIcon` | `lib/ui/file_rows.dart` |
-| 预览 | `CodeView`、`FileActionBar`（玻璃包 `LiquidGlassToolbar`）、`PreviewStateCard`、`MediaControls`（`LiquidGlassSurface`、`LiquidGlassSlider` 与玻璃按钮组合） | `lib/ui/preview_parts.dart` |
+| 预览 | `CodeView`、`FileActionBar`（玻璃包 `LiquidGlassToolbar`，0.5.1 的 `showLabel` 让保存与分享同时显示图标与文字）、`PreviewStateCard`、`MediaControls`（`LiquidGlassSurface`、`LiquidGlassSlider` 与玻璃按钮组合） | `lib/ui/preview_parts.dart` |
 | 从几项里选一项 | `AppPickerField`：与填充输入框同形，玻璃菜单弹出 | `lib/ui/pickers.dart` |
 | 互斥范围 | `LiquidGlassSegmentedControl` | 玻璃包 |
 | 开关 | `LiquidGlassSwitch` | 玻璃包 |

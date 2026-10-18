@@ -75,6 +75,20 @@ void main() {
     expect(find.text('Synthetic file content'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
     expect(_toolbarIds(tester), ['preview-save', 'preview-share']);
+    // Each action shows its icon and its label.
+    final actions = [
+      for (final bar in tester.widgetList<LiquidGlassToolbar>(
+        find.byType(LiquidGlassToolbar),
+      ))
+        for (final group in bar.groups) ...group,
+    ];
+    expect(
+      actions.every(
+        (action) =>
+            action.showLabel && action.icon != null && action.sfSymbol != null,
+      ),
+      isTrue,
+    );
     expect(find.text('docs · 4.0 KiB'), findsOneWidget);
   });
 
