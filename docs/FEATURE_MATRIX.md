@@ -23,7 +23,7 @@
 | PDF | 无法预览说明卡里的保存与分享，通过主机票据交给系统应用 | 与现有Web的打开/下载行为一致；不声称提供内嵌PDF阅读器；`session_files_redesign_test` |
 | 搜索、全文历史、覆盖状态、相邻记录、上下文引用 | 标签栏搜索按钮打开 `SearchView`：搜索框停靠底部，范围「会话｜全文」，筛选弹层（工作区、Agent、消息类型、包含归档）与可移除的筛选标签，匹配的会话与匹配的消息（片段高亮），索引覆盖说明；「引用历史记录」用同一页面的全文模式（`HistorySearchScreen`）；`HistoryRecordScreen` 结果定位（第 i / N 条、上一条／下一条、前后记录、分享、在对话中查看、已选字数与 8 KiB 上限、引用到会话）；`HistoryController` | `search_result_test`、`inbox_search_test`、`files_history_screen_test`（筛选、撤销后关闭筛选弹层、引用校验）、`history_controller_test`：哈希、UTF-16边界、8KiB片段、server resolve、撤销与迟到搜索隔离 |
 | 四语言、深浅主题、大字号、减少动效/透明度、关于 | 「我的」偏好分组（外观分段、减少透明度、减少动态效果、语言）与支持分组（诊断信息、关于与开源许可 `showLicensePage`）；`Preferences`、`lib/l10n/*.arb`（gen-l10n 生成 `AppLocalizations`）、`flutter_adaptive_liquid_glass` | `l10n_test` 检查四语言键一致、语言选择、英文复数与错误码映射；四语言Widget及320宽1.8倍字、偏好持久化竞态；`account_computers_test`；模拟器主题/弹窗实际操作 |
-| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | pub.dev 包 `flutter_adaptive_liquid_glass: ^0.5.1`，锁文件固定实际版本 | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
+| iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | pub.dev 包 `flutter_adaptive_liquid_glass: ^0.5.2`，锁文件固定实际版本 | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
 | 前后台、断线、切换、系统返回 | App/Conversation lifecycle + router | 模拟器集成、订阅取消、身份与授权切换测试；实体系统键盘组合输入仍需验收 |
 
 下载/导出单文件上限为64MiB，超限明确报错；上传沿用主机100MiB限制。历史引用最多5条，引用与最终消息限制由主机协议校验。后台推送、商店发布、生产部署和公共组件发布不属于本轮范围。
