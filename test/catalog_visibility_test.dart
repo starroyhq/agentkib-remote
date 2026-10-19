@@ -238,14 +238,15 @@ void main() {
         archived: true,
       ),
     ]);
-    expect(find.text(onboarding.noSessions), findsOneWidget);
-    expect(find.byKey(const ValueKey('catalog-empty-create')), findsOneWidget);
+    expect(find.text(onboarding.noSessionsTitle), findsOneWidget);
+    expect(find.text(onboarding.noSessionsHint), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-empty-refresh')), findsOneWidget);
     expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
     expect(find.text('Internal workspace'), findsNothing);
     // Internal agents never become filter choices.
     expect(find.byKey(const ValueKey('catalog-agent')), findsNothing);
     await _segment(tester, 'Archived');
-    expect(find.text(onboarding.noSessions), findsOneWidget);
+    expect(find.text(onboarding.noSessionsTitle), findsOneWidget);
     expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
     expect(find.text('Internal auxiliary conversation'), findsNothing);
     expect(find.text('Internal execution conversation'), findsNothing);
@@ -274,7 +275,7 @@ void main() {
     ]) {
       expect(find.text(title), findsOneWidget);
     }
-    expect(find.text(onboarding.noSessions), findsNothing);
+    expect(find.text(onboarding.noSessionsTitle), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

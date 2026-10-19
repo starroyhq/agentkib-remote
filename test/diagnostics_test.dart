@@ -8,6 +8,7 @@ import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/diagnostics_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -356,6 +357,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(log.length, 0);
       expect(find.text('Share action completed'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'events read by kind with local time; preview shows the export; clear empties',
+    (tester) async {
+      final at = DateTime.utc(2026, 10, 18, 7, 5, 9);
+      final log = AppDiagnostics(now: () => at)
+        ..recordConnection(
+          hostKey: 'synthetic-host',
+          state: DiagnosticConnectionState.disconnected,
+          reason: DiagnosticDisconnectReason.idleTimeout,
+        )
+        ..recordError(_PrivateError(), source: DiagnosticErrorSource.host);
+      addTearDown(log.dispose);
+      await pumpDiagnostics(tester, log);
+      await tester.pumpAndSettle();
+      final local = at.toLocal();
+      String two(int value) => value.toString().padLeft(2, '0');
+      final error = events(log).last;
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('diagnostics-events')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Recent events · 2/200'), findsOneWidget);
+      expect(find.text('Connection'), findsOneWidget);
+      expect(find.text('disconnected · idleTimeout'), findsOneWidget);
+      expect(find.text('Error category'), findsOneWidget);
+      expect(
+        find.text('${error['source']} · ${error['category']}'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '${two(local.hour)}:${two(local.minute)}:${two(local.second)}',
+        ),
+        findsNWidgets(2),
+      );
+      // Pseudonymous ids stay in the export.
+      expect(find.textContaining('computer-'), findsNothing);
+      await tester.tap(find.byKey(const Key('diagnostics-preview')));
+      await tester.pumpAndSettle();
+      final document = tester
+          .widget<SelectableText>(find.byKey(const Key('diagnostics-json')))
+          .data!;
+      expect(document, log.exportJson());
+      expect((jsonDecode(document) as Map)['events'], hasLength(2));
+      Navigator.of(
+        tester.element(find.byKey(const Key('diagnostics-json'))),
+      ).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('diagnostics-clear')));
+      await tester.pumpAndSettle();
+      expect(log.length, 0);
+      expect(
+        find.text('No events recorded in this account scope'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<LiquidGlassButton>(
+              find.byKey(const Key('diagnostics-clear')),
+            )
+            .onPressed,
+        isNull,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

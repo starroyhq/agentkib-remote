@@ -26,7 +26,7 @@ class InteractionScreen extends StatelessWidget {
       return Scaffold(
         appBar: appNavigationBar(context, title: s.approvals),
         body: !controller.valid
-            ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
+            ? const HostChangedState()
             : ListView(
                 padding: const EdgeInsets.all(AppSpace.gutter),
                 children: [

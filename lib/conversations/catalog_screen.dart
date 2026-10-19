@@ -67,20 +67,19 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     required bool otherArchive,
   }) {
     final s = context.strings;
-    final canCreate =
-        _canUseComputer(host) &&
-        host.access?.experimentalEnabled == true &&
-        host.access?.device?.manage == true &&
-        host.client?.supportsControl == true;
+    // One way on: show everything when a filter hides the conversations,
+    // otherwise refresh. Creating stays in the header.
     return EmptyState(
       icon: Icons.chat_bubble_outline,
-      message: hasConversations ? s.noFilterResults : s.noSessions,
-      action: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (hasConversations)
-            TextButton.icon(
+      title: hasConversations ? null : s.noSessionsTitle,
+      message: hasConversations ? s.noFilterResults : s.noSessionsHint,
+      action: hasConversations
+          ? LiquidGlassButton(
               key: const ValueKey('catalog-clear-empty'),
+              id: 'catalog-clear-empty',
+              icon: Icons.filter_alt_off_outlined,
+              sfSymbol: 'line.3.horizontal.decrease.circle',
+              label: s.showAll,
               // Clears the agent filter and, when only the other tab has
               // conversations, opens that tab.
               onPressed: () => setState(() {
@@ -89,27 +88,15 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   archive = archive == 'active' ? 'archived' : 'active';
                 }
               }),
-              icon: const Icon(Icons.filter_alt_off_outlined),
-              label: Text(s.showAll),
             )
-          else ...[
-            if (canCreate)
-              TextButton.icon(
-                key: const ValueKey('catalog-empty-create'),
-                onPressed: creating || host.pending.isNotEmpty || host.busy
-                    ? null
-                    : _create,
-                icon: const Icon(Icons.add),
-                label: Text(s.newSession),
-              ),
-            TextButton.icon(
+          : LiquidGlassButton(
+              key: const ValueKey('catalog-empty-refresh'),
+              id: 'catalog-empty-refresh',
+              icon: Icons.refresh,
+              sfSymbol: 'arrow.clockwise',
+              label: s.refresh,
               onPressed: host.busy ? null : () => _refreshCatalog(host),
-              icon: const Icon(Icons.refresh),
-              label: Text(s.refresh),
             ),
-          ],
-        ],
-      ),
     );
   }
 

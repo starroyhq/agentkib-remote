@@ -11,7 +11,10 @@ enum ComputerConnection {
   online(StatusTone.completed),
   connecting(StatusTone.running),
   pairing(StatusTone.waiting),
-  offline(StatusTone.neutral);
+  offline(StatusTone.neutral),
+
+  /// The computer ended this device's access; pairing again needs a scan.
+  revoked(StatusTone.neutral);
 
   const ComputerConnection(this.tone);
   final StatusTone tone;
@@ -22,6 +25,7 @@ enum ComputerConnection {
       connecting => s.connecting,
       pairing => s.awaitingPairing,
       offline => s.offline,
+      revoked => s.revoked,
     };
   }
 }

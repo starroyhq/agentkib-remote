@@ -140,12 +140,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(MessageCard), findsNothing);
-    expect(
-      find.text(
-        'Computer disconnected or changed. Return to the conversation list',
-      ),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('host-changed')), findsOneWidget);
+    expect(find.text('Computer disconnected or changed'), findsOneWidget);
+    expect(find.byKey(const ValueKey('host-changed-back')), findsOneWidget);
   });
   testWidgets(
     'question preserves multiple choices and blocks stale form submission',

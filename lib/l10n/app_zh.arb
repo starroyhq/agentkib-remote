@@ -303,8 +303,6 @@
   "onboardingPendingHint": "请在电脑端 AgentKib 确认此手机的授权。本页会自动检查，也可在下方取消",
   "scanHint": "扫描电脑端 AgentKib 远程访问中显示的二维码",
   "invalidQr": "这不是 AgentKib 电脑地址，请扫描远程访问二维码或手动输入地址",
-  "cameraUnavailable": "相机不可用。可在系统设置中允许相机访问，或手动输入电脑地址",
-  "noSessions": "此电脑暂时没有会话。获得权限后可在这里新建，或先在电脑端 AgentKib 打开工作区会话，再刷新",
   "noFilterResults": "当前条件下没有会话，可显示全部会话，包括已归档的会话",
   "clearSearch": "清除搜索",
   "showAll": "显示全部会话",
@@ -624,5 +622,14 @@
   "copyPath": "复制路径",
   "executionModeFollower": "跟随原客户端",
   "executionModeManaged": "由 AgentKib 托管",
-  "executionModeResume": "待交接给 AgentKib"
+  "executionModeResume": "待交接给 AgentKib",
+  "noSessionsTitle": "此电脑暂时没有会话",
+  "noSessionsHint": "获得权限后可在这里新建，或先在电脑端 AgentKib 打开工作区会话，再刷新",
+  "noTitleMatchesHint": "请换一个标题关键词或清除搜索",
+  "cameraUnavailableTitle": "相机不可用",
+  "cameraUnavailableHint": "可在系统设置中允许相机访问，或手动输入电脑地址",
+  "hostChangedTitle": "电脑已断开或切换",
+  "hostChangedHint": "请返回会话列表",
+  "revokedComputerTitle": "电脑端已移除此设备",
+  "revokedComputerPair": "需要重新扫码配对"
 }

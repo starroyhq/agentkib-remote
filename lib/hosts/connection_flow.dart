@@ -323,6 +323,27 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
         ),
       );
     }
+    // The computer removed this device: only a new scan pairs it again.
+    if (access?.status == 'ended') {
+      return Padding(
+        padding: const EdgeInsets.only(top: 48),
+        child: EmptyState(
+          key: const ValueKey('computer-revoked'),
+          icon: Icons.remove_moderator_outlined,
+          title: s.revokedComputerTitle,
+          message: s.revokedComputerPair,
+          action: LiquidGlassButton(
+            key: const ValueKey('computer-revoked-scan'),
+            id: 'computer-revoked-scan',
+            prominent: true,
+            icon: Icons.qr_code_scanner,
+            sfSymbol: 'qrcode.viewfinder',
+            label: s.scanConnect,
+            onPressed: host.busy ? null : connectByScan,
+          ),
+        ),
+      );
+    }
     final pending = access?.status == 'pending';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 16),

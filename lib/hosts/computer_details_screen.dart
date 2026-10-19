@@ -155,11 +155,13 @@ class _Details extends StatelessWidget {
                           ComputerConnection.online => AppStatus.completed,
                           ComputerConnection.connecting => AppStatus.running,
                           ComputerConnection.pairing => AppStatus.waiting,
-                          ComputerConnection.offline => AppStatus.offline,
+                          ComputerConnection.offline ||
+                          ComputerConnection.revoked => AppStatus.offline,
                         },
                         label:
                             access != null &&
                                 !approved &&
+                                connection != ComputerConnection.revoked &&
                                 access.status != 'pending' &&
                                 !host.busy
                             ? s.notPaired

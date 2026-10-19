@@ -303,8 +303,6 @@
   "onboardingPendingHint": "請在電腦端 AgentKib 確認此手機的授權。本頁會自動檢查，也可在下方取消",
   "scanHint": "掃描電腦端 AgentKib 遠端存取顯示的 QR Code",
   "invalidQr": "這不是 AgentKib 電腦位址，請掃描遠端存取 QR Code 或手動輸入位址",
-  "cameraUnavailable": "相機無法使用。可在系統設定中允許相機存取，或手動輸入電腦位址",
-  "noSessions": "此電腦暫時沒有會話。取得權限後可在此新增，或先在電腦端 AgentKib 開啟工作區會話，再重新整理",
   "noFilterResults": "目前條件下沒有會話，可顯示全部會話，包含已封存的會話",
   "clearSearch": "清除搜尋",
   "showAll": "顯示全部會話",
@@ -624,5 +622,14 @@
   "copyPath": "複製路徑",
   "executionModeFollower": "跟隨原客戶端",
   "executionModeManaged": "由 AgentKib 託管",
-  "executionModeResume": "待交接給 AgentKib"
+  "executionModeResume": "待交接給 AgentKib",
+  "noSessionsTitle": "此電腦暫時沒有會話",
+  "noSessionsHint": "取得權限後可在此新增，或先在電腦端 AgentKib 開啟工作區會話，再重新整理",
+  "noTitleMatchesHint": "請換一個標題關鍵字或清除搜尋",
+  "cameraUnavailableTitle": "相機無法使用",
+  "cameraUnavailableHint": "可在系統設定中允許相機存取，或手動輸入電腦位址",
+  "hostChangedTitle": "電腦已中斷或切換",
+  "hostChangedHint": "請返回會話清單",
+  "revokedComputerTitle": "電腦端已移除此裝置",
+  "revokedComputerPair": "需要重新掃碼配對"
 }

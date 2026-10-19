@@ -276,10 +276,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
             if (unavailable)
               Expanded(
                 child: widget.fullTextOnly
-                    ? EmptyState(
-                        icon: Icons.lock_outline,
-                        message: s.hostChanged,
-                      )
+                    ? const HostChangedState()
                     : EmptyState(
                         icon: Icons.computer,
                         message: s.selectComputer,
@@ -407,7 +404,23 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
         return EmptyState(icon: Icons.search, message: s.searchTitlesHint);
       }
       if (sessions == null) {
-        return EmptyState(icon: Icons.search_off, message: s.noTitleMatches);
+        return EmptyState(
+          key: const ValueKey('search-no-titles'),
+          icon: Icons.search_off,
+          title: s.noTitleMatches,
+          message: s.noTitleMatchesHint,
+          action: LiquidGlassButton(
+            key: const ValueKey('search-clear-titles'),
+            id: 'search-clear-titles',
+            icon: Icons.close,
+            sfSymbol: 'xmark',
+            label: s.clearSearch,
+            onPressed: () {
+              query.clear();
+              _queryChanged('');
+            },
+          ),
+        );
       }
       return ListView(padding: padding, children: sessions);
     }
@@ -516,8 +529,12 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     return EmptyState(
       icon: Icons.manage_search,
       message: s.noHistoryResults,
-      action: TextButton(
+      action: LiquidGlassButton(
         key: const ValueKey('search-clear'),
+        id: 'search-clear',
+        icon: filtered ? Icons.filter_alt_off_outlined : Icons.close,
+        sfSymbol: filtered ? 'line.3.horizontal.decrease.circle' : 'xmark',
+        label: filtered ? s.clearFilters : s.clearSearch,
         onPressed: () {
           if (filtered) {
             _filtersChanged(_widest);
@@ -527,7 +544,6 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
             setState(() => searched = null);
           }
         },
-        child: Text(filtered ? s.clearFilters : s.clearSearch),
       ),
     );
   }

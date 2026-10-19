@@ -29,6 +29,7 @@ import '../ui/turn_cards.dart';
 import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
 import 'chat_composer.dart';
+import 'composer_strings.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'conversation_status.dart';
@@ -614,9 +615,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               onOpenRequests: _openRequests,
             ),
             if (!controller.valid)
-              Expanded(
-                child: EmptyState(icon: Icons.link_off, message: s.hostChanged),
-              )
+              const Expanded(child: HostChangedState())
             else ...[
               // An outcome the computer did not confirm is shown by the
               // verify card above the composer, with its own action.
@@ -685,7 +684,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: _composer(context),
+                // A conversation that cannot be written to says why in the
+                // composer's place.
+                child: switch (controller.composerAvailability) {
+                  ComposerAvailability.readOnlyProtocol ||
+                  ComposerAvailability.readOnlyHost ||
+                  ComposerAvailability.readOnlyPermission => ComposerNotice(
+                    s.composerStatus(controller.composerAvailability),
+                    key: const ValueKey('composer-read-only'),
+                  ),
+                  _ => _composer(context),
+                },
               ),
             ],
           ],
@@ -1360,7 +1369,7 @@ class _MessageDetails extends StatelessWidget {
           ],
         ),
         body: !valid
-            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
+            ? const HostChangedState()
             : ListView(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpace.gutter,
@@ -1605,7 +1614,7 @@ class _ResourcePickerState extends State<ResourcePicker> {
                 onAction: allowed && changed ? _add : null,
               ),
         body: !c.valid
-            ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
+            ? const HostChangedState()
             : FutureBuilder<SessionResources>(
                 future: data,
                 builder: (context, snapshot) {

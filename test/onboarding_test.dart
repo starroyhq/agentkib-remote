@@ -207,9 +207,12 @@ void main() {
       await _mount(tester, host);
       await tester.tap(find.byKey(const ValueKey('onboarding-manual')));
       await tester.pumpAndSettle();
+      final o = lookupAppLocalizations(const Locale('en'));
       final input = find.byKey(const ValueKey('computer-address'));
       final submit = find.byKey(const ValueKey('computer-address-submit'));
+      final lan = find.byKey(const ValueKey('computer-address-lan'));
       expect(sheetActionEnabled(tester, 'computer-address-submit'), isFalse);
+      expect(find.text(o.addressHint), findsOneWidget);
       for (final value in [
         'example.test',
         'https://synthetic.example.test/?token=test',
@@ -218,15 +221,23 @@ void main() {
         await tester.enterText(input, value);
         await tester.pump();
         expect(sheetActionEnabled(tester, 'computer-address-submit'), isFalse);
-        expect(
-          find.text(lookupAppLocalizations(const Locale('en')).invalidAddress),
-          findsOneWidget,
-        );
+        expect(find.text(o.invalidAddress), findsOneWidget);
+        // The error replaces the explanation.
+        expect(find.text(o.addressHint), findsNothing);
+        expect(lan, findsNothing);
         expect(host.client, isNull);
       }
+      await tester.enterText(input, 'https://synthetic.example.test');
+      await tester.pump();
+      expect(sheetActionEnabled(tester, 'computer-address-submit'), isTrue);
+      expect(find.text(o.addressHint), findsOneWidget);
+      expect(lan, findsNothing);
+      // Plain HTTP on the local network is allowed with a warning.
       await tester.enterText(input, 'http://192.168.1.2:4222');
       await tester.pump();
       expect(sheetActionEnabled(tester, 'computer-address-submit'), isTrue);
+      expect(lan, findsOneWidget);
+      expect(find.text(o.lanWarning), findsOneWidget);
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(find.text('Confirm'), findsOneWidget);
@@ -422,9 +433,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('camera denial and invalid QR retain a manual path', (
-    tester,
-  ) async {
+  /// Fakes the scanner plugin; [authorized] decides whether the camera starts.
+  void mockScanner({required bool authorized}) {
     const method = MethodChannel(
       'dev.steenbakker.mobile_scanner/scanner/method',
     );
@@ -433,8 +443,17 @@ void main() {
     messenger.setMockMethodCallHandler(
       method,
       (call) async => switch (call.method) {
-        'state' => 2,
+        'state' => authorized ? 1 : 2,
         'request' => false,
+        'start' => {
+          'textureId': 1,
+          'size': {'width': 1080.0, 'height': 1920.0},
+          'currentTorchState': -1,
+          'numberOfCameras': 1,
+          'handlesCropAndRotation': true,
+          'naturalDeviceOrientation': 'PORTRAIT_UP',
+          'sensorOrientation': 90,
+        },
         _ => null,
       },
     );
@@ -446,23 +465,22 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     }
     addTearDown(() => messenger.setMockMethodCallHandler(method, null));
+  }
+
+  testWidgets('camera denial explains itself and offers the address', (
+    tester,
+  ) async {
+    mockScanner(authorized: false);
     await _mount(tester, HostRepository(MemorySecrets()));
     await tester.tap(find.byKey(const ValueKey('onboarding-scan')));
     await tester.pumpAndSettle();
-    expect(
-      find.text(lookupAppLocalizations(const Locale('en')).cameraUnavailable),
-      findsOneWidget,
-    );
-    final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
-    scanner.onDetect!(
-      BarcodeCapture(barcodes: [const Barcode(rawValue: 'not-a-computer')]),
-    );
-    await tester.pump();
-    expect(
-      find.text(lookupAppLocalizations(const Locale('en')).invalidQr),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('scanner-manual')));
+    final o = lookupAppLocalizations(const Locale('en'));
+    expect(find.text(o.cameraUnavailableTitle), findsOneWidget);
+    expect(find.text(o.cameraUnavailableHint), findsOneWidget);
+    // Without a camera the scanning hints and buttons step aside.
+    expect(find.text(o.scanTitle), findsNothing);
+    expect(find.byKey(const ValueKey('scanner-actions')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('scanner-enter-address')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('computer-address')), findsOneWidget);
     await tester.enterText(
@@ -479,36 +497,65 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('catalog separates empty and filter states with working actions', (
+  testWidgets('an invalid QR keeps scanning and retains a manual path', (
     tester,
   ) async {
-    late _CatalogClient client;
-    final host = HostRepository(
-      MemorySecrets(),
-      clientFactory: (connection, _, _) => client = _CatalogClient(connection),
-    );
-    await host.connect('https://synthetic.example.test');
-    await _mount(tester, host, location: '/sessions');
+    mockScanner(authorized: true);
+    await _mount(tester, HostRepository(MemorySecrets()));
+    await tester.tap(find.byKey(const ValueKey('onboarding-scan')));
+    await tester.pumpAndSettle();
     final o = lookupAppLocalizations(const Locale('en'));
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('catalog-archive')),
-        matching: find.text('Archived'),
-      ),
+    expect(find.text(o.cameraUnavailableTitle), findsNothing);
+    expect(find.text(o.scanTitle), findsOneWidget);
+    final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
+    scanner.onDetect!(
+      BarcodeCapture(barcodes: [const Barcode(rawValue: 'not-a-computer')]),
     );
+    await tester.pump();
+    expect(find.text(o.invalidQr), findsOneWidget);
+    expect(find.byType(ScannerScreen), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('scanner-manual')));
     await tester.pumpAndSettle();
-    expect(find.text(o.noFilterResults), findsOneWidget);
-    // "Show all" opens the tab that has conversations.
-    await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
-    await tester.pumpAndSettle();
-    expect(find.text('Synthetic conversation'), findsOneWidget);
-    client.empty = true;
-    await host.refresh();
-    await tester.pumpAndSettle();
-    expect(find.text(o.noSessions), findsOneWidget);
-    expect(find.byKey(const ValueKey('catalog-empty-create')), findsOneWidget);
+    expect(find.byKey(const ValueKey('computer-address')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'catalog separates empty and filter states with working actions',
+    (tester) async {
+      late _CatalogClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            client = _CatalogClient(connection),
+      );
+      await host.connect('https://synthetic.example.test');
+      await _mount(tester, host, location: '/sessions');
+      final o = lookupAppLocalizations(const Locale('en'));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('catalog-archive')),
+          matching: find.text('Archived'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(o.noFilterResults), findsOneWidget);
+      // "Show all" opens the tab that has conversations.
+      await tester.tap(find.byKey(const ValueKey('catalog-clear-empty')));
+      await tester.pumpAndSettle();
+      expect(find.text('Synthetic conversation'), findsOneWidget);
+      client.empty = true;
+      await host.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text(o.noSessionsTitle), findsOneWidget);
+      expect(find.text(o.noSessionsHint), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('catalog-empty-refresh')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'history explains initial search and offers wider retry after no hits',

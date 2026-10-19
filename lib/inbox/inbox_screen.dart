@@ -1,5 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../account/auth_screen.dart';
@@ -106,41 +107,24 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                       padding: EdgeInsets.only(top: 64),
                       child: Center(child: CircularProgressIndicator()),
                     )
-                  : const _AllClear(),
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 48),
+                      child: EmptyState(
+                        key: const ValueKey('inbox-all-clear'),
+                        icon: Icons.check_circle_outline,
+                        title: s.allClear,
+                        message: s.allClearHint,
+                        action: LiquidGlassButton(
+                          key: const ValueKey('inbox-refresh'),
+                          id: 'inbox-refresh',
+                          icon: Icons.refresh,
+                          sfSymbol: 'arrow.clockwise',
+                          label: s.refresh,
+                          onPressed: host.busy ? null : _refresh,
+                        ),
+                      ),
+                    ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _AllClear extends StatelessWidget {
-  const _AllClear();
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 64),
-      child: Column(
-        children: [
-          Icon(
-            Icons.check_circle_outline,
-            size: 44,
-            color: colors.textTertiary,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            s.allClear,
-            textAlign: TextAlign.center,
-            style: AppText.sectionTitle.copyWith(color: colors.textPrimary),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            s.allClearHint,
-            textAlign: TextAlign.center,
-            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-          ),
         ],
       ),
     );

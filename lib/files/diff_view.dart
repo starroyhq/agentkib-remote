@@ -281,12 +281,7 @@ class _DiffScreenState extends State<DiffScreen> {
               ],
             ),
             if (!current)
-              Expanded(
-                child: EmptyState(
-                  icon: Icons.lock_outline,
-                  message: s.hostChanged,
-                ),
-              )
+              const Expanded(child: HostChangedState())
             else ...[
               _DiffMeta(
                 file: file,

@@ -3,6 +3,7 @@ import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -156,6 +157,57 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('search-query')), 'zzz');
     await tester.pumpAndSettle();
     expect(find.text('Release notes draft'), findsNothing);
+    expect(find.byKey(const ValueKey('search-no-titles')), findsOneWidget);
+    expect(find.text('No conversation titles match'), findsOneWidget);
+    // Clearing the search empties the field and returns to the hint.
+    await tester.tap(find.byKey(const ValueKey('search-clear-titles')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('search-no-titles')), findsNothing);
+    expect(
+      tester
+          .widget<TextField>(
+            find.descendant(
+              of: find.byKey(const ValueKey('search-query')),
+              matching: find.byType(TextField),
+            ),
+          )
+          .controller!
+          .text,
+      isEmpty,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(EmptyState),
+        matching: find.text('Search conversation titles'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a computer that removed this device asks for a new scan', (
+    tester,
+  ) async {
+    final host = await _mount(tester);
+    (host.client! as FakeHostClient).identity = Access.fromJson({
+      'status': 'ended',
+    });
+    host.synchronizeAccess();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('computer-revoked')), findsOneWidget);
+    expect(
+      find.text('This device was removed on the computer'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('computer-revoked-scan')), findsOneWidget);
+    expect(find.text('All caught up'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('computer-switcher')),
+        matching: find.textContaining('Revoked'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

@@ -218,11 +218,11 @@ void main() {
     expect(find.byType(ScannerScreen), findsOneWidget);
     expect(
       find.text('Scan the QR code in AgentKib’s Remote access on the computer'),
-      findsOneWidget,
+      findsNothing,
     );
     // Without a camera there is no flashlight, but the address remains.
     expect(find.byKey(const ValueKey('scanner-torch')), findsNothing);
-    expect(find.byKey(const ValueKey('scanner-manual')), findsOneWidget);
+    expect(find.byKey(const ValueKey('scanner-enter-address')), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ScannerScreen), findsNothing);

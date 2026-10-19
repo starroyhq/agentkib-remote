@@ -362,8 +362,6 @@
   "onboardingPendingHint": "Approve this phone in AgentKib on the computer. This page checks automatically; you can cancel below",
   "scanHint": "Scan the QR code shown in AgentKib remote access on your computer",
   "invalidQr": "This is not an AgentKib computer address. Scan its remote-access QR code or enter the address manually",
-  "cameraUnavailable": "Camera unavailable. Allow camera access in system settings, or enter the computer address manually",
-  "noSessions": "No conversations on this computer yet. Create one here if allowed, or open a workspace conversation in AgentKib on the computer and refresh",
   "noFilterResults": "No conversations match these filters. Show all conversations to include archived ones",
   "clearSearch": "Clear search",
   "showAll": "Show all conversations",
@@ -946,5 +944,14 @@
   "copyPath": "Copy path",
   "executionModeFollower": "Following the original client",
   "executionModeManaged": "Managed by AgentKib",
-  "executionModeResume": "Ready to hand off to AgentKib"
+  "executionModeResume": "Ready to hand off to AgentKib",
+  "noSessionsTitle": "No conversations on this computer yet",
+  "noSessionsHint": "Create one here if allowed, or open a workspace conversation in AgentKib on the computer and refresh",
+  "noTitleMatchesHint": "Try another title keyword or clear the search",
+  "cameraUnavailableTitle": "Camera unavailable",
+  "cameraUnavailableHint": "Allow camera access in system settings, or enter the computer address manually",
+  "hostChangedTitle": "Computer disconnected or changed",
+  "hostChangedHint": "Return to the conversation list",
+  "revokedComputerTitle": "This device was removed on the computer",
+  "revokedComputerPair": "Scan again to pair"
 }

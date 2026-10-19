@@ -43,6 +43,7 @@ ComputerConnection computerConnection(HostRepository host) {
       host.routeState == ConnectionRouteState.recovering) {
     return ComputerConnection.connecting;
   }
+  if (host.access?.status == 'ended') return ComputerConnection.revoked;
   if (host.requiresAuthorization) return ComputerConnection.pairing;
   if (host.catalogIsStale) return ComputerConnection.offline;
   final access = host.access;

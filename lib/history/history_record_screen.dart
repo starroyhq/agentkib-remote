@@ -209,7 +209,7 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
     if (!history.current || index >= hits.length) {
       return Scaffold(
         appBar: appNavigationBar(context, title: s.historySearch),
-        body: EmptyState(icon: Icons.lock_outline, message: s.hostChanged),
+        body: const HostChangedState(),
       );
     }
     final hit = hits[index], value = record;

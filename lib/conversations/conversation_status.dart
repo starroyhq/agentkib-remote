@@ -336,6 +336,14 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
         false,
         usageTap,
       ),
+      // The composer says why it is read-only; the band keeps showing how
+      // the conversation is doing.
+      ComposerAvailability.readOnlyProtocol ||
+      ComposerAvailability.readOnlyHost ||
+      ComposerAvailability.readOnlyPermission =>
+        controller.live?.status == 'idle' || controller.live == null
+            ? (StatusTone.neutral, s.statusIdle, context0, false, usageTap)
+            : (StatusTone.running, s.running, context0, null, usageTap),
       _ => (
         availability == ComposerAvailability.invalidAttachments
             ? StatusTone.failed

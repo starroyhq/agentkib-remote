@@ -203,7 +203,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
               : null,
         ),
         body: !c.valid
-            ? EmptyState(icon: Icons.link_off, message: s.hostChanged)
+            ? const HostChangedState()
             : !controls.supported || !c.client.supportsControl
             ? EmptyState(icon: Icons.visibility_outlined, message: s.readOnly)
             : RefreshIndicator(

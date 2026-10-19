@@ -93,7 +93,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
           ],
         ),
         body: !model.current
-            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
+            ? const HostChangedState()
             : RefreshIndicator(
                 onRefresh: model.load,
                 child: ListView(
@@ -351,12 +351,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 ],
               ),
               if (!model.current)
-                Expanded(
-                  child: EmptyState(
-                    icon: Icons.lock_outline,
-                    message: s.hostChanged,
-                  ),
-                )
+                const Expanded(child: HostChangedState())
               else ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(

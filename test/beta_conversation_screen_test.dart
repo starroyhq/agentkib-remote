@@ -340,15 +340,35 @@ void main() {
       host.synchronizeAccess();
       client.publish();
       await tester.pumpAndSettle();
+      // Read only replaces the composer with its reason; the status keeps the
+      // turn's state.
       expect(
         find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
+          of: find.byKey(const ValueKey('composer-read-only')),
           matching: find.text(
             'Read only — this device has no sending permission',
           ),
         ),
         findsOneWidget,
       );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Running'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(TextField), findsNothing);
+      expect(_controller(tester).draftText, 'Keep this draft');
+      // The draft comes back with the composer.
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {...client.identity!.device!.json, 'send': true},
+      });
+      host.synchronizeAccess();
+      client.publish();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-read-only')), findsNothing);
       expect(_composer(tester).controller!.text, 'Keep this draft');
       expect(_composer(tester).enabled, true);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -482,7 +502,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(ErrorNotice),
-          matching: find.byTooltip('Refresh'),
+          matching: find.byKey(const ValueKey('error-refresh')),
         ),
       );
       await tester.pumpAndSettle();

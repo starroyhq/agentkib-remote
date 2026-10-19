@@ -239,7 +239,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
               : null,
         ),
         body: !model.current
-            ? EmptyState(icon: Icons.lock_outline, message: s.hostChanged)
+            ? const HostChangedState()
             : Column(
                 children: [
                   if (model.busy) const LinearProgressIndicator(minHeight: 2),

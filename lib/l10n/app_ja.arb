@@ -303,8 +303,6 @@
   "onboardingPendingHint": "コンピュータの AgentKib でこの端末を承認してください。この画面で自動確認します。下からキャンセルできます",
   "scanHint": "コンピュータの AgentKib のリモートアクセス画面にあるQRコードをスキャンしてください",
   "invalidQr": "AgentKib のアドレスではありません。リモートアクセスのQRコードをスキャンするか、手動入力してください",
-  "cameraUnavailable": "カメラを利用できません。システム設定でカメラを許可するか、アドレスを手動入力してください",
-  "noSessions": "このコンピュータにはまだ会話がありません。権限があればここで作成できます。またはコンピュータの AgentKib でワークスペースの会話を開いて更新してください",
   "noFilterResults": "この条件に一致する会話がありません。アーカイブを含むすべての会話を表示できます",
   "clearSearch": "検索をクリア",
   "showAll": "すべての会話を表示",
@@ -624,5 +622,14 @@
   "copyPath": "パスをコピー",
   "executionModeFollower": "元のクライアントに追従",
   "executionModeManaged": "AgentKib が管理",
-  "executionModeResume": "AgentKib への引き継ぎ待ち"
+  "executionModeResume": "AgentKib への引き継ぎ待ち",
+  "noSessionsTitle": "このコンピュータにはまだ会話がありません",
+  "noSessionsHint": "権限があればここで作成できます。またはコンピュータの AgentKib でワークスペースの会話を開いて更新してください",
+  "noTitleMatchesHint": "別のタイトルのキーワードを試すか、検索をクリアしてください",
+  "cameraUnavailableTitle": "カメラを利用できません",
+  "cameraUnavailableHint": "システム設定でカメラを許可するか、アドレスを手動入力してください",
+  "hostChangedTitle": "接続先が変わりました",
+  "hostChangedHint": "会話一覧に戻ってください",
+  "revokedComputerTitle": "コンピュータでこの端末が削除されました",
+  "revokedComputerPair": "再度スキャンしてペアリングしてください"
 }

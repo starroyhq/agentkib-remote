@@ -1,4 +1,5 @@
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/account/about_screen.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/account/account_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
@@ -124,7 +125,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('account-about')));
     await tester.pumpAndSettle();
-    expect(find.byType(LicensePage), findsOneWidget);
+    expect(find.byType(AboutScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -1,3 +1,4 @@
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -11,6 +12,7 @@ import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
@@ -339,20 +341,20 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
   }
 }
 
-bool _validAddress(String value) {
-  if (value.trim().isEmpty || value.length > 500) return false;
+/// The computer [value] names, or null when it is not a valid address.
+HostConnection? _addressConnection(String value) {
+  if (value.trim().isEmpty || value.length > 500) return null;
   try {
-    HostRepository.connection(value);
-    return true;
+    return HostRepository.connection(value);
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
 /// Asks for a computer address typed by hand. Returns the trimmed address.
 Future<String?> showAddressSheet(BuildContext context) => showAppSheet<String>(
   context,
-  title: context.strings.manual,
+  title: context.strings.enterAddress,
   builder: (_) => const _AddressSheet(),
 );
 
@@ -373,9 +375,12 @@ class _AddressSheetState extends State<_AddressSheet> {
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
-    final valid = _validAddress(address.text);
+    final connection = _addressConnection(address.text);
+    final error = address.text.isNotEmpty && connection == null
+        ? s.invalidAddress
+        : null;
+    void submit() => Navigator.pop(context, address.text.trim());
     return AppSheetPage(
-      title: s.manual,
       actions: [
         LiquidGlassAction(
           id: 'computer-address-cancel',
@@ -385,34 +390,38 @@ class _AddressSheetState extends State<_AddressSheet> {
         LiquidGlassAction(
           id: 'computer-address-submit',
           label: s.continueAction,
-          onPressed: valid
-              ? () => Navigator.pop(context, address.text.trim())
-              : null,
+          onPressed: connection == null ? null : submit,
         ),
       ],
       children: [
-        Text(s.addressHint),
-        const SizedBox(height: 16),
-        TextField(
-          key: const ValueKey('computer-address'),
+        AppSheetHeader(icon: Icons.link, title: s.enterAddress),
+        const SizedBox(height: 20),
+        AppTextField(
           controller: address,
+          fieldKey: const ValueKey('computer-address'),
+          label: s.address,
+          // The error says what a valid address looks like, so it replaces
+          // the explanation.
+          helper: error == null ? s.addressHint : null,
+          errorText: error,
+          mono: true,
           autofocus: true,
           keyboardType: TextInputType.url,
-          autocorrect: false,
-          enableSuggestions: false,
+          textInputAction: TextInputAction.go,
           maxLength: 500,
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) {
-            if (valid) Navigator.pop(context, address.text.trim());
+            if (connection != null) submit();
           },
-          decoration: InputDecoration(
-            labelText: s.address,
-            errorText: address.text.isNotEmpty && !valid
-                ? s.invalidAddress
-                : null,
-            errorMaxLines: 4,
-          ),
         ),
+        // Plain HTTP on the local network is allowed but unencrypted.
+        if (connection?.isLan == true)
+          InlineNotice(
+            key: const ValueKey('computer-address-lan'),
+            icon: Icons.lock_open,
+            tone: NoticeTone.warning,
+            text: s.lanWarning,
+          ),
       ],
     );
   }
@@ -468,29 +477,18 @@ class _ScannerScreenState extends State<ScannerScreen> {
         children: [
           MobileScanner(
             controller: _camera,
-            errorBuilder: (context, _) => Center(
-              child: SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.no_photography_outlined,
-                        size: 44,
-                        color: light,
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        s.cameraUnavailable,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodyLarge?.copyWith(color: light),
-                      ),
-                    ],
-                  ),
-                ),
+            errorBuilder: (context, _) => EmptyState(
+              key: const ValueKey('scanner-camera-unavailable'),
+              icon: Icons.no_photography_outlined,
+              title: s.cameraUnavailableTitle,
+              message: s.cameraUnavailableHint,
+              action: LiquidGlassButton(
+                key: const ValueKey('scanner-enter-address'),
+                id: 'scanner-enter-address',
+                icon: Icons.keyboard_outlined,
+                sfSymbol: 'keyboard',
+                label: s.enterAddress,
+                onPressed: _enteringAddress ? null : _manual,
               ),
             ),
             onDetect: (capture) {
@@ -551,57 +549,72 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     ),
                   ),
                 ),
-                const Spacer(flex: 5),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Column(
-                    children: [
-                      Text(
-                        _invalidQr ? s.invalidQr : s.scanTitle,
-                        textAlign: TextAlign.center,
-                        style: AppText.rowTitle.copyWith(
-                          fontSize: 17,
-                          color: light,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        s.scanAuto,
-                        textAlign: TextAlign.center,
-                        style: AppText.rowSubtitle.copyWith(
-                          color: light.withValues(alpha: .7),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Spacer(flex: 2),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
+                // Without a camera the empty state says what to do instead.
+                Expanded(
                   child: ValueListenableBuilder<MobileScannerState>(
                     valueListenable: _camera,
-                    builder: (context, state, _) => LiquidGlassButtonGroup(
-                      key: const ValueKey('scanner-actions'),
-                      actions: [
-                        if (state.torchState != TorchState.unavailable)
-                          LiquidGlassAction(
-                            id: 'scanner-torch',
-                            label: s.flashlight,
-                            icon: state.torchState == TorchState.on
-                                ? Icons.flashlight_off_outlined
-                                : Icons.flashlight_on_outlined,
-                            sfSymbol: state.torchState == TorchState.on
-                                ? 'flashlight.on.fill'
-                                : 'flashlight.off.fill',
-                            onPressed: _camera.toggleTorch,
+                    builder: (context, state, _) => state.error != null
+                        ? const SizedBox.shrink()
+                        : Column(
+                            children: [
+                              const Spacer(flex: 5),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      _invalidQr ? s.invalidQr : s.scanTitle,
+                                      textAlign: TextAlign.center,
+                                      style: AppText.rowTitle.copyWith(
+                                        fontSize: 17,
+                                        color: light,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      s.scanAuto,
+                                      textAlign: TextAlign.center,
+                                      style: AppText.rowSubtitle.copyWith(
+                                        color: light.withValues(alpha: .7),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Spacer(flex: 2),
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 16),
+                                child: LiquidGlassButtonGroup(
+                                  key: const ValueKey('scanner-actions'),
+                                  actions: [
+                                    if (state.torchState !=
+                                        TorchState.unavailable)
+                                      LiquidGlassAction(
+                                        id: 'scanner-torch',
+                                        label: s.flashlight,
+                                        icon: state.torchState == TorchState.on
+                                            ? Icons.flashlight_off_outlined
+                                            : Icons.flashlight_on_outlined,
+                                        sfSymbol:
+                                            state.torchState == TorchState.on
+                                            ? 'flashlight.on.fill'
+                                            : 'flashlight.off.fill',
+                                        onPressed: _camera.toggleTorch,
+                                      ),
+                                    LiquidGlassAction(
+                                      id: 'scanner-manual',
+                                      label: s.enterAddress,
+                                      onPressed: _enteringAddress
+                                          ? null
+                                          : _manual,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                        LiquidGlassAction(
-                          id: 'scanner-manual',
-                          label: s.enterAddress,
-                          onPressed: _enteringAddress ? null : _manual,
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ],

@@ -42,5 +42,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/agents/
+    - assets/app/
   config:
     enable-swift-package-manager: false

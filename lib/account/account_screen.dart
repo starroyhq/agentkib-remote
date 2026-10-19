@@ -26,6 +26,7 @@ import '../ui/sheets.dart';
 import '../ui/toast.dart';
 import '../ui/account_rows.dart';
 import '../ui/form_fields.dart';
+import 'about_screen.dart';
 import 'account_repository.dart';
 import 'account_scope.dart';
 import 'account_strings.dart';
@@ -265,11 +266,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
               icon: Icons.info_outline,
               label: s.aboutLicenses,
               value: version,
-              onTap: () => showLicensePage(
-                context: context,
-                applicationName: 'AgentKib',
-                applicationVersion: version,
-                useRootNavigator: true,
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
               ),
             ),
           ],
