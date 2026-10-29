@@ -29,7 +29,10 @@ class InboxItems extends StatelessWidget {
     for (final controller in inbox.sessions) {
       final live = controller.live;
       if (live == null) {
-        if (controller.error != null && !controller.loading) {
+        // A conversation that was only being checked is not waiting.
+        if (controller.error != null &&
+            !controller.loading &&
+            !inbox.checking(controller)) {
           cards.add(
             _FailedCard(
               key: ValueKey(('failed', controller.session.id)),

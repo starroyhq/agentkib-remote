@@ -6,6 +6,7 @@ import 'package:agentkib_remote/conversations/approval_choices.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_controller.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -14,14 +15,23 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-Map<String, Object?> _session(String id, String title) => {
+/// A catalog row; [pending] null leaves the mark out, as current computers do.
+Map<String, Object?> _session(
+  String id,
+  String title, {
+  bool? pending = true,
+  String updated = '2026-10-15T08:00:00Z',
+  bool archived = false,
+  String availability = 'readable',
+}) => {
   'id': id,
   'workspace_id': 'workspace-test',
   'agent': 'codex',
   'title': title,
-  'availability': 'readable',
-  'pendingInteraction': true,
-  'updatedAt': '2026-10-15T08:00:00Z',
+  'availability': availability,
+  'pendingInteraction': ?pending,
+  'updated_at': updated,
+  'archived': archived,
 };
 
 Map<String, Object?> _approval(String id) => {
@@ -101,14 +111,25 @@ class _InboxClient extends FakeHostClient {
   final calls = <_Call>[];
   final pendingEntries = <PendingControl>[];
   Completer<void>? liveGate;
-  Object? approveFailure;
+  Object? approveFailure, liveFailure;
+
+  /// The catalog's mark for the two default rows.
+  bool? mark = true;
+
+  /// Replaces the default rows.
+  List<Map<String, Object?>>? sessions;
+
+  LiveState liveOf(String id) =>
+      lives[id] ?? LiveState.fromJson({...idleLive().json, 'sessionId': id});
 
   @override
   Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
-    'sessions': [
-      _session('approve-session', 'Rebuild iOS'),
-      _session('question-session', 'Navigation style'),
-    ],
+    'sessions':
+        sessions ??
+        [
+          _session('approve-session', 'Rebuild iOS', pending: mark),
+          _session('question-session', 'Navigation style', pending: mark),
+        ],
     'workspaces': [
       {'id': 'workspace-test', 'name': 'Synthetic'},
     ],
@@ -120,7 +141,8 @@ class _InboxClient extends FakeHostClient {
   Future<LiveState> live(String sessionId) async {
     sessionLiveReads[sessionId] = (sessionLiveReads[sessionId] ?? 0) + 1;
     await liveGate?.future;
-    return lives[sessionId]!;
+    if (liveFailure case final failure?) throw failure;
+    return liveOf(sessionId);
   }
 
   @override
@@ -132,13 +154,17 @@ class _InboxClient extends FakeHostClient {
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) {
     if (sessionId.isEmpty) return const Stream.empty();
+    // A computer that fails live reads stays silent on the stream too.
+    if (liveFailure != null) {
+      return StreamController<ConversationUpdate>().stream;
+    }
     late final StreamController<ConversationUpdate> stream;
     stream = StreamController<ConversationUpdate>(
       onListen: () => stream.add(
         ConversationUpdate(
           state: ConversationState(
             sessionId: sessionId,
-            live: lives[sessionId],
+            live: liveOf(sessionId),
             ready: true,
           ),
           event: const HostEvent(type: 'session-ready'),
@@ -484,6 +510,142 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  group('a computer that does not report waiting conversations', () {
+    testWidgets('has its newest conversations checked for requests', (
+      tester,
+    ) async {
+      await _mount(tester, setup: (client) => client.mark = null);
+      expect(find.text('flutter build ios'), findsOneWidget);
+      expect(find.text('Which navigation style?'), findsOneWidget);
+      expect(_badge('2'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('inbox-unreported')),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(InboxScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.byKey(const ValueKey('inbox-unreported')), findsOneWidget);
+      // The conversation list marks what the inbox read live.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.text('Conversations'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('session:approve-session')),
+          matching: find.text('Needs you'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('counts a checked conversation only for a real request', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        setup: (client) {
+          client.mark = null;
+          client.lives.updateAll(
+            (_, live) => LiveState.fromJson({
+              ...live.json,
+              'approvals': [],
+              'questions': [],
+            }),
+          );
+        },
+      );
+      expect(find.text('All caught up'), findsOneWidget);
+      expect(
+        find.text(
+          "This computer doesn't report which conversations need you, "
+          'so only the 6 most recent are checked',
+        ),
+        findsOneWidget,
+      );
+      expect(_badge('1'), findsNothing);
+      expect(_badge('2'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed check is not shown as waiting', (tester) async {
+      await _mount(
+        tester,
+        setup: (client) {
+          client.mark = null;
+          client.liveFailure = const ApiException('timeout');
+        },
+      );
+      expect(
+        find.textContaining('Needs you', findRichText: true),
+        findsNothing,
+      );
+      expect(find.text('All caught up'), findsOneWidget);
+      expect(_badge('1'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('only the newest readable conversations are checked', (
+      tester,
+    ) async {
+      final (_, client) = await _mount(
+        tester,
+        setup: (client) => client.sessions = [
+          for (var day = 10; day < 18; day++)
+            _session(
+              'day-$day',
+              'Day $day',
+              pending: null,
+              updated: '2026-10-${day}T08:00:00Z',
+            ),
+          _session(
+            'archived',
+            'Archived',
+            pending: null,
+            updated: '2026-10-19T08:00:00Z',
+            archived: true,
+          ),
+          _session(
+            'metadata-only',
+            'Metadata only',
+            pending: null,
+            updated: '2026-10-19T08:00:00Z',
+            availability: 'metadata-only',
+          ),
+        ],
+      );
+      expect(client.sessionLiveReads.keys.toSet(), {
+        for (var day = 12; day < 18; day++) 'day-$day',
+      });
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('a computer that reports nothing waiting is not checked', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) => client.mark = false,
+    );
+    expect(client.sessionLiveReads, isEmpty);
+    expect(find.text('All caught up'), findsOneWidget);
+    expect(
+      find.text('Approvals and questions from this computer will appear here'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('inbox-unreported')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

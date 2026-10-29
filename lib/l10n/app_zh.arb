@@ -631,5 +631,6 @@
   "hostChangedTitle": "电脑已断开或切换",
   "hostChangedHint": "请返回会话列表",
   "revokedComputerTitle": "电脑端已移除此设备",
-  "revokedComputerPair": "需要重新扫码配对"
+  "revokedComputerPair": "需要重新扫码配对",
+  "inboxUnreported": "这台电脑不报告哪些会话需要你处理，这里只检查最近的 {count} 个会话"
 }

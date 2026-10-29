@@ -10,6 +10,7 @@ import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/connection_route_label.dart';
+import '../inbox/inbox_controller.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -206,6 +207,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   @override
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider), s = context.strings;
+    final waiting = ref.watch(inboxProvider).waitingSessionIds;
     navigateWhenApproved(host);
     if (!host.hasCatalogSnapshot) {
       return Column(
@@ -425,10 +427,15 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                         title: item.title.isEmpty ? item.id : item.title,
                         agent: item.agent,
                         // The catalog reports only whether a conversation
-                        // waits for the person; other states need its live
-                        // state and are not shown here.
+                        // waits for the person, and only when the computer
+                        // observes it; the inbox adds what it read live.
+                        // Other states need the live state and are not
+                        // shown here.
                         status:
-                            live && item.pendingInteraction && !item.archived
+                            live &&
+                                (item.pendingInteraction ||
+                                    waiting.contains(item.id)) &&
+                                !item.archived
                             ? AppStatus.waiting
                             : null,
                         meta: [

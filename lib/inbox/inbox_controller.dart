@@ -35,6 +35,12 @@ class InboxDone {
 /// live read, one capability read, one pending reconciliation and one event
 /// stream. The set follows the catalog, which the computer invalidates when
 /// controls change; resuming the app and pulling to refresh reload them.
+///
+/// The catalog marks a waiting conversation only when the computer observes
+/// it live, and current computers leave the mark out altogether. Without it
+/// the inbox checks the newest readable conversations itself, within the
+/// same [limit]: a checked conversation counts and shows only once its live
+/// state holds an approval or a question.
 class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   InboxController(this.host) {
     host.addListener(_sync);
@@ -51,6 +57,10 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   final _doneTimers = <Object, Timer>{};
   int? _generation;
   int _waiting = 0;
+
+  /// Followed conversations the computer did not report on.
+  final _checking = <String>{};
+  bool _unreported = false;
   bool _foreground = true;
   bool _disposed = false;
 
@@ -60,6 +70,30 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// Waiting conversations beyond [limit], handled from the conversation.
   int get overflow => _waiting > limit ? _waiting - limit : 0;
 
+  /// The computer did not report whether some conversations wait for you, so
+  /// only the newest of them are checked.
+  bool get unreported => _unreported;
+
+  /// Whether [controller] follows a conversation only to check it.
+  bool checking(ConversationController controller) =>
+      _checking.contains(controller.session.id);
+
+  /// Conversations whose live state holds an open approval or question, for
+  /// lists that cannot rely on the catalog's mark.
+  Set<String> get waitingSessionIds => {
+    for (final c in _sessions.values)
+      if (_hasOpenRequest(c)) c.session.id,
+  };
+
+  bool _hasOpenRequest(ConversationController c) {
+    bool open(Object requestId) =>
+        !_done.containsKey((c.session.id, requestId));
+    final live = c.live;
+    return live != null &&
+        (live.approvals.any((v) => open(v.requestId)) ||
+            live.questions.any((v) => open(v.requestId)));
+  }
+
   /// Whether there is anything to show under "Needs you".
   bool get hasItems =>
       _done.isNotEmpty ||
@@ -67,7 +101,8 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       overflow > 0 ||
       _sessions.values.any(
         (c) => c.live == null
-            ? c.error != null
+            // A conversation that was only being checked is not waiting.
+            ? c.error != null && !checking(c)
             : c.live!.approvals.isNotEmpty || c.live!.questions.isNotEmpty,
       );
 
@@ -86,7 +121,9 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       host.pending.length +
       _sessions.values.fold<int>(0, (sum, c) {
         final live = c.live;
-        if (live == null) return sum + (c.valid && c.error == null ? 1 : 0);
+        if (live == null) {
+          return sum + (c.valid && c.error == null && !checking(c) ? 1 : 0);
+        }
         bool open(Object requestId) =>
             !_done.containsKey((c.session.id, requestId));
         return sum +
@@ -109,22 +146,32 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       _notify();
       return;
     }
-    final waiting =
-        (host.catalog?.sessions ?? const <SessionSummary>[])
+    int newest(SessionSummary a, SessionSummary b) =>
+        (b.updatedAt ?? DateTime(1970)).compareTo(
+          a.updatedAt ?? DateTime(1970),
+        );
+    final visible = (host.catalog?.sessions ?? const <SessionSummary>[]).where(
+      (v) => isSessionVisible(v) && !host.isSessionExcluded(v.id),
+    );
+    final waiting = visible.where((v) => v.pendingInteraction).toList()
+      ..sort(newest);
+    final unreported =
+        visible
             .where(
-              (v) =>
-                  v.pendingInteraction &&
-                  isSessionVisible(v) &&
-                  !host.isSessionExcluded(v.id),
+              (v) => !v.reportsPendingInteraction && v.readable && !v.archived,
             )
             .toList()
-          ..sort(
-            (a, b) => (b.updatedAt ?? DateTime(1970)).compareTo(
-              a.updatedAt ?? DateTime(1970),
-            ),
-          );
+          ..sort(newest);
     _waiting = waiting.length;
-    final keep = {for (final v in waiting.take(limit)) v.id: v};
+    _unreported = unreported.isNotEmpty;
+    final followed = [...waiting, ...unreported].take(limit);
+    final keep = {for (final v in followed) v.id: v};
+    _checking
+      ..clear()
+      ..addAll([
+        for (final v in followed)
+          if (!v.reportsPendingInteraction) v.id,
+      ]);
     for (final id in _sessions.keys.toList()) {
       if (!keep.containsKey(id) || !_sessions[id]!.valid) {
         _sessions.remove(id)!
@@ -164,6 +211,8 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _doneTimers.clear();
     _done.clear();
     _waiting = 0;
+    _checking.clear();
+    _unreported = false;
   }
 
   void _notify() {

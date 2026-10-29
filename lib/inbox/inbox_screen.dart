@@ -101,6 +101,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             currentComputerSection(host)
           else if (connected) ...[
             InboxItems(inbox: inbox),
+            if (inbox.hasItems && inbox.unreported)
+              Text(
+                s.inboxUnreported(InboxController.limit),
+                key: const ValueKey('inbox-unreported'),
+                style: AppText.rowSubtitle.copyWith(
+                  color: AppColors.of(context).textSecondary,
+                ),
+              ),
             if (!inbox.hasItems)
               inbox.loading
                   ? const Padding(
@@ -113,7 +121,11 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                         key: const ValueKey('inbox-all-clear'),
                         icon: Icons.check_circle_outline,
                         title: s.allClear,
-                        message: s.allClearHint,
+                        // Without the computer's report, "all clear" covers
+                        // only the conversations that were checked.
+                        message: inbox.unreported
+                            ? s.inboxUnreported(InboxController.limit)
+                            : s.allClearHint,
                         action: LiquidGlassButton(
                           key: const ValueKey('inbox-refresh'),
                           id: 'inbox-refresh',

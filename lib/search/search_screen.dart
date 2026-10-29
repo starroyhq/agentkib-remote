@@ -12,6 +12,7 @@ import '../history/history_controller.dart';
 import '../history/history_record_screen.dart';
 import '../history/history_widgets.dart';
 import '../hosts/host_repository.dart';
+import '../inbox/inbox_controller.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
@@ -26,8 +27,10 @@ class SearchScreen extends ConsumerWidget {
   const SearchScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      SearchView(host: ref.watch(hostProvider));
+  Widget build(BuildContext context, WidgetRef ref) => SearchView(
+    host: ref.watch(hostProvider),
+    waiting: ref.watch(inboxProvider).waitingSessionIds,
+  );
 }
 
 /// One search page: conversation titles from the catalog, or the history
@@ -46,9 +49,14 @@ class SearchView extends StatefulWidget {
     this.fullTextOnly = false,
     this.selectReference = false,
     this.initialQuery,
+    this.waiting = const {},
   });
   final HostRepository host;
   final bool fullTextOnly, selectReference;
+
+  /// Conversations the inbox found waiting in their live state, marked like
+  /// the ones the catalog reports.
+  final Set<String> waiting;
 
   /// Searched for as soon as the computer reports that search is available.
   final String? initialQuery;
@@ -374,7 +382,8 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                     agent: item.agent,
                     status:
                         !widget.host.catalogIsStale &&
-                            item.pendingInteraction &&
+                            (item.pendingInteraction ||
+                                widget.waiting.contains(item.id)) &&
                             !item.archived
                         ? AppStatus.waiting
                         : null,

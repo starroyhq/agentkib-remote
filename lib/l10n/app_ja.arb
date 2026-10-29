@@ -631,5 +631,6 @@
   "hostChangedTitle": "接続先が変わりました",
   "hostChangedHint": "会話一覧に戻ってください",
   "revokedComputerTitle": "コンピュータでこの端末が削除されました",
-  "revokedComputerPair": "再度スキャンしてペアリングしてください"
+  "revokedComputerPair": "再度スキャンしてペアリングしてください",
+  "inboxUnreported": "このコンピュータは対応が必要な会話を報告しないため、最近の {count} 件の会話だけを確認しています"
 }

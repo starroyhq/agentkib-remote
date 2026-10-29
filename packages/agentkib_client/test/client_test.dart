@@ -6,6 +6,27 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 void main() {
+  test('a missing waiting mark is unknown, not false', () {
+    SessionSummary row(Map<String, Object?> extra) => SessionSummary.fromJson({
+      'id': 'session',
+      'workspace_id': 'workspace',
+      'agent': 'codex',
+      'availability': 'readable',
+      ...extra,
+    });
+    expect(row({}).pendingInteraction, isFalse);
+    expect(row({}).reportsPendingInteraction, isFalse);
+    expect(
+      row({'pendingInteraction': false}).reportsPendingInteraction,
+      isTrue,
+    );
+    expect(row({'pendingInteraction': true}).pendingInteraction, isTrue);
+    expect(
+      row({'pendingInteraction': 'yes'}).reportsPendingInteraction,
+      isFalse,
+    );
+  });
+
   test('HTTPS origin validation and private LAN allowlist', () {
     for (final value in [
       'http://host.invalid',

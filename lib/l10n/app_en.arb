@@ -953,5 +953,13 @@
   "hostChangedTitle": "Computer disconnected or changed",
   "hostChangedHint": "Return to the conversation list",
   "revokedComputerTitle": "This device was removed on the computer",
-  "revokedComputerPair": "Scan again to pair"
+  "revokedComputerPair": "Scan again to pair",
+  "inboxUnreported": "This computer doesn't report which conversations need you, so only the {count} most recent are checked",
+  "@inboxUnreported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

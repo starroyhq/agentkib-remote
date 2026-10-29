@@ -210,6 +210,11 @@ class SessionSummary extends WireModel {
   bool get archived => flag('archived');
   bool get sidechain => flag('sidechain');
   bool get pendingInteraction => flag('pendingInteraction');
+
+  /// Whether the computer reported [pendingInteraction] at all. It is present
+  /// only for conversations the computer observes live, and current
+  /// computers leave it out entirely; absent means unknown, not false.
+  bool get reportsPendingInteraction => json['pendingInteraction'] is bool;
   int? get messageCount => optionalInt('message_count');
   String? get origin => optionalString('origin');
   String? get gitBranch => optionalString('git_branch');

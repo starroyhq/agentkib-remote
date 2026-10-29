@@ -26,9 +26,13 @@ SessionSummary _session(String? origin, {bool fork = false}) =>
       if (fork) 'forked_from_session_id': 'parent-session',
     });
 
+// The computer reports the row as not waiting, so the inbox leaves it alone
+// and every read counted here comes from the route under test.
 ConversationCatalog _catalog(SessionSummary session) =>
     ConversationCatalog.fromJson({
-      'sessions': [session.json],
+      'sessions': [
+        {...session.json, 'pendingInteraction': false},
+      ],
       'workspaces': [
         {'id': 'workspace-test', 'name': 'Synthetic'},
       ],

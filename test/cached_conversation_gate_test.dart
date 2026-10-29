@@ -31,9 +31,13 @@ SessionSummary _session({String title = 'Cached title', String? origin}) =>
       'origin': ?origin,
     });
 
+// The computer reports the row as not waiting, so the inbox leaves it alone
+// and every read counted here comes from the route under test.
 ConversationCatalog _catalog(SessionSummary? session) =>
     ConversationCatalog.fromJson({
-      'sessions': [if (session != null) session.json],
+      'sessions': [
+        if (session != null) {...session.json, 'pendingInteraction': false},
+      ],
       'workspaces': [
         {'id': 'workspace-test', 'name': 'Synthetic'},
       ],
