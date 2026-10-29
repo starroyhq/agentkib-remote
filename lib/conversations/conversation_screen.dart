@@ -1474,8 +1474,8 @@ String attachmentMime(String name) =>
 /// "More". It is part of the body rather than a fixed-height app bar, so it
 /// grows with the text instead of cutting it. [actions] receives the
 /// capsule's context so menus can anchor to it.
-/// One transcript entry: either a run of items drawn as a message card or a
-/// folded tool group, or a turn's file summary.
+/// 一条转录条目：要么是一组渲染为消息卡片或折叠工具组的条目，
+/// 要么是某一轮的文件汇总。
 class _TranscriptBlock {
   _TranscriptBlock.row(this.items) : files = false;
   _TranscriptBlock.files(this.items) : files = true;

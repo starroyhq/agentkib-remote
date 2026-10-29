@@ -658,7 +658,7 @@ void main() {
       find.descendant(of: row, matching: find.text('2s')),
       findsOneWidget,
     );
-    // Failed rows open themselves so the output is visible at once.
+    // 失败的行会自动展开，输出一目了然。
     expect(
       find.descendant(of: row, matching: find.byType(ToolDetailBody)),
       findsOneWidget,
@@ -695,7 +695,7 @@ void main() {
     expect(find.descendant(of: row, matching: find.text('Edit')), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('+2')), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('-1')), findsOneWidget);
-    // Not failed, so it stays collapsed until tapped.
+    // 未失败，因此在点击前保持折叠。
     expect(find.byType(DiffPreview), findsNothing);
     await tester.tap(find.text('apply_patch'));
     await tester.pumpAndSettle();

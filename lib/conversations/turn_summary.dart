@@ -178,9 +178,8 @@ String appendToDraft(String draft, String text) {
   return draft.endsWith('\n') ? '$draft$text' : '$draft\n$text';
 }
 
-/// Splits items into turns: by turn ID when present, otherwise falling back
-/// to "after the last message from the person". Each turn keeps its items in
-/// order; a turn's file summary is drawn after its last item.
+/// 将条目拆分成轮次：优先按 turn ID 拆分，否则回退到「以对方的最后一条消息为界」。
+/// 每一轮都按原顺序保留其条目；该轮的文件汇总绘制在其最后一个条目之后。
 List<List<ConversationItem>> conversationTurns(List<ConversationItem> items) {
   final turns = <List<ConversationItem>>[];
   for (final item in items) {

@@ -262,7 +262,7 @@ void main() {
         turnMeta: {'duration_ms': 5000},
       ),
     ])!;
-    // The reported duration wins over the 12 minutes the timestamps imply.
+    // 上报的用时优先于时间戳推算出的 12 分钟。
     expect(facts.duration, const Duration(milliseconds: 5000));
   });
 
@@ -308,7 +308,7 @@ void main() {
     expect(files[0].truncated, isFalse);
     expect((files[1].added, files[1].removed), (1, 0));
     expect(files[1].previews, isEmpty);
-    // No preview means the file is listed but cannot be expanded.
+    // 没有预览意味着文件会被列出但无法展开。
     expect(files[1].truncated, isTrue);
   });
 
