@@ -254,6 +254,123 @@ class ConversationItem extends WireModel {
   bool get truncated => flag('truncated');
   bool get ephemeral => flag('ephemeral');
   DateTime? get timestamp => dateValue(json['timestamp']);
+
+  /// 结构化工具详情（`tool-summary` 项携带）。旧 host 不带该字段时返回 null，
+  /// 上层沿用旧的工具名/状态折叠路径。
+  ConversationToolDetail? get tool =>
+      object('tool', ConversationToolDetail.fromJson);
+
+  /// 每轮用时/结果元数据，由该轮任意一项携带；缺失时返回 null。
+  ConversationTurnMeta? get turnMeta =>
+      object('turn_meta', ConversationTurnMeta.fromJson);
+}
+
+/// 工具详情里的一个显示位置：工作区内为相对路径，家目录下为 `~/…`。
+class ConversationToolLocation extends WireModel {
+  ConversationToolLocation.fromJson(super.value);
+  String get path => string('path');
+  int? get line => optionalInt('line');
+}
+
+/// `tool.content` 的一个条目，按 `type` 键分发为 text/terminal/diff 三态。
+/// 未知 type 由 [fromJson] 返回 null，交由上层忽略（与 TS 一致）。
+abstract class ConversationToolContent extends WireModel {
+  ConversationToolContent._(super.value);
+  bool get truncated => flag('truncated');
+
+  static ConversationToolContent? fromJson(JsonMap value) {
+    switch (value['type']) {
+      case 'text':
+        return ConversationToolTextContent._(value);
+      case 'terminal':
+        return ConversationToolTerminalContent._(value);
+      case 'diff':
+        return ConversationToolDiffContent._(value);
+      default:
+        return null;
+    }
+  }
+}
+
+/// 文本内容：`label` 标注输入/输出（input|output），`text` 为文本正文。
+class ConversationToolTextContent extends ConversationToolContent {
+  ConversationToolTextContent._(super.value) : super._();
+  String? get label => optionalString('label');
+  String get text => string('text');
+}
+
+/// 终端内容：命令、输出末尾与退出码。`exit_code` 可为 null，`hasExitCode`
+/// 用于区分「显式为 null」与「字段缺失」。
+class ConversationToolTerminalContent extends ConversationToolContent {
+  ConversationToolTerminalContent._(super.value) : super._();
+  String? get command => optionalString('command');
+  String? get output => optionalString('output');
+  bool get hasExitCode => json.containsKey('exit_code');
+  int? get exitCode => optionalInt('exit_code');
+}
+
+/// 差异内容：文件路径、变更类型与增删行数，含有界、已脱敏的预览。
+class ConversationToolDiffContent extends ConversationToolContent {
+  ConversationToolDiffContent._(super.value) : super._();
+  String get path => string('path');
+  String get change => string('change');
+  String? get movePath => optionalString('move_path');
+  int get added => integer('added');
+  int get removed => integer('removed');
+  String? get preview => optionalString('preview');
+}
+
+/// MCP 工具标识：`server · tool`。
+class ConversationToolMcp extends WireModel {
+  ConversationToolMcp.fromJson(super.value);
+  String get server => string('server');
+  String get tool => string('tool');
+}
+
+/// 子代理活动：动作与可选名称。
+class ConversationToolAgent extends WireModel {
+  ConversationToolAgent.fromJson(super.value);
+  String get action => string('action');
+  String? get name => optionalString('name');
+}
+
+/// `tool-summary` 项的结构化详情，形状对齐 ACP ToolCall。
+class ConversationToolDetail extends WireModel {
+  ConversationToolDetail.fromJson(super.value);
+  String get kind => string('kind');
+  String? get title => optionalString('title');
+  List<ConversationToolLocation> get locations => list(
+    'locations',
+    (v) => ConversationToolLocation.fromJson(jsonObject(v)),
+  );
+
+  /// 解析 content 列表，忽略 type 未知（[ConversationToolContent.fromJson]
+  /// 返回 null）的条目。
+  List<ConversationToolContent> get content {
+    final value = json['content'];
+    if (value == null) return const [];
+    if (value is! List) throw const FormatException('Invalid content');
+    final parsed = <ConversationToolContent>[];
+    for (final entry in value) {
+      final item = ConversationToolContent.fromJson(jsonObject(entry));
+      if (item != null) parsed.add(item);
+    }
+    return List.unmodifiable(parsed);
+  }
+
+  int? get children => optionalInt('children');
+  ConversationToolMcp? get mcp => object('mcp', ConversationToolMcp.fromJson);
+  ConversationToolAgent? get agent =>
+      object('agent', ConversationToolAgent.fromJson);
+  bool get truncated => flag('truncated');
+}
+
+/// 每轮用时/结果元数据：`duration_ms` 毫秒，`outcome` 为
+/// completed|aborted|failed。
+class ConversationTurnMeta extends WireModel {
+  ConversationTurnMeta.fromJson(super.value);
+  int? get durationMs => optionalInt('duration_ms');
+  String? get outcome => optionalString('outcome');
 }
 
 class ConversationEventPage extends WireModel {
