@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/widgets.dart';
@@ -30,10 +31,12 @@ class InboxDone {
 /// expected revision and the pending-control store. Nothing here retries a
 /// control; an unknown outcome leaves a pending control to verify.
 ///
-/// At most [limit] conversations are followed, newest first. Each costs one
-/// live read, one capability read, one pending reconciliation and one event
-/// stream. The set follows the catalog, which the computer invalidates when
-/// controls change; resuming the app and pulling to refresh reload them.
+/// 最多关注 [limit] 个会话，按新到旧。每个会话读一次实时状态、一次能力和一次
+/// 待确认控制，不开事件流：电脑对每台设备只给两条流，留给目录和正在看的会话。
+/// 目录流报告变化（[HostRepository.catalogChanges]）时重读已关注会话的实时
+/// 状态（两轮至少隔 [rereadInterval]，每轮只核对一次待确认控制的回执），在这里
+/// 做出决定或回答后重读那一个会话，读失败的会话各自按退避再读；回到前台和下拉
+/// 刷新时重新加载。
 ///
 /// The catalog marks a waiting conversation only when the computer observes
 /// it live, and current computers leave the mark out altogether. Without it
@@ -50,11 +53,32 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   static const limit = 6;
   static const doneDuration = Duration(seconds: 3);
 
+  /// 两轮重读之间至少隔这么久。有会话在跑时电脑大约每 2 秒报告一次目录变化，
+  /// 而它对每台设备每分钟只接受 180 个请求；间隔内再来的变化合并成间隔结束时
+  /// 的一轮。读失败的会话也按它重试，每个会话各算各的：这个会话失败后隔这么久
+  /// 再读，仍失败就把间隔翻倍，最多 8 倍（5、10、20、40 秒），这个会话读成功后
+  /// 恢复，别的会话一直失败不影响它。到期的重试同样守两轮之间的间隔，间隔内
+  /// 到期的推迟到间隔结束，合并成一轮。
+  static const rereadInterval = Duration(seconds: 5);
+
   final HostRepository host;
   final _sessions = <String, ConversationController>{};
   final _done = <Object, InboxDone>{};
   final _doneTimers = <Object, Timer>{};
   int? _generation;
+
+  /// 上次处理过的 [HostRepository.catalogChanges]。
+  int? _changes;
+
+  /// 上一轮重读后的间隔。间隔内又有变化时 [_rereadPending] 为真。
+  Timer? _rereadCooldown;
+  bool _rereadPending = false;
+
+  /// 上次读失败、等着重试的会话，按会话 ID 各记各的退避。
+  final _failed = <String, _Retry>{};
+
+  /// 重试已经到期、但还在间隔内的会话，间隔结束时一起重读。
+  final _retryDue = <String>{};
   int _waiting = 0;
 
   /// Followed conversations the computer did not report on.
@@ -171,8 +195,12 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
         for (final v in followed)
           if (!v.reportsPendingInteraction) v.id,
       ]);
+    // 电脑报告了变化：已关注的会话重读实时状态，新关注的照常加载。
+    final changed = _changes != null && _changes != host.catalogChanges;
+    _changes = host.catalogChanges;
     for (final id in _sessions.keys.toList()) {
       if (!keep.containsKey(id) || !_sessions[id]!.valid) {
+        _forget(id);
         _sessions.remove(id)!
           ..removeListener(_notify)
           ..dispose();
@@ -186,15 +214,126 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
           host,
           entry.value,
           loadHistory: false,
+          watch: false,
         )..addListener(_notify);
-        if (_foreground) unawaited(controller.initialize());
+        if (_foreground) _track(controller, controller.initialize());
       }
       next[entry.key] = controller;
     }
     _sessions
       ..clear()
       ..addAll(next);
+    if (changed) _reread();
     _notify();
+  }
+
+  /// 电脑报告了变化：重读所有关注的会话，两轮至少隔 [rereadInterval]。
+  void _reread() {
+    if (_disposed || !_foreground) return;
+    if (_rereadCooldown != null) {
+      _rereadPending = true;
+      return;
+    }
+    _round(_sessions.values.toList());
+  }
+
+  /// 重读重试已经到期的会话，同样守两轮之间的间隔：还在间隔内时它们留在
+  /// [_retryDue] 里，间隔结束时一起重读。
+  void _retry() {
+    if (_disposed || !_foreground || _rereadCooldown != null) return;
+    final due = [for (final id in _retryDue) ?_sessions[id]];
+    if (due.isNotEmpty) _round(due);
+  }
+
+  /// 开始一轮重读，之后 [rereadInterval] 内不开下一轮；一轮全量重读也包括了
+  /// 重试已经到期的会话。
+  void _round(List<ConversationController> controllers) {
+    _rereadPending = false;
+    _retryDue.clear();
+    _rereadCooldown = Timer(rereadInterval, () {
+      _rereadCooldown = null;
+      if (_rereadPending) {
+        _reread();
+      } else if (_retryDue.isNotEmpty) {
+        _retry();
+      }
+    });
+    unawaited(_read(controllers));
+  }
+
+  /// 待确认控制的回执按整台设备核对，每轮只核对一次，各会话再读本地记录和
+  /// 实时状态。核对只查回执，绝不重发；核对失败时待确认项保留到下一轮。
+  Future<void> _read(List<ConversationController> controllers) async {
+    final client = host.client, generation = host.generation;
+    if (client == null) return;
+    try {
+      if ((await client.pendingControls()).isNotEmpty) {
+        await client.reconcilePending();
+        // 待核对卡片和角标用的是电脑这一层的记录。
+        unawaited(host.refreshPending().catchError((Object _) {}));
+      }
+    } catch (_) {
+      // 不妨碍读实时状态。
+    }
+    if (_disposed || !_foreground || generation != host.generation) return;
+    for (final controller in controllers) {
+      if (controller.valid) _track(controller, controller.refreshLive());
+    }
+  }
+
+  /// [read] 结束后记下 [controller] 读得怎样：读失败的按退避重试（见
+  /// [rereadInterval]），读成功的移出重试。
+  void _track(ConversationController controller, Future<void> read) {
+    unawaited(
+      read.catchError((Object _) {}).whenComplete(() => _settled(controller)),
+    );
+  }
+
+  void _settled(ConversationController controller) {
+    final id = controller.session.id;
+    if (_disposed ||
+        !_foreground ||
+        !controller.valid ||
+        !identical(_sessions[id], controller)) {
+      return;
+    }
+    // 还在加载的会话结果未定，等那次读结束再记；已在重试的照旧重试。
+    if (controller.loading) return;
+    if (controller.error == null) {
+      _forget(id);
+      return;
+    }
+    // 已有计时器的照旧等它；次数在到期时才加，所以期间的全量重读失败不会
+    // 把间隔拉长。
+    final retry = _failed.putIfAbsent(id, _Retry.new);
+    retry.timer ??= Timer(rereadInterval * (1 << min(retry.count, 3)), () {
+      retry
+        ..timer = null
+        ..count += 1;
+      _retryDue.add(id);
+      _retry();
+    });
+  }
+
+  /// [id] 读成功了或不再关注：不再重试，次数归零。
+  void _forget(String id) {
+    _failed.remove(id)?.timer?.cancel();
+    _retryDue.remove(id);
+  }
+
+  void _stopRetries() {
+    for (final retry in _failed.values) {
+      retry.timer?.cancel();
+    }
+    _failed.clear();
+    _retryDue.clear();
+  }
+
+  void _stopRereads() {
+    _rereadCooldown?.cancel();
+    _rereadCooldown = null;
+    _rereadPending = false;
+    _stopRetries();
   }
 
   void _clear() {
@@ -209,6 +348,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _doneTimers.clear();
     _done.clear();
+    _stopRereads();
     _waiting = 0;
     _checking.clear();
     _unreported = false;
@@ -218,30 +358,30 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     if (!_disposed) notifyListeners();
   }
 
-  /// Like the conversation page: streams stop while the app is hidden, and
-  /// coming back recovers each conversation through
-  /// [ConversationController.resume], which waits for the host to restore
-  /// its route before reading the live state again.
+  /// 和会话页一样：App 隐藏时这些会话不再算作当前状态，回到前台后逐个经
+  /// [ConversationController.resume] 恢复，它先等电脑恢复线路再重读实时状态。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       _foreground = false;
+      // 回到前台时每个会话都会重新加载，不必补这期间的重读。
+      _stopRereads();
       for (final controller in _sessions.values) {
         controller.suspend();
       }
     } else if (state == AppLifecycleState.resumed && !_foreground) {
       _foreground = true;
       for (final controller in _sessions.values.toList()) {
-        if (controller.valid) unawaited(controller.resume());
+        if (controller.valid) _track(controller, controller.resume());
       }
     }
   }
 
   Future<void> _reload() async {
     for (final controller in _sessions.values.toList()) {
-      if (controller.valid) unawaited(controller.initialize());
+      if (controller.valid) _track(controller, controller.initialize());
     }
   }
 
@@ -313,6 +453,8 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       // An unknown outcome is recorded by the client; show it to verify.
       if (!_disposed && generation == host.generation) {
         unawaited(host.refreshPending().catchError((Object _) {}));
+        // 没有事件流，结果要靠重读才能落到卡片上；只读不重发。
+        if (controller.valid) _track(controller, controller.refreshLive());
       }
     }
   }
@@ -333,6 +475,13 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
+}
+
+/// 一个读失败的会话的退避：[count] 是这个会话已经连着重试了几次，用来翻倍
+/// 间隔；[timer] 在它的下一次重试到期时触发，到期后为 null。
+class _Retry {
+  int count = 0;
+  Timer? timer;
 }
 
 final inboxProvider = ChangeNotifierProvider<InboxController>((ref) {

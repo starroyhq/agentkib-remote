@@ -268,6 +268,14 @@ void main() {
       DiagnosticDisconnectReason.idleTimeout,
     );
     expect(
+      DiagnosticDisconnectReason.fromWire('stream_limit'),
+      DiagnosticDisconnectReason.streamLimit,
+    );
+    expect(
+      DiagnosticDisconnectReason.fromWire('stream_rate_limited'),
+      DiagnosticDisconnectReason.rateLimited,
+    );
+    expect(
       DiagnosticOperation.fromWire('queue-add'),
       DiagnosticOperation.enqueue,
     );

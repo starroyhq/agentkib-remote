@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Cookie, HttpClient, SecurityContext;
+import 'dart:io' show Cookie, HttpClient, HttpDate, SecurityContext;
+import 'dart:math' show Random, min;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
@@ -32,6 +33,9 @@ class AgentKibClient {
     this.uploadTimeout = const Duration(minutes: 2),
     this.reconnectDelay = const Duration(seconds: 2),
     this.streamIdleTimeout = const Duration(seconds: 45),
+    this.streamLimitDelay = const Duration(seconds: 2),
+    this.streamLimitMaxDelay = const Duration(seconds: 30),
+    this.streamRetryAfterMaxDelay = const Duration(minutes: 5),
     this.enableDirectConnections = false,
     SecurityContext? directSecurityContext,
     DirectConnectionHttpClientFactory? directHttpClientFactory,
@@ -41,12 +45,14 @@ class AgentKibClient {
     this.directFailureCooldown = const Duration(seconds: 30),
     DateTime Function()? now,
     String Function()? requestIdFactory,
+    double Function()? random,
   }) : _http =
            httpClient ?? IOClient(HttpClient(context: directSecurityContext)),
        _credentialStore = credentialStore ?? MemoryCredentialStore(),
        _pendingStore = pendingStore ?? MemoryPendingControlStore(),
        _now = now ?? DateTime.now,
-       _requestId = requestIdFactory ?? const Uuid().v4 {
+       _requestId = requestIdFactory ?? const Uuid().v4,
+       _random = random ?? Random().nextDouble {
     http.Client publicFactory() =>
         publicHttpClientFactory?.call() ??
         IOClient(
@@ -83,6 +89,15 @@ class AgentKibClient {
   /// Hosts send an SSE comment heartbeat every 15 seconds. Any non-empty raw
   /// chunk renews this deadline, including comments and partial UTF-8 sequences.
   final Duration streamIdleTimeout;
+
+  /// 宿主用 HTTP 429 拒绝事件流时的等待（流名额已满，或这台设备每分钟的请求
+  /// 额度用完）：有 Retry-After 就照它等，不短于 [reconnectDelay]，只有离谱的
+  /// 值才截到 [streamRetryAfterMaxDelay]；没有就从 [streamLimitDelay] 起按次
+  /// 翻倍，封顶 [streamLimitMaxDelay] 后再加至多四分之一的随机抖动（默认单次
+  /// 最长 37.5 秒）。拿到 200 后清零。普通断流仍按 [reconnectDelay] 快速重连。
+  final Duration streamLimitDelay,
+      streamLimitMaxDelay,
+      streamRetryAfterMaxDelay;
   final bool enableDirectConnections;
   final Duration directProbeTimeout,
       directRefreshInterval,
@@ -110,6 +125,9 @@ class AgentKibClient {
   final Map<String, DateTime> _cooldowns = {};
   final DateTime Function() _now;
   final String Function() _requestId;
+
+  /// 抖动来源，返回 [0, 1) 之间的数。
+  final double Function() _random;
   final CancellationToken _closedToken = CancellationToken();
   final Set<_SessionWatcher> _watchers = {};
   final Set<String> _controlFlights = {};
@@ -2113,6 +2131,8 @@ class AgentKibClient {
 
   Future<void> _runWatcher(_SessionWatcher watcher) async {
     var consecutiveResync = 0;
+    // 连续被 429 拒绝的次数，拿到 200 才清零。
+    var refusals = 0;
     while (!watcher.stopped && !_closed) {
       if (_routed != null && !_foreground) {
         await Future.any([
@@ -2126,6 +2146,8 @@ class AgentKibClient {
       watcher.connectionToken = token;
       StreamIterator<String>? chunks;
       String? disconnectReason;
+      // 本轮被 429 拒绝后的等待；其他情况仍等 reconnectDelay。
+      Duration? refusalDelay;
       unawaited(token.whenCancelled.then((_) => chunks?.cancel()));
       try {
         if (_access?.approved != true || !supportsControl) {
@@ -2179,6 +2201,18 @@ class AgentKibClient {
           await _endAccess();
           return;
         }
+        if (response.statusCode == 429) {
+          // 立刻重连只会再被拒。宿主有两种 429：流名额已满（stream_limit，含
+          // 半开旧连接仍占着名额），以及这台设备每分钟的请求额度用完
+          // （rate_limited）。两种都退避，诊断里分开记。
+          final retryAfter = response.headers['retry-after'];
+          final code = await _refusalCode(response);
+          refusalDelay = _streamLimitDelay(++refusals, retryAfter);
+          throw ApiException(
+            code == 'rate_limited' ? 'stream_rate_limited' : 'stream_limit',
+            statusCode: 429,
+          );
+        }
         if (response.statusCode != 200 ||
             !(response.headers['content-type'] ?? '').contains(
               'text/event-stream',
@@ -2186,6 +2220,7 @@ class AgentKibClient {
           await response.stream.listen(null).cancel();
           throw const ApiException('stream_unavailable');
         }
+        refusals = 0;
         watcher.state = watcher.state.copyWith(ready: false);
         watcher.emit(const HostEvent(type: 'connected'));
         final frames = <SseFrame>[];
@@ -2317,8 +2352,12 @@ class AgentKibClient {
                   (error is FormatException || error is TypeError
                       ? 'stream_invalid_event'
                       : error is ApiException &&
-                            error.code == 'stream_unavailable'
-                      ? 'stream_unavailable'
+                            {
+                              'stream_unavailable',
+                              'stream_limit',
+                              'stream_rate_limited',
+                            }.contains(error.code)
+                      ? error.code
                       : 'stream_connection_failed'),
             },
           ),
@@ -2329,8 +2368,7 @@ class AgentKibClient {
         await chunks?.cancel();
       }
       if (!watcher.stopped && !_closed && !watcher.immediateReconnect) {
-        await Future.any([
-          Future<void>.delayed(reconnectDelay),
+        await _sleep(refusalDelay ?? reconnectDelay, [
           watcher.reconnectSignal.whenCancelled,
           watcher.stopToken.whenCancelled,
           _closedToken.whenCancelled,
@@ -2338,6 +2376,67 @@ class AgentKibClient {
       }
       watcher.immediateReconnect = false;
     }
+  }
+
+  /// 拒绝响应体里的 error 字段，最多读 4KB；读不出来时为 null。
+  Future<String?> _refusalCode(http.StreamedResponse response) async {
+    final bytes = <int>[];
+    try {
+      await for (final chunk in response.stream.timeout(requestTimeout)) {
+        bytes.addAll(chunk);
+        if (bytes.length > 4096) return null;
+      }
+      final value = jsonDecode(utf8.decode(bytes));
+      final code = value is Map ? value['error'] : null;
+      return code is String ? code : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 被 429 拒绝后的等待，规则见 [streamLimitDelay]。
+  Duration _streamLimitDelay(int refusals, String? retryAfter) {
+    final requested = _retryAfter(retryAfter);
+    if (requested != null) {
+      if (requested > streamRetryAfterMaxDelay) return streamRetryAfterMaxDelay;
+      return requested < reconnectDelay ? reconnectDelay : requested;
+    }
+    final doubled = streamLimitDelay * (1 << min(refusals - 1, 20));
+    final base = doubled > streamLimitMaxDelay ? streamLimitMaxDelay : doubled;
+    return base + base * (_random() / 4);
+  }
+
+  /// Retry-After 可以是秒数，也可以是 HTTP 日期；无法解析时按没有处理。
+  Duration? _retryAfter(String? value) {
+    if (value == null) return null;
+    final text = value.trim();
+    final seconds = int.tryParse(text);
+    if (seconds != null) {
+      return seconds < 0 ? null : Duration(seconds: min(seconds, 86400));
+    }
+    try {
+      final delay = HttpDate.parse(text).difference(_now());
+      return delay.isNegative ? Duration.zero : delay;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 等待 [delay]，[wake] 中任一完成就提前结束；计时器随之取消，停掉或关闭的
+  /// 订阅不会留下长达数十秒的定时器。
+  static Future<void> _sleep(Duration delay, List<Future<void>> wake) {
+    final done = Completer<void>();
+    late final Timer timer;
+    void finish() {
+      timer.cancel();
+      if (!done.isCompleted) done.complete();
+    }
+
+    timer = Timer(delay, finish);
+    for (final signal in wake) {
+      unawaited(signal.then((_) => finish()));
+    }
+    return done.future;
   }
 
   void close() {

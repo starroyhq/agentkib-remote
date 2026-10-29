@@ -41,18 +41,27 @@ class ConversationController extends ChangeNotifier {
   /// With [loadHistory] false the controller reads only the live state and
   /// its pending controls, for acting on approvals and questions away from
   /// the conversation; it never loads messages or settings.
-  ConversationController(this.host, this.session, {this.loadHistory = true})
-    : client = host.client!,
-      hostGeneration = host.generation,
-      _bootId = host.access?.bootId,
-      _deviceId = host.access?.device?.id,
-      _routeRecovery = host.routeRecovery,
-      _historyScope = host.access?.historySearchScope {
+  ///
+  /// [watch] 为 false 时不打开这个会话的事件流（电脑对每台设备只给两条流，
+  /// 留给目录和正在看的会话）：[initialize] 读一次实时状态，之后由所有者在
+  /// 电脑报告变化时调用 [refreshLive] 重读。读到的状态即视为已连接，审批与
+  /// 回答仍走同一条控制路径：请求 ID、boot ID、期望 revision 与待确认控制存储。
+  ConversationController(
+    this.host,
+    this.session, {
+    this.loadHistory = true,
+    this.watch = true,
+  }) : client = host.client!,
+       hostGeneration = host.generation,
+       _bootId = host.access?.bootId,
+       _deviceId = host.access?.device?.id,
+       _routeRecovery = host.routeRecovery,
+       _historyScope = host.access?.historySearchScope {
     host.addListener(_hostChanged);
   }
   final HostRepository host;
   final SessionSummary session;
-  final bool loadHistory;
+  final bool loadHistory, watch;
   final AgentKibClient client;
   final int hostGeneration;
   final String? _bootId, _deviceId;
@@ -448,6 +457,7 @@ class ConversationController extends ChangeNotifier {
     final resuming = _initialized;
     _initialized = true;
     _suspended = false;
+    _liveAgain = false;
     final epoch = ++_loadEpoch;
     ++_historyReloadEpoch;
     _historyReloadFlight = null;
@@ -498,6 +508,11 @@ class ConversationController extends ChangeNotifier {
       if (resuming) await _revalidateAttachments(epoch);
       if (!_current(epoch)) return;
       if (loadHistory) unawaited(refreshSettings());
+      if (!watch) {
+        // 不开事件流：刚读到的就是当前状态，之后由 refreshLive 重读。
+        connected = true;
+        return;
+      }
       _subscription = client
           .watchSession(session.id)
           .listen(
@@ -525,7 +540,62 @@ class ConversationController extends ChangeNotifier {
       if (!_disposed && epoch == _loadEpoch) {
         loading = false;
         _changed();
+        // 读的过程中电脑又报告了变化，刚读到的可能已过时，再读一次；读完才算
+        // 加载结束，等着加载结果的人看到的是这次重读的结果。
+        if (!watch && _liveAgain) await refreshLive();
       }
+    }
+  }
+
+  /// 正在进行的重读；期间再来的请求等它（包括为它们补的那次重读）结束。
+  Completer<void>? _liveFlight;
+  bool _liveAgain = false;
+
+  /// 不开事件流（[watch] 为 false）时重读实时状态和这个会话在本地记录的待确认
+  /// 控制。重读期间保留上一次读到的状态，界面不闪；正在读时又被要求重读，就在
+  /// 这次读完后再读一次，以最后一次为准，返回的 Future 也在那之后才完成；正在
+  /// 加载时由 [initialize] 结束前补读。失败时记下 [error] 并视为未连接。
+  /// 不核对回执（由调用方统一核对，见 [AgentKibClient.reconcilePending]），
+  /// 绝不重发控制。
+  Future<void> refreshLive() async {
+    _liveAgain = true;
+    if (_liveFlight case final flight?) return flight.future;
+    final flight = _liveFlight = Completer<void>();
+    try {
+      // 跟着事件流的会话由流更新状态，这里不碰它的 connected。
+      while (_liveAgain &&
+          !watch &&
+          valid &&
+          !_suspended &&
+          !loading &&
+          _initialized &&
+          client.supportsControl) {
+        _liveAgain = false;
+        final epoch = _loadEpoch;
+        try {
+          final entries = await client.pendingControls();
+          if (!_current(epoch)) continue;
+          pending = _sessionPending(entries);
+          final next = await client.live(session.id);
+          if (!_current(epoch)) continue;
+          if (next.sessionId != session.id) {
+            throw const ApiException('session_mismatch');
+          }
+          live = next;
+          streamText = next.streamText;
+          connected = true;
+          error = null;
+        } catch (e) {
+          if (!_current(epoch)) continue;
+          error = e;
+          connected = false;
+        }
+        _changed();
+      }
+    } finally {
+      // 先清掉再完成：之后的请求开新的一次，不会拿到已结束的这次。
+      _liveFlight = null;
+      flight.complete();
     }
   }
 

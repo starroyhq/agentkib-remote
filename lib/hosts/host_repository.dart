@@ -125,6 +125,12 @@ class HostRepository extends ChangeNotifier {
   int _foregroundEpoch = 0;
   int _routeRecovery = 0;
   int get routeRecovery => _routeRecovery;
+
+  /// 目录流每报告一次变化就加一（catalog-invalidated、control-changed、
+  /// access-changed，以及断开后重新订阅成功），在重读目录之前通知。没有
+  /// 自己事件流的读者（收件箱关注的会话）据此重读实时状态。
+  int get catalogChanges => _catalogChanges;
+  int _catalogChanges = 0;
   bool _disposed = false;
   Future<void> _indexWrites = Future<void>.value();
   Future<void> _snapshotTasks = Future<void>.value();
@@ -265,11 +271,17 @@ class HostRepository extends ChangeNotifier {
         _catalogSubscription != null) {
       return;
     }
+    // 断开期间的变化不会补发：重新订阅成功（session-ready）后按变化处理一次。
+    var interrupted = false;
     _catalogSubscription = connection
         .watchSession('')
         .listen(
           (update) {
             if (epoch != generation) return;
+            final type = update.event.type;
+            if (type == 'disconnected') interrupted = true;
+            final resumed = type == 'session-ready' && interrupted;
+            if (resumed) interrupted = false;
             final state = switch (update.event.type) {
               'connected' => DiagnosticConnectionState.connected,
               'disconnected' => DiagnosticConnectionState.disconnected,
@@ -292,17 +304,21 @@ class HostRepository extends ChangeNotifier {
             ].contains(update.event.type)) {
               synchronizeAccess();
             }
-            if ([
-              'catalog-invalidated',
-              'control-changed',
-              'access-changed',
-            ].contains(update.event.type)) {
+            if (resumed ||
+                [
+                  'catalog-invalidated',
+                  'control-changed',
+                  'access-changed',
+                ].contains(type)) {
               _catalogDebounce?.cancel();
               _catalogDebounce = Timer(
                 const Duration(milliseconds: 250),
                 () async {
+                  if (epoch != generation) return;
+                  ++_catalogChanges;
+                  _changed();
                   try {
-                    if (epoch == generation) await refresh();
+                    await refresh();
                   } catch (_) {
                     /* surfaced in repository.error */
                   }
