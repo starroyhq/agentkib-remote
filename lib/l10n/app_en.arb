@@ -953,5 +953,44 @@
   "hostChangedTitle": "Computer disconnected or changed",
   "hostChangedHint": "Return to the conversation list",
   "revokedComputerTitle": "This device was removed on the computer",
-  "revokedComputerPair": "Scan again to pair"
+  "revokedComputerPair": "Scan again to pair",
+  "slashMenuLabel": "Claude Code commands",
+  "slashMenuEmpty": "Commands are listed here once Claude Code has run in this session.",
+  "slashMenuCodexLabel": "Codex commands",
+  "slashModel": "Change the next-turn model",
+  "slashEffort": "Change the next-turn reasoning effort",
+  "slashRename": "Rename the session in AgentKib",
+  "slashGoal": "Set a persistent goal",
+  "slashCodexCompact": "Compact the context",
+  "slashCodexReview": "Review uncommitted changes, or against a branch",
+  "slashCodexInit": "Write an AGENTS.md for this directory",
+  "slashCodexPlan": "Use Plan mode for the next turn",
+  "slashCodexPermissions": "Change the execution policy",
+  "slashCodexStatus": "Show next-turn settings",
+  "slashCodexFork": "Fork the session",
+  "slashCodexStop": "Stop background terminals",
+  "slashCodexArchive": "Archive the session",
+  "slashCodexDiff": "Show files and diffs",
+  "cmdClaudeClear": "/clear moves Claude Code to a new session that AgentKib cannot follow. This message was not sent. For an empty context, start a new session; this one is kept. To free up context, use /compact or Compact context under Context usage.",
+  "cmdClaudeBackground": "/loop and /batch start background work that AgentKib cannot supervise. This message was not sent. Add follow-up messages to Queued messages, or use a persistent goal.",
+  "cmdClaudeGoal": "Claude Code's /goal keeps working without AgentKib knowing. This message was not sent. Use AgentKib's persistent goal instead.",
+  "cmdClaudeRename": "/rename changes only the name in Claude Code, not the one in AgentKib. This message was not sent. Rename the session in AgentKib instead.",
+  "cmdClaudeSettings": "/model and /effort with an argument change only the running process, which AgentKib cannot keep. This message was not sent. Change the model or reasoning effort in Next-turn settings.",
+  "cmdClaudeOwnerOnly": "This command can change Claude Code settings or files on this computer, so it only runs from AgentKib on this computer or a terminal. This message was not sent.",
+  "cmdClaudeEffortUnsupported": "Next-turn reasoning effort can be only low, medium, high, xhigh, or max, and only a level the selected model supports. Next-turn settings were not changed; choose a level in Next-turn settings.",
+  "cmdCodexAgentkib": "AgentKib stands in for this Codex command with its own action, which is not available right now. This message was not sent. Wait for the current turn to end, or check this device's permissions on this computer.",
+  "cmdCodexArguments": "In AgentKib this command takes no argument. This message was not sent. Send it without the argument.",
+  "cmdCodexNew": "/new and /clear move the Codex terminal to a new conversation. For an empty context, start a new session in AgentKib; this one is kept. This message was not sent.",
+  "cmdCodexReview": "/review takes one branch, tag or commit, such as /review main, or nothing to review the uncommitted changes. This message was not sent.",
+  "cmdCodexTerminal": "This command works only in Codex's terminal interface. This message was not sent.",
+  "reviewUncommitted": "Review the uncommitted changes (staged, unstaged and untracked files) without changing anything. Use `git status` and `git diff` (including `git diff --staged`) to see them, read untracked files directly, and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
+  "reviewBase": "Review the changes on the current branch against `{base}` without changing anything. Find where the branch diverged with `git merge-base HEAD {base}`, then inspect `git diff <merge base>`, which includes uncommitted changes (read untracked files directly), and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
+  "@reviewBase": {
+    "placeholders": {
+      "base": {
+        "type": "String"
+      }
+    }
+  },
+  "init": "Write an AGENTS.md in this directory for agents that work here later. If an AGENTS.md already exists here, leave it unchanged and tell me so. First look at the project structure, build and test commands, code style and commit history, then cover: project structure, common commands (build, test, run locally), code style and naming, testing conventions, and commit and pull request conventions. Include only what applies to this repository, keep it short and specific, and give the actual commands and paths. Write it in the language of the repository's existing documentation."
 }

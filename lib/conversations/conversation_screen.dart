@@ -32,6 +32,7 @@ import 'chat_composer.dart';
 import 'composer_strings.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
+import 'slash_command_menu.dart';
 import 'conversation_status.dart';
 import 'quick_replies.dart';
 import 'request_prompts.dart';
@@ -81,6 +82,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Map<String, String> _content = {};
   String _stream = '';
   (int, int?, String?)? _draftMenuSnapshot;
+
+  /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
+  /// Escape 关闭）。手机端没有 Escape，所以空格结尾或完成的草稿让 slashCommandQuery
+  /// 返回 null 自然关闭，重新键入 `/` 再打开。
+  String? _slashDismissed;
+
+  /// 被拒命令的说明：草稿仍等于被拒的那条时显示，草稿一变就隐藏。
+  String? _commandNoticeDraft, _commandNoticeReason;
 
   /// Folded tool runs the person opened, by the first call's ID.
   final _expandedTools = <String>{};
@@ -1027,7 +1036,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
         (controller.canSend || alternatives.any(controller.canSubmitDraft));
-    return ChatComposer(
+    final composerWidget = ChatComposer(
       text: composer,
       hint: s.composerHint,
       enabled: controller.valid && !controller.acting,
@@ -1073,11 +1082,75 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           : null,
       onSend: sendable ? _sendPressed : null,
     );
+
+    // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
+    final agent = controller.session.agent;
+    final enabled = controller.valid && !controller.acting;
+    final draft = composer.text;
+    final query = (agent == 'codex' || agent == 'claude-code') && enabled
+        ? slashCommandQuery(draft)
+        : null;
+    final commands = controller.capabilities?.commands;
+    final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
+    final options = query == null
+        ? const <SlashCommandOption>[]
+        : slashCommandOptions(s, agent: agent, commands: commands);
+    final matches = query == null
+        ? const <SlashCommandOption>[]
+        : matchSlashCommands(options, query);
+    final menuOpen =
+        query != null &&
+        _slashDismissed != draft &&
+        (matches.isNotEmpty || !catalogKnown);
+    final noticeReason =
+        _commandNoticeReason != null && _commandNoticeDraft == draft
+        ? _commandNoticeReason
+        : null;
+    if (!menuOpen && noticeReason == null) return composerWidget;
+    final colors = AppColors.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (menuOpen) ...[
+          SlashCommandMenu(
+            key: const ValueKey('slash-command-menu'),
+            options: options,
+            draft: draft,
+            catalogKnown: catalogKnown,
+            label: agent == 'codex' ? s.slashMenuCodexLabel : s.slashMenuLabel,
+            onChoose: (text) {
+              composer.value = TextEditingValue(
+                text: text,
+                selection: TextSelection.collapsed(offset: text.length),
+              );
+              _slashDismissed = null;
+              setState(() {});
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+        composerWidget,
+        if (noticeReason != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                commandRefusalText(s, noticeReason),
+                key: const ValueKey('composer-command-notice'),
+                style: AppText.meta.copyWith(color: colors.textTertiary),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   /// Sends now, or, while the agent is running, offers to insert the
   /// message into the current turn or to queue it for after the turn.
   Future<void> _sendPressed(BuildContext anchor) async {
+    if (_dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
     final s = context.strings;
     final features = controller.capabilities?.features ?? const {};
@@ -1126,6 +1199,215 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       return;
     }
     await _submitAlternative(op);
+  }
+
+  /// Handles a `/` command before a plain send: opens AgentKib's control for a
+  /// bare command, runs the AgentKib action a command maps to, or keeps the
+  /// draft and explains why nothing was sent. Only the plain-message draft is
+  /// intercepted — with an attachment, reference or resource it sends normally.
+  /// Returns whether it handled the draft (true means do not send it); the
+  /// action itself runs without awaiting, as the composer's other buttons do.
+  bool _dispatchSlashCommand(BuildContext anchor) {
+    if (controller.attachments.isNotEmpty ||
+        controller.references.isNotEmpty ||
+        controller.resourceIds.isNotEmpty) {
+      return false;
+    }
+    final agent = controller.session.agent;
+    final draft = composer.text;
+    final claude = agent == 'claude-code'
+        ? claudeCommandDecision(
+            draft,
+            owner: false,
+            commands: controller.capabilities?.commands ?? const [],
+          )
+        : null;
+    final codex = agent == 'codex' ? codexCommandDecision(draft) : null;
+    if (claude == null && codex == null) return false;
+
+    // A command typed without an argument opens AgentKib's control for it.
+    final panel = claude != null
+        ? agentKibPanel(command: claude.command, args: claude.args)?.name
+        : codex?.panel?.name;
+    if (panel != null) {
+      unawaited(_openCommandPanel(panel, anchor));
+      return true;
+    }
+
+    // The AgentKib action a refused command maps to, and the reason it is kept.
+    final Object? mapped = claude != null
+        ? (claude.refusal != null
+              ? agentKibCommand(
+                  command: claude.command,
+                  args: claude.args,
+                  refusal: claude.refusal,
+                )
+              : null)
+        : codex?.action;
+    final refusal = claude != null ? claude.refusal : codex!.refusal;
+    final key = commandFeatureKey(mapped);
+    final runnable =
+        mapped != null &&
+        key != null &&
+        controller.capabilities?.allows(key) == true;
+    if (refusal != null && !runnable) {
+      final reason = claude != null
+          ? (unsupportedEffortReason(
+                  command: claude.command,
+                  args: claude.args,
+                  refusal: claude.refusal,
+                ) ??
+                refusal)
+          : refusal;
+      setState(() {
+        _commandNoticeDraft = draft;
+        _commandNoticeReason = reason;
+      });
+      return true;
+    }
+    // A plain Claude command the CLI runs itself (e.g. /compact, /context): send it.
+    if (mapped == null) return false;
+
+    // `/plan <message>` keeps the message for the turn that runs in Plan mode.
+    final keptDraft = mapped is CodexSettingsAction ? mapped.draft : null;
+    switch (mapped) {
+      case CodexSendAction(:final prompt):
+        unawaited(_sendCommandPrompt(prompt));
+      case AgentKibSettingsCommand(:final model, :final effort):
+        unawaited(
+          _runControlAction('settings', {
+            'model': ?model,
+            'effort': ?effort,
+          }, keptDraft),
+        );
+      case CodexSettingsAction(:final mode, :final model):
+        unawaited(
+          _runControlAction('settings', {
+            'mode': ?mode,
+            'model': ?model,
+          }, keptDraft),
+        );
+      case AgentKibRenameCommand(:final name):
+        unawaited(_runControlAction('rename', {'name': name}, keptDraft));
+      case CodexRenameAction(:final name):
+        unawaited(_runControlAction('rename', {'name': name}, keptDraft));
+      case AgentKibGoalSetCommand(:final objective):
+        unawaited(
+          _runControlAction('goal-set', {
+            'objective': objective,
+            'intent': 'start',
+          }, keptDraft),
+        );
+      case CodexGoalSetAction(:final objective):
+        unawaited(
+          _runControlAction('goal-set', {
+            'objective': objective,
+            'intent': 'start',
+          }, keptDraft),
+        );
+      case CodexForkAction():
+        unawaited(_runControlAction('fork', const {}, keptDraft));
+      case CodexCompactAction():
+        unawaited(_runCommandAction('compact', keptDraft));
+      case CodexTerminalsCleanAction():
+        unawaited(_runCommandAction('terminals-clean', keptDraft));
+    }
+    return true;
+  }
+
+  /// Opens AgentKib's control a bare command maps to, then clears the draft.
+  Future<void> _openCommandPanel(String panel, BuildContext anchor) async {
+    _afterCommand(null);
+    switch (panel) {
+      case 'settings':
+        await controls.openSettings(context);
+      case 'goal':
+        await controls.openGoal(context);
+      case 'actions':
+        await showConversationMenu(
+          context,
+          anchorContext: anchor,
+          controls: controls,
+        );
+      case 'files':
+        if (!mounted) return;
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => FilesScreen(
+              host: controller.host,
+              workspaceId: widget.session.workspaceId,
+              sessionId: widget.session.id,
+            ),
+          ),
+        );
+    }
+  }
+
+  /// Runs an AgentKib session action (checked again before dispatch) and, when
+  /// it ran, clears the draft, keeping a `/plan` message if one was carried.
+  Future<void> _runControlAction(
+    String action,
+    JsonMap parameters,
+    String? keptDraft,
+  ) async {
+    final result = await controls.run(context, action, parameters: parameters);
+    if (result != null) _afterCommand(keptDraft);
+  }
+
+  /// Dispatches a no-argument Codex command action (`/compact`, `/stop`); an
+  /// unknown outcome is recorded by the controller and never replayed.
+  Future<void> _runCommandAction(String action, String? keptDraft) async {
+    final result = await perform(
+      context,
+      () => controller.commandAction(action),
+    );
+    if (!mounted || !controller.valid || result == null) return;
+    _afterCommand(keptDraft);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.accepted ? context.strings.accepted : context.strings.uncertain,
+        ),
+      ),
+    );
+  }
+
+  /// Sends `/review` or `/init` as the message AgentKib writes for it.
+  Future<void> _sendCommandPrompt(CodexCommandPrompt prompt) async {
+    final text = codexCommandPrompt(context.strings, prompt);
+    final result = await perform(context, () => controller.send(text));
+    if (!mounted || !controller.valid) return;
+    if (result?.accepted == true) {
+      _afterCommand(null);
+      _bottom();
+    }
+    if (result != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.accepted
+                ? context.strings.accepted
+                : context.strings.uncertain,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Clears the command draft to [keptDraft] (empty unless a `/plan` message
+  /// was carried) and dismisses any refusal notice.
+  void _afterCommand(String? keptDraft) {
+    if (!mounted) return;
+    final text = keptDraft ?? '';
+    setState(() {
+      composer.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      _commandNoticeDraft = null;
+      _commandNoticeReason = null;
+      _slashDismissed = null;
+    });
   }
 
   bool get _hasDraftContent =>
