@@ -1,0 +1,260 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/strings.dart';
+import '../hosts/host_repository.dart';
+import '../ui/app_theme.dart';
+import '../ui/common.dart';
+import '../ui/popover_menu.dart';
+
+/// 可受管的 agent（与 conversation_controls 的口径一致）：只有它们才给出会话行菜单。
+const _managedAgents = ['codex', 'claude-code'];
+
+/// 工作树指示的无障碍/悬浮文案：状态一律用文字写明，不靠颜色传达。移植自 TS
+/// worktree-copy.ts 的 worktreeLabel。
+String worktreeLabel(CatalogWorktree worktree, AppLocalizations s) {
+  if (worktree.status == 'deleted') {
+    return '${s.worktreeDeleted(worktree.name)} · ${worktree.path}';
+  }
+  if (worktree.status == 'unknown') {
+    return '${s.worktreeUnknown(worktree.name)} · ${worktree.path}';
+  }
+  return [
+    s.worktreeRunningIn(worktree.name),
+    if (worktree.branch?.isNotEmpty == true)
+      '${s.worktreeBranch} ${worktree.branch}',
+    worktree.path,
+  ].where((value) => value.isNotEmpty).join(' · ');
+}
+
+/// 会话页的工作树标签「工作树 <名称> · <分支>」。移植自 TS worktree-copy.ts 的
+/// worktreeChip；文件夹不在/状态未知时只保留名称。
+String worktreeChip(CatalogWorktree worktree, AppLocalizations s) {
+  final chip = s.worktreeChip(worktree.name);
+  final present = worktree.status != 'deleted' && worktree.status != 'unknown';
+  final branch = worktree.branch;
+  return present && branch != null && branch.isNotEmpty
+      ? '$chip · $branch'
+      : chip;
+}
+
+/// 会话行的行尾菜单：不进入会话即可重命名、归档/取消归档（仅原生支持归档的
+/// agent，如 Codex）与永久删除。host 决定每个会话提供哪些操作。镜像 TS web
+/// 的 SessionRowMenu。
+class SessionRowMenu extends ConsumerStatefulWidget {
+  const SessionRowMenu({super.key, required this.session, required this.host});
+  final SessionSummary session;
+  final HostRepository host;
+
+  @override
+  ConsumerState<SessionRowMenu> createState() => _SessionRowMenuState();
+}
+
+class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
+  bool _busy = false;
+
+  SessionSummary get session => widget.session;
+  HostRepository get host => widget.host;
+  bool get _isClaude => session.agent == 'claude-code';
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_managedAgents.contains(session.agent)) return const SizedBox.shrink();
+    final s = context.strings, colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      label: s.sessionMenu,
+      excludeSemantics: true,
+      child: IconButton(
+        key: ValueKey('session-menu:${session.id}'),
+        // 命名为所做的事；无障碍描述里用行上显示的标题指明是哪个会话。
+        tooltip: displaySessionTitle(session.title, s.untitledSession),
+        icon: const Icon(Icons.more_horiz),
+        color: colors.textSecondary,
+        onPressed: _busy ? null : _open,
+      ),
+    );
+  }
+
+  /// 每次打开都重新向 host 读能力：会话可用的操作随其状态变化。
+  Future<void> _open() async {
+    final s = context.strings;
+    final client = host.client;
+    if (client == null) return;
+    final supportsControl = client.supportsControl;
+    final experimental = host.access?.experimentalEnabled == true;
+    // access 级门控：没有远程控制或未开启实验功能时所有项禁用并给出原因。
+    final readOnly = !supportsControl || !experimental;
+    var features = const <String, FeatureAvailability>{};
+    if (!readOnly) {
+      try {
+        features = await client.sessionManagementFeatures(
+          session.id,
+          agent: session.agent,
+        );
+      } catch (_) {
+        // 读失败视作空 features：全部禁用。
+        features = const {};
+      }
+    }
+    if (!mounted) return;
+
+    String? reasonFor(String action) {
+      if (readOnly) return supportsControl ? s.enableOnComputer : s.readOnly;
+      final raw = features[action]?.reason;
+      if (action == 'delete' && raw == 'codex-owner-busy') {
+        return s.deleteOwnerBusy;
+      }
+      if (action == 'delete' &&
+          (raw == 'claude-owner-busy' ||
+              raw == 'claude-background-session-running')) {
+        return s.deleteClaudeOwnerBusy;
+      }
+      return raw == null ? null : s.unsupported;
+    }
+
+    bool enabled(String action) =>
+        !readOnly && features[action]?.available == true;
+
+    final archiveAction = session.archived ? 'unarchive' : 'archive';
+    final hasArchive =
+        features['archive'] != null || features['unarchive'] != null;
+    final manage = <PopoverMenuItem<String>>[
+      PopoverMenuItem(
+        value: 'rename',
+        id: 'session-menu-rename',
+        label: s.rename,
+        icon: Icons.edit_outlined,
+        enabled: enabled('rename'),
+        reason: reasonFor('rename'),
+      ),
+      if (hasArchive)
+        PopoverMenuItem(
+          value: archiveAction,
+          id: 'session-menu-archive',
+          label: session.archived ? s.unarchive : s.archive,
+          icon: session.archived
+              ? Icons.unarchive_outlined
+              : Icons.archive_outlined,
+          enabled: enabled(archiveAction),
+          reason: reasonFor(archiveAction),
+        ),
+    ];
+    final destructive = <PopoverMenuItem<String>>[
+      if (features['delete'] != null)
+        PopoverMenuItem(
+          value: 'delete',
+          id: 'session-menu-delete',
+          label: s.deleteSession,
+          icon: Icons.delete_outline,
+          destructive: true,
+          enabled: enabled('delete'),
+          reason: reasonFor('delete'),
+        ),
+    ];
+    final choice = await showPopoverMenu<String>(
+      context,
+      anchorContext: context,
+      semanticLabel: s.sessionMenu,
+      sections: [manage, destructive],
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'rename':
+        await _rename();
+      case 'delete':
+        await _delete();
+      default:
+        await _toggleArchive(choice);
+    }
+  }
+
+  Future<void> _rename() async {
+    final s = context.strings;
+    final values = await inputDialog(context, s.rename, [
+      InputField(
+        'name',
+        s.rename,
+        initial: session.title,
+        required: true,
+        maxLength: 200,
+      ),
+    ]);
+    if (values == null || !mounted) return;
+    final name = values['name']!.trim();
+    if (name.isEmpty) return;
+    await _run('rename', name: name);
+  }
+
+  Future<void> _toggleArchive(String action) async {
+    final s = context.strings;
+    if (action == 'archive' &&
+        !await confirmAction(context, s.archive, s.archiveHint)) {
+      return;
+    }
+    if (!mounted) return;
+    await _run(action);
+  }
+
+  Future<void> _delete() async {
+    final s = context.strings;
+    final confirmed = await confirmAction(
+      context,
+      s.deleteSessionTitle,
+      _isClaude ? s.deleteClaudeDetail : s.deleteCodexDetail,
+      destructive: true,
+      confirmLabel: s.deleteConfirm,
+    );
+    if (!confirmed || !mounted) return;
+    await _run('delete');
+  }
+
+  /// 跑一个管理动作。接收成功后：删除先把行移出围栏再刷新，其余直接刷新。
+  /// 结果不确定时绝不自动重发，删除此情形不移除行。
+  Future<void> _run(String action, {String? name}) async {
+    final client = host.client;
+    if (client == null) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final s = context.strings;
+    try {
+      await client.runSessionManagement(
+        session.id,
+        agent: session.agent,
+        action: action,
+        name: name,
+      );
+      if (action == 'delete') host.dropDeletedSession(session.id);
+      await host.refresh();
+    } on ApiException catch (e) {
+      final message = e.controlOutcome == 'not-dispatched'
+          ? _notDispatchedReason(s, action, e)
+          : e.outcomeUnknown
+          ? s.uncertain
+          : s.errorText(e);
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(s.errorText(e))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 未下发（结果已知为未送达）时按 host 原因映射文案，可由用户手动重试。
+  String _notDispatchedReason(
+    AppLocalizations s,
+    String action,
+    ApiException e,
+  ) {
+    if (action == 'delete' && e.code == 'codex-owner-busy') {
+      return s.deleteOwnerBusy;
+    }
+    if (action == 'delete' &&
+        (e.code == 'claude-owner-busy' ||
+            e.code == 'claude-background-session-running')) {
+      return s.deleteClaudeOwnerBusy;
+    }
+    return s.errorText(e);
+  }
+}

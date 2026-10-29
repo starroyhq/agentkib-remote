@@ -14,7 +14,6 @@ import 'core/providers.dart';
 import 'core/diagnostics.dart';
 import 'account/account_repository.dart';
 import 'core/strings.dart';
-import 'core/session_visibility.dart';
 import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
 import 'inbox/inbox_controller.dart';

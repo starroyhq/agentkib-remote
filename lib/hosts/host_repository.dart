@@ -8,7 +8,6 @@ import '../core/providers.dart';
 import '../core/secret_store.dart';
 import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
-import '../core/session_visibility.dart';
 import '../core/network_monitor.dart';
 import 'catalog_snapshot_store.dart';
 
@@ -95,6 +94,13 @@ class HostRepository extends ChangeNotifier {
   }
 
   bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
+
+  /// 删除成功后乐观地把会话排除出目录围栏，待下一次刷新落地真实状态。
+  void dropDeletedSession(String id) {
+    if (_excludedSessionIds.contains(id)) return;
+    _excludedSessionIds = {..._excludedSessionIds, id};
+    _changed();
+  }
   bool restoringSelection = false;
   DateTime? catalogFetchedAt;
   bool _catalogStale = false, _snapshotInvalidated = false;

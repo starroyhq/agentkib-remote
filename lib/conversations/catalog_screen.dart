@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
-import '../core/session_visibility.dart';
 import '../core/providers.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
@@ -24,6 +23,7 @@ import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
 import '../ui/verify_card.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
+import 'session_row_menu.dart';
 
 /// The conversations of the current computer: active or archived, by
 /// agent, grouped by workspace with a way into each workspace's files.
@@ -248,8 +248,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       );
     }
     final catalog = host.catalog;
+    // 删除成功后行被乐观地排除；刷新前不再出现在目录里。
     final visibleSessions = (catalog?.sessions ?? [])
-        .where(isSessionVisible)
+        .where((item) => isSessionVisible(item) && !host.isSessionExcluded(item.id))
         .toList();
     bool matches(SessionSummary item, String archive) =>
         (agent.isEmpty || item.agent == agent) &&
@@ -270,10 +271,15 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final workspaces = {
       for (final v in catalog?.workspaces ?? <WorkspaceSummary>[]) v.id: v,
     };
-    final groups = <String, List<SessionSummary>>{};
-    for (final item in sessions) {
-      groups.putIfAbsent(item.workspaceId, () => []).add(item);
-    }
+    // 为 workspace_id 不在目录里的会话合成占位工作区（不丢会话）；旧 host 无
+    // workspaces 时整体退化为按 id 平铺。groupSessions 据此做 worktree 感知归组。
+    final ws = <WorkspaceSummary>[
+      ...workspaces.values,
+      for (final id in {for (final item in sessions) item.workspaceId})
+        if (!workspaces.containsKey(id))
+          WorkspaceSummary.fromJson({'id': id, 'name': id, 'path': ''}),
+    ];
+    final groups = groupSessions(sessions, ws);
     final live = _canUseComputer(host);
     final files = live && host.access?.device?.files == true;
     return RefreshIndicator(
@@ -394,7 +400,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 ),
               ),
             ),
-          for (final group in groups.entries) ...[
+          for (final group in groups) ...[
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -404,12 +410,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   4,
                 ),
                 child: WorkspaceGroupHeader(
-                  name: workspaces[group.key]?.name ?? group.key,
-                  count: group.value.length,
-                  filesKey: ValueKey('catalog-files:${group.key}'),
+                  name: group.label,
+                  count: group.sessions.length,
+                  worktreeCount: group.worktrees.length,
+                  isWorktreeGroup: group.worktree,
+                  filesKey: ValueKey('catalog-files:${group.id}'),
                   onFiles: files
                       ? () => context.push(
-                          '/workspace/${Uri.encodeComponent(group.key)}/files',
+                          '/workspace/${Uri.encodeComponent(group.workspace.id)}/files',
                         )
                       : null,
                 ),
@@ -421,10 +429,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 child: AppGroup(
                   separatorIndent: SessionRow.textInset,
                   children: [
-                    for (final item in group.value)
+                    for (final item in group.sessions)
                       SessionRow(
                         key: ValueKey('session:${item.id}'),
-                        title: item.title.isEmpty ? item.id : item.title,
+                        title: displaySessionTitle(item.title, s.untitledSession),
                         agent: item.agent,
                         // The catalog reports only whether a conversation
                         // waits for the person, and only when the computer
@@ -438,6 +446,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                                 !item.archived
                             ? AppStatus.waiting
                             : null,
+                        worktreeName: item.worktree?.name,
+                        worktreeDeleted: item.worktree?.status == 'deleted',
+                        worktreeLabel: item.worktree == null
+                            ? null
+                            : worktreeLabel(item.worktree!, s),
                         meta: [
                           if (item.gitBranch?.isNotEmpty == true)
                             item.gitBranch!,
@@ -446,6 +459,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                             item.updatedAt?.toIso8601String(),
                           ),
                         ].join(' · '),
+                        trailing: SessionRowMenu(session: item, host: host),
                         onTap: () => _open(item),
                       ),
                   ],

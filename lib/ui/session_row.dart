@@ -20,6 +20,10 @@ class SessionRow extends StatelessWidget {
     this.meta,
     this.contextPercent,
     this.onTap,
+    this.trailing,
+    this.worktreeName,
+    this.worktreeDeleted = false,
+    this.worktreeLabel,
   });
   final String title;
 
@@ -40,6 +44,21 @@ class SessionRow extends StatelessWidget {
   final int? contextPercent;
   final VoidCallback? onTap;
 
+  /// A control at the row's trailing edge, such as a per-row menu. It keeps
+  /// its own hit area and semantics, apart from the row's tap.
+  final Widget? trailing;
+
+  /// The git worktree a conversation runs in, shown before the meta line.
+  /// Null when the conversation is not in a linked worktree.
+  final String? worktreeName;
+
+  /// Greys the worktree mark when its folder is gone.
+  final bool worktreeDeleted;
+
+  /// The worktree mark's tooltip and accessible name; the status is spelled
+  /// out here, never conveyed by colour alone.
+  final String? worktreeLabel;
+
   /// Separator indent of an `AppGroup` of these rows: the text's start.
   static const double textInset = 16 + 32 + 12;
 
@@ -47,7 +66,7 @@ class SessionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final percent = contextPercent?.clamp(0, 100);
-    return MergeSemantics(
+    final row = MergeSemantics(
       child: Semantics(
         button: onTap != null,
         child: InkWell(
@@ -115,7 +134,9 @@ class SessionRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (meta != null || percent != null)
+                      if (meta != null ||
+                          percent != null ||
+                          worktreeName != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 5),
                           child: Wrap(
@@ -123,6 +144,12 @@ class SessionRow extends StatelessWidget {
                             runSpacing: 2,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
+                              if (worktreeName != null)
+                                _WorktreeMark(
+                                  name: worktreeName!,
+                                  deleted: worktreeDeleted,
+                                  label: worktreeLabel,
+                                ),
                               if (meta != null)
                                 Text(
                                   meta!,
@@ -144,6 +171,51 @@ class SessionRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (trailing == null) return row;
+    // The menu keeps its own hit area and semantics, apart from the row's
+    // tap, so opening it never opens the conversation.
+    return Row(
+      children: [
+        Expanded(child: row),
+        trailing!,
+      ],
+    );
+  }
+}
+
+/// The git worktree a conversation runs in: a small tree mark and the name,
+/// greyed when the folder is gone. The status is in [label], read by screen
+/// readers and shown on hover, never carried by colour alone.
+class _WorktreeMark extends StatelessWidget {
+  const _WorktreeMark({required this.name, required this.deleted, this.label});
+  final String name;
+  final bool deleted;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final color = deleted ? colors.textTertiary : colors.textSecondary;
+    final mark = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.account_tree_outlined, size: AppIconSize.tiny, color: color),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.meta.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+    return Semantics(
+      label: label ?? name,
+      excludeSemantics: true,
+      child: label == null ? mark : Tooltip(message: label!, child: mark),
     );
   }
 }
@@ -208,9 +280,18 @@ class WorkspaceGroupHeader extends StatelessWidget {
     this.count,
     this.onFiles,
     this.filesKey,
+    this.worktreeCount,
+    this.isWorktreeGroup = false,
   });
   final String name;
   final int? count;
+
+  /// How many distinct git worktrees this group's conversations ran in. Shown
+  /// next to the count when above zero.
+  final int? worktreeCount;
+
+  /// The group itself is a linked git worktree with no known primary checkout.
+  final bool isWorktreeGroup;
 
   /// Opens the workspace's files. Leave null when files are not granted.
   final VoidCallback? onFiles;
@@ -223,6 +304,16 @@ class WorkspaceGroupHeader extends StatelessWidget {
     final colors = AppColors.of(context), s = context.strings;
     final total = count;
     final countLabel = total == null ? null : s.sessionCount(total);
+    final worktreeNote = isWorktreeGroup
+        ? s.worktreeGroup
+        : (worktreeCount != null && worktreeCount! > 0)
+        ? s.worktreeCount(worktreeCount!)
+        : null;
+    final semanticLabel = [
+      name,
+      ?countLabel,
+      ?worktreeNote,
+    ].join(', ');
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -238,7 +329,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
             Expanded(
               child: Semantics(
                 header: true,
-                label: countLabel == null ? name : '$name, $countLabel',
+                label: semanticLabel,
                 excludeSemantics: true,
                 child: Row(
                   children: [
@@ -258,6 +349,25 @@ class WorkspaceGroupHeader extends StatelessWidget {
                         '$total',
                         style: AppText.groupTitle.copyWith(
                           color: colors.textTertiary,
+                        ),
+                      ),
+                    ],
+                    if (worktreeNote != null) ...[
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.account_tree_outlined,
+                        size: AppIconSize.tiny,
+                        color: colors.textTertiary,
+                      ),
+                      const SizedBox(width: 3),
+                      Flexible(
+                        child: Text(
+                          worktreeNote,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.meta.copyWith(
+                            color: colors.textTertiary,
+                          ),
                         ),
                       ),
                     ],

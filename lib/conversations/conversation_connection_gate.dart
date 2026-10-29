@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/providers.dart';
-import '../core/session_visibility.dart';
 import '../core/strings.dart';
 import '../hosts/computers_screen.dart';
 import '../hosts/host_repository.dart';

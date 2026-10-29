@@ -1078,5 +1078,56 @@
     }
   },
   "toolDurationSeparator": " ",
-  "init": "Write an AGENTS.md in this directory for agents that work here later. If an AGENTS.md already exists here, leave it unchanged and tell me so. First look at the project structure, build and test commands, code style and commit history, then cover: project structure, common commands (build, test, run locally), code style and naming, testing conventions, and commit and pull request conventions. Include only what applies to this repository, keep it short and specific, and give the actual commands and paths. Write it in the language of the repository's existing documentation."
+  "init": "Write an AGENTS.md in this directory for agents that work here later. If an AGENTS.md already exists here, leave it unchanged and tell me so. First look at the project structure, build and test commands, code style and commit history, then cover: project structure, common commands (build, test, run locally), code style and naming, testing conventions, and commit and pull request conventions. Include only what applies to this repository, keep it short and specific, and give the actual commands and paths. Write it in the language of the repository's existing documentation.",
+  "untitledSession": "Untitled session",
+  "sessionMenu": "Session menu",
+  "deleteSession": "Delete",
+  "deleteSessionTitle": "Delete this session permanently?",
+  "deleteConfirm": "Delete permanently",
+  "deleteCodexDetail": "The session is deleted in Codex, so Codex Desktop and the terminal no longer show it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
+  "deleteClaudeDetail": "The session's transcript is deleted from Claude Code, so claude --resume no longer lists it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
+  "deleteOwnerBusy": "Codex Desktop or Codex in a terminal is using this session. Quit it there, then delete.",
+  "deleteClaudeOwnerBusy": "Claude Code in a terminal is using this session. Quit it, then delete.",
+  "worktreeRunningIn": "Running in git worktree {name}",
+  "@worktreeRunningIn": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "worktreeDeleted": "The folder of worktree {name} is gone; the conversation history is still readable",
+  "@worktreeDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "worktreeUnknown": "Couldn't check the status of worktree {name}",
+  "@worktreeUnknown": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "worktreeBranch": "branch",
+  "worktreeChip": "Worktree {name}",
+  "@worktreeChip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "worktreeCount": "{count, plural, =1{1 worktree} other{{count} worktrees}}",
+  "@worktreeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "worktreeGroup": "This is a git worktree"
 }
