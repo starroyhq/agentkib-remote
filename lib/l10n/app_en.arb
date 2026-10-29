@@ -992,5 +992,83 @@
       }
     }
   },
+  "toolKindRead": "Read",
+  "toolKindEdit": "Edit",
+  "toolKindAdd": "Create",
+  "toolKindDelete": "Delete",
+  "toolKindMove": "Move",
+  "toolKindSearch": "Search",
+  "toolKindExecute": "Run",
+  "toolKindThink": "Plan",
+  "toolKindFetch": "Web",
+  "toolKindSwitchMode": "Mode",
+  "toolKindOther": "Tool",
+  "toolKindMcp": "MCP",
+  "toolKindAgent": "Agent",
+  "agentActionSpawn": "start",
+  "agentActionMessage": "message",
+  "agentActionWait": "wait",
+  "agentActionInterrupt": "interrupt",
+  "agentActionComplete": "done",
+  "agentActionOther": "activity",
+  "worked": "Worked {duration}",
+  "@worked": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "showDiff": "Show diff",
+  "hideDiff": "Hide diff",
+  "showDetails": "Show details",
+  "hideDetails": "Hide details",
+  "previewTruncated": "Preview truncated",
+  "outputTruncated": "Output truncated; showing the end",
+  "detailTrimmed": "Some content is too long to show",
+  "noDetail": "This record has no details to show.",
+  "addedLines": "{n, plural, =1{1 line added} other{{n} lines added}}",
+  "@addedLines": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "removedLines": "{n, plural, =1{1 line removed} other{{n} lines removed}}",
+  "@removedLines": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "declined": "Declined",
+  "cancelled": "Cancelled",
+  "toolDurationHours": "{n}h",
+  "@toolDurationHours": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "toolDurationMinutes": "{n}m",
+  "@toolDurationMinutes": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "toolDurationSeconds": "{n}s",
+  "@toolDurationSeconds": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "toolDurationSeparator": " ",
   "init": "Write an AGENTS.md in this directory for agents that work here later. If an AGENTS.md already exists here, leave it unchanged and tell me so. First look at the project structure, build and test commands, code style and commit history, then cover: project structure, common commands (build, test, run locally), code style and naming, testing conventions, and commit and pull request conventions. Include only what applies to this repository, keep it short and specific, and give the actual commands and paths. Write it in the language of the repository's existing documentation."
 }

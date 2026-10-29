@@ -13,6 +13,8 @@ ConversationItem _item(
   String? tool,
   String? status,
   bool truncated = false,
+  Map<String, Object?>? toolDetail,
+  Map<String, Object?>? turnMeta,
 }) => ConversationItem.fromJson({
   'id': id,
   'kind': kind,
@@ -22,13 +24,26 @@ ConversationItem _item(
   'tool_name': ?tool,
   'tool_status': ?status,
   'truncated': truncated,
+  'tool': ?toolDetail,
+  'turn_meta': ?turnMeta,
 });
 
 ConversationItem _user(String id, {String? turn, String? at}) =>
     _item(id, 'user-message', turn: turn, at: at, content: 'Do it');
 
-ConversationItem _agent(String id, {String? turn, String? at}) =>
-    _item(id, 'agent-message', turn: turn, at: at, content: 'Done');
+ConversationItem _agent(
+  String id, {
+  String? turn,
+  String? at,
+  Map<String, Object?>? turnMeta,
+}) => _item(
+  id,
+  'agent-message',
+  turn: turn,
+  at: at,
+  content: 'Done',
+  turnMeta: turnMeta,
+);
 
 ConversationItem _tool(
   String id,
@@ -38,6 +53,7 @@ ConversationItem _tool(
   String content = '',
   String status = 'completed',
   bool truncated = false,
+  Map<String, Object?>? toolDetail,
 }) => _item(
   id,
   'tool-summary',
@@ -47,7 +63,24 @@ ConversationItem _tool(
   tool: name,
   status: status,
   truncated: truncated,
+  toolDetail: toolDetail,
 );
+
+Map<String, Object?> _diff(
+  String path, {
+  int added = 0,
+  int removed = 0,
+  String? preview,
+  bool truncated = false,
+}) => {
+  'type': 'diff',
+  'path': path,
+  'change': 'update',
+  'added': added,
+  'removed': removed,
+  'preview': ?preview,
+  'truncated': truncated,
+};
 
 const _patch = '''
 diff --git a/lib/a.dart b/lib/a.dart
@@ -216,6 +249,90 @@ void main() {
     expect(empty.output, isEmpty);
     expect(empty.exitCode, isNull);
     expect(empty.hasLog, isFalse);
+  });
+
+  test('turn_meta.duration_ms overrides the timestamp inference', () {
+    final facts = latestTurn([
+      _user('u', turn: 't', at: '2026-10-15T06:00:00Z'),
+      _tool('a', 'exec_command', turn: 't', at: '2026-10-15T06:05:00Z'),
+      _agent(
+        'm',
+        turn: 't',
+        at: '2026-10-15T06:12:00Z',
+        turnMeta: {'duration_ms': 5000},
+      ),
+    ])!;
+    // The reported duration wins over the 12 minutes the timestamps imply.
+    expect(facts.duration, const Duration(milliseconds: 5000));
+  });
+
+  test('turn file changes merge by path and skip failed calls', () {
+    final files = turnFileChanges([
+      _user('u', turn: 't'),
+      _tool(
+        'a',
+        'apply_patch',
+        turn: 't',
+        toolDetail: {
+          'kind': 'edit',
+          'content': [_diff('src/a.ts', added: 2, removed: 1, preview: '+x')],
+        },
+      ),
+      _tool(
+        'b',
+        'apply_patch',
+        turn: 't',
+        toolDetail: {
+          'kind': 'edit',
+          'content': [
+            _diff('src/a.ts', added: 3, removed: 0, preview: '+y'),
+            _diff('src/b.ts', added: 1, removed: 0),
+          ],
+        },
+      ),
+      _tool(
+        'c',
+        'apply_patch',
+        turn: 't',
+        status: 'failed',
+        toolDetail: {
+          'kind': 'edit',
+          'content': [_diff('src/c.ts', added: 9, removed: 9, preview: '+z')],
+        },
+      ),
+      _agent('m', turn: 't'),
+    ]);
+    expect(files.map((file) => file.path), ['src/a.ts', 'src/b.ts']);
+    expect((files[0].added, files[0].removed), (5, 1));
+    expect(files[0].previews, ['+x', '+y']);
+    expect(files[0].truncated, isFalse);
+    expect((files[1].added, files[1].removed), (1, 0));
+    expect(files[1].previews, isEmpty);
+    // No preview means the file is listed but cannot be expanded.
+    expect(files[1].truncated, isTrue);
+  });
+
+  test('turns split by turn ID and fall back to the last message', () {
+    final byId = conversationTurns([
+      _user('u1', turn: 't1'),
+      _tool('a', 'exec_command', turn: 't1'),
+      _user('u2', turn: 't2'),
+      _tool('b', 'exec_command', turn: 't2'),
+    ]);
+    expect(byId.map((turn) => turn.map((item) => item.id).toList()), [
+      ['u1', 'a'],
+      ['u2', 'b'],
+    ]);
+    final byMessage = conversationTurns([
+      _user('u1'),
+      _tool('a', 'Edit'),
+      _user('u2'),
+      _tool('b', 'Edit'),
+    ]);
+    expect(byMessage.map((turn) => turn.map((item) => item.id).toList()), [
+      ['u1', 'a'],
+      ['u2', 'b'],
+    ]);
   });
 
   test('additions go after the draft and never replace it', () {

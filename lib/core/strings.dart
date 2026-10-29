@@ -65,14 +65,16 @@ extension AppValueText on AppLocalizations {
     _ => effort,
   };
 
-  /// The label of a tool call's status.
-  String toolStatusLabel(String status) => switch (status) {
-    'completed' => completed,
-    'running' => running,
-    'pending' => pending,
-    'failed' => failed,
-    'success' => success,
-    'unknown' => unknown,
+  /// The label of a tool call's status, mirroring the web client: synonyms
+  /// collapse to one of the known states, and an unknown status is shown as
+  /// it is.
+  String toolStatusLabel(String status) => switch (status.toLowerCase()) {
+    'completed' || 'complete' || 'success' || 'succeeded' => completed,
+    'failed' || 'failure' || 'error' || 'errored' => failed,
+    'running' || 'in-progress' || 'inprogress' => running,
+    'pending' || 'queued' => pending,
+    'cancelled' || 'canceled' => cancelled,
+    'declined' || 'rejected' || 'denied' => declined,
     _ => status,
   };
 }

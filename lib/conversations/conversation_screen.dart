@@ -33,6 +33,7 @@ import 'composer_strings.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'slash_command_menu.dart';
+import 'tool_details.dart';
 import 'conversation_status.dart';
 import 'quick_replies.dart';
 import 'request_prompts.dart';
@@ -826,13 +827,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// one row.
   Widget _messages(BuildContext context) {
     final s = context.strings;
-    final rows = <List<ConversationItem>>[];
-    for (final item in controller.items) {
-      final tool = isToolItem(item);
-      if (tool && rows.isNotEmpty && isToolItem(rows.last.first)) {
-        rows.last.add(item);
-      } else {
-        rows.add([item]);
+    // 隐藏被包装的工具项（其内部原生项会替代它显示）。
+    final visible = [
+      for (final item in controller.items)
+        if (!isHiddenWrapperTool(item)) item,
+    ];
+    // 按轮分段，轮内再把连续工具项折叠成一行；每轮末尾追加一次文件汇总。
+    final blocks = <_TranscriptBlock>[];
+    for (final turn in conversationTurns(visible)) {
+      final rows = <List<ConversationItem>>[];
+      for (final item in turn) {
+        if (isToolItem(item) && rows.isNotEmpty && isToolItem(rows.last.first)) {
+          rows.last.add(item);
+        } else {
+          rows.add([item]);
+        }
+      }
+      for (final row in rows) {
+        blocks.add(_TranscriptBlock.row(row));
+      }
+      if (turnFileChanges(turn).isNotEmpty) {
+        blocks.add(_TranscriptBlock.files(turn));
       }
     }
     return Stack(
@@ -848,9 +863,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             key: _viewport,
             controller: scroll,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            itemCount: rows.length + 3,
+            itemCount: blocks.length + 3,
             itemBuilder: (context, index) {
-              if (index == rows.length + 2) {
+              if (index == blocks.length + 2) {
                 final card = _endCard(context);
                 return card == null
                     ? const SizedBox.shrink()
@@ -869,7 +884,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         ),
                       );
               }
-              if (index == rows.length + 1) {
+              if (index == blocks.length + 1) {
                 return controller.visibleStreamText.isEmpty
                     ? const SizedBox.shrink()
                     : Padding(
@@ -877,7 +892,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         child: SafeMarkdown(controller.visibleStreamText),
                       );
               }
-              final row = rows[index - 1], first = row.first;
+              final block = blocks[index - 1];
+              if (block.files) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: TurnFileChanges(items: block.items),
+                );
+              }
+              final row = block.items, first = row.first;
               final key = _messageKeys.putIfAbsent(first.id, GlobalKey.new);
               if (row.length == 1) {
                 return MessageCard(
@@ -1452,6 +1474,16 @@ String attachmentMime(String name) =>
 /// "More". It is part of the body rather than a fixed-height app bar, so it
 /// grows with the text instead of cutting it. [actions] receives the
 /// capsule's context so menus can anchor to it.
+/// One transcript entry: either a run of items drawn as a message card or a
+/// folded tool group, or a turn's file summary.
+class _TranscriptBlock {
+  _TranscriptBlock.row(this.items) : files = false;
+  _TranscriptBlock.files(this.items) : files = true;
+
+  final List<ConversationItem> items;
+  final bool files;
+}
+
 class SafeMarkdown extends StatelessWidget {
   const SafeMarkdown(this.text, {super.key});
   final String text;
@@ -1497,6 +1529,13 @@ class MessageCard extends StatelessWidget {
     final user = item.kind == 'user-message';
     final colors = Theme.of(context).colorScheme;
     if (item.toolName != null || item.kind.contains('tool')) {
+      // 新 host 的结构化详情用 ToolDetailRow 渲染；旧 host 沿用折叠行。
+      if (item.tool != null) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: ToolDetailRow(item: item),
+        );
+      }
       final summary = String.fromCharCodes(
         item.content.runes.take(240),
       ).split('\n').first;
@@ -1674,7 +1713,17 @@ class _MessageDetails extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (content.trim().isEmpty)
+                  if (tool && item.tool != null)
+                    Container(
+                      key: const ValueKey('details-tool'),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
+                      ),
+                      child: ToolDetailBody(tool: item.tool!),
+                    )
+                  else if (content.trim().isEmpty)
                     Container(
                       key: const ValueKey('details-empty'),
                       padding: const EdgeInsets.symmetric(
@@ -1785,7 +1834,9 @@ class _ToolHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    item.toolName ?? item.kind,
+                    item.tool != null
+                        ? toolDetailTitle(s, item, item.tool!)
+                        : item.toolName ?? item.kind,
                     style: appMono.copyWith(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
