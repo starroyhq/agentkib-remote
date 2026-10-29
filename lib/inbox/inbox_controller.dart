@@ -35,8 +35,8 @@ class InboxDone {
 /// 待确认控制，不开事件流：电脑对每台设备只给两条流，留给目录和正在看的会话。
 /// 目录流报告变化（[HostRepository.catalogChanges]）时重读已关注会话的实时
 /// 状态（两轮至少隔 [rereadInterval]，每轮只核对一次待确认控制的回执），在这里
-/// 做出决定或回答后重读那一个会话，读失败的会话按退避再读；回到前台和下拉刷新
-/// 时重新加载。
+/// 做出决定或回答后重读那一个会话，读失败的会话各自按退避再读；回到前台和下拉
+/// 刷新时重新加载。
 ///
 /// The catalog marks a waiting conversation only when the computer observes
 /// it live, and current computers leave the mark out altogether. Without it
@@ -55,8 +55,10 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 两轮重读之间至少隔这么久。有会话在跑时电脑大约每 2 秒报告一次目录变化，
   /// 而它对每台设备每分钟只接受 180 个请求；间隔内再来的变化合并成间隔结束时
-  /// 的一轮。读失败的会话也按它重试：失败后隔这么久再读，仍失败就把间隔翻倍，
-  /// 最多 8 倍（5、10、20、40 秒），全部读成功后恢复。
+  /// 的一轮。读失败的会话也按它重试，每个会话各算各的：这个会话失败后隔这么久
+  /// 再读，仍失败就把间隔翻倍，最多 8 倍（5、10、20、40 秒），这个会话读成功后
+  /// 恢复，别的会话一直失败不影响它。到期的重试同样守两轮之间的间隔，间隔内
+  /// 到期的推迟到间隔结束，合并成一轮。
   static const rereadInterval = Duration(seconds: 5);
 
   final HostRepository host;
@@ -68,17 +70,15 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// 上次处理过的 [HostRepository.catalogChanges]。
   int? _changes;
 
-  /// 上一轮重读后的间隔。间隔内又有变化时 [_rereadPending] 为真；该重试了但
-  /// 还在间隔内时 [_retryDue] 为真。
+  /// 上一轮重读后的间隔。间隔内又有变化时 [_rereadPending] 为真。
   Timer? _rereadCooldown;
-  bool _rereadPending = false, _retryDue = false;
+  bool _rereadPending = false;
 
-  /// 上次读失败、等着重试的会话。
-  final _failed = <String>{};
+  /// 上次读失败、等着重试的会话，按会话 ID 各记各的退避。
+  final _failed = <String, _Retry>{};
 
-  /// 下一次重试；[_retries] 是已经连着重试了几次，用来翻倍间隔。
-  Timer? _retryTimer;
-  int _retries = 0;
+  /// 重试已经到期、但还在间隔内的会话，间隔结束时一起重读。
+  final _retryDue = <String>{};
   int _waiting = 0;
 
   /// Followed conversations the computer did not report on.
@@ -200,7 +200,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _changes = host.catalogChanges;
     for (final id in _sessions.keys.toList()) {
       if (!keep.containsKey(id) || !_sessions[id]!.valid) {
-        _failed.remove(id);
+        _forget(id);
         _sessions.remove(id)!
           ..removeListener(_notify)
           ..dispose();
@@ -223,7 +223,6 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _sessions
       ..clear()
       ..addAll(next);
-    if (_failed.isEmpty) _stopRetries();
     if (changed) _reread();
     _notify();
   }
@@ -238,27 +237,24 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _round(_sessions.values.toList());
   }
 
-  /// 重读上次读失败的会话，同样守两轮之间的间隔。
+  /// 重读重试已经到期的会话，同样守两轮之间的间隔：还在间隔内时它们留在
+  /// [_retryDue] 里，间隔结束时一起重读。
   void _retry() {
-    if (_disposed || !_foreground) return;
-    if (_rereadCooldown != null) {
-      _retryDue = true;
-      return;
-    }
-    final failed = [for (final id in _failed) ?_sessions[id]];
-    if (failed.isNotEmpty) _round(failed);
+    if (_disposed || !_foreground || _rereadCooldown != null) return;
+    final due = [for (final id in _retryDue) ?_sessions[id]];
+    if (due.isNotEmpty) _round(due);
   }
 
   /// 开始一轮重读，之后 [rereadInterval] 内不开下一轮；一轮全量重读也包括了
-  /// 读失败的会话。
+  /// 重试已经到期的会话。
   void _round(List<ConversationController> controllers) {
     _rereadPending = false;
-    _retryDue = false;
+    _retryDue.clear();
     _rereadCooldown = Timer(rereadInterval, () {
       _rereadCooldown = null;
       if (_rereadPending) {
         _reread();
-      } else if (_retryDue) {
+      } else if (_retryDue.isNotEmpty) {
         _retry();
       }
     });
@@ -302,36 +298,41 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     // 还在加载的会话结果未定，等那次读结束再记；已在重试的照旧重试。
-    if (!controller.loading) {
-      if (controller.error == null) {
-        _failed.remove(id);
-      } else {
-        _failed.add(id);
-      }
-    }
-    if (_failed.isEmpty) {
-      _stopRetries();
+    if (controller.loading) return;
+    if (controller.error == null) {
+      _forget(id);
       return;
     }
-    _retryTimer ??= Timer(rereadInterval * (1 << min(_retries, 3)), () {
-      _retryTimer = null;
-      _retries++;
+    // 已有计时器的照旧等它；次数在到期时才加，所以期间的全量重读失败不会
+    // 把间隔拉长。
+    final retry = _failed.putIfAbsent(id, _Retry.new);
+    retry.timer ??= Timer(rereadInterval * (1 << min(retry.count, 3)), () {
+      retry
+        ..timer = null
+        ..count += 1;
+      _retryDue.add(id);
       _retry();
     });
   }
 
+  /// [id] 读成功了或不再关注：不再重试，次数归零。
+  void _forget(String id) {
+    _failed.remove(id)?.timer?.cancel();
+    _retryDue.remove(id);
+  }
+
   void _stopRetries() {
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    _retryDue = false;
-    _retries = 0;
+    for (final retry in _failed.values) {
+      retry.timer?.cancel();
+    }
+    _failed.clear();
+    _retryDue.clear();
   }
 
   void _stopRereads() {
     _rereadCooldown?.cancel();
     _rereadCooldown = null;
     _rereadPending = false;
-    _failed.clear();
     _stopRetries();
   }
 
@@ -474,6 +475,13 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
+}
+
+/// 一个读失败的会话的退避：[count] 是这个会话已经连着重试了几次，用来翻倍
+/// 间隔；[timer] 在它的下一次重试到期时触发，到期后为 null。
+class _Retry {
+  int count = 0;
+  Timer? timer;
 }
 
 final inboxProvider = ChangeNotifierProvider<InboxController>((ref) {

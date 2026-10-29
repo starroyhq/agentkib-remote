@@ -702,6 +702,139 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a failed first load is tried again after the interval', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      // 首次加载时读这个会话的实时状态失败，电脑之后没有再报告变化。
+      setup: (client) => client.failLive['approve-session'] = 1,
+    );
+    expect(find.text('Could not load this conversation'), findsOneWidget);
+    expect(find.text('flutter build ios'), findsNothing);
+    expect(_badge('1'), findsOneWidget);
+    final before = Map.of(client.sessionLiveReads);
+    int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
+
+    // 间隔到之前不重读。
+    await tester.pump(
+      InboxController.rereadInterval - const Duration(seconds: 1),
+    );
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 0);
+
+    // 过了间隔只重读失败的那个会话，这次读成功。
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 1);
+    expect(reads('question-session'), 0);
+    expect(find.text('Could not load this conversation'), findsNothing);
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(_badge('2'), findsOneWidget);
+
+    // 读成功后不再重试。
+    await tester.pump(InboxController.rereadInterval * 8);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 1);
+    expect(reads('question-session'), 0);
+
+    // 卡片能照常审批。
+    await tester.tap(find.text('Allow once'));
+    await tester.pumpAndSettle();
+    expect(client.calls.single.kind, 'approve');
+    expect(client.calls.single.revision, 3);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a retry that comes due within the interval waits for its end', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) {
+        client.mark = null;
+        // 首次加载和随后的一轮重读都失败。
+        client.failLive['approve-session'] = 2;
+      },
+    );
+    expect(find.text('flutter build ios'), findsNothing);
+    final before = Map.of(client.sessionLiveReads);
+    int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
+
+    // 首次加载失败后 5 秒重试到期。在那之前电脑报告了变化，这一轮重读同样失败，
+    // 它的间隔比重试晚两秒多才结束。
+    await tester.pump(const Duration(seconds: 2));
+    client.catalogEvent('catalog-invalidated');
+    await _afterChange(tester);
+    expect(reads('approve-session'), 1);
+    expect(reads('question-session'), 1);
+
+    // 重试已经到期，但这一轮的间隔还没过，先不读。
+    await tester.pump(
+      InboxController.rereadInterval - const Duration(milliseconds: 500),
+    );
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 1);
+
+    // 间隔一结束就重读，只读到期的那个会话。
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 2);
+    expect(reads('question-session'), 1);
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(_badge('2'), findsOneWidget);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('conversations that fail at different times retry on their own '
+      'schedules', (tester) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) => client.mark = null,
+    );
+    final before = Map.of(client.sessionLiveReads);
+    int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
+
+    // 一个会话一直读失败：从报告变化算起 0.25 秒失败，5.25、15.25 秒重试仍失败，
+    // 间隔拉到 20 秒，下一次在 35.25 秒。
+    client.failLive['approve-session'] = 1000;
+    client.catalogEvent('catalog-invalidated');
+    await _afterChange(tester);
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    await tester.pump(InboxController.rereadInterval * 2);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 3);
+    expect(reads('question-session'), 1);
+
+    // 20 秒多一点时，另一个会话在一轮重读里失败一次。
+    await tester.pump(InboxController.rereadInterval);
+    client.failLive['question-session'] = 1;
+    client.catalogEvent('catalog-invalidated');
+    await _afterChange(tester);
+    expect(reads('approve-session'), 4);
+    expect(reads('question-session'), 2);
+
+    // 它按自己的 5 秒重试并读成功，不等前一个会话 35.25 秒的那次，也不带上它。
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('question-session'), 3);
+    expect(reads('approve-session'), 4);
+
+    // 前一个会话照旧按自己的间隔，在 35.25 秒重试。
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 4);
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 5);
+    expect(reads('question-session'), 3);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a re-read checks pending receipts once, not per conversation', (
     tester,
   ) async {

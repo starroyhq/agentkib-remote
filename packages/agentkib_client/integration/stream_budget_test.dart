@@ -1,6 +1,8 @@
-// 真实宿主服务（WebAccessService）的事件流名额：每台设备最多 2 条，多出的回
-// HTTP 429 stream_limit。App 只用目录流和正在看的会话流两条，切换会话先关旧流；
-// 超出名额时客户端退避重试（宿主给 Retry-After 时照它等），不再每 2 秒重撞。
+// 真实宿主服务（WebAccessService）的事件流名额：每台设备最多 2 条。v0.23.0 对多出
+// 的回 HTTP 429 stream_limit；之后的宿主修复（PR #169）改为结束这台设备最早的流
+// （event: unavailable）再接纳新流，只在全机 16 条已满时回 429。App 只用目录流和
+// 正在看的会话流两条，切换会话先关旧流；被 429 拒绝时客户端退避重试（宿主给
+// Retry-After 时照它等），不再每 2 秒重撞。
 //
 // 运行：cd packages/agentkib_client &&
 //   AGENTKIB_SOURCE=/path/to/agentkib dart test integration/stream_budget_test.dart
@@ -87,7 +89,8 @@ class _Fixture {
     return (client, credentials, (await client.catalog()).sessions.single.id);
   }
 
-  /// 绕过客户端直接再要一条流，看宿主怎样拒绝：状态码和 Retry-After 秒数。
+  /// 绕过客户端直接再要一条流，看宿主拒绝还是接纳：状态码和 Retry-After 秒数。
+  /// 被接纳的流随即关掉。
   Future<(int, int?)> probe(
     MemoryCredentialStore credentials,
     HostConnection connection,
@@ -313,35 +316,84 @@ void main() {
   );
 
   test(
-    'a stream beyond the budget backs off instead of retrying every 2 seconds',
+    'a stream beyond the budget backs off instead of retrying every 2 seconds, '
+    'or replaces the oldest stream',
     () async {
       final fixture = await _Fixture.start();
       final (client, credentials, sessionId) = await fixture.pair();
       final timeline = _Timeline();
+      // 目录流登记好了再开会话流，宿主那边最早的流就是目录流。
       final catalog = client
           .watchSession('')
           .listen(timeline.listener('catalog'));
       addTearDown(catalog.cancel);
+      await _until(
+        () => timeline.saw('catalog', 'session-ready'),
+        'Catalog stream did not become ready\n$timeline',
+      );
       final conversation = client
           .watchSession(sessionId)
           .listen(timeline.listener('conversation'));
       addTearDown(conversation.cancel);
       await _until(
-        () =>
-            timeline.saw('catalog', 'session-ready') &&
-            timeline.ready('conversation'),
-        'Streams did not become ready\n$timeline',
+        () => timeline.ready('conversation'),
+        'Conversation stream did not become ready\n$timeline',
       );
       final (status, retryAfter) = await fixture.probe(
         credentials,
         client.connection,
       );
-      // 这条用例需要拒绝第三条流的宿主（v0.23.0 起每台设备 2 条）。用新流替换
-      // 最旧流的宿主不会对同一台设备回 429，这里会直接失败而不是跳过。
+
+      if (status == 200) {
+        // 宿主用新流替换了这台设备最早的流（宿主修复 PR #169）：目录流收到
+        // unavailable 后按普通断流等 2 秒重连，不被拒绝；会话流不受影响。探测的
+        // 流已经关掉。这里不再开常驻的第三条流，三条常驻的流会轮流把最早的挤掉。
+        await _until(
+          () => timeline.disconnects('catalog', 'stream_closed').isNotEmpty,
+          'The oldest stream was not replaced\n$timeline',
+        );
+        expect(
+          timeline.saw('catalog', 'unavailable'),
+          isTrue,
+          reason: '$timeline',
+        );
+        final closedAt = timeline
+            .disconnects('catalog', 'stream_closed')
+            .single;
+        await _until(
+          () => timeline.readyAfter('catalog', closedAt) != null,
+          'The replaced stream did not reconnect\n$timeline',
+        );
+        final delay = timeline.readyAfter('catalog', closedAt)! - closedAt;
+        expect(
+          delay,
+          greaterThanOrEqualTo(client.reconnectDelay - _slack),
+          reason: '$timeline',
+        );
+        expect(
+          delay,
+          lessThan(client.reconnectDelay + const Duration(seconds: 2)),
+          reason: '$timeline',
+        );
+        expect(await fixture.streams(), 2);
+        expect(timeline.refusals('catalog'), isEmpty, reason: '$timeline');
+        expect(timeline.drops('catalog'), 1, reason: '$timeline');
+        expect(
+          timeline.saw('conversation', 'unavailable'),
+          isFalse,
+          reason: '$timeline',
+        );
+        expect(timeline.drops('conversation'), 0, reason: '$timeline');
+        return;
+      }
+
+      // 宿主拒绝第三条流（v0.23.0 起每台设备 2 条）。
       expect(
         status,
         429,
-        reason: 'The host must refuse a third stream from one device',
+        reason:
+            'The host must refuse a third stream from one device, '
+            'or replace its oldest stream',
       );
 
       // 以前收件箱为每个关注的会话各开一条，这就是第三条。
