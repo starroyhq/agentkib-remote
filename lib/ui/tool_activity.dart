@@ -1,6 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
+import '../conversations/tool_details.dart';
 import '../core/strings.dart';
 import 'app_theme.dart';
 import 'tokens.dart';
@@ -76,10 +77,12 @@ class ToolActivityGroup extends StatelessWidget {
     final commands = items.where((v) => toolKind(v) == ToolKind.command).length;
     final files = items.where((v) => toolKind(v) == ToolKind.fileChange).length;
     final others = items.length - commands - files;
+    final worked = turnDurationOf(items);
     final summary = [
       if (commands > 0) s.toolCommands(commands),
       if (files > 0) s.toolFiles(files),
       if (others > 0) s.toolOthers(others),
+      if (worked != null) s.worked(formatToolDuration(s, worked)),
     ].join(' · ');
     final running = items.any((v) => _running(v.toolStatus));
     return Padding(
@@ -168,6 +171,13 @@ class ToolActivityRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 新 host 携带结构化详情时，交给 ToolDetailRow 渲染摘要与可展开正文。
+    if (item.tool != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: ToolDetailRow(item: item),
+      );
+    }
     final s = context.strings, colors = AppColors.of(context);
     final status = item.toolStatus;
     final quiet = status == null || {'completed', 'success'}.contains(status);

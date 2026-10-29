@@ -904,6 +904,16 @@ class ConversationController extends ChangeNotifier {
 
   Future<ControlResult> send(String text) => submitDraft('send', text);
 
+  /// 斜杠命令触发的无参会话动作（Codex `/compact`、`/stop`）。走 [run]，
+  /// 结果未知时只记录、绝不自动重发。
+  Future<ControlResult> commandAction(
+    String action, {
+    JsonMap parameters = const {},
+  }) => run(
+    (context) =>
+        client.sessionAction(action, context, agent: session.agent, parameters: parameters),
+  );
+
   Future<ControlResult> submitDraft(String operation, String text) async {
     if (!canSubmitDraft(operation)) {
       throw const ApiException(

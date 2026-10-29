@@ -84,6 +84,9 @@ ConversationItem item(
   bool ephemeral = false,
   bool truncated = false,
   String? phase,
+  String? status,
+  JsonMap? tool,
+  JsonMap? turnMeta,
 }) => ConversationItem.fromJson({
   'id': id,
   'kind': kind,
@@ -93,6 +96,9 @@ ConversationItem item(
   'truncated': truncated,
   'attachment_count': 0,
   'message_phase': ?phase,
+  'tool_status': ?status,
+  'tool': ?tool,
+  'turn_meta': ?turnMeta,
 });
 SessionStreamEvent envelope(
   String type,

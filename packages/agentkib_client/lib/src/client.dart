@@ -1688,6 +1688,8 @@ class AgentKibClient {
     'goal-pause',
     'goal-resume',
     'goal-clear',
+    'compact',
+    'terminals-clean',
   };
   static const actionParameters = {
     'handoffConfirmed',

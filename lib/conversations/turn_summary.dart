@@ -114,7 +114,11 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
   if (work.isEmpty) return null;
 
   Duration? duration;
-  if (turnId != null) {
+  // 优先采用 host 报告的每轮用时；缺失时回退到时间戳推算。
+  final meta = turnDurationOf(turn);
+  if (meta != null) {
+    duration = Duration(milliseconds: meta);
+  } else if (turnId != null) {
     final times = [
       for (final item in items)
         if (item.turnId == turnId && item.timestamp != null) item.timestamp!,
@@ -172,6 +176,30 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
 String appendToDraft(String draft, String text) {
   if (draft.trim().isEmpty) return text;
   return draft.endsWith('\n') ? '$draft$text' : '$draft\n$text';
+}
+
+/// 将条目拆分成轮次：优先按 turn ID 拆分，否则回退到「以对方的最后一条消息为界」。
+/// 每一轮都按原顺序保留其条目；该轮的文件汇总绘制在其最后一个条目之后。
+List<List<ConversationItem>> conversationTurns(List<ConversationItem> items) {
+  final turns = <List<ConversationItem>>[];
+  for (final item in items) {
+    if (turns.isEmpty) {
+      turns.add([item]);
+      continue;
+    }
+    final current = turns.last;
+    final currentId = current.first.turnId;
+    final id = item.turnId;
+    final boundary =
+        item.kind == 'user-message' ||
+        (id != null && currentId != null && id != currentId);
+    if (boundary) {
+      turns.add([item]);
+    } else {
+      current.add(item);
+    }
+  }
+  return turns;
 }
 
 /// A turn's length in whole units: "45 s", "12 min", "1 h 5 min".

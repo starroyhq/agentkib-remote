@@ -1,6 +1,8 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/tool_details.dart';
+import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -605,6 +607,294 @@ void main() {
       expect(find.byKey(const ValueKey('composer-send')), findsNothing);
     },
   );
+  void transcript(List<Map<String, Object?>> events) {
+    client.page = ConversationEventPage.fromJson({
+      'events': events,
+      'next_cursor': null,
+    });
+  }
+
+  testWidgets('a failed tool row starts expanded with its exit code', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 't1',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'failed',
+        'duration_ms': 1500,
+        'tool': {
+          'kind': 'execute',
+          'content': [
+            {
+              'type': 'terminal',
+              'command': 'npm test',
+              'output': 'boom\nfailed',
+              'exit_code': 1,
+              'truncated': true,
+            },
+          ],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final row = find.byType(ToolDetailRow);
+    expect(row, findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('Run')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('bash')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('Failed')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('Exit code 1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('2s')),
+      findsOneWidget,
+    );
+    // 失败的行会自动展开，输出一目了然。
+    expect(
+      find.descendant(of: row, matching: find.byType(ToolDetailBody)),
+      findsOneWidget,
+    );
+    expect(find.text('Output truncated; showing the end'), findsOneWidget);
+  });
+
+  testWidgets('a diff row shows counts and expands a coloured preview', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 'd1',
+        'kind': 'tool-summary',
+        'tool_name': 'apply_patch',
+        'tool_status': 'completed',
+        'tool': {
+          'kind': 'edit',
+          'content': [
+            {
+              'type': 'diff',
+              'path': 'lib/a.dart',
+              'change': 'update',
+              'added': 2,
+              'removed': 1,
+              'preview': '@@ -1 +1 @@\n-old\n+new',
+            },
+          ],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final row = find.byType(ToolDetailRow);
+    expect(find.descendant(of: row, matching: find.text('Edit')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('+2')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('-1')), findsOneWidget);
+    // 未失败，因此在点击前保持折叠。
+    expect(find.byType(DiffPreview), findsNothing);
+    await tester.tap(find.text('apply_patch'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DiffPreview), findsOneWidget);
+    expect(find.text('+new'), findsOneWidget);
+    expect(find.text('-old'), findsOneWidget);
+  });
+
+  testWidgets('a read row has no empty disclosure', (tester) async {
+    transcript([
+      {
+        'id': 'r1',
+        'kind': 'tool-summary',
+        'tool_name': 'read_file',
+        'tool_status': 'completed',
+        'tool': {
+          'kind': 'read',
+          'locations': [
+            {'path': 'lib/a.dart', 'line': 3},
+          ],
+          'content': <Object?>[],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final row = find.byType(ToolDetailRow);
+    expect(find.descendant(of: row, matching: find.text('Read')), findsOneWidget);
+    expect(find.byIcon(Icons.expand_more), findsNothing);
+    expect(find.byIcon(Icons.expand_less), findsNothing);
+  });
+
+  testWidgets('mcp and agent tools name their server and action', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 'm1',
+        'kind': 'tool-summary',
+        'tool_name': 'fs',
+        'tool_status': 'completed',
+        'turn_id': 't1',
+        'tool': {
+          'kind': 'other',
+          'title': 'fs · read',
+          'mcp': {'server': 'fs', 'tool': 'read'},
+          'content': <Object?>[],
+        },
+      },
+      {
+        'id': 'a1',
+        'kind': 'tool-summary',
+        'tool_name': 'task',
+        'tool_status': 'completed',
+        'turn_id': 't2',
+        'tool': {
+          'kind': 'other',
+          'agent': {'action': 'spawn', 'name': 'builder'},
+          'content': <Object?>[],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    expect(find.text('MCP'), findsOneWidget);
+    expect(find.text('fs · read'), findsOneWidget);
+    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('start · builder'), findsOneWidget);
+  });
+
+  testWidgets('a wrapped tool call is hidden and its child stays', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 'w',
+        'kind': 'tool-summary',
+        'tool_name': 'task',
+        'tool_status': 'completed',
+        'tool': {'kind': 'other', 'children': 2, 'content': <Object?>[]},
+      },
+      {
+        'id': 'c1',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'completed',
+        'tool': {
+          'kind': 'execute',
+          'content': [
+            {'type': 'terminal', 'command': 'ls', 'output': 'a'},
+          ],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    expect(find.text('task'), findsNothing);
+    expect(find.byType(ToolDetailRow), findsOneWidget);
+    expect(find.text('bash'), findsOneWidget);
+  });
+
+  testWidgets('a turn file summary merges by path and opens its diff', (
+    tester,
+  ) async {
+    transcript([
+      {'id': 'u', 'kind': 'user-message', 'content': 'go', 'turn_id': 't'},
+      {
+        'id': 'e1',
+        'kind': 'tool-summary',
+        'tool_name': 'apply_patch',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'tool': {
+          'kind': 'edit',
+          'content': [
+            {
+              'type': 'diff',
+              'path': 'lib/a.dart',
+              'change': 'update',
+              'added': 2,
+              'removed': 1,
+              'preview': '+x',
+            },
+          ],
+        },
+      },
+      {
+        'id': 'e2',
+        'kind': 'tool-summary',
+        'tool_name': 'apply_patch',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'tool': {
+          'kind': 'edit',
+          'content': [
+            {
+              'type': 'diff',
+              'path': 'lib/a.dart',
+              'change': 'update',
+              'added': 3,
+              'removed': 0,
+              'preview': '+y',
+            },
+            {
+              'type': 'diff',
+              'path': 'lib/b.dart',
+              'change': 'add',
+              'added': 1,
+              'removed': 0,
+            },
+          ],
+        },
+      },
+      {'id': 'm', 'kind': 'agent-message', 'content': 'done', 'turn_id': 't'},
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final section = find.byType(TurnFileChanges);
+    expect(section, findsOneWidget);
+    expect(
+      find.descendant(of: section, matching: find.text('Changed 2 files')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: section, matching: find.text('lib/a.dart')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: section, matching: find.text('lib/b.dart')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('lib/a.dart'));
+    await tester.pumpAndSettle();
+    expect(find.text('+x'), findsOneWidget);
+    expect(find.text('+y'), findsOneWidget);
+  });
+
+  testWidgets('a folded tool group shows the turn duration', (tester) async {
+    transcript([
+      {'id': 'u', 'kind': 'user-message', 'content': 'go', 'turn_id': 't'},
+      {
+        'id': 'x1',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'tool': {'kind': 'execute', 'content': <Object?>[]},
+      },
+      {
+        'id': 'x2',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'turn_meta': {'duration_ms': 5000},
+        'tool': {'kind': 'execute', 'content': <Object?>[]},
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    expect(find.byType(ToolActivityGroup), findsOneWidget);
+    expect(find.textContaining('Worked 5s'), findsOneWidget);
+  });
+
   SessionSummary titled(String title) =>
       SessionSummary.fromJson({...testSession().json, 'title': title});
   testWidgets('a title longer than one line wraps instead of being cut', (

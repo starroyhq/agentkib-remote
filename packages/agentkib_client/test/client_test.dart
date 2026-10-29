@@ -474,6 +474,10 @@ void main() {
       await h.client.sessionAction('inspect', ctx, agent: 'claude-code');
       expect(endpoint(h.requests.last), 'managed/inspect');
       expect(h.requests.last.method, 'GET');
+      await h.client.sessionAction('compact', ctx);
+      expect(endpoint(h.requests.last), 'codex/compact');
+      await h.client.sessionAction('terminals-clean', ctx);
+      expect(endpoint(h.requests.last), 'codex/terminals-clean');
       await expectLater(
         h.client.sessionAction(
           'settings',

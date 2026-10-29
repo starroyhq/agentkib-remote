@@ -32,6 +32,8 @@ import 'chat_composer.dart';
 import 'composer_strings.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
+import 'slash_command_menu.dart';
+import 'tool_details.dart';
 import 'conversation_status.dart';
 import 'quick_replies.dart';
 import 'request_prompts.dart';
@@ -81,6 +83,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Map<String, String> _content = {};
   String _stream = '';
   (int, int?, String?)? _draftMenuSnapshot;
+
+  /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
+  /// Escape 关闭）。手机端没有 Escape，所以空格结尾或完成的草稿让 slashCommandQuery
+  /// 返回 null 自然关闭，重新键入 `/` 再打开。
+  String? _slashDismissed;
+
+  /// 被拒命令的说明：草稿仍等于被拒的那条时显示，草稿一变就隐藏。
+  String? _commandNoticeDraft, _commandNoticeReason;
 
   /// Folded tool runs the person opened, by the first call's ID.
   final _expandedTools = <String>{};
@@ -817,13 +827,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// one row.
   Widget _messages(BuildContext context) {
     final s = context.strings;
-    final rows = <List<ConversationItem>>[];
-    for (final item in controller.items) {
-      final tool = isToolItem(item);
-      if (tool && rows.isNotEmpty && isToolItem(rows.last.first)) {
-        rows.last.add(item);
-      } else {
-        rows.add([item]);
+    // 隐藏被包装的工具项（其内部原生项会替代它显示）。
+    final visible = [
+      for (final item in controller.items)
+        if (!isHiddenWrapperTool(item)) item,
+    ];
+    // 按轮分段，轮内再把连续工具项折叠成一行；每轮末尾追加一次文件汇总。
+    final blocks = <_TranscriptBlock>[];
+    for (final turn in conversationTurns(visible)) {
+      final rows = <List<ConversationItem>>[];
+      for (final item in turn) {
+        if (isToolItem(item) && rows.isNotEmpty && isToolItem(rows.last.first)) {
+          rows.last.add(item);
+        } else {
+          rows.add([item]);
+        }
+      }
+      for (final row in rows) {
+        blocks.add(_TranscriptBlock.row(row));
+      }
+      if (turnFileChanges(turn).isNotEmpty) {
+        blocks.add(_TranscriptBlock.files(turn));
       }
     }
     return Stack(
@@ -839,9 +863,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             key: _viewport,
             controller: scroll,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            itemCount: rows.length + 3,
+            itemCount: blocks.length + 3,
             itemBuilder: (context, index) {
-              if (index == rows.length + 2) {
+              if (index == blocks.length + 2) {
                 final card = _endCard(context);
                 return card == null
                     ? const SizedBox.shrink()
@@ -860,7 +884,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         ),
                       );
               }
-              if (index == rows.length + 1) {
+              if (index == blocks.length + 1) {
                 return controller.visibleStreamText.isEmpty
                     ? const SizedBox.shrink()
                     : Padding(
@@ -868,7 +892,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         child: SafeMarkdown(controller.visibleStreamText),
                       );
               }
-              final row = rows[index - 1], first = row.first;
+              final block = blocks[index - 1];
+              if (block.files) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: TurnFileChanges(items: block.items),
+                );
+              }
+              final row = block.items, first = row.first;
               final key = _messageKeys.putIfAbsent(first.id, GlobalKey.new);
               if (row.length == 1) {
                 return MessageCard(
@@ -1027,7 +1058,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
         (controller.canSend || alternatives.any(controller.canSubmitDraft));
-    return ChatComposer(
+    final composerWidget = ChatComposer(
       text: composer,
       hint: s.composerHint,
       enabled: controller.valid && !controller.acting,
@@ -1073,11 +1104,78 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           : null,
       onSend: sendable ? _sendPressed : null,
     );
+
+    // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
+    final agent = controller.session.agent;
+    final enabled = controller.valid && !controller.acting;
+    final draft = composer.text;
+    final query = (agent == 'codex' || agent == 'claude-code') && enabled
+        ? slashCommandQuery(draft)
+        : null;
+    final commands = controller.capabilities?.commands;
+    final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
+    final options = query == null
+        ? const <SlashCommandOption>[]
+        : slashCommandOptions(s, agent: agent, commands: commands);
+    final matches = query == null
+        ? const <SlashCommandOption>[]
+        : matchSlashCommands(options, query);
+    final menuOpen =
+        query != null &&
+        _slashDismissed != draft &&
+        (matches.isNotEmpty || !catalogKnown);
+    final noticeReason =
+        _commandNoticeReason != null && _commandNoticeDraft == draft
+        ? _commandNoticeReason
+        : null;
+    if (!menuOpen && noticeReason == null) return composerWidget;
+    final colors = AppColors.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (menuOpen) ...[
+          SlashCommandMenu(
+            key: const ValueKey('slash-command-menu'),
+            options: options,
+            draft: draft,
+            catalogKnown: catalogKnown,
+            label: agent == 'codex' ? s.slashMenuCodexLabel : s.slashMenuLabel,
+            onChoose: (text) {
+              composer.value = TextEditingValue(
+                text: text,
+                selection: TextSelection.collapsed(offset: text.length),
+              );
+              _slashDismissed = null;
+              setState(() {});
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+        composerWidget,
+        if (noticeReason != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                commandRefusalText(s, noticeReason),
+                key: const ValueKey('composer-command-notice'),
+                style: AppText.meta.copyWith(color: colors.textTertiary),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   /// Sends now, or, while the agent is running, offers to insert the
   /// message into the current turn or to queue it for after the turn.
   Future<void> _sendPressed(BuildContext anchor) async {
+    // TS Web composer 的 slash 分派绑定在需 canSubmit/canSend 的 send("send")，
+    // 运行中不可达；运行中只有 steer/queue-add 按字面文本发送。此处与之对齐，
+    // 仅在可普通发送（canSend/idle）时拦截分派，无移动端特例理由保留旧行为。
+    if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
     final s = context.strings;
     final features = controller.capabilities?.features ?? const {};
@@ -1128,6 +1226,214 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     await _submitAlternative(op);
   }
 
+  /// 在普通发送前处理 `/` 命令：为无参命令打开 AgentKib 对应控制面板，
+  /// 执行命令映射到的 AgentKib 动作，或保留草稿并说明为何没有发送。
+  /// 仅拦截纯文本草稿——带附件、引用或资源时照常发送。
+  /// 返回是否已处理草稿（true 表示不要发送它）；动作本身不等待即执行，
+  /// 与输入框其它按钮的做法一致。
+  bool _dispatchSlashCommand(BuildContext anchor) {
+    if (controller.attachments.isNotEmpty ||
+        controller.references.isNotEmpty ||
+        controller.resourceIds.isNotEmpty) {
+      return false;
+    }
+    final agent = controller.session.agent;
+    final draft = composer.text;
+    final claude = agent == 'claude-code'
+        ? claudeCommandDecision(
+            draft,
+            owner: false,
+            commands: controller.capabilities?.commands ?? const [],
+          )
+        : null;
+    final codex = agent == 'codex' ? codexCommandDecision(draft) : null;
+    if (claude == null && codex == null) return false;
+
+    // 不带参数输入的命令，为其打开 AgentKib 对应的控制面板。
+    final panel = claude != null
+        ? agentKibPanel(command: claude.command, args: claude.args)?.name
+        : codex?.panel?.name;
+    if (panel != null) {
+      unawaited(_openCommandPanel(panel, anchor));
+      return true;
+    }
+
+    // 被拒命令映射到的 AgentKib 动作，以及保留草稿的原因。
+    final Object? mapped = claude != null
+        ? (claude.refusal != null
+              ? agentKibCommand(
+                  command: claude.command,
+                  args: claude.args,
+                  refusal: claude.refusal,
+                )
+              : null)
+        : codex?.action;
+    final refusal = claude != null ? claude.refusal : codex!.refusal;
+    final key = commandFeatureKey(mapped);
+    final runnable =
+        mapped != null &&
+        key != null &&
+        controller.capabilities?.allows(key) == true;
+    if (refusal != null && !runnable) {
+      final reason = claude != null
+          ? (unsupportedEffortReason(
+                  command: claude.command,
+                  args: claude.args,
+                  refusal: claude.refusal,
+                ) ??
+                refusal)
+          : refusal;
+      setState(() {
+        _commandNoticeDraft = draft;
+        _commandNoticeReason = reason;
+      });
+      return true;
+    }
+    // CLI 自行执行的纯 Claude 命令（如 /compact、/context）：直接发送。
+    if (mapped == null) return false;
+
+    // `/plan <message>` 为以 Plan 模式运行的那一轮保留消息。
+    final keptDraft = mapped is CodexSettingsAction ? mapped.draft : null;
+    switch (mapped) {
+      case CodexSendAction(:final prompt):
+        unawaited(_sendCommandPrompt(prompt));
+      case AgentKibSettingsCommand(:final model, :final effort):
+        unawaited(
+          _runControlAction('settings', {
+            'model': ?model,
+            'effort': ?effort,
+          }, keptDraft),
+        );
+      case CodexSettingsAction(:final mode, :final model):
+        unawaited(
+          _runControlAction('settings', {
+            'mode': ?mode,
+            'model': ?model,
+          }, keptDraft),
+        );
+      case AgentKibRenameCommand(:final name):
+        unawaited(_runControlAction('rename', {'name': name}, keptDraft));
+      case CodexRenameAction(:final name):
+        unawaited(_runControlAction('rename', {'name': name}, keptDraft));
+      case AgentKibGoalSetCommand(:final objective):
+        unawaited(
+          _runControlAction('goal-set', {
+            'objective': objective,
+            'intent': 'start',
+          }, keptDraft),
+        );
+      case CodexGoalSetAction(:final objective):
+        unawaited(
+          _runControlAction('goal-set', {
+            'objective': objective,
+            'intent': 'start',
+          }, keptDraft),
+        );
+      case CodexForkAction():
+        unawaited(_runControlAction('fork', const {}, keptDraft));
+      case CodexCompactAction():
+        unawaited(_runCommandAction('compact', keptDraft));
+      case CodexTerminalsCleanAction():
+        unawaited(_runCommandAction('terminals-clean', keptDraft));
+    }
+    return true;
+  }
+
+  /// 打开无参命令映射到的 AgentKib 控制面板，然后清空草稿。
+  Future<void> _openCommandPanel(String panel, BuildContext anchor) async {
+    _afterCommand(null);
+    switch (panel) {
+      case 'settings':
+        await controls.openSettings(context);
+      case 'goal':
+        await controls.openGoal(context);
+      case 'actions':
+        await showConversationMenu(
+          context,
+          anchorContext: anchor,
+          controls: controls,
+        );
+      case 'files':
+        if (!mounted) return;
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => FilesScreen(
+              host: controller.host,
+              workspaceId: widget.session.workspaceId,
+              sessionId: widget.session.id,
+            ),
+          ),
+        );
+    }
+  }
+
+  /// 执行一个 AgentKib 会话动作（分派前再次校验），执行成功后清空草稿，
+  /// 若携带了 `/plan` 消息则保留它。
+  Future<void> _runControlAction(
+    String action,
+    JsonMap parameters,
+    String? keptDraft,
+  ) async {
+    final result = await controls.run(context, action, parameters: parameters);
+    if (result != null) _afterCommand(keptDraft);
+  }
+
+  /// 分派一个无参 Codex 命令动作（`/compact`、`/stop`）；未知结果由 controller
+  /// 记录，绝不自动重放。
+  Future<void> _runCommandAction(String action, String? keptDraft) async {
+    final result = await perform(
+      context,
+      () => controller.commandAction(action),
+    );
+    if (!mounted || !controller.valid || result == null) return;
+    _afterCommand(keptDraft);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.accepted ? context.strings.accepted : context.strings.uncertain,
+        ),
+      ),
+    );
+  }
+
+  /// 以 AgentKib 为 `/review` 或 `/init` 写好的消息发送它。
+  Future<void> _sendCommandPrompt(CodexCommandPrompt prompt) async {
+    final text = codexCommandPrompt(context.strings, prompt);
+    final result = await perform(context, () => controller.send(text));
+    if (!mounted || !controller.valid) return;
+    if (result?.accepted == true) {
+      _afterCommand(null);
+      _bottom();
+    }
+    if (result != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.accepted
+                ? context.strings.accepted
+                : context.strings.uncertain,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// 把命令草稿清空为 [keptDraft]（除非携带了 `/plan` 消息，否则为空），
+  /// 并关闭所有拒绝提示。
+  void _afterCommand(String? keptDraft) {
+    if (!mounted) return;
+    final text = keptDraft ?? '';
+    setState(() {
+      composer.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      _commandNoticeDraft = null;
+      _commandNoticeReason = null;
+      _slashDismissed = null;
+    });
+  }
+
   bool get _hasDraftContent =>
       composer.text.trim().isNotEmpty ||
       controller.attachments.isNotEmpty ||
@@ -1168,6 +1474,16 @@ String attachmentMime(String name) =>
 /// "More". It is part of the body rather than a fixed-height app bar, so it
 /// grows with the text instead of cutting it. [actions] receives the
 /// capsule's context so menus can anchor to it.
+/// 一条转录条目：要么是一组渲染为消息卡片或折叠工具组的条目，
+/// 要么是某一轮的文件汇总。
+class _TranscriptBlock {
+  _TranscriptBlock.row(this.items) : files = false;
+  _TranscriptBlock.files(this.items) : files = true;
+
+  final List<ConversationItem> items;
+  final bool files;
+}
+
 class SafeMarkdown extends StatelessWidget {
   const SafeMarkdown(this.text, {super.key});
   final String text;
@@ -1213,6 +1529,13 @@ class MessageCard extends StatelessWidget {
     final user = item.kind == 'user-message';
     final colors = Theme.of(context).colorScheme;
     if (item.toolName != null || item.kind.contains('tool')) {
+      // 新 host 的结构化详情用 ToolDetailRow 渲染；旧 host 沿用折叠行。
+      if (item.tool != null) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: ToolDetailRow(item: item),
+        );
+      }
       final summary = String.fromCharCodes(
         item.content.runes.take(240),
       ).split('\n').first;
@@ -1390,7 +1713,17 @@ class _MessageDetails extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (content.trim().isEmpty)
+                  if (tool && item.tool != null)
+                    Container(
+                      key: const ValueKey('details-tool'),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
+                      ),
+                      child: ToolDetailBody(tool: item.tool!),
+                    )
+                  else if (content.trim().isEmpty)
                     Container(
                       key: const ValueKey('details-empty'),
                       padding: const EdgeInsets.symmetric(
@@ -1501,7 +1834,9 @@ class _ToolHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    item.toolName ?? item.kind,
+                    item.tool != null
+                        ? toolDetailTitle(s, item, item.tool!)
+                        : item.toolName ?? item.kind,
                     style: appMono.copyWith(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
