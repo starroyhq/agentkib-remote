@@ -43,6 +43,7 @@ App 将系统网络事件传给 `networkChanged()`（内置 250ms 防抖），�
 
 所有控制在发送前持久化 UUID、操作、会话/工作区身份，绝不保存提示词、审批输入或答案。超时、连接断开等不确定写入返回 `ApiException(controlOutcome: 'unknown')`，保留 pending 且不自动重发。`reconcilePending()` 仅在精确 requestId、operation、目标匹配的明确回执或合法 legacy-prepared 回执到达后解锁；accepted 仅表示请求被接收。创建命令允许回执引入新会话 ID。不同主机、设备的 pending 隔离。
 
+宿主限制每台设备的事件流条数（v0.23.0 起每台设备 2 条、全机 16 条），App 应只保留目录流和正在看的会话流。普通断流按 `reconnectDelay`（默认 2 秒）重连；宿主以 HTTP 429 拒绝时，订阅发出 `disconnected`（`reason: stream_limit`），有 `Retry-After` 就照它等（不短于 `reconnectDelay`、不长于 `streamLimitMaxDelay`），否则从 `streamLimitDelay`（2 秒）起翻倍、封顶 `streamLimitMaxDelay`（30 秒）并加至多四分之一的抖动，拿到 200 后清零。
 流 reducer 的 `seq` 只用于投递顺序，控制 CAS 使用 `LiveState.revision`。UTF-16 offset 与 Web 一致；重放重叠必须匹配，缺口/冲突/epoch 更换须新快照，重连只发送已应用的 cursor，匹配 `session-ready` 才启用控制。访问撤销立即清空投影并结束订阅；控制回执变更、catalog invalidation 仍以 `HostEvent` 提供给应用处理。
 
 `ConversationHistory` 移植原 Web 的有序分页合并、native coverage、ephemeral 替换、截断前缀保留、删除墓碑和 history cache epoch。页面请求先捕获 `generation`，再通过 `mergePage(..., generation: captured)` 防止过期页复活内容；`older: true` 用于较早分页。应用应在同一分页方向串行读取，取消已失效主机/会话的请求。

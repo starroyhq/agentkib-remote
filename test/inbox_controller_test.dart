@@ -151,9 +151,30 @@ class _InboxClient extends FakeHostClient {
   @override
   Future<List<PendingControl>> reconcilePending() async => pendingEntries;
 
+  /// The catalog stream; tests report the computer's changes through it.
+  final catalogEvents = StreamController<ConversationUpdate>.broadcast();
+
+  /// Conversation streams requested; the inbox should request none.
+  final sessionStreams = <String>[];
+
+  void catalogEvent(String type) => catalogEvents.add(
+    ConversationUpdate(
+      state: ConversationState(sessionId: ''),
+      event: HostEvent(type: type),
+      connected: type != 'disconnected',
+    ),
+  );
+
+  @override
+  void close() {
+    unawaited(catalogEvents.close());
+    super.close();
+  }
+
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) {
-    if (sessionId.isEmpty) return const Stream.empty();
+    if (sessionId.isEmpty) return catalogEvents.stream;
+    sessionStreams.add(sessionId);
     // A computer that fails live reads stays silent on the stream too.
     if (liveFailure != null) {
       return StreamController<ConversationUpdate>().stream;
@@ -255,6 +276,16 @@ Finder _badge(String value) => find.descendant(
   of: find.byType(LiquidGlassTabBar),
   matching: find.text(value),
 );
+
+InboxController _inbox(WidgetTester tester) => ProviderScope.containerOf(
+  tester.element(find.byType(AgentKibApp)),
+).read(inboxProvider);
+
+/// The repository waits 250ms for more changes before reading again.
+Future<void> _afterChange(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   testWidgets('lists approvals and questions with an exact badge', (
@@ -457,6 +488,134 @@ void main() {
     expect(find.text('Which navigation style?'), findsOneWidget);
     expect(_badge('2'), findsOneWidget);
     expect(host.pending, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('follows conversations without opening their event streams', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) => client.mark = null,
+    );
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(find.text('Which navigation style?'), findsOneWidget);
+    final inbox = _inbox(tester);
+    expect(inbox.sessions, hasLength(2));
+    expect(inbox.sessions.every((c) => !c.watch && c.connected), isTrue);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final change in ['catalog-invalidated', 'control-changed']) {
+    testWidgets('$change reads the followed conversations again', (
+      tester,
+    ) async {
+      final (_, client) = await _mount(
+        tester,
+        setup: (client) => client.mark = null,
+      );
+      final before = Map.of(client.sessionLiveReads);
+      // On the computer the approval was handled, and the other
+      // conversation now asks for one as well.
+      client.lives['approve-session'] = LiveState.fromJson({
+        ...client.lives['approve-session']!.json,
+        'revision': 4,
+        'approvals': [],
+      });
+      client.lives['question-session'] = LiveState.fromJson({
+        ...client.lives['question-session']!.json,
+        'revision': 6,
+        'approvals': [
+          {..._approval('a2'), 'command': 'flutter test'},
+        ],
+      });
+      client.catalogEvent(change);
+      await _afterChange(tester);
+      for (final id in ['approve-session', 'question-session']) {
+        expect(client.sessionLiveReads[id], before[id]! + 1, reason: id);
+      }
+      expect(find.text('flutter build ios'), findsNothing);
+      expect(find.text('flutter test'), findsOneWidget);
+      expect(find.text('Which navigation style?'), findsOneWidget);
+      expect(_badge('2'), findsOneWidget);
+      expect(_inbox(tester).waitingSessionIds, {'question-session'});
+      expect(client.sessionStreams, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('changes close together are read again once per interval', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) => client.mark = null,
+    );
+    final before = Map.of(client.sessionLiveReads);
+    int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
+    client.catalogEvent('catalog-invalidated');
+    await _afterChange(tester);
+    expect(reads('approve-session'), 1);
+    // While a conversation runs the computer keeps reporting changes.
+    for (var i = 0; i < 3; i++) {
+      client.catalogEvent('catalog-invalidated');
+      await _afterChange(tester);
+    }
+    expect(reads('approve-session'), 1);
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 2);
+    expect(reads('question-session'), 2);
+    // Without further changes nothing more is read.
+    await tester.pump(InboxController.rereadInterval * 2);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 2);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the catalog stream coming back reads them again', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) => client.mark = null,
+    );
+    final before = Map.of(client.sessionLiveReads);
+    // The first ready after connecting is not a change.
+    client.catalogEvent('session-ready');
+    await _afterChange(tester);
+    expect(client.sessionLiveReads, before);
+    client
+      ..catalogEvent('disconnected')
+      ..catalogEvent('connected')
+      ..catalogEvent('session-ready');
+    await _afterChange(tester);
+    for (final id in ['approve-session', 'question-session']) {
+      expect(client.sessionLiveReads[id], before[id]! + 1, reason: id);
+    }
+    expect(_badge('2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a decision reads only its own conversation again', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(tester);
+    final before = Map.of(client.sessionLiveReads);
+    await tester.tap(find.text('Allow once'));
+    await tester.pumpAndSettle();
+    expect(client.calls.single.kind, 'approve');
+    expect(
+      client.sessionLiveReads['approve-session'],
+      before['approve-session']! + 1,
+    );
+    expect(
+      client.sessionLiveReads['question-session'],
+      before['question-session'],
+    );
+    expect(client.sessionStreams, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

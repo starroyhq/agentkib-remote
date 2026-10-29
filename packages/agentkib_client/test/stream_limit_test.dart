@@ -1,0 +1,283 @@
+// 宿主用 HTTP 429 拒绝事件流（每台设备的流名额已满）时，客户端退避重试，
+// 不再按固定 2 秒重撞；有 Retry-After 时照它等。其他失败保持原来的快速重连。
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show HttpDate;
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:http/http.dart' as http;
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+typedef _Refusal = ({int status, Map<String, String> headers});
+
+/// 前几次 /stream 按 [refusals] 拒绝，之后接受并保持流打开。
+class _HostTransport extends http.BaseClient {
+  final clock = Stopwatch()..start();
+  final requested = <Duration>[];
+  final refusals = <_Refusal>[];
+  final streams = <StreamController<List<int>>>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = endpoint(request);
+    if (path != 'stream') {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(fixture(path)))),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    requested.add(clock.elapsed);
+    if (refusals.isNotEmpty) {
+      final refusal = refusals.removeAt(0);
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode({'error': 'stream_limit'}))),
+        refusal.status,
+        headers: {'content-type': 'application/json', ...refusal.headers},
+      );
+    }
+    final stream = StreamController<List<int>>();
+    streams.add(stream);
+    if (request is http.Abortable) {
+      unawaited(
+        request.abortTrigger?.then((_) {
+          if (!stream.isClosed) unawaited(stream.close());
+        }),
+      );
+    }
+    return http.StreamedResponse(
+      stream.stream,
+      200,
+      headers: {'content-type': 'text/event-stream'},
+    );
+  }
+
+  /// 相邻两次 /stream 请求之间的间隔。
+  List<Duration> get gaps => [
+    for (var i = 1; i < requested.length; i++) requested[i] - requested[i - 1],
+  ];
+
+  @override
+  void close() {
+    for (final stream in streams) {
+      if (!stream.isClosed) unawaited(stream.close());
+    }
+  }
+}
+
+_Refusal _limit([Map<String, String> headers = const {}]) =>
+    (status: 429, headers: headers);
+
+Future<void> _until(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) fail('condition timed out');
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
+}
+
+/// 计时器不会早于设定时间触发；留 2ms 余量给两次读表之间的误差。
+Matcher _atLeast(int milliseconds) =>
+    greaterThanOrEqualTo(Duration(milliseconds: milliseconds - 2));
+
+void main() {
+  late _HostTransport transport;
+  late List<ConversationUpdate> updates;
+
+  Future<AgentKibClient> start({
+    Duration reconnectDelay = const Duration(milliseconds: 1),
+    required Duration streamLimitDelay,
+    required Duration streamLimitMaxDelay,
+    double jitter = 0,
+    DateTime Function()? now,
+  }) async {
+    final client = AgentKibClient(
+      connection: HostConnection.https(
+        Uri.parse('https://host.example.invalid'),
+      ),
+      httpClient: transport,
+      reconnectDelay: reconnectDelay,
+      streamLimitDelay: streamLimitDelay,
+      streamLimitMaxDelay: streamLimitMaxDelay,
+      random: () => jitter,
+      now: now,
+    );
+    addTearDown(client.close);
+    await client.connect();
+    final subscription = client.watchSession('s1').listen(updates.add);
+    addTearDown(subscription.cancel);
+    return client;
+  }
+
+  List<Object?> reasons() => [
+    for (final update in updates)
+      if (update.event.type == 'disconnected') update.event.data['reason'],
+  ];
+
+  setUp(() {
+    transport = _HostTransport();
+    updates = [];
+  });
+
+  test('defaults: 2s doubling to 30s for refusals, 2s for ordinary drops', () {
+    final client = AgentKibClient(
+      connection: HostConnection.https(
+        Uri.parse('https://host.example.invalid'),
+      ),
+      httpClient: transport,
+    );
+    addTearDown(client.close);
+    expect(client.reconnectDelay, const Duration(seconds: 2));
+    expect(client.streamLimitDelay, const Duration(seconds: 2));
+    expect(client.streamLimitMaxDelay, const Duration(seconds: 30));
+  });
+
+  test('429 doubles the wait up to the cap instead of a fixed loop', () async {
+    transport.refusals.addAll(List.generate(6, (_) => _limit()));
+    await start(
+      streamLimitDelay: const Duration(milliseconds: 20),
+      streamLimitMaxDelay: const Duration(milliseconds: 80),
+    );
+    await _until(() => updates.any((u) => u.event.type == 'connected'));
+    expect(transport.requested, hasLength(7));
+    final gaps = transport.gaps;
+    for (final (index, wait) in [20, 40, 80, 80, 80, 80].indexed) {
+      expect(gaps[index], _atLeast(wait), reason: 'refusal ${index + 1}');
+    }
+    // 不封顶的话第 6 次要等 640ms。
+    expect(gaps.last, lessThan(const Duration(milliseconds: 400)));
+    expect(reasons(), List.filled(6, 'stream_limit'));
+    expect(
+      updates
+          .where((u) => u.event.type == 'disconnected')
+          .map((u) => u.connected),
+      everyElement(isFalse),
+    );
+  });
+
+  test('jitter adds at most a quarter of the wait', () async {
+    transport.refusals.add(_limit());
+    await start(
+      streamLimitDelay: const Duration(milliseconds: 40),
+      streamLimitMaxDelay: const Duration(seconds: 1),
+      jitter: 0.99,
+    );
+    await _until(() => transport.requested.length == 2);
+    expect(transport.gaps.single, _atLeast(49));
+    expect(transport.gaps.single, lessThan(const Duration(milliseconds: 500)));
+  });
+
+  test(
+    'an accepted stream resets the backoff; ordinary drops reconnect fast',
+    () async {
+      transport.refusals.addAll(List.generate(3, (_) => _limit()));
+      await start(
+        streamLimitDelay: const Duration(milliseconds: 50),
+        streamLimitMaxDelay: const Duration(seconds: 5),
+      );
+      await _until(() => transport.streams.length == 1);
+      expect(transport.gaps, [_atLeast(50), _atLeast(100), _atLeast(200)]);
+
+      // 宿主结束这条流：普通断流，按 reconnectDelay 重连；这次又被拒一次。
+      transport.refusals.add(_limit());
+      final dropped = transport.clock.elapsed;
+      unawaited(transport.streams.single.close());
+      await _until(() => transport.streams.length == 2);
+      expect(transport.requested, hasLength(6));
+      expect(
+        transport.requested[4] - dropped,
+        lessThan(const Duration(milliseconds: 300)),
+      );
+      // 计数已清零：从 50ms 重新开始，而不是接着翻倍到 400ms。
+      expect(transport.gaps.last, _atLeast(50));
+      expect(transport.gaps.last, lessThan(const Duration(milliseconds: 300)));
+      expect(reasons(), [
+        'stream_limit',
+        'stream_limit',
+        'stream_limit',
+        'stream_closed',
+        'stream_limit',
+      ]);
+    },
+  );
+
+  test('Retry-After in seconds sets the wait', () async {
+    transport.refusals.add(_limit({'retry-after': '1'}));
+    await start(
+      streamLimitDelay: const Duration(milliseconds: 10),
+      streamLimitMaxDelay: const Duration(seconds: 5),
+    );
+    await _until(() => transport.streams.length == 1);
+    expect(transport.gaps.single, _atLeast(1000));
+    expect(reasons(), ['stream_limit']);
+  });
+
+  test(
+    'Retry-After as an HTTP date is honored and bounded by the cap',
+    () async {
+      final now = DateTime.utc(2026, 10, 29, 12);
+      transport.refusals.addAll([
+        _limit({
+          'retry-after': HttpDate.format(now.add(const Duration(hours: 1))),
+        }),
+        _limit({'retry-after': '3600'}),
+      ]);
+      await start(
+        streamLimitDelay: const Duration(milliseconds: 10),
+        streamLimitMaxDelay: const Duration(milliseconds: 300),
+        now: () => now,
+      );
+      await _until(() => transport.streams.length == 1);
+      // 没解析出 Retry-After 时只会等 10ms、20ms；封顶后不会等一小时。
+      expect(transport.gaps, [_atLeast(300), _atLeast(300)]);
+      expect(reasons(), ['stream_limit', 'stream_limit']);
+    },
+  );
+
+  test('Retry-After never retries faster than an ordinary reconnect', () async {
+    transport.refusals.add(_limit({'retry-after': '0'}));
+    await start(
+      reconnectDelay: const Duration(milliseconds: 150),
+      streamLimitDelay: const Duration(milliseconds: 10),
+      streamLimitMaxDelay: const Duration(seconds: 5),
+    );
+    await _until(() => transport.streams.length == 1);
+    expect(transport.gaps.single, _atLeast(150));
+  });
+
+  test('other refusals keep stream_unavailable and the fixed delay', () async {
+    transport.refusals.addAll(
+      List.generate(3, (_) => (status: 503, headers: const <String, String>{})),
+    );
+    await start(
+      streamLimitDelay: const Duration(seconds: 1),
+      streamLimitMaxDelay: const Duration(seconds: 5),
+    );
+    await _until(() => transport.streams.length == 1);
+    expect(transport.requested, hasLength(4));
+    // 按 429 退避至少要 1+2+4 秒；这里沿用 1ms 的普通重连。
+    expect(
+      transport.requested.last - transport.requested.first,
+      lessThan(const Duration(milliseconds: 800)),
+    );
+    expect(reasons(), List.filled(3, 'stream_unavailable'));
+  });
+
+  test('cancelling during a long backoff stops retrying', () async {
+    transport.refusals.add(_limit({'retry-after': '30'}));
+    final client = await start(
+      streamLimitDelay: const Duration(milliseconds: 10),
+      streamLimitMaxDelay: const Duration(seconds: 30),
+    );
+    await _until(() => reasons().isNotEmpty);
+    client.close();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(transport.requested, hasLength(1));
+    expect(transport.streams, isEmpty);
+  });
+}

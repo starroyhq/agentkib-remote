@@ -38,7 +38,10 @@ enum DiagnosticDisconnectReason {
   closed,
   invalidEvent,
   unavailable,
-  connectionFailed;
+  connectionFailed,
+
+  /// 电脑以 HTTP 429 拒绝了事件流（流名额已满），客户端正在退避重试。
+  streamLimit;
 
   static DiagnosticDisconnectReason? fromWire(Object? reason) =>
       switch (reason) {
@@ -48,6 +51,7 @@ enum DiagnosticDisconnectReason {
         'stream_invalid_event' => invalidEvent,
         'stream_unavailable' => unavailable,
         'stream_connection_failed' => connectionFailed,
+        'stream_limit' => streamLimit,
         _ => null,
       };
 }

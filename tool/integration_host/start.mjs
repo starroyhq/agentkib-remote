@@ -205,7 +205,9 @@ lines.on('line', (line) => {
       }
       else if (command.operation === 'revoke') await service.request({ operation: 'revoke', id: command.id });
       else if (command.operation !== 'stats') throw new Error('Unknown fixture command');
-      process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount, routeRequests })}\n`);
+      // streams：宿主此刻登记的事件流条数（只读计数，不含任何内容）。
+      process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount, routeRequests,
+        streams: service.streams?.size ?? null })}\n`);
     } catch {
       if (pairingRequest) process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, failed: true })}\n`);
       process.stderr.write('Fixture admin command failed\n');
