@@ -1150,7 +1150,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// Sends now, or, while the agent is running, offers to insert the
   /// message into the current turn or to queue it for after the turn.
   Future<void> _sendPressed(BuildContext anchor) async {
-    if (_dispatchSlashCommand(anchor)) return;
+    // TS Web composer 的 slash 分派绑定在需 canSubmit/canSend 的 send("send")，
+    // 运行中不可达；运行中只有 steer/queue-add 按字面文本发送。此处与之对齐，
+    // 仅在可普通发送（canSend/idle）时拦截分派，无移动端特例理由保留旧行为。
+    if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
     final s = context.strings;
     final features = controller.capabilities?.features ?? const {};
@@ -1201,12 +1204,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     await _submitAlternative(op);
   }
 
-  /// Handles a `/` command before a plain send: opens AgentKib's control for a
-  /// bare command, runs the AgentKib action a command maps to, or keeps the
-  /// draft and explains why nothing was sent. Only the plain-message draft is
-  /// intercepted — with an attachment, reference or resource it sends normally.
-  /// Returns whether it handled the draft (true means do not send it); the
-  /// action itself runs without awaiting, as the composer's other buttons do.
+  /// 在普通发送前处理 `/` 命令：为无参命令打开 AgentKib 对应控制面板，
+  /// 执行命令映射到的 AgentKib 动作，或保留草稿并说明为何没有发送。
+  /// 仅拦截纯文本草稿——带附件、引用或资源时照常发送。
+  /// 返回是否已处理草稿（true 表示不要发送它）；动作本身不等待即执行，
+  /// 与输入框其它按钮的做法一致。
   bool _dispatchSlashCommand(BuildContext anchor) {
     if (controller.attachments.isNotEmpty ||
         controller.references.isNotEmpty ||
@@ -1225,7 +1227,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final codex = agent == 'codex' ? codexCommandDecision(draft) : null;
     if (claude == null && codex == null) return false;
 
-    // A command typed without an argument opens AgentKib's control for it.
+    // 不带参数输入的命令，为其打开 AgentKib 对应的控制面板。
     final panel = claude != null
         ? agentKibPanel(command: claude.command, args: claude.args)?.name
         : codex?.panel?.name;
@@ -1234,7 +1236,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       return true;
     }
 
-    // The AgentKib action a refused command maps to, and the reason it is kept.
+    // 被拒命令映射到的 AgentKib 动作，以及保留草稿的原因。
     final Object? mapped = claude != null
         ? (claude.refusal != null
               ? agentKibCommand(
@@ -1265,10 +1267,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       });
       return true;
     }
-    // A plain Claude command the CLI runs itself (e.g. /compact, /context): send it.
+    // CLI 自行执行的纯 Claude 命令（如 /compact、/context）：直接发送。
     if (mapped == null) return false;
 
-    // `/plan <message>` keeps the message for the turn that runs in Plan mode.
+    // `/plan <message>` 为以 Plan 模式运行的那一轮保留消息。
     final keptDraft = mapped is CodexSettingsAction ? mapped.draft : null;
     switch (mapped) {
       case CodexSendAction(:final prompt):
@@ -1315,7 +1317,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     return true;
   }
 
-  /// Opens AgentKib's control a bare command maps to, then clears the draft.
+  /// 打开无参命令映射到的 AgentKib 控制面板，然后清空草稿。
   Future<void> _openCommandPanel(String panel, BuildContext anchor) async {
     _afterCommand(null);
     switch (panel) {
@@ -1343,8 +1345,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
-  /// Runs an AgentKib session action (checked again before dispatch) and, when
-  /// it ran, clears the draft, keeping a `/plan` message if one was carried.
+  /// 执行一个 AgentKib 会话动作（分派前再次校验），执行成功后清空草稿，
+  /// 若携带了 `/plan` 消息则保留它。
   Future<void> _runControlAction(
     String action,
     JsonMap parameters,
@@ -1354,8 +1356,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     if (result != null) _afterCommand(keptDraft);
   }
 
-  /// Dispatches a no-argument Codex command action (`/compact`, `/stop`); an
-  /// unknown outcome is recorded by the controller and never replayed.
+  /// 分派一个无参 Codex 命令动作（`/compact`、`/stop`）；未知结果由 controller
+  /// 记录，绝不自动重放。
   Future<void> _runCommandAction(String action, String? keptDraft) async {
     final result = await perform(
       context,
@@ -1372,7 +1374,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
-  /// Sends `/review` or `/init` as the message AgentKib writes for it.
+  /// 以 AgentKib 为 `/review` 或 `/init` 写好的消息发送它。
   Future<void> _sendCommandPrompt(CodexCommandPrompt prompt) async {
     final text = codexCommandPrompt(context.strings, prompt);
     final result = await perform(context, () => controller.send(text));
@@ -1394,8 +1396,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
-  /// Clears the command draft to [keptDraft] (empty unless a `/plan` message
-  /// was carried) and dismisses any refusal notice.
+  /// 把命令草稿清空为 [keptDraft]（除非携带了 `/plan` 消息，否则为空），
+  /// 并关闭所有拒绝提示。
   void _afterCommand(String? keptDraft) {
     if (!mounted) return;
     final text = keptDraft ?? '';

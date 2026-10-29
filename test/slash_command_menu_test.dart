@@ -293,6 +293,55 @@ void main() {
       expect(client.sentText, en.reviewUncommitted);
       expect(client.actions, isEmpty);
     });
+
+    testWidgets(
+      'a running turn sends the /command text instead of dispatching it',
+      (tester) async {
+        // 运行态下 canSend 为假，与 TS Web composer 对齐：slash 分派不可达，
+        // 点发送改走 steer/queue-add 草稿菜单，按字面文本处理。
+        client.identity = settingsAccess();
+        host.synchronizeAccess();
+        client.features = {'steer', 'queue-add', 'send'};
+        client.state = LiveState.fromJson({
+          'sessionId': 'session-test',
+          'revision': 2,
+          'status': 'running',
+          'sendEnabled': false,
+          'stopEnabled': true,
+          'turnId': 'turn-test',
+        });
+        // 运行态有持续动画，pumpAndSettle 不会收敛，改用定量 pump。
+        providerOwnsHost = true;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [hostProvider.overrideWith((ref) => host)],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              home: ConversationScreen(session: testSession()),
+            ),
+          ),
+        );
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        client.ready();
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.enterText(find.byType(TextField), '/compact');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Send'));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        // slash 分派被跳过：未打开面板、未派发 commandAction、未直接发送。
+        expect(client.actions, isEmpty);
+        expect(client.sends, 0);
+        // 转而弹出 steer/queue-add 草稿菜单。
+        expect(find.text(en.steer), findsOneWidget);
+        expect(find.text(en.queueAdd), findsOneWidget);
+      },
+    );
   });
 }
 
