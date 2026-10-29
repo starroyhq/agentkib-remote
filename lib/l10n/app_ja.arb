@@ -700,5 +700,21 @@
   "toolDurationMinutes": "{n}分",
   "toolDurationSeconds": "{n}秒",
   "toolDurationSeparator": "",
-  "init": "このディレクトリに AGENTS.md を作成してください。今後ここで作業するエージェント向けです。すでに AGENTS.md がある場合は変更せず、その旨を伝えてください。まずプロジェクトの構成、ビルドとテストのコマンド、コードスタイル、コミット履歴を確認し、次の項目を書いてください：プロジェクトの構成、よく使うコマンド（ビルド、テスト、ローカルでの実行）、コードスタイルと命名、テストの規約、コミットとプルリクエストの規約。このリポジトリに実際に当てはまる内容だけを、短く具体的に、実際のコマンドとパスを添えて書いてください。リポジトリの既存のドキュメントと同じ言語で書いてください。"
+  "init": "このディレクトリに AGENTS.md を作成してください。今後ここで作業するエージェント向けです。すでに AGENTS.md がある場合は変更せず、その旨を伝えてください。まずプロジェクトの構成、ビルドとテストのコマンド、コードスタイル、コミット履歴を確認し、次の項目を書いてください：プロジェクトの構成、よく使うコマンド（ビルド、テスト、ローカルでの実行）、コードスタイルと命名、テストの規約、コミットとプルリクエストの規約。このリポジトリに実際に当てはまる内容だけを、短く具体的に、実際のコマンドとパスを添えて書いてください。リポジトリの既存のドキュメントと同じ言語で書いてください。",
+  "untitledSession": "無題の会話",
+  "sessionMenu": "会話メニュー",
+  "deleteSession": "削除",
+  "deleteSessionTitle": "この会話を完全に削除しますか？",
+  "deleteConfirm": "完全に削除",
+  "deleteCodexDetail": "会話は Codex から削除され、Codex Desktop やターミナルにも表示されなくなります。元に戻せません。AgentKib の記録とこの会話のアップロードも削除されます。",
+  "deleteClaudeDetail": "会話の記録は Claude Code から削除され、claude --resume にも表示されなくなります。元に戻せません。AgentKib の記録とこの会話のアップロードも削除されます。",
+  "deleteOwnerBusy": "Codex Desktop またはターミナルの Codex がこの会話を使用中です。そちらを終了してから削除してください。",
+  "deleteClaudeOwnerBusy": "ターミナルの Claude Code がこの会話を使用中です。終了してから削除してください。",
+  "worktreeRunningIn": "git ワークツリー {name} で実行",
+  "worktreeDeleted": "ワークツリー {name} のフォルダはもうありません。履歴は引き続き読めます",
+  "worktreeUnknown": "ワークツリー {name} の状態を確認できません",
+  "worktreeBranch": "ブランチ",
+  "worktreeChip": "ワークツリー {name}",
+  "worktreeCount": "{count} 個のワークツリー",
+  "worktreeGroup": "これは git ワークツリーです"
 }

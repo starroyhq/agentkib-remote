@@ -4,7 +4,6 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
-import '../core/session_visibility.dart';
 
 enum ComposerAvailability {
   ended,

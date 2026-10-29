@@ -6,7 +6,6 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../core/session_visibility.dart';
 import '../core/strings.dart';
 import '../history/history_controller.dart';
 import '../history/history_record_screen.dart';
@@ -368,6 +367,16 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
         ? const <SessionSummary>[]
         : _titleMatches(text);
     final workspaces = _workspaces;
+    final allSessions =
+        widget.host.catalog?.sessions ?? const <SessionSummary>[];
+    // 与目录屏一致：为缺失工作区合成占位，再用仓库组标签命名最近会话行。
+    final ws = <WorkspaceSummary>[
+      ...(widget.host.catalog?.workspaces ?? const <WorkspaceSummary>[]),
+      for (final id in {for (final v in allSessions) v.workspaceId})
+        if (!workspaces.containsKey(id))
+          WorkspaceSummary.fromJson({'id': id, 'name': id, 'path': ''}),
+    ];
+    final labels = sessionGroupLabels(allSessions, ws);
     final sessions = titles.isEmpty
         ? null
         : [
@@ -378,7 +387,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                 for (final item in titles)
                   SessionRow(
                     key: ValueKey('search-session:${item.id}'),
-                    title: item.title.isEmpty ? item.id : item.title,
+                    title: displaySessionTitle(item.title, s.untitledSession),
                     agent: item.agent,
                     status:
                         !widget.host.catalogIsStale &&
@@ -388,7 +397,9 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                         ? AppStatus.waiting
                         : null,
                     meta: [
-                      workspaces[item.workspaceId] ?? item.workspaceId,
+                      labels[item.id] ??
+                          workspaces[item.workspaceId] ??
+                          item.workspaceId,
                       if (item.updatedAt case final time?)
                         displayTime(context, time.toIso8601String()),
                     ].join(' · '),

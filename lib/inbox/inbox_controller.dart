@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../conversations/approval_choices.dart';
 import '../conversations/conversation_controller.dart';
-import '../core/session_visibility.dart';
 import '../hosts/host_repository.dart';
 import '../ui/approval_card.dart' show ApprovalDecisionRole;
 

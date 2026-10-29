@@ -7,7 +7,6 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../core/session_visibility.dart';
 import '../core/strings.dart';
 import '../files/content_strings.dart';
 import '../ui/agent_identity.dart';

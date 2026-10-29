@@ -700,5 +700,21 @@
   "toolDurationMinutes": "{n} 分",
   "toolDurationSeconds": "{n} 秒",
   "toolDurationSeparator": " ",
-  "init": "為這個目錄寫一份 AGENTS.md，供之後在這裡工作的代理閱讀。如果這裡已經有 AGENTS.md，不要變更它，告訴我它已存在即可。先了解專案結構、建置與測試指令、程式碼風格與提交歷史，再寫這幾個部分：專案結構、常用指令（建置、測試、在本機執行）、程式碼風格與命名、測試慣例、提交與 PR 慣例。只寫這個儲存庫實際適用的內容，簡短具體，提供實際的指令和路徑。使用儲存庫現有文件的語言撰寫。"
+  "init": "為這個目錄寫一份 AGENTS.md，供之後在這裡工作的代理閱讀。如果這裡已經有 AGENTS.md，不要變更它，告訴我它已存在即可。先了解專案結構、建置與測試指令、程式碼風格與提交歷史，再寫這幾個部分：專案結構、常用指令（建置、測試、在本機執行）、程式碼風格與命名、測試慣例、提交與 PR 慣例。只寫這個儲存庫實際適用的內容，簡短具體，提供實際的指令和路徑。使用儲存庫現有文件的語言撰寫。",
+  "untitledSession": "未命名對話",
+  "sessionMenu": "對話選單",
+  "deleteSession": "刪除",
+  "deleteSessionTitle": "永久刪除這段對話？",
+  "deleteConfirm": "永久刪除",
+  "deleteCodexDetail": "對話會從 Codex 中刪除，Codex Desktop 與終端機裡也不再顯示，無法復原。AgentKib 裡的紀錄和這段對話的上傳檔案一併刪除。",
+  "deleteClaudeDetail": "對話紀錄會從 Claude Code 中刪除，claude --resume 裡也不再顯示，無法復原。AgentKib 裡的紀錄和這段對話的上傳檔案一併刪除。",
+  "deleteOwnerBusy": "Codex Desktop 或終端機裡的 Codex 正占用這段對話，結束那邊後再刪除。",
+  "deleteClaudeOwnerBusy": "終端機裡的 Claude Code 正在使用這段對話，結束後再刪除。",
+  "worktreeRunningIn": "在 git 工作樹 {name} 中執行",
+  "worktreeDeleted": "工作樹 {name} 的資料夾已經不在了，對話記錄仍可查看",
+  "worktreeUnknown": "無法檢查工作樹 {name} 的狀態",
+  "worktreeBranch": "分支",
+  "worktreeChip": "工作樹 {name}",
+  "worktreeCount": "{count} 個工作樹",
+  "worktreeGroup": "這是 git 工作樹"
 }
