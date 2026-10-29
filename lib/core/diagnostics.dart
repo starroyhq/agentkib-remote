@@ -41,7 +41,11 @@ enum DiagnosticDisconnectReason {
   connectionFailed,
 
   /// 电脑以 HTTP 429 拒绝了事件流（流名额已满），客户端正在退避重试。
-  streamLimit;
+  streamLimit,
+
+  /// 电脑以 HTTP 429 拒绝了事件流，原因是这台设备每分钟的请求额度用完，
+  /// 不是流名额；客户端同样退避重试。
+  rateLimited;
 
   static DiagnosticDisconnectReason? fromWire(Object? reason) =>
       switch (reason) {
@@ -52,6 +56,7 @@ enum DiagnosticDisconnectReason {
         'stream_unavailable' => unavailable,
         'stream_connection_failed' => connectionFailed,
         'stream_limit' => streamLimit,
+        'stream_rate_limited' => rateLimited,
         _ => null,
       };
 }

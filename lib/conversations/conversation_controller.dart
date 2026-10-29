@@ -540,22 +540,27 @@ class ConversationController extends ChangeNotifier {
       if (!_disposed && epoch == _loadEpoch) {
         loading = false;
         _changed();
-        // 读的过程中电脑又报告了变化，刚读到的可能已过时，再读一次。
-        if (!watch && _liveAgain) unawaited(refreshLive());
+        // 读的过程中电脑又报告了变化，刚读到的可能已过时，再读一次；读完才算
+        // 加载结束，等着加载结果的人看到的是这次重读的结果。
+        if (!watch && _liveAgain) await refreshLive();
       }
     }
   }
 
-  bool _liveReading = false, _liveAgain = false;
+  /// 正在进行的重读；期间再来的请求等它（包括为它们补的那次重读）结束。
+  Completer<void>? _liveFlight;
+  bool _liveAgain = false;
 
-  /// 不开事件流（[watch] 为 false）时重读实时状态和这个会话的待确认控制。
-  /// 重读期间保留上一次读到的状态，界面不闪；正在读时又被要求重读，就在这次
-  /// 读完后再读一次，以最后一次为准；正在加载时等 [initialize] 结束后再读。
-  /// 只查待确认控制的回执，绝不重发控制。
+  /// 不开事件流（[watch] 为 false）时重读实时状态和这个会话在本地记录的待确认
+  /// 控制。重读期间保留上一次读到的状态，界面不闪；正在读时又被要求重读，就在
+  /// 这次读完后再读一次，以最后一次为准，返回的 Future 也在那之后才完成；正在
+  /// 加载时由 [initialize] 结束前补读。失败时记下 [error] 并视为未连接。
+  /// 不核对回执（由调用方统一核对，见 [AgentKibClient.reconcilePending]），
+  /// 绝不重发控制。
   Future<void> refreshLive() async {
     _liveAgain = true;
-    if (_liveReading) return;
-    _liveReading = true;
+    if (_liveFlight case final flight?) return flight.future;
+    final flight = _liveFlight = Completer<void>();
     try {
       // 跟着事件流的会话由流更新状态，这里不碰它的 connected。
       while (_liveAgain &&
@@ -568,10 +573,7 @@ class ConversationController extends ChangeNotifier {
         _liveAgain = false;
         final epoch = _loadEpoch;
         try {
-          var entries = await client.pendingControls();
-          if (_sessionPending(entries).isNotEmpty) {
-            entries = await client.reconcilePending();
-          }
+          final entries = await client.pendingControls();
           if (!_current(epoch)) continue;
           pending = _sessionPending(entries);
           final next = await client.live(session.id);
@@ -591,7 +593,9 @@ class ConversationController extends ChangeNotifier {
         _changed();
       }
     } finally {
-      _liveReading = false;
+      // 先清掉再完成：之后的请求开新的一次，不会拿到已结束的这次。
+      _liveFlight = null;
+      flight.complete();
     }
   }
 

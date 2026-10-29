@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/widgets.dart';
@@ -33,8 +34,9 @@ class InboxDone {
 /// 最多关注 [limit] 个会话，按新到旧。每个会话读一次实时状态、一次能力和一次
 /// 待确认控制，不开事件流：电脑对每台设备只给两条流，留给目录和正在看的会话。
 /// 目录流报告变化（[HostRepository.catalogChanges]）时重读已关注会话的实时
-/// 状态（两轮至少隔 [rereadInterval]），在这里做出决定或回答后重读那一个
-/// 会话；回到前台和下拉刷新时重新加载。
+/// 状态（两轮至少隔 [rereadInterval]，每轮只核对一次待确认控制的回执），在这里
+/// 做出决定或回答后重读那一个会话，读失败的会话按退避再读；回到前台和下拉刷新
+/// 时重新加载。
 ///
 /// The catalog marks a waiting conversation only when the computer observes
 /// it live, and current computers leave the mark out altogether. Without it
@@ -53,7 +55,8 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 两轮重读之间至少隔这么久。有会话在跑时电脑大约每 2 秒报告一次目录变化，
   /// 而它对每台设备每分钟只接受 180 个请求；间隔内再来的变化合并成间隔结束时
-  /// 的一轮。
+  /// 的一轮。读失败的会话也按它重试：失败后隔这么久再读，仍失败就把间隔翻倍，
+  /// 最多 8 倍（5、10、20、40 秒），全部读成功后恢复。
   static const rereadInterval = Duration(seconds: 5);
 
   final HostRepository host;
@@ -65,9 +68,17 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// 上次处理过的 [HostRepository.catalogChanges]。
   int? _changes;
 
-  /// 上一轮重读后的间隔；间隔内又有变化时 [_rereadPending] 为真。
+  /// 上一轮重读后的间隔。间隔内又有变化时 [_rereadPending] 为真；该重试了但
+  /// 还在间隔内时 [_retryDue] 为真。
   Timer? _rereadCooldown;
-  bool _rereadPending = false;
+  bool _rereadPending = false, _retryDue = false;
+
+  /// 上次读失败、等着重试的会话。
+  final _failed = <String>{};
+
+  /// 下一次重试；[_retries] 是已经连着重试了几次，用来翻倍间隔。
+  Timer? _retryTimer;
+  int _retries = 0;
   int _waiting = 0;
 
   /// Followed conversations the computer did not report on.
@@ -189,6 +200,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _changes = host.catalogChanges;
     for (final id in _sessions.keys.toList()) {
       if (!keep.containsKey(id) || !_sessions[id]!.valid) {
+        _failed.remove(id);
         _sessions.remove(id)!
           ..removeListener(_notify)
           ..dispose();
@@ -204,38 +216,123 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
           loadHistory: false,
           watch: false,
         )..addListener(_notify);
-        if (_foreground) unawaited(controller.initialize());
+        if (_foreground) _track(controller, controller.initialize());
       }
       next[entry.key] = controller;
     }
     _sessions
       ..clear()
       ..addAll(next);
+    if (_failed.isEmpty) _stopRetries();
     if (changed) _reread();
     _notify();
   }
 
-  /// 重读已关注会话的实时状态，两轮至少隔 [rereadInterval]。
+  /// 电脑报告了变化：重读所有关注的会话，两轮至少隔 [rereadInterval]。
   void _reread() {
     if (_disposed || !_foreground) return;
     if (_rereadCooldown != null) {
       _rereadPending = true;
       return;
     }
-    _rereadPending = false;
-    for (final controller in _sessions.values) {
-      if (controller.valid) unawaited(controller.refreshLive());
+    _round(_sessions.values.toList());
+  }
+
+  /// 重读上次读失败的会话，同样守两轮之间的间隔。
+  void _retry() {
+    if (_disposed || !_foreground) return;
+    if (_rereadCooldown != null) {
+      _retryDue = true;
+      return;
     }
+    final failed = [for (final id in _failed) ?_sessions[id]];
+    if (failed.isNotEmpty) _round(failed);
+  }
+
+  /// 开始一轮重读，之后 [rereadInterval] 内不开下一轮；一轮全量重读也包括了
+  /// 读失败的会话。
+  void _round(List<ConversationController> controllers) {
+    _rereadPending = false;
+    _retryDue = false;
     _rereadCooldown = Timer(rereadInterval, () {
       _rereadCooldown = null;
-      if (_rereadPending) _reread();
+      if (_rereadPending) {
+        _reread();
+      } else if (_retryDue) {
+        _retry();
+      }
     });
+    unawaited(_read(controllers));
+  }
+
+  /// 待确认控制的回执按整台设备核对，每轮只核对一次，各会话再读本地记录和
+  /// 实时状态。核对只查回执，绝不重发；核对失败时待确认项保留到下一轮。
+  Future<void> _read(List<ConversationController> controllers) async {
+    final client = host.client, generation = host.generation;
+    if (client == null) return;
+    try {
+      if ((await client.pendingControls()).isNotEmpty) {
+        await client.reconcilePending();
+        // 待核对卡片和角标用的是电脑这一层的记录。
+        unawaited(host.refreshPending().catchError((Object _) {}));
+      }
+    } catch (_) {
+      // 不妨碍读实时状态。
+    }
+    if (_disposed || !_foreground || generation != host.generation) return;
+    for (final controller in controllers) {
+      if (controller.valid) _track(controller, controller.refreshLive());
+    }
+  }
+
+  /// [read] 结束后记下 [controller] 读得怎样：读失败的按退避重试（见
+  /// [rereadInterval]），读成功的移出重试。
+  void _track(ConversationController controller, Future<void> read) {
+    unawaited(
+      read.catchError((Object _) {}).whenComplete(() => _settled(controller)),
+    );
+  }
+
+  void _settled(ConversationController controller) {
+    final id = controller.session.id;
+    if (_disposed ||
+        !_foreground ||
+        !controller.valid ||
+        !identical(_sessions[id], controller)) {
+      return;
+    }
+    // 还在加载的会话结果未定，等那次读结束再记；已在重试的照旧重试。
+    if (!controller.loading) {
+      if (controller.error == null) {
+        _failed.remove(id);
+      } else {
+        _failed.add(id);
+      }
+    }
+    if (_failed.isEmpty) {
+      _stopRetries();
+      return;
+    }
+    _retryTimer ??= Timer(rereadInterval * (1 << min(_retries, 3)), () {
+      _retryTimer = null;
+      _retries++;
+      _retry();
+    });
+  }
+
+  void _stopRetries() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryDue = false;
+    _retries = 0;
   }
 
   void _stopRereads() {
     _rereadCooldown?.cancel();
     _rereadCooldown = null;
     _rereadPending = false;
+    _failed.clear();
+    _stopRetries();
   }
 
   void _clear() {
@@ -276,14 +373,14 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed && !_foreground) {
       _foreground = true;
       for (final controller in _sessions.values.toList()) {
-        if (controller.valid) unawaited(controller.resume());
+        if (controller.valid) _track(controller, controller.resume());
       }
     }
   }
 
   Future<void> _reload() async {
     for (final controller in _sessions.values.toList()) {
-      if (controller.valid) unawaited(controller.initialize());
+      if (controller.valid) _track(controller, controller.initialize());
     }
   }
 
@@ -356,7 +453,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       if (!_disposed && generation == host.generation) {
         unawaited(host.refreshPending().catchError((Object _) {}));
         // 没有事件流，结果要靠重读才能落到卡片上；只读不重发。
-        if (controller.valid) unawaited(controller.refreshLive());
+        if (controller.valid) _track(controller, controller.refreshLive());
       }
     }
   }

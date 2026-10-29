@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 
 import 'support.dart';
 
-typedef _Refusal = ({int status, Map<String, String> headers});
+typedef _Refusal = ({int status, Map<String, String> headers, String error});
 
 /// 前几次 /stream 按 [refusals] 拒绝，之后接受并保持流打开。
 class _HostTransport extends http.BaseClient {
@@ -33,7 +33,7 @@ class _HostTransport extends http.BaseClient {
     if (refusals.isNotEmpty) {
       final refusal = refusals.removeAt(0);
       return http.StreamedResponse(
-        Stream.value(utf8.encode(jsonEncode({'error': 'stream_limit'}))),
+        Stream.value(utf8.encode(jsonEncode({'error': refusal.error}))),
         refusal.status,
         headers: {'content-type': 'application/json', ...refusal.headers},
       );
@@ -67,8 +67,28 @@ class _HostTransport extends http.BaseClient {
   }
 }
 
+/// 流名额已满。
 _Refusal _limit([Map<String, String> headers = const {}]) =>
-    (status: 429, headers: headers);
+    (status: 429, headers: headers, error: 'stream_limit');
+
+/// 这台设备每分钟的请求额度用完：同样是 429，响应体不同。
+_Refusal _rateLimited() =>
+    (status: 429, headers: const {}, error: 'rate_limited');
+
+/// 在记录计时器的 zone 里运行 [body]：每个计时器的时长记进 [timers]，计时器
+/// 照常运行。用来精确核对退避等了多久，不受机器快慢影响。
+Future<T> _recordingTimers<T>(
+  List<Duration> timers,
+  Future<T> Function() body,
+) => runZoned(
+  body,
+  zoneSpecification: ZoneSpecification(
+    createTimer: (self, parent, zone, duration, callback) {
+      timers.add(duration);
+      return parent.createTimer(zone, duration, callback);
+    },
+  ),
+);
 
 Future<void> _until(
   bool Function() condition, {
@@ -93,6 +113,7 @@ void main() {
     Duration reconnectDelay = const Duration(milliseconds: 1),
     required Duration streamLimitDelay,
     required Duration streamLimitMaxDelay,
+    Duration streamRetryAfterMaxDelay = const Duration(minutes: 5),
     double jitter = 0,
     DateTime Function()? now,
   }) async {
@@ -104,6 +125,7 @@ void main() {
       reconnectDelay: reconnectDelay,
       streamLimitDelay: streamLimitDelay,
       streamLimitMaxDelay: streamLimitMaxDelay,
+      streamRetryAfterMaxDelay: streamRetryAfterMaxDelay,
       random: () => jitter,
       now: now,
     );
@@ -135,6 +157,7 @@ void main() {
     expect(client.reconnectDelay, const Duration(seconds: 2));
     expect(client.streamLimitDelay, const Duration(seconds: 2));
     expect(client.streamLimitMaxDelay, const Duration(seconds: 30));
+    expect(client.streamRetryAfterMaxDelay, const Duration(minutes: 5));
   });
 
   test('429 doubles the wait up to the cap instead of a fixed loop', () async {
@@ -161,15 +184,28 @@ void main() {
   });
 
   test('jitter adds at most a quarter of the wait', () async {
-    transport.refusals.add(_limit());
-    await start(
-      streamLimitDelay: const Duration(milliseconds: 40),
-      streamLimitMaxDelay: const Duration(seconds: 1),
-      jitter: 0.99,
+    final timers = <Duration>[];
+    // 第一次 40ms，第二次翻倍到 80ms 又封顶在 60ms：抖动加在封顶之后。
+    transport.refusals.addAll([_limit(), _limit()]);
+    await _recordingTimers(
+      timers,
+      () => start(
+        streamLimitDelay: const Duration(milliseconds: 40),
+        streamLimitMaxDelay: const Duration(milliseconds: 60),
+        jitter: 0.99,
+      ),
     );
-    await _until(() => transport.requested.length == 2);
-    expect(transport.gaps.single, _atLeast(49));
-    expect(transport.gaps.single, lessThan(const Duration(milliseconds: 500)));
+    await _until(() => transport.streams.length == 1);
+    // 抖动取到 0.99 时多等 0.99/4：40ms → 49.9ms，60ms → 74.85ms。其余计时器
+    // 是请求超时和流空闲超时，都以秒计。
+    final waits = timers.where(
+      (t) => t > Duration.zero && t < const Duration(seconds: 1),
+    );
+    expect(waits, [
+      const Duration(microseconds: 49900),
+      const Duration(microseconds: 74850),
+    ]);
+    expect(transport.gaps, [_atLeast(50), _atLeast(75)]);
   });
 
   test(
@@ -218,26 +254,67 @@ void main() {
   });
 
   test(
-    'Retry-After as an HTTP date is honored and bounded by the cap',
+    'Retry-After longer than the backoff cap is still honored, as a date too',
     () async {
       final now = DateTime.utc(2026, 10, 29, 12);
       transport.refusals.addAll([
+        _limit({'retry-after': '1'}),
         _limit({
-          'retry-after': HttpDate.format(now.add(const Duration(hours: 1))),
+          'retry-after': HttpDate.format(now.add(const Duration(seconds: 1))),
         }),
-        _limit({'retry-after': '3600'}),
       ]);
       await start(
         streamLimitDelay: const Duration(milliseconds: 10),
-        streamLimitMaxDelay: const Duration(milliseconds: 300),
+        streamLimitMaxDelay: const Duration(milliseconds: 50),
         now: () => now,
       );
-      await _until(() => transport.streams.length == 1);
-      // 没解析出 Retry-After 时只会等 10ms、20ms；封顶后不会等一小时。
-      expect(transport.gaps, [_atLeast(300), _atLeast(300)]);
+      await _until(
+        () => transport.streams.length == 1,
+        timeout: const Duration(seconds: 10),
+      );
+      // 不看 Retry-After 的话最多等 50ms 多一点。
+      expect(transport.gaps, [_atLeast(1000), _atLeast(1000)]);
       expect(reasons(), ['stream_limit', 'stream_limit']);
     },
   );
+
+  test('an absurd Retry-After is bounded', () async {
+    final now = DateTime.utc(2026, 10, 29, 12);
+    transport.refusals.addAll([
+      _limit({
+        'retry-after': HttpDate.format(now.add(const Duration(hours: 1))),
+      }),
+      _limit({'retry-after': '3600'}),
+    ]);
+    await start(
+      streamLimitDelay: const Duration(milliseconds: 10),
+      streamLimitMaxDelay: const Duration(milliseconds: 50),
+      streamRetryAfterMaxDelay: const Duration(milliseconds: 300),
+      now: () => now,
+    );
+    await _until(() => transport.streams.length == 1);
+    expect(transport.gaps, [_atLeast(300), _atLeast(300)]);
+    expect(
+      transport.requested.last - transport.requested.first,
+      lessThan(const Duration(seconds: 3)),
+    );
+  });
+
+  test('a host out of request budget backs off the same way, '
+      'recorded as stream_rate_limited', () async {
+    transport.refusals.addAll([_rateLimited(), _rateLimited(), _limit()]);
+    await start(
+      streamLimitDelay: const Duration(milliseconds: 20),
+      streamLimitMaxDelay: const Duration(seconds: 5),
+    );
+    await _until(() => transport.streams.length == 1);
+    expect(transport.gaps, [_atLeast(20), _atLeast(40), _atLeast(80)]);
+    expect(reasons(), [
+      'stream_rate_limited',
+      'stream_rate_limited',
+      'stream_limit',
+    ]);
+  });
 
   test('Retry-After never retries faster than an ordinary reconnect', () async {
     transport.refusals.add(_limit({'retry-after': '0'}));
@@ -252,7 +329,14 @@ void main() {
 
   test('other refusals keep stream_unavailable and the fixed delay', () async {
     transport.refusals.addAll(
-      List.generate(3, (_) => (status: 503, headers: const <String, String>{})),
+      List.generate(
+        3,
+        (_) => (
+          status: 503,
+          headers: const <String, String>{},
+          error: 'runtime_unavailable',
+        ),
+      ),
     );
     await start(
       streamLimitDelay: const Duration(seconds: 1),

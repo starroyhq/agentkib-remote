@@ -137,11 +137,22 @@ class _InboxClient extends FakeHostClient {
 
   final sessionLiveReads = <String, int>{};
 
+  /// 接下来读这个会话的实时状态要失败几次（像连接被重置）。
+  final failLive = <String, int>{};
+
+  /// 核对回执的次数。
+  int reconciles = 0;
+
   @override
   Future<LiveState> live(String sessionId) async {
     sessionLiveReads[sessionId] = (sessionLiveReads[sessionId] ?? 0) + 1;
     await liveGate?.future;
     if (liveFailure case final failure?) throw failure;
+    final failures = failLive[sessionId] ?? 0;
+    if (failures > 0) {
+      failLive[sessionId] = failures - 1;
+      throw const ApiException('connection_closed');
+    }
     return liveOf(sessionId);
   }
 
@@ -149,12 +160,15 @@ class _InboxClient extends FakeHostClient {
   Future<List<PendingControl>> pendingControls() async => pendingEntries;
 
   @override
-  Future<List<PendingControl>> reconcilePending() async => pendingEntries;
+  Future<List<PendingControl>> reconcilePending() async {
+    reconciles++;
+    return pendingEntries;
+  }
 
-  /// The catalog stream; tests report the computer's changes through it.
+  /// 目录流；测试通过它报告电脑上的变化。
   final catalogEvents = StreamController<ConversationUpdate>.broadcast();
 
-  /// Conversation streams requested; the inbox should request none.
+  /// 打开过的会话流；收件箱一条都不该开。
   final sessionStreams = <String>[];
 
   void catalogEvent(String type) => catalogEvents.add(
@@ -281,7 +295,7 @@ InboxController _inbox(WidgetTester tester) => ProviderScope.containerOf(
   tester.element(find.byType(AgentKibApp)),
 ).read(inboxProvider);
 
-/// The repository waits 250ms for more changes before reading again.
+/// 目录变化后电脑仓库先等 250ms 看还有没有变化，再重读。
 Future<void> _afterChange(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pumpAndSettle();
@@ -507,7 +521,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final change in ['catalog-invalidated', 'control-changed']) {
+  for (final change in [
+    'catalog-invalidated',
+    'control-changed',
+    'access-changed',
+  ]) {
     testWidgets('$change reads the followed conversations again', (
       tester,
     ) async {
@@ -516,8 +534,7 @@ void main() {
         setup: (client) => client.mark = null,
       );
       final before = Map.of(client.sessionLiveReads);
-      // On the computer the approval was handled, and the other
-      // conversation now asks for one as well.
+      // 电脑上那个审批已经处理掉了，另一个会话也来了一个审批。
       client.lives['approve-session'] = LiveState.fromJson({
         ...client.lives['approve-session']!.json,
         'revision': 4,
@@ -557,7 +574,7 @@ void main() {
     client.catalogEvent('catalog-invalidated');
     await _afterChange(tester);
     expect(reads('approve-session'), 1);
-    // While a conversation runs the computer keeps reporting changes.
+    // 有会话在跑时电脑会不停地报告变化。
     for (var i = 0; i < 3; i++) {
       client.catalogEvent('catalog-invalidated');
       await _afterChange(tester);
@@ -567,7 +584,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(reads('approve-session'), 2);
     expect(reads('question-session'), 2);
-    // Without further changes nothing more is read.
+    // 没有新的变化就不再读。
     await tester.pump(InboxController.rereadInterval * 2);
     await tester.pumpAndSettle();
     expect(reads('approve-session'), 2);
@@ -583,7 +600,7 @@ void main() {
       setup: (client) => client.mark = null,
     );
     final before = Map.of(client.sessionLiveReads);
-    // The first ready after connecting is not a change.
+    // 连上后的第一个 ready 不算变化。
     client.catalogEvent('session-ready');
     await _afterChange(tester);
     expect(client.sessionLiveReads, before);
@@ -616,6 +633,100 @@ void main() {
       before['question-session'],
     );
     expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a failed re-read is tried again, backing off while it fails', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) {
+        client.mark = null;
+        // 一开始只有提问，还没有审批。
+        client.lives['approve-session'] = LiveState.fromJson({
+          ...client.lives['approve-session']!.json,
+          'approvals': [],
+        });
+      },
+    );
+    expect(_badge('1'), findsOneWidget);
+    final before = Map.of(client.sessionLiveReads);
+    int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
+    // 电脑上那个会话请求审批，报告这次变化后就安静了；收件箱前两次读都失败。
+    client.lives['approve-session'] = LiveState.fromJson({
+      ...client.lives['approve-session']!.json,
+      'revision': 4,
+      'approvals': [_approval('a1')],
+    });
+    client.failLive['approve-session'] = 2;
+    client.catalogEvent('catalog-invalidated');
+    await _afterChange(tester);
+    expect(reads('approve-session'), 1);
+    expect(find.text('flutter build ios'), findsNothing);
+    expect(_badge('1'), findsOneWidget);
+
+    // 隔一个间隔重试，只重读失败的那个会话；这次仍失败。
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 2);
+    expect(reads('question-session'), 1);
+    expect(find.text('flutter build ios'), findsNothing);
+
+    // 连着失败就把间隔翻倍：再过一个间隔还不重试，过两个才重试。
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 2);
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 3);
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(_badge('2'), findsOneWidget);
+    expect(_inbox(tester).waitingSessionIds, {
+      'approve-session',
+      'question-session',
+    });
+
+    // 读成功后不再重试。
+    await tester.pump(InboxController.rereadInterval * 8);
+    await tester.pumpAndSettle();
+    expect(reads('approve-session'), 3);
+    expect(reads('question-session'), 1);
+
+    // 卡片能照常审批，带的是重读到的 revision。
+    await tester.tap(find.text('Allow once'));
+    await tester.pumpAndSettle();
+    expect(client.calls.single.kind, 'approve');
+    expect(client.calls.single.revision, 4);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a re-read checks pending receipts once, not per conversation', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      setup: (client) => client.mark = null,
+    );
+    // 一个不带会话 ID 的新建控制结果未知，回执一直查不到；它对每个关注的会话都算数。
+    client.pendingEntries.add(
+      const PendingControl(
+        requestId: '00000000-0000-4000-8000-000000000002',
+        kind: 'create',
+        workspaceId: 'workspace-test',
+      ),
+    );
+    final before = Map.of(client.sessionLiveReads);
+    final reconciled = client.reconciles;
+    client.catalogEvent('catalog-invalidated');
+    await _afterChange(tester);
+    expect(client.reconciles - reconciled, 1);
+    for (final id in ['approve-session', 'question-session']) {
+      expect(client.sessionLiveReads[id], before[id]! + 1, reason: id);
+    }
+    // 结果未知的控制只核对、不重发。
+    expect(client.calls, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

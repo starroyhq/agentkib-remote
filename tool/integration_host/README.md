@@ -9,13 +9,16 @@ cd packages/agentkib_client
 AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/real_service_test.dart
 ```
 
-覆盖真实 HTTPS 路由、Secure cookie、CSRF、八位码配对、主机 grant、catalog/events/live、SSE 基线/ready/emoji delta、send CAS 与 receipt、主机撤销后清空。
+覆盖真实 HTTPS 路由、Secure cookie、CSRF、八位码配对、主机 grant、catalog/events/live、SSE 基线/ready/emoji delta、send CAS 与 receipt、主机撤销后清空。主机状态、证书及私钥在退出时删除；管道中的临时配对码不得写入日志。生产客户端不放宽 TLS 校验。
 
-`integration/stream_budget_test.dart` 用同样方式验证事件流名额：目录流加一条会话流持续连接不断、切换会话先关旧流不被拒、宿主登记的流始终为 2；超出名额的第三条流被 429 拒绝后按 2、4、8 秒退避（宿主给 `Retry-After` 时照它等），而不是每 2 秒重试。
+`integration/stream_budget_test.dart` 用同样方式验证事件流名额：
+- 目录流加一条会话流持续连接不断，切换会话先关旧流不被拒，宿主登记的流始终为 2。
+- 超出名额的第三条流被 429 拒绝后按 2、4、8 秒退避（宿主给 `Retry-After` 时照它等），而不是每 2 秒重试。这条用例需要每台设备只放行 2 条、多出的回 429 的宿主（v0.23.0）；对同一台设备用新流替换最旧流的宿主不回 429，用例会明确失败。
+- 网络中断后旧连接在宿主那头半开、仍占着名额（测试里用一层本机 TCP 转发冻结已有连接来模拟）：客户端空闲超时后重连，被 429 拒绝时按 2、4、8 秒退避；宿主释放旧连接后，到下一次退避结束就重新连上。宿主若用新流替换旧流，则要求第一次重连就成功、不被拒绝，可作为宿主修复的回归检查。
 
 ```sh
 AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/stream_budget_test.dart
-```主机状态、证书及私钥在退出时删除；管道中的临时配对码不得写入日志。生产客户端不放宽 TLS 校验。
+```
 
 交互式开发入口见 [隔离本地内测环境](../../docs/BETA_LOCAL.md)。`start.mjs` 的可选第三个参数是编排工具生成的私有配置文件，指定测试证书、显式监听地址及端口；原测试不传此参数时仍保持随机回环端口和一次性证书。
 

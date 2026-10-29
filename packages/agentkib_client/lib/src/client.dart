@@ -35,6 +35,7 @@ class AgentKibClient {
     this.streamIdleTimeout = const Duration(seconds: 45),
     this.streamLimitDelay = const Duration(seconds: 2),
     this.streamLimitMaxDelay = const Duration(seconds: 30),
+    this.streamRetryAfterMaxDelay = const Duration(minutes: 5),
     this.enableDirectConnections = false,
     SecurityContext? directSecurityContext,
     DirectConnectionHttpClientFactory? directHttpClientFactory,
@@ -89,12 +90,14 @@ class AgentKibClient {
   /// chunk renews this deadline, including comments and partial UTF-8 sequences.
   final Duration streamIdleTimeout;
 
-  /// 宿主用 HTTP 429 拒绝事件流（每台设备、每台电脑的流数已满）时的等待：
-  /// 有 Retry-After 就照它等，不短于 [reconnectDelay]、不长于
-  /// [streamLimitMaxDelay]；没有就从 [streamLimitDelay] 起按次翻倍，封顶
-  /// [streamLimitMaxDelay]，再加至多四分之一的随机抖动。拿到 200 后清零。
-  /// 普通断流仍按 [reconnectDelay] 快速重连。
-  final Duration streamLimitDelay, streamLimitMaxDelay;
+  /// 宿主用 HTTP 429 拒绝事件流时的等待（流名额已满，或这台设备每分钟的请求
+  /// 额度用完）：有 Retry-After 就照它等，不短于 [reconnectDelay]，只有离谱的
+  /// 值才截到 [streamRetryAfterMaxDelay]；没有就从 [streamLimitDelay] 起按次
+  /// 翻倍，封顶 [streamLimitMaxDelay] 后再加至多四分之一的随机抖动（默认单次
+  /// 最长 37.5 秒）。拿到 200 后清零。普通断流仍按 [reconnectDelay] 快速重连。
+  final Duration streamLimitDelay,
+      streamLimitMaxDelay,
+      streamRetryAfterMaxDelay;
   final bool enableDirectConnections;
   final Duration directProbeTimeout,
       directRefreshInterval,
@@ -2199,11 +2202,16 @@ class AgentKibClient {
           return;
         }
         if (response.statusCode == 429) {
-          // 宿主的流名额已满（含半开旧连接仍占着名额），立刻重连只会再被拒。
+          // 立刻重连只会再被拒。宿主有两种 429：流名额已满（stream_limit，含
+          // 半开旧连接仍占着名额），以及这台设备每分钟的请求额度用完
+          // （rate_limited）。两种都退避，诊断里分开记。
           final retryAfter = response.headers['retry-after'];
-          await response.stream.listen(null).cancel();
+          final code = await _refusalCode(response);
           refusalDelay = _streamLimitDelay(++refusals, retryAfter);
-          throw const ApiException('stream_limit', statusCode: 429);
+          throw ApiException(
+            code == 'rate_limited' ? 'stream_rate_limited' : 'stream_limit',
+            statusCode: 429,
+          );
         }
         if (response.statusCode != 200 ||
             !(response.headers['content-type'] ?? '').contains(
@@ -2347,6 +2355,7 @@ class AgentKibClient {
                             {
                               'stream_unavailable',
                               'stream_limit',
+                              'stream_rate_limited',
                             }.contains(error.code)
                       ? error.code
                       : 'stream_connection_failed'),
@@ -2369,11 +2378,27 @@ class AgentKibClient {
     }
   }
 
+  /// 拒绝响应体里的 error 字段，最多读 4KB；读不出来时为 null。
+  Future<String?> _refusalCode(http.StreamedResponse response) async {
+    final bytes = <int>[];
+    try {
+      await for (final chunk in response.stream.timeout(requestTimeout)) {
+        bytes.addAll(chunk);
+        if (bytes.length > 4096) return null;
+      }
+      final value = jsonDecode(utf8.decode(bytes));
+      final code = value is Map ? value['error'] : null;
+      return code is String ? code : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 被 429 拒绝后的等待，规则见 [streamLimitDelay]。
   Duration _streamLimitDelay(int refusals, String? retryAfter) {
     final requested = _retryAfter(retryAfter);
     if (requested != null) {
-      if (requested > streamLimitMaxDelay) return streamLimitMaxDelay;
+      if (requested > streamRetryAfterMaxDelay) return streamRetryAfterMaxDelay;
       return requested < reconnectDelay ? reconnectDelay : requested;
     }
     final doubled = streamLimitDelay * (1 << min(refusals - 1, 20));
