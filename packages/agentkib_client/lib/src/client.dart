@@ -1573,6 +1573,57 @@ class AgentKibClient {
       query: _agentQuery(sessionId, agent),
     ),
   );
+
+  /// 会话列表在不打开会话的前提下能提供的管理动作，顺序照搬 TS。
+  static const sessionManagementActions = [
+    'rename',
+    'archive',
+    'unarchive',
+    'delete',
+  ];
+
+  /// host 为某会话上报的管理动作，按其自身视图读取：只回传 host 命名的项（一个
+  /// 无法归档的 agent 不返回 archive）。镜像 TS web-client 的
+  /// sessionManagementFeatures。
+  Future<Map<String, FeatureAvailability>> sessionManagementFeatures(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    _agent(agent);
+    final features = (await sessionCapabilities(
+      sessionId,
+      agent: agent,
+    )).features;
+    return {
+      for (final action in sessionManagementActions)
+        if (features[action] != null) action: features[action]!,
+    };
+  }
+
+  /// 对会话当前 revision 跑一个管理动作，像其自身视图那样用全新 requestId 下发。
+  /// 拒绝会以带 host 原因的 ApiException 返回。镜像 TS web-client 的
+  /// runSessionManagement。
+  Future<ControlResult> runSessionManagement(
+    String sessionId, {
+    required String agent,
+    required String action,
+    String? name,
+  }) async {
+    if (_access?.approved != true) {
+      throw const ApiException(
+        'access_ended',
+        statusCode: 401,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final state = await live(sessionId);
+    return sessionAction(
+      action,
+      ControlContext.from(_access!, state),
+      agent: agent,
+      parameters: {'name': ?name},
+    );
+  }
   Future<SessionSettings> sessionSettings(
     String sessionId, {
     String agent = 'codex',
@@ -1682,6 +1733,7 @@ class AgentKibClient {
     'rename',
     'archive',
     'unarchive',
+    'delete',
     'fork',
     'settings',
     'goal-set',

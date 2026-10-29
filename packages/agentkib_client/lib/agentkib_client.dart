@@ -3,6 +3,7 @@ library;
 export 'src/client.dart';
 export 'src/connection.dart';
 export 'src/models.dart';
+export 'src/session_catalog.dart';
 export 'src/slash_commands.dart';
 export 'src/conversation.dart';
 export 'src/conversation_tools.dart';

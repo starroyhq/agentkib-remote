@@ -1,5 +1,6 @@
 import 'dart:convert' show utf8;
 
+import 'session_catalog.dart';
 import 'slash_commands.dart';
 
 typedef JsonMap = Map<String, Object?>;
@@ -226,6 +227,10 @@ class SessionSummary extends WireModel {
   List<String> get indexedSessionIds => strings('indexedSessionIds');
   DateTime? get createdAt => dateValue(json['created_at']);
   DateTime? get updatedAt => dateValue(json['updated_at']);
+
+  /// 会话运行所在的链接 git 工作树；旧 host 不带该字段时返回 null。
+  CatalogWorktree? get worktree =>
+      object('worktree', CatalogWorktree.fromJson);
 }
 
 class WorkspaceSummary extends WireModel {
@@ -233,6 +238,10 @@ class WorkspaceSummary extends WireModel {
   String get id => string('id');
   String get name => string('name');
   String get path => string('path');
+
+  /// 工作区的 git 检出；旧 host 不带该字段时返回 null。
+  CatalogCheckout? get checkout =>
+      object('checkout', CatalogCheckout.fromJson);
 }
 
 class ConversationCatalog extends WireModel {
