@@ -1,5 +1,7 @@
 import 'dart:convert' show utf8;
 
+import 'slash_commands.dart';
+
 typedef JsonMap = Map<String, Object?>;
 
 JsonMap jsonObject(Object? value) {
@@ -432,6 +434,15 @@ class SessionCapabilities extends WireModel {
     ).map((k, v) => MapEntry(k, FeatureAvailability.fromJson(jsonObject(v)))),
   );
   bool allows(String feature) => features[feature]?.available ?? false;
+
+  /// CLI 上报的命令目录（`commands`，可能缺失）。每个元素都包成一个宽容的
+  /// [ClaudeCommandEntry]：对 null 或类型错误的元素也不抛异常（与 TS 一致，保留
+  /// 畸形条目，好让更严格的拒绝规则仍然生效）。
+  List<ClaudeCommandEntry> get commands {
+    final value = json['commands'];
+    if (value is! List) return const [];
+    return List.unmodifiable(value.map(ClaudeCommandEntry.new));
+  }
 }
 
 class NamedOption extends WireModel {
