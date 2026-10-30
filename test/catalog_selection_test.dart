@@ -207,26 +207,32 @@ void main() {
     );
   }
 
-  testWidgets('catalog reclassification closes the selected route and stream', (
-    tester,
-  ) async {
-    await connect();
-    final router = await _mount(tester, host);
-    router.go('/conversation/session-test', extra: _session('interactive'));
-    await tester.pumpAndSettle();
-    expect(client.streamReads, 1);
-    client.listing = _catalog(_session('auxiliary'));
-    await host.refresh();
-    await tester.pumpAndSettle();
-    expect(router.routeInformationProvider.value.uri.path, '/sessions');
-    expect(find.byType(ConversationScreen), findsNothing);
-    expect(client.streamCancellations, 1);
-    client.ready();
-    await tester.pumpAndSettle();
-    expect(find.byType(ConversationScreen), findsNothing);
-    expect(client.sends, 0);
-    expect(client.stops, 0);
-  });
+  for (final leftOut in [false, true]) {
+    testWidgets('catalog reclassification closes the selected route and stream '
+        '(${leftOut ? 'row left out' : 'row marked auxiliary'})', (
+      tester,
+    ) async {
+      await connect();
+      final router = await _mount(tester, host);
+      router.go('/conversation/session-test', extra: _session('interactive'));
+      await tester.pumpAndSettle();
+      expect(client.streamReads, 1);
+      // 电脑不再下发子 agent 行：行直接从目录里消失，与标为 auxiliary 同样处理。
+      client.listing = leftOut
+          ? ConversationCatalog.fromJson({'sessions': [], 'workspaces': []})
+          : _catalog(_session('auxiliary'));
+      await host.refresh();
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/sessions');
+      expect(find.byType(ConversationScreen), findsNothing);
+      expect(client.streamCancellations, 1);
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.byType(ConversationScreen), findsNothing);
+      expect(client.sends, 0);
+      expect(client.stops, 0);
+    });
+  }
 
   testWidgets(
     'changing hosts does not reopen an old route extra automatically',
@@ -337,6 +343,17 @@ void main() {
     expect(host.isSessionExcluded('session-test'), isFalse);
     await host.refresh();
     expect(host.isSessionExcluded('session-test'), isTrue);
+    // 列出过、如今目录不再列出的会话同样排除，重新出现后恢复；从没列出过的不排除。
+    client.listing = ConversationCatalog.fromJson({
+      'sessions': [],
+      'workspaces': [],
+    });
+    await host.refresh();
+    expect(host.isSessionExcluded('session-test'), isTrue);
+    expect(host.isSessionExcluded('never-listed'), isFalse);
+    client.listing = _catalog(_session('interactive'));
+    await host.refresh();
+    expect(host.isSessionExcluded('session-test'), isFalse);
     await host.connect('https://second.example.test');
     expect(host.isSessionExcluded('session-test'), isFalse);
     final controller = ConversationController(host, _session('interactive'));

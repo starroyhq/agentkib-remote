@@ -78,9 +78,11 @@ class _ConversationConnectionGateState
     _computerName = _host.current?.name ?? '';
     if (_host.client != null &&
         _host.access?.approved == true &&
-        !_host.catalogIsStale) {
+        !_host.catalogIsStale &&
+        !_host.catalogIsCached) {
       // An online, explicit launch may precede catalog propagation. Cached
       // rows do not get this fallback after their connection attempt.
+      // 电脑已批准的缓存目录也一样：先经 ensureConnected() 等新读到的目录。
       _resolveSession(fallback: widget.initialSession);
       // A first message belongs only to a new conversation launched online.
       // Recovering an old cached route never sends or retries a message.
@@ -229,12 +231,15 @@ class _ConversationConnectionGateState
       );
     }
     final connecting = sameIdentity && _connecting && !authorization;
+    // 电脑已批准缓存目录、只差新读到的目录时，等待中说正在加载，不说正在连接。
     final message = !sameIdentity
         ? s.hostChanged
         : authorization
         ? s.computerAuthorizationRequired
         : _address == null
         ? s.selectComputer
+        : connecting && host.catalogIsCached
+        ? s.loading
         : connecting
         ? s.connectingComputer(_computerName)
         : s.computerOffline(_computerName);

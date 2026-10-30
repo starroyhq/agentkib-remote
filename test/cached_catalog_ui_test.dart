@@ -55,7 +55,7 @@ class _CatalogUiHost extends HostRepository {
   }
 
   final uiClient = _CatalogUiClient();
-  bool stale = true, authorizationRequired = false;
+  bool stale = true, cached = false, authorizationRequired = false;
   ConnectionRouteState route = ConnectionRouteState.public;
   int connectionAttempts = 0;
 
@@ -63,6 +63,8 @@ class _CatalogUiHost extends HostRepository {
   bool get hasCatalogSnapshot => catalog != null && !authorizationRequired;
   @override
   bool get catalogIsStale => stale;
+  @override
+  bool get catalogIsCached => cached;
   @override
   bool get requiresAuthorization => authorizationRequired;
   @override
@@ -267,15 +269,66 @@ void main() {
     },
   );
 
-  test(
-    'route recovery never reports a previously approved computer online',
-    () {
+  testWidgets(
+    'an approved cached directory shows the inbox and rows while the fresh '
+    'read loads',
+    (tester) async {
       final host = _CatalogUiHost()
         ..stale = false
-        ..access = approvedAccess()
-        ..route = ConnectionRouteState.recovering;
-      expect(computerConnection(host), ComputerConnection.connecting);
-      host.dispose();
+        ..cached = true
+        ..error = null
+        ..busy = true
+        ..access = approvedAccess();
+      final router = await _mount(tester, host, page: '/inbox', settle: false);
+      // 胶囊显示在线；收件箱不再显示连接中的电脑卡片，也不在新目录前说一切就绪。
+      expect(find.text('· Online'), findsOneWidget);
+      expect(find.text('Connecting to Studio'), findsNothing);
+      expect(find.byKey(const ValueKey('computer-retry')), findsNothing);
+      expect(find.text('All caught up'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      router.go('/sessions');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(InboxScreen), findsNothing);
+      expect(find.text('· Online'), findsOneWidget);
+      expect(find.text('Cached conversation'), findsOneWidget);
+      expect(find.byKey(const ValueKey('catalog-cached')), findsOneWidget);
+      // 缓存行的等待标记要等新读到的目录。
+      expect(
+        tester
+            .widget<SessionRow>(
+              find.byKey(const ValueKey('session:session-test')),
+            )
+            .status,
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
+
+  test('a refresh behind usable rows stays online; recovery and unconfirmed '
+      'rows read as connecting', () {
+    final host = _CatalogUiHost()
+      ..stale = false
+      ..access = approvedAccess()
+      ..busy = true;
+    // 目录可用（新读到的或已批准的缓存）时，后台刷新不显示正在连接。
+    expect(computerConnection(host), ComputerConnection.online);
+    host.cached = true;
+    expect(computerConnection(host), ComputerConnection.online);
+    // 还没为这次连接确认的行背后读取，仍是正在连接。
+    host
+      ..cached = false
+      ..stale = true;
+    expect(computerConnection(host), ComputerConnection.connecting);
+    // Route recovery never reports a previously approved computer online.
+    host
+      ..stale = false
+      ..busy = false
+      ..route = ConnectionRouteState.recovering;
+    expect(computerConnection(host), ComputerConnection.connecting);
+    host.dispose();
+  });
 }

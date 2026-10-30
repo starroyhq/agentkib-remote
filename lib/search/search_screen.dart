@@ -389,8 +389,10 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                     key: ValueKey('search-session:${item.id}'),
                     title: displaySessionTitle(item.title, s.untitledSession),
                     agent: item.agent,
+                    // 缓存目录的标记要等新读到的目录。
                     status:
                         !widget.host.catalogIsStale &&
+                            !widget.host.catalogIsCached &&
                             (item.pendingInteraction ||
                                 widget.waiting.contains(item.id)) &&
                             !item.archived

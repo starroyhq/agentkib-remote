@@ -50,6 +50,9 @@ class _GateClient extends FakeHostClient {
 
   ConversationCatalog listing = _catalog(_session());
   Future<Access> Function()? authorization;
+
+  /// 目录读取等它完成后才返回。
+  Future<void>? catalogGate;
   bool offline = false;
   int connections = 0, accessReads = 0, catalogReads = 0;
 
@@ -76,6 +79,7 @@ class _GateClient extends FakeHostClient {
   Future<ConversationCatalog> catalog() async {
     ++catalogReads;
     if (offline) throw const ApiException('network_unknown');
+    if (catalogGate case final gate?) await gate;
     return listing;
   }
 }
@@ -209,43 +213,70 @@ void main() {
     },
   );
 
-  testWidgets(
-    'cold cached selection waits for shared authorization and fresh metadata',
-    (tester) async {
-      final secrets = MemorySecrets();
-      await _seed(secrets);
-      final authorization = Completer<Access>();
-      late _GateClient client;
-      final host = HostRepository(
-        secrets,
-        clientFactory: (connection, _, _) => client = _GateClient(connection)
-          ..authorization = (() => authorization.future)
-          ..listing = _catalog(_session(title: 'Current title')),
-      );
-      await host.initialize();
-      final router = await _mount(tester, host);
-      expect(host.hasCatalogSnapshot, isTrue);
-      expect(host.catalogIsStale, isTrue);
-      expect(host.catalog!.sessions.single.title, 'Cached title');
-      await _open(tester, router);
-      expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
-      expect(find.byType(ConversationScreen), findsNothing);
-      expect(client.connections, 1);
-      _expectNoConversationReads(client);
+  for (final openWhileCached in [false, true]) {
+    testWidgets(
+      'cold cached selection waits for shared authorization and fresh metadata '
+      '(opened ${openWhileCached ? 'after' : 'before'} access is confirmed)',
+      (tester) async {
+        final secrets = MemorySecrets();
+        await _seed(secrets);
+        final authorization = Completer<Access>();
+        final fresh = Completer<void>();
+        late _GateClient client;
+        final host = HostRepository(
+          secrets,
+          clientFactory: (connection, _, _) => client = _GateClient(connection)
+            ..authorization = (() => authorization.future)
+            ..catalogGate = fresh.future
+            ..listing = _catalog(_session(title: 'Current title')),
+        );
+        await host.initialize();
+        final router = await _mount(tester, host);
+        expect(host.hasCatalogSnapshot, isTrue);
+        expect(host.catalogIsStale, isTrue);
+        expect(host.catalog!.sessions.single.title, 'Cached title');
+        // connect() 返回之前，收件箱照旧显示正在连接。
+        expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
+        if (!openWhileCached) {
+          await _open(tester, router);
+          expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
+          expect(find.byType(ConversationScreen), findsNothing);
+          expect(client.connections, 1);
+          _expectNoConversationReads(client);
+        }
 
-      authorization.complete(approvedAccess());
-      await _pump(tester);
-      final screen = tester.widget<ConversationScreen>(
-        find.byType(ConversationScreen),
-      );
-      expect(screen.session.title, 'Current title');
-      expect(host.catalogIsStale, isFalse);
-      expect(client.connections, 1);
-      expect(client.eventReads, 1);
-      expect(client.sends, 0);
-      expect(tester.takeException(), isNull);
-    },
-  );
+        authorization.complete(approvedAccess());
+        await _pump(tester);
+        // 同一 boot 和设备获批：缓存目录可用，新目录还在读。
+        expect(host.catalogIsStale, isFalse);
+        expect(host.catalogIsCached, isTrue);
+        if (openWhileCached) {
+          // 收件箱照常显示，电脑在线，不再是连接中的卡片。
+          expect(find.text('· Online'), findsOneWidget);
+          expect(find.text('Connecting to Synthetic computer'), findsNothing);
+          expect(find.text('All caught up'), findsNothing);
+          await _open(tester, router);
+        }
+        // 缓存行打开会话仍经 ensureConnected() 等新读到的目录。
+        expect(find.text('Loading conversation…'), findsOneWidget);
+        expect(find.byType(ConversationScreen), findsNothing);
+        _expectNoConversationReads(client);
+
+        fresh.complete();
+        await _pump(tester);
+        final screen = tester.widget<ConversationScreen>(
+          find.byType(ConversationScreen),
+        );
+        expect(screen.session.title, 'Current title');
+        expect(host.catalogIsStale, isFalse);
+        expect(host.catalogIsCached, isFalse);
+        expect(client.connections, 1);
+        expect(client.eventReads, 1);
+        expect(client.sends, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'offline cached selection creates no controller and retry uses fresh catalog',

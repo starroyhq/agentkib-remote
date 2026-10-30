@@ -99,9 +99,10 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
 
   /// Call from `build`: leaves for the inbox once the computer this page's
   /// flow is pairing with approves this device.
+  /// 目录可用即离开，新目录还在读取时的缓存目录也算。
   void navigateWhenApproved(HostRepository host) {
     if (!_ownsFlow(host) ||
-        host.busy ||
+        host.connecting ||
         host.catalogIsStale ||
         host.access?.approved != true ||
         _navigationScheduled) {
@@ -115,7 +116,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
       if (serial != _flowSerial) return;
       _navigationScheduled = false;
       if (!_ownsFlow(host) ||
-          host.busy ||
+          host.connecting ||
           host.catalogIsStale ||
           host.access?.approved != true) {
         return;
@@ -295,9 +296,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
             else ...[
               const SizedBox(height: 12),
               Text(
-                host.busy ||
-                        host.restoringSelection ||
-                        host.routeState == ConnectionRouteState.recovering
+                host.connecting
                     ? s.connectingComputer(computer.name)
                     : s.computerConnectionUnavailable,
                 style: AppText.rowSubtitle.copyWith(

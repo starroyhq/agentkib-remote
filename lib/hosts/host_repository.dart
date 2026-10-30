@@ -81,18 +81,27 @@ class HostRepository extends ChangeNotifier {
   SavedHost? current;
   Access? access;
   ConversationCatalog? _catalog;
-  Set<String> _excludedSessionIds = {};
+  Set<String> _listedSessionIds = {}, _excludedSessionIds = {};
   ConversationCatalog? get catalog => _catalog;
   set catalog(ConversationCatalog? value) {
+    final sessions = value?.sessions ?? const <SessionSummary>[];
     // Publish the selection guard with the new catalog, before listeners can
     // reuse a previous row or resume a previously open conversation.
-    _excludedSessionIds = {
-      for (final session in value?.sessions ?? <SessionSummary>[])
-        if (!isSessionVisible(session)) session.id,
-    };
+    // 本连接列出过、新目录不再列出的会话同样排除：电脑不再下发子 agent 行，
+    // 而不是给它们打标记。从没列出过的会话（比如刚新建、目录还没带上的）不算。
+    final listed = value == null
+        ? <String>{}
+        : {..._listedSessionIds, for (final session in sessions) session.id};
+    _listedSessionIds = listed;
+    _excludedSessionIds = listed.difference({
+      for (final session in sessions)
+        if (isSessionVisible(session)) session.id,
+    });
     _catalog = value;
   }
 
+  /// [id] 不能列出或打开：目录把它标为隐藏、在这里删掉了，或者本连接列出过
+  /// 而目录不再列出。
   bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
 
   /// 删除成功后乐观地把会话排除出目录围栏，待下一次刷新落地真实状态。
@@ -103,17 +112,37 @@ class HostRepository extends ChangeNotifier {
   }
   bool restoringSelection = false;
   DateTime? catalogFetchedAt;
-  bool _catalogStale = false, _snapshotInvalidated = false;
+  bool _catalogStale = false, _catalogCached = false;
+  bool _snapshotInvalidated = false;
   String? _snapshotBootId, _snapshotDeviceId;
   bool get requiresAuthorization => access != null && !access!.approved;
   bool get hasCatalogSnapshot => catalog != null && !requiresAuthorization;
+
+  /// 目录不能当作这台电脑的现状展示：connect() 或 accessWhenAvailable() 还没
+  /// 为目录所属的 boot 批准这台设备、上次读取失败、访问未获批准，或线路正在
+  /// 恢复。
   bool get catalogIsStale =>
       _catalogStale ||
       access?.approved != true ||
       error != null ||
       routeState == ConnectionRouteState.recovering;
+
+  /// 目录是电脑已为同一 boot 和设备批准过的保存副本（或更早读到的目录），在
+  /// 新读到的目录替换它之前照常展示。它的行只是导航元数据：哪些事项在等人、
+  /// 打开会话，都还要等新读到的目录。
+  bool get catalogIsCached => _catalogCached && !catalogIsStale;
+
+  /// 正在连上电脑或确认这台设备的访问，电脑那边还没有可用的内容。目录可用
+  /// 时再读一次是刷新，不算连接中。
+  bool get connecting =>
+      restoringSelection ||
+      routeState == ConnectionRouteState.recovering ||
+      busy && (catalog == null || catalogIsStale);
   List<PendingControl> pending = [];
   List<SavedHost> saved = [];
+
+  /// 当前电脑上有操作在进行：连接、重读、配对或取消配对。「正在连上电脑」
+  /// 与「在可用目录背后刷新」由 [connecting] 区分。
   bool busy = false;
   Object? error;
   int generation = 0;
@@ -518,7 +547,8 @@ class HostRepository extends ChangeNotifier {
       );
       _watchPairing();
       if (result.approved) {
-        _checkSnapshotIdentity(result);
+        // 为同一 boot 和设备保存的目录立即可用，新目录在后面读取并替换它。
+        if (_confirmCatalog(result)) _changed();
         await _remember();
         if (epoch != generation) return;
         final data = await next.catalog();
@@ -640,7 +670,8 @@ class HostRepository extends ChangeNotifier {
         pending = [];
         _watchPairing();
       } else {
-        _checkSnapshotIdentity(identity);
+        // 读取失败或线路恢复后留下的目录重新可用，直到新读到的目录替换它。
+        if (_confirmCatalog(identity)) _changed();
         await _remember();
         if (!current()) return;
         final next = await connection.catalog();
@@ -701,7 +732,7 @@ class HostRepository extends ChangeNotifier {
   void _resetCatalog() {
     catalog = null;
     catalogFetchedAt = null;
-    _catalogStale = false;
+    _catalogStale = _catalogCached = false;
     _snapshotBootId = _snapshotDeviceId = null;
   }
 
@@ -739,7 +770,7 @@ class HostRepository extends ChangeNotifier {
     final fetchedAt = DateTime.now().toUtc();
     catalog = next;
     catalogFetchedAt = fetchedAt;
-    _catalogStale = false;
+    _catalogStale = _catalogCached = false;
     _snapshotInvalidated = false;
     _snapshotBootId = identity.bootId;
     _snapshotDeviceId = identity.device?.id;
@@ -767,6 +798,26 @@ class HostRepository extends ChangeNotifier {
             _snapshotDeviceId != identity.device?.id)) {
       _invalidateSnapshot();
     }
+  }
+
+  /// connect() 或 accessWhenAvailable() 返回了 [identity]。别的 boot 或设备的
+  /// 目录丢弃；同一 boot 和设备的目录变为 [catalogIsCached]，直到新读到的目录
+  /// 替换它。返回它是否就此可用。
+  bool _confirmCatalog(Access identity) {
+    _checkSnapshotIdentity(identity);
+    final device = identity.device?.id;
+    if (!identity.approved ||
+        !_catalogStale ||
+        catalog == null ||
+        identity.bootId.isEmpty ||
+        device == null ||
+        _snapshotBootId != identity.bootId ||
+        _snapshotDeviceId != device) {
+      return false;
+    }
+    _catalogStale = false;
+    _catalogCached = true;
+    return true;
   }
 
   Future<void> _clearAllSnapshots(Set<String> addresses) {

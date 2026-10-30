@@ -1,4 +1,3 @@
-import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
@@ -37,12 +36,9 @@ final class ScanComputer extends ComputerChoice {
 }
 
 /// The current computer's state as the switcher capsule reports it.
+/// 在可用目录（包括电脑已批准的缓存目录）背后刷新时仍是在线。
 ComputerConnection computerConnection(HostRepository host) {
-  if (host.busy ||
-      host.restoringSelection ||
-      host.routeState == ConnectionRouteState.recovering) {
-    return ComputerConnection.connecting;
-  }
+  if (host.connecting) return ComputerConnection.connecting;
   if (host.access?.status == 'ended') return ComputerConnection.revoked;
   if (host.requiresAuthorization) return ComputerConnection.pairing;
   if (host.catalogIsStale) return ComputerConnection.offline;

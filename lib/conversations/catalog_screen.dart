@@ -309,7 +309,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     onChoice: handleComputerChoice,
                   ),
                 ),
-                if (host.catalogIsStale && host.catalogFetchedAt != null)
+                // 缓存目录在新读到的目录替换它之前，照旧注明更新时间。
+                if ((host.catalogIsStale || host.catalogIsCached) &&
+                    host.catalogFetchedAt != null)
                   Text(
                     s.cachedCatalogUpdated(
                       displayTime(
@@ -439,8 +441,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                         // observes it; the inbox adds what it read live.
                         // Other states need the live state and are not
                         // shown here.
+                        // 缓存目录的标记要等新读到的目录。
                         status:
                             live &&
+                                !host.catalogIsCached &&
                                 (item.pendingInteraction ||
                                     waiting.contains(item.id)) &&
                                 !item.archived

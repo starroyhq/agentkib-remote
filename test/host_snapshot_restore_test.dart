@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/hosts/computer_switcher_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/computer_switcher.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -26,7 +28,7 @@ class _Client extends FakeHostClient {
   String title;
   bool offline;
   Object? catalogFailure;
-  Completer<Access>? connectionResult;
+  Completer<Access>? connectionResult, accessResult;
   Completer<ConversationCatalog>? catalogResult;
   int connections = 0, accessReads = 0;
 
@@ -44,6 +46,7 @@ class _Client extends FakeHostClient {
   Future<Access> access() async {
     ++accessReads;
     if (offline) throw const ApiException('connection_failed');
+    if (accessResult case final result?) return identity = await result.future;
     return identity ??= approvedAccess();
   }
 
@@ -110,16 +113,19 @@ void main() {
   );
 
   test(
-    'snapshot appears before a slow network response and restores no permissions',
+    'snapshot appears before a slow network response, restores no '
+    'permissions and is usable once connect() approves its boot and device',
     () async {
       final store = MemorySecrets();
       await _seed(store, _first, 'Old title');
       final response = Completer<Access>();
+      final fresh = Completer<ConversationCatalog>();
       late _Client client;
       final host = HostRepository(
         store,
-        clientFactory: (c, _, _) =>
-            client = _Client(c)..connectionResult = response,
+        clientFactory: (c, _, _) => client = _Client(c)
+          ..connectionResult = response
+          ..catalogResult = fresh,
       );
       addTearDown(host.dispose);
       await host.initialize();
@@ -127,12 +133,26 @@ void main() {
       expect(host.catalog!.sessions.single.title, 'Old title');
       expect(host.busy, true);
       expect(host.access, isNull);
+      // connect() 返回之前，快照只是导航元数据：仍显示正在连接。
+      expect(host.catalogIsStale, true);
+      expect(host.catalogIsCached, false);
+      expect(computerConnection(host), ComputerConnection.connecting);
       final reading = host.ensureConnected();
       response.complete(approvedAccess());
+      // 同一 boot 和设备获批：快照立即可用、电脑在线，新目录还在读。
+      await _until(() => host.catalogIsCached);
+      expect(host.catalog!.sessions.single.title, 'Old title');
+      expect(host.catalog!.sessions.single.pendingInteraction, false);
+      expect(host.catalogIsStale, false);
+      expect(host.busy, true);
+      expect(host.connecting, false);
+      expect(computerConnection(host), ComputerConnection.online);
+      fresh.complete(_catalog('Fresh'));
       await reading;
       expect(client.connections, 1);
       expect(host.catalog!.sessions.single.title, 'Fresh');
       expect(host.catalogIsStale, false);
+      expect(host.catalogIsCached, false);
     },
   );
 
@@ -159,34 +179,44 @@ void main() {
     },
   );
 
-  test(
-    'a retry keeps stale rows gated until a fresh directory arrives',
-    () async {
-      late _Client client;
-      final host = HostRepository(
-        MemorySecrets(),
-        clientFactory: (c, _, _) => client = _Client(c),
-      );
-      addTearDown(host.dispose);
-      await host.connect(_first);
-      client.offline = true;
-      await expectLater(host.refresh(), throwsA(isA<ApiException>()));
-      client.offline = false;
-      final result = Completer<ConversationCatalog>();
-      client.catalogResult = result;
-      final retry = host.refresh();
-      await _until(() => client.accessReads == 2);
-      expect(host.error, isNull);
-      expect(host.busy, true);
-      expect(host.access?.approved, true);
-      expect(host.catalogIsStale, true);
-      expect(host.catalog!.sessions.single.title, 'Fresh');
-      result.complete(_catalog('Verified'));
-      await retry;
-      expect(host.catalogIsStale, false);
-      expect(host.catalog!.sessions.single.title, 'Verified');
-    },
-  );
+  test('a retry keeps stale rows gated until access is confirmed, then shows '
+      'them until a fresh directory arrives', () async {
+    late _Client client;
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (c, _, _) => client = _Client(c),
+    );
+    addTearDown(host.dispose);
+    await host.connect(_first);
+    client.offline = true;
+    await expectLater(host.refresh(), throwsA(isA<ApiException>()));
+    client.offline = false;
+    final confirmed = Completer<Access>();
+    final result = Completer<ConversationCatalog>();
+    client
+      ..accessResult = confirmed
+      ..catalogResult = result;
+    final retry = host.refresh();
+    await _until(() => client.accessReads == 2);
+    // 先前获批的访问不算数：这次读到访问之前，留下的行仍不可用。
+    expect(host.error, isNull);
+    expect(host.busy, true);
+    expect(host.access?.approved, true);
+    expect(host.catalogIsStale, true);
+    expect(computerConnection(host), ComputerConnection.connecting);
+    confirmed.complete(approvedAccess());
+    // 同一 boot 和设备获批：留下的行重新可用、电脑在线，新目录还在读。
+    await _until(() => host.catalogIsCached);
+    expect(host.busy, true);
+    expect(host.catalogIsStale, false);
+    expect(computerConnection(host), ComputerConnection.online);
+    expect(host.catalog!.sessions.single.title, 'Fresh');
+    result.complete(_catalog('Verified'));
+    await retry;
+    expect(host.catalogIsStale, false);
+    expect(host.catalogIsCached, false);
+    expect(host.catalog!.sessions.single.title, 'Verified');
+  });
 
   test('an old index write cannot replace a newer offline selection', () async {
     final store = MemorySecrets();
@@ -231,27 +261,42 @@ void main() {
     expect(host.catalog!.sessions.single.title, 'Second');
   });
 
-  test('a directory stream error stays stale throughout retry', () async {
-    late _Client client;
-    final host = HostRepository(
-      MemorySecrets(),
-      clientFactory: (c, _, _) => client = _Client(c),
-    );
-    addTearDown(host.dispose);
-    await host.connect(_first);
-    client.updates.addError(const ApiException('stream_recovery_failed'));
-    await _until(() => host.error != null);
-    expect(host.catalogIsStale, true);
-    final result = Completer<ConversationCatalog>();
-    client.catalogResult = result;
-    final retry = host.refresh();
-    await _until(() => client.accessReads == 1);
-    expect(host.error, isNull);
-    expect(host.catalogIsStale, true);
-    result.complete(_catalog('Verified after stream error'));
-    await retry;
-    expect(host.catalogIsStale, false);
-  });
+  test(
+    'a directory stream error stays stale until a retry confirms access',
+    () async {
+      late _Client client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (c, _, _) => client = _Client(c),
+      );
+      addTearDown(host.dispose);
+      await host.connect(_first);
+      client.updates.addError(const ApiException('stream_recovery_failed'));
+      await _until(() => host.error != null);
+      expect(host.catalogIsStale, true);
+      expect(computerConnection(host), ComputerConnection.offline);
+      final confirmed = Completer<Access>();
+      final result = Completer<ConversationCatalog>();
+      client
+        ..accessResult = confirmed
+        ..catalogResult = result;
+      final retry = host.refresh();
+      await _until(() => client.accessReads == 1);
+      expect(host.error, isNull);
+      expect(host.catalogIsStale, true);
+      confirmed.complete(approvedAccess());
+      await _until(() => host.catalogIsCached);
+      expect(host.catalogIsStale, false);
+      result.complete(_catalog('Verified after stream error'));
+      await retry;
+      expect(host.catalogIsStale, false);
+      expect(host.catalogIsCached, false);
+      expect(
+        host.catalog!.sessions.single.title,
+        'Verified after stream error',
+      );
+    },
+  );
 
   test(
     'account revocation clears an unselected computer snapshot only',

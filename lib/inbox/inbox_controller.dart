@@ -130,7 +130,9 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       );
 
   /// A followed conversation is still loading its live state.
+  /// 目录还是缓存副本时也算加载中：哪些事项在等人要等新读到的目录。
   bool get loading =>
+      host.catalogIsCached ||
       _sessions.values.any((c) => c.live == null && c.error == null);
 
   /// Decisions accepted in the last few seconds, keyed by their request.
@@ -157,15 +159,16 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _sync() {
     if (_disposed) return;
-    if (_generation != host.generation ||
-        host.access?.approved != true ||
-        host.catalogIsStale) {
+    // 缓存目录不带实时标记，不据它关注任何会话：在等人的事项来自替换它的新目录。
+    final current =
+        host.access?.approved == true &&
+        !host.catalogIsStale &&
+        !host.catalogIsCached;
+    if (_generation != host.generation || !current) {
       _generation = host.generation;
       _clear();
     }
-    if (host.access?.approved != true ||
-        host.client == null ||
-        host.catalogIsStale) {
+    if (!current || host.client == null) {
       _notify();
       return;
     }
