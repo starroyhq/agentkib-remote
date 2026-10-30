@@ -1129,5 +1129,10 @@
       }
     }
   },
-  "worktreeGroup": "This is a git worktree"
+  "worktreeGroup": "This is a git worktree",
+  "sendWhileRunning": "Send while running",
+  "sendWhileRunningQueue": "Send when this turn ends",
+  "sendWhileRunningSteer": "Insert into current turn",
+  "queuedByDefault": "Queued for when this turn ends. Hold send to insert into the current turn instead",
+  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead"
 }

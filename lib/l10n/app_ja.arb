@@ -716,5 +716,10 @@
   "worktreeBranch": "ブランチ",
   "worktreeChip": "ワークツリー {name}",
   "worktreeCount": "{count} 個のワークツリー",
-  "worktreeGroup": "これは git ワークツリーです"
+  "worktreeGroup": "これは git ワークツリーです",
+  "sendWhileRunning": "実行中の送信",
+  "sendWhileRunningQueue": "このターンの終了後に送信",
+  "sendWhileRunningSteer": "現在のターンに挿入",
+  "queuedByDefault": "キューに追加しました。このターンの終了後に送信します。送信を長押しすると現在のターンに挿入できます",
+  "steeredByDefault": "現在のターンに挿入しました。送信を長押しするとキューに追加できます"
 }

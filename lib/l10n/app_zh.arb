@@ -716,5 +716,10 @@
   "worktreeBranch": "分支",
   "worktreeChip": "工作树 {name}",
   "worktreeCount": "{count} 个工作树",
-  "worktreeGroup": "这是 git 工作树"
+  "worktreeGroup": "这是 git 工作树",
+  "sendWhileRunning": "运行中发送",
+  "sendWhileRunningQueue": "本轮结束后发送",
+  "sendWhileRunningSteer": "插入当前轮次",
+  "queuedByDefault": "已加入队列，本轮结束后发送。长按发送可改为插入当前轮次",
+  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列"
 }

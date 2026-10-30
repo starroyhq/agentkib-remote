@@ -245,6 +245,17 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
               },
               onChanged: (value) => preferences.update(language: value),
             ),
+            AppPickerRow<String>(
+              key: const ValueKey('account-send-while-running'),
+              icon: Icons.send_outlined,
+              label: s.sendWhileRunning,
+              value: preferences.sendWhileRunning,
+              choices: {
+                'queue': s.sendWhileRunningQueue,
+                'steer': s.sendWhileRunningSteer,
+              },
+              onChanged: (value) => preferences.update(sendWhileRunning: value),
+            ),
           ],
         ),
         const SizedBox(height: AppSpace.section),

@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/providers.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
@@ -361,7 +362,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
-  Future<void> _submitAlternative(String operation) async {
+  /// [chosenByDefault] marks a tap that followed the preference rather than
+  /// a choice from the menu; the confirmation then says how to pick the other.
+  Future<void> _submitAlternative(
+    String operation, {
+    bool chosenByDefault = false,
+  }) async {
     final text = composer.text;
     final snapshot = _draftMenuSnapshot;
     _draftMenuSnapshot = null;
@@ -385,12 +391,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     });
     if (!mounted || !controller.valid || result == null) return;
     if (result.accepted && composer.text == text) composer.clear();
+    final s = context.strings;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          result.accepted
-              ? context.strings.accepted
-              : context.strings.uncertain,
+          !result.accepted
+              ? s.uncertain
+              : !chosenByDefault
+              ? s.accepted
+              : operation == 'steer'
+              ? s.steeredByDefault
+              : s.queuedByDefault,
         ),
       ),
     );
@@ -1122,6 +1133,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? () => perform(context, () => controller.run(controller.client.stop))
           : null,
       onSend: sendable ? _sendPressed : null,
+      onSendLongPress: sendable ? _sendLongPressed : null,
     );
 
     // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
@@ -1188,14 +1200,44 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
-  /// Sends now, or, while the agent is running, offers to insert the
-  /// message into the current turn or to queue it for after the turn.
+  /// Sends now, or, while the agent is running, does what the person chose
+  /// in preferences: queue the message for after the turn, or insert it into
+  /// the current turn. When that cannot be done now, offers both.
   Future<void> _sendPressed(BuildContext anchor) async {
     // TS Web composer 的 slash 分派绑定在需 canSubmit/canSend 的 send("send")，
     // 运行中不可达；运行中只有 steer/queue-add 按字面文本发送。此处与之对齐，
     // 仅在可普通发送（canSend/idle）时拦截分派，无移动端特例理由保留旧行为。
     if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
+    final preferred = ref.read(preferencesProvider).sendWhileRunning == 'steer'
+        ? 'steer'
+        : 'queue-add';
+    if (_draftReady(preferred)) {
+      _draftMenuSnapshot = (
+        controller.host.generation,
+        controller.live?.revision,
+        controller.live?.turnId,
+      );
+      return _submitAlternative(preferred, chosenByDefault: true);
+    }
+    return _sendOptions(anchor);
+  }
+
+  /// A long press on send while the agent is running offers both ways.
+  Future<void> _sendLongPressed(BuildContext anchor) async {
+    if (controller.canSend) return _sendPressed(anchor);
+    return _sendOptions(anchor);
+  }
+
+  bool _draftReady(String op) =>
+      controller.capabilities?.features.containsKey(op) == true &&
+      controller.canSubmitDraft(op) &&
+      controller.validDraft(composer.text) &&
+      _hasDraftContent;
+
+  /// Offers to insert the message into the current turn or to queue it for
+  /// after the turn.
+  Future<void> _sendOptions(BuildContext anchor) async {
     final s = context.strings;
     final features = controller.capabilities?.features ?? const {};
     final queued = controls.queue == null ? null : controls.pendingQueue.length;

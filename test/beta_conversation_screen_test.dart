@@ -585,7 +585,8 @@ void main() {
       client.publish();
       await tester.enterText(find.byType(TextField), 'Next task');
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      // A tap sends the way the preferences choose; a long press offers both.
+      await tester.longPress(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(_menuRowEnabled(tester, 'composer-steer'), isFalse);
       expect(_menuRowEnabled(tester, 'composer-queue-add'), isTrue);
@@ -647,13 +648,13 @@ void main() {
     await _open(tester, client);
     await tester.enterText(find.byType(TextField), 'Keep this draft');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.longPress(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
     expect(find.text('Add to queue'), findsOneWidget);
     await tester.tapAt(const Offset(10, 100));
     await tester.pumpAndSettle();
     expect(find.text('Add to queue'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.longPress(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
     expect(find.text('Add to queue'), findsOneWidget);
     expect(client.actions, isEmpty);
@@ -703,14 +704,17 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('review.txt'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('composer-send')));
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.text(
-            operation == 'steer' ? 'Insert into current turn' : 'Add to queue',
-          ),
-        );
-        await tester.pumpAndSettle();
+        if (operation == 'queue-add') {
+          // While the agent runs, a tap queues by default.
+          await tester.tap(find.byKey(const ValueKey('composer-send')));
+          await tester.pumpAndSettle();
+        } else {
+          // A long press offers the other way.
+          await tester.longPress(find.byKey(const ValueKey('composer-send')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Insert into current turn'));
+          await tester.pumpAndSettle();
+        }
         expect(client.actions, hasLength(1));
         final (action, context, parameters) = client.actions.single;
         expect(action, operation);

@@ -40,6 +40,7 @@ class ChatComposer extends StatelessWidget {
     this.onStop,
     this.showStop = false,
     this.onSend,
+    this.onSendLongPress,
   });
 
   final TextEditingController text;
@@ -62,9 +63,12 @@ class ChatComposer extends StatelessWidget {
   /// start at any moment.
   final bool showStop;
 
-  /// Sends, or offers how to send while the agent is running; null
-  /// disables the button.
+  /// Sends, or, while the agent is running, sends the way the preferences
+  /// choose; null disables the button.
   final ValueChanged<BuildContext>? onSend;
+
+  /// Offers every way to send while the agent is running.
+  final ValueChanged<BuildContext>? onSendLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -164,6 +168,10 @@ class ChatComposer extends StatelessWidget {
               Builder(
                 builder: (anchor) => Tooltip(
                   message: s.send,
+                  // A long press on send is an action, so it never shows the tooltip.
+                  triggerMode: onSendLongPress == null
+                      ? null
+                      : TooltipTriggerMode.manual,
                   child: LiquidGlassButton(
                     key: const ValueKey('composer-send'),
                     id: 'composer-send',
@@ -172,6 +180,9 @@ class ChatComposer extends StatelessWidget {
                     prominent: onSend != null,
                     icon: Icons.arrow_upward,
                     onPressed: onSend == null ? null : () => onSend!(anchor),
+                    onLongPress: onSendLongPress == null
+                        ? null
+                        : () => onSendLongPress!(anchor),
                   ),
                 ),
               ),

@@ -162,10 +162,15 @@ void main() {
       if (!providerOwnsHost) host.dispose();
     });
 
-    SessionSummary claudeSession() =>
-        SessionSummary.fromJson({...testSession().json, 'agent': 'claude-code'});
+    SessionSummary claudeSession() => SessionSummary.fromJson({
+      ...testSession().json,
+      'agent': 'claude-code',
+    });
 
-    Future<void> chat(WidgetTester tester, {required SessionSummary session}) async {
+    Future<void> chat(
+      WidgetTester tester, {
+      required SessionSummary session,
+    }) async {
       providerOwnsHost = true;
       await tester.pumpWidget(
         ProviderScope(
@@ -298,7 +303,8 @@ void main() {
       'a running turn sends the /command text instead of dispatching it',
       (tester) async {
         // 运行态下 canSend 为假，与 TS Web composer 对齐：slash 分派不可达，
-        // 点发送改走 steer/queue-add 草稿菜单，按字面文本处理。
+        // 发送改走 steer/queue-add，按字面文本处理。点发送按偏好直接发出，
+        // 长按发送打开草稿菜单。
         client.identity = settingsAccess();
         host.synchronizeAccess();
         client.features = {'steer', 'queue-add', 'send'};
@@ -330,7 +336,7 @@ void main() {
         }
         await tester.enterText(find.byType(TextField), '/compact');
         await tester.pump();
-        await tester.tap(find.byTooltip('Send'));
+        await tester.longPress(find.byTooltip('Send'));
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
@@ -379,7 +385,9 @@ class MenuClient extends FakeHostClient {
     String agent = 'codex',
   }) async => SessionCapabilities.fromJson({
     'sessionId': sessionId,
-    'features': {for (final feature in features) feature: {'available': true}},
+    'features': {
+      for (final feature in features) feature: {'available': true},
+    },
     'commands': commands,
   });
 
