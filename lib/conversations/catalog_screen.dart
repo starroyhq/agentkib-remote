@@ -142,7 +142,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final values = await showAppSheet<_NewConversation>(
       context,
       title: context.strings.newSession,
-      builder: (_) => _CreateSheet(client: client!, computer: host.current),
+      builder: (_) =>
+          _CreateSheet(client: client!, computer: host.current, host: host),
     );
     if (values == null || !mounted || host.generation != epoch || !allowed()) {
       return;
@@ -250,7 +251,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final catalog = host.catalog;
     // 删除成功后行被乐观地排除；刷新前不再出现在目录里。
     final visibleSessions = (catalog?.sessions ?? [])
-        .where((item) => isSessionVisible(item) && !host.isSessionExcluded(item.id))
+        .where(
+          (item) => isSessionVisible(item) && !host.isSessionExcluded(item.id),
+        )
         .toList();
     bool matches(SessionSummary item, String archive) =>
         (agent.isEmpty || item.agent == agent) &&
@@ -434,7 +437,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     for (final item in group.sessions)
                       SessionRow(
                         key: ValueKey('session:${item.id}'),
-                        title: displaySessionTitle(item.title, s.untitledSession),
+                        title: displaySessionTitle(
+                          item.title,
+                          s.untitledSession,
+                        ),
                         agent: item.agent,
                         // The catalog reports only whether a conversation
                         // waits for the person, and only when the computer
@@ -495,9 +501,16 @@ class _NewConversation {
 /// optional first message, with the model, effort and permission under
 /// "Advanced settings". The agent's options are read when it is chosen.
 class _CreateSheet extends StatefulWidget {
-  const _CreateSheet({required this.client, required this.computer});
+  const _CreateSheet({
+    required this.client,
+    required this.computer,
+    required this.host,
+  });
   final AgentKibClient client;
   final SavedHost? computer;
+
+  /// Holds the options read last time, shown while they are read again.
+  final HostRepository host;
   @override
   State<_CreateSheet> createState() => _CreateSheetState();
 }
@@ -512,7 +525,10 @@ class _CreateSheetState extends State<_CreateSheet> {
 
   Future<ManagedOptions> _load(String agent) => _options.putIfAbsent(
     agent,
-    () => widget.client.managedOptions(agent: agent),
+    () => widget.client.managedOptions(agent: agent).then((value) {
+      widget.host.rememberManagedOptions(agent, value);
+      return value;
+    }),
   );
 
   @override
@@ -528,10 +544,17 @@ class _CreateSheetState extends State<_CreateSheet> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<ManagedOptions>(
+    // One builder per agent: a switch never shows the other agent's options.
+    key: ValueKey(agent),
     future: _load(agent),
     builder: (context, snapshot) {
       final s = context.strings, colors = AppColors.of(context);
-      final options = snapshot.data;
+      // The options read last time show at once and stay if this read fails.
+      final cached = widget.host.cachedManagedOptions(agent);
+      final options = snapshot.data ?? cached;
+      final reading =
+          snapshot.connectionState != ConnectionState.done && options == null;
+      final failed = snapshot.hasError && options == null;
       final available = options?.available == true;
       final workspaces = options?.workspaces ?? const <WorkspaceSummary>[];
       final chosenWorkspace =
@@ -646,12 +669,12 @@ class _CreateSheetState extends State<_CreateSheet> {
             selected: agent,
             onChanged: _choose,
           ),
-          if (snapshot.connectionState != ConnectionState.done)
+          if (reading)
             const Padding(
               padding: EdgeInsets.only(top: 12),
               child: LinearProgressIndicator(),
             )
-          else if (snapshot.hasError)
+          else if (failed)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: ErrorNotice(

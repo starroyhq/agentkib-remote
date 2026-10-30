@@ -1642,6 +1642,7 @@ class AgentKibClient {
       parameters: {'name': ?name},
     );
   }
+
   Future<SessionSettings> sessionSettings(
     String sessionId, {
     String agent = 'codex',
@@ -1651,6 +1652,31 @@ class AgentKibClient {
       query: _agentQuery(sessionId, agent),
     ),
   );
+
+  /// Asks Claude Code for its current models and settings, the way the
+  /// desktop does when its settings panel opens. The computer starts the
+  /// session's CLI only to read them; no message or setting is sent.
+  Future<SessionSettings> prepareSessionSettings(
+    String sessionId, {
+    required int expectedRevision,
+  }) async {
+    final bootId = _access?.bootId;
+    if (bootId == null || bootId.isEmpty || connection.isLan) {
+      throw const ApiException('operation_unavailable');
+    }
+    return SessionSettings.fromJson(
+      await _object(
+        'managed/settings-prepare',
+        body: {
+          'sessionId': sessionId,
+          'bootId': bootId,
+          'expectedRevision': expectedRevision,
+        },
+        mutation: false,
+      ),
+    );
+  }
+
   Future<SessionQueue> sessionQueue(
     String sessionId, {
     String agent = 'codex',

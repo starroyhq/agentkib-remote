@@ -19,24 +19,35 @@ import 'advanced_strings.dart';
 import 'conversation_controller.dart';
 import 'conversation_controls.dart';
 
+/// Opens with the settings read last for this session, when there are any,
+/// and reads them again behind the open sheet. Only a first visit waits.
 Future<void> showSessionSettings(
   BuildContext context,
   ConversationController c,
 ) async {
-  final settings = await perform(
-    context,
-    () => c.client.sessionSettings(c.session.id, agent: c.session.agent),
-  );
+  final cached = c.host.cachedSessionSettings(c.session.id);
+  final settings = cached?.sessionId == c.session.id
+      ? cached
+      : await perform(
+          context,
+          () => c.client.sessionSettings(c.session.id, agent: c.session.agent),
+        );
   if (!context.mounted ||
       !c.valid ||
       settings == null ||
       settings.sessionId != c.session.id) {
     return;
   }
+  c.host.rememberSessionSettings(settings);
   await showAppSheet<void>(
     context,
     title: context.strings.settings,
-    builder: (_) => _SettingsSheet(controller: c, initial: settings),
+    builder: (_) => _SettingsSheet(
+      controller: c,
+      initial: settings,
+      // Claude Code reports its current models only when asked, as on the desktop.
+      refresh: cached != null || c.session.agent == 'claude-code',
+    ),
   );
   if (c.valid) await c.refreshSettings();
 }
@@ -523,9 +534,16 @@ class AdvancedSettingsDraft {
 }
 
 class _SettingsSheet extends StatefulWidget {
-  const _SettingsSheet({required this.controller, required this.initial});
+  const _SettingsSheet({
+    required this.controller,
+    required this.initial,
+    this.refresh = false,
+  });
   final ConversationController controller;
   final SessionSettings initial;
+
+  /// Reads the settings again once the sheet shows [initial].
+  final bool refresh;
   @override
   State<_SettingsSheet> createState() => _SettingsSheetState();
 }
@@ -538,6 +556,52 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   );
   bool loading = false;
   Object? error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.refresh) _refresh();
+  }
+
+  /// Replaces the settings shown first with a fresh read, unless the person
+  /// has already changed a field. Fields stay locked until it settles, so a
+  /// save never uses a list the computer is still replacing.
+  Future<void> _refresh() async {
+    loading = true;
+    try {
+      final next = await _readFresh();
+      if (!mounted || !c.valid || next.sessionId != c.session.id) return;
+      c.host.rememberSessionSettings(next);
+      if (draft.edited.isEmpty) {
+        setState(
+          () => draft = AdvancedSettingsDraft(next, claude: draft.claude),
+        );
+      }
+    } catch (_) {
+      // The settings already shown stay; "Reload form" reads them again.
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<SessionSettings> _readFresh() async {
+    final revision = c.live?.revision;
+    if (draft.claude &&
+        revision != null &&
+        c.live?.executionMode == 'claude-managed' &&
+        c.capabilities?.allows('settings') == true) {
+      try {
+        return await c.client.prepareSessionSettings(
+          c.session.id,
+          expectedRevision: revision,
+        );
+      } catch (_) {
+        // Busy, changed or not allowed here: the saved options still show.
+      }
+    }
+    return c.client.sessionSettings(c.session.id, agent: c.session.agent);
+  }
+
   Future<void> _reload() async {
     setState(() {
       loading = true;
@@ -783,7 +847,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
             if (error != null) ErrorNotice(error!),
             if (!settings.available) notice(s.unsupported),
-            if (stale) notice(s.staleDraft, tone: StatusTone.verify),
+            // Settings shown from the last visit are replaced by the read in flight.
+            if (stale && !loading)
+              notice(s.staleDraft, tone: StatusTone.verify),
             if (c.live?.status != 'idle')
               notice(s.settingsWhileRunning, tone: StatusTone.running),
             if (settings.applicationStatus == 'pending')

@@ -763,6 +763,10 @@ class ConversationController extends ChangeNotifier {
         session.id,
         agent: session.agent,
       );
+      // The settings sheet opens with this read and refreshes behind it.
+      if (_current(epoch) && value.sessionId == session.id) {
+        host.rememberSessionSettings(value);
+      }
       if (_current(epoch) &&
           request == _settingsEpoch &&
           value.sessionId == session.id &&
@@ -979,8 +983,12 @@ class ConversationController extends ChangeNotifier {
     String action, {
     JsonMap parameters = const {},
   }) => run(
-    (context) =>
-        client.sessionAction(action, context, agent: session.agent, parameters: parameters),
+    (context) => client.sessionAction(
+      action,
+      context,
+      agent: session.agent,
+      parameters: parameters,
+    ),
   );
 
   Future<ControlResult> submitDraft(String operation, String text) async {

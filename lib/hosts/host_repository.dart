@@ -104,6 +104,7 @@ class HostRepository extends ChangeNotifier {
     _excludedSessionIds = {..._excludedSessionIds, id};
     _changed();
   }
+
   bool restoringSelection = false;
   DateTime? catalogFetchedAt;
   bool _catalogStale = false, _catalogCached = false;
@@ -140,6 +141,49 @@ class HostRepository extends ChangeNotifier {
   bool busy = false;
   Object? error;
   int generation = 0;
+
+  // 上次读到的新建选项（按 Agent）和会话设置（按会话），只存在内存里。再次打开
+  // 时先显示它们，同时在后台重读；电脑仍会在执行前按实时目录核对。
+  final _managedOptions = <String, ManagedOptions>{};
+  final _sessionSettings = <String, SessionSettings>{};
+
+  String? _cacheKey(String part) {
+    final address = current?.address;
+    return address == null ? null : '$address\n$part';
+  }
+
+  ManagedOptions? cachedManagedOptions(String agent) {
+    final key = _cacheKey(agent);
+    return key == null ? null : _managedOptions[key];
+  }
+
+  void rememberManagedOptions(String agent, ManagedOptions value) {
+    final key = _cacheKey(agent);
+    if (key != null && value.available) _managedOptions[key] = value;
+  }
+
+  SessionSettings? cachedSessionSettings(String sessionId) {
+    final key = _cacheKey(sessionId);
+    return key == null ? null : _sessionSettings[key];
+  }
+
+  void rememberSessionSettings(SessionSettings value) {
+    final key = _cacheKey(value.sessionId);
+    if (key == null || value.sessionId.isEmpty) return;
+    _sessionSettings
+      ..remove(key)
+      ..[key] = value;
+    while (_sessionSettings.length > 64) {
+      _sessionSettings.remove(_sessionSettings.keys.first);
+    }
+  }
+
+  void _forgetCachedOptions(String address) {
+    bool owned(String key) => key.startsWith('$address\n');
+    _managedOptions.removeWhere((key, _) => owned(key));
+    _sessionSettings.removeWhere((key, _) => owned(key));
+  }
+
   Timer? _pairTimer;
   Timer? _catalogDebounce;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
@@ -904,6 +948,7 @@ class HostRepository extends ChangeNotifier {
     if (_disposed) return;
     if (epoch != generation && current?.address == host.address) return;
     await _snapshotStorage(() => _snapshots.remove(host.address));
+    _forgetCachedOptions(host.address);
     saved = saved.where((v) => v.address != host.address).toList();
     await _saveIndex();
     if (epoch == generation) disconnect();
@@ -917,6 +962,8 @@ class HostRepository extends ChangeNotifier {
           if (current != null) current!.address,
         }),
       );
+      _managedOptions.clear();
+      _sessionSettings.clear();
     }
     ++generation;
     _connectFlight = null;
