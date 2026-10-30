@@ -40,6 +40,7 @@ import 'conversation_status.dart';
 import 'quick_replies.dart';
 import 'request_prompts.dart';
 import 'conversation_state_store.dart';
+import 'file_references.dart';
 import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
@@ -853,6 +854,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// one row.
   Widget _messages(BuildContext context) {
     final s = context.strings;
+    final files = controller.host.access?.device?.files == true;
     // 隐藏被包装的工具项（其内部原生项会替代它显示）。
     final visible = [
       for (final item in controller.items)
@@ -919,7 +921,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ? const SizedBox.shrink()
                     : Padding(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: SafeMarkdown(controller.visibleStreamText),
+                        child: SafeMarkdown(
+                          controller.visibleStreamText,
+                          onOpenFile: files
+                              ? (reference) => openFileReference(
+                                  context,
+                                  controller,
+                                  reference,
+                                )
+                              : null,
+                        ),
                       );
               }
               final block = blocks[index - 1];
@@ -1548,13 +1559,27 @@ class _TranscriptBlock {
 }
 
 class SafeMarkdown extends StatelessWidget {
-  const SafeMarkdown(this.text, {super.key});
+  const SafeMarkdown(this.text, {super.key, this.onOpenFile});
   final String text;
+
+  /// Opens a file the text refers to, by a Markdown link to a local path or
+  /// a path in a code span. Without it, file references stay plain text.
+  final ValueChanged<String>? onOpenFile;
+  static final _fileSyntaxes = [FileCodeSyntax()];
   @override
   Widget build(BuildContext context) => MarkdownBody(
+    // The text is parsed again only when it changes; a new key parses it
+    // again when file links come or go.
+    key: ValueKey(onOpenFile != null),
     data: text,
     selectable: true,
+    inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
     onTapLink: (_, href, _) async {
+      final reference = onOpenFile == null ? null : fileReference(href);
+      if (reference != null) {
+        onOpenFile!(reference);
+        return;
+      }
       final uri = Uri.tryParse(href ?? '');
       if (uri != null &&
           ['https', 'http'].contains(uri.scheme) &&
@@ -1591,6 +1616,7 @@ class MessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final user = item.kind == 'user-message';
     final colors = Theme.of(context).colorScheme;
+    final conversation = controller;
     if (item.toolName != null || item.kind.contains('tool')) {
       // 新 host 的结构化详情用 ToolDetailRow 渲染；旧 host 沿用折叠行。
       if (item.tool != null) {
@@ -1671,6 +1697,17 @@ class MessageCard extends StatelessWidget {
                     item.content.length > 40000
                         ? String.fromCharCodes(item.content.runes.take(40000))
                         : item.content,
+                    // Only a device that may read the computer's files gets
+                    // file links; the open flow checks the grant again.
+                    onOpenFile:
+                        conversation == null ||
+                            conversation.host.access?.device?.files != true
+                        ? null
+                        : (reference) => openFileReference(
+                            context,
+                            conversation,
+                            reference,
+                          ),
                   ),
                   if (item.content.length > 40000)
                     TextButton(

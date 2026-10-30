@@ -19,6 +19,10 @@ class ArtifactPreviewController extends HostContentScope {
   final ArtifactEntry entry;
   final ArtifactTransport transport;
   String? text;
+
+  /// The computer shows text up to 1 MiB; a larger text file is not shown
+  /// but still downloads, to open in another app, save or share.
+  bool textTooLarge = false;
   Uint8List? bytes;
   ArtifactTicket? ticket;
   ArtifactPreviewBridge? bridge;
@@ -43,6 +47,7 @@ class ArtifactPreviewController extends HostContentScope {
     bridge = null;
     if (previous != null) unawaited(previous.close());
     text = null;
+    textTooLarge = false;
     bytes = null;
     ticket = null;
     busy = exporting = false;
@@ -62,16 +67,25 @@ class ArtifactPreviewController extends HostContentScope {
     changed();
     try {
       if (entry.previewKind == 'text') {
-        final result = await client!.fileText(
-          workspaceId,
-          entry.id,
-          entry.revision,
-          cancellation: cancel,
-        );
+        String? result;
+        try {
+          result = await client!.fileText(
+            workspaceId,
+            entry.id,
+            entry.revision,
+            cancellation: cancel,
+          );
+        } on ApiException catch (e) {
+          if (e.code != 'artifact_too_large' ||
+              entry.size > artifactByteLimit) {
+            rethrow;
+          }
+        }
         if (request == _request &&
             await verifyAccess() &&
             request == _request) {
           text = result;
+          textTooLarge = result == null;
         }
       } else {
         final result = await client!.artifactTicket(

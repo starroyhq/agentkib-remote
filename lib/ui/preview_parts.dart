@@ -65,15 +65,31 @@ class FileActionBar extends StatelessWidget {
     required this.shareLabel,
     required this.onSave,
     required this.onShare,
+    this.openLabel,
+    this.onOpen,
   });
   final String saveLabel, shareLabel;
   final VoidCallback? onSave, onShare;
+
+  /// Opens the file in the phone's own viewer, before save and share;
+  /// without a label the bar has no such action.
+  final String? openLabel;
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) => LiquidGlassToolbar(
     alignment: Alignment.center,
     groups: [
       [
+        if (openLabel case final label?)
+          LiquidGlassAction(
+            id: 'preview-open',
+            label: label,
+            icon: Icons.open_in_new,
+            sfSymbol: 'eye',
+            showLabel: true,
+            onPressed: onOpen,
+          ),
         LiquidGlassAction(
           id: 'preview-save',
           label: saveLabel,

@@ -2030,6 +2030,31 @@ class AgentKibClient {
       },
     ),
   );
+
+  /// The file a conversation's reply refers to, such as `src/app.py:12` or
+  /// `/Users/me/app/report.pdf`, as the computer finds it: relative paths
+  /// from the conversation's folder, then the workspace's. Null when the
+  /// computer has no file there that it lets this device read. Computers
+  /// from before this request answer 404 `not_found`.
+  Future<ArtifactEntry?> resolveArtifact(
+    String workspaceId,
+    String sessionId,
+    String reference,
+  ) async {
+    final value = await _object(
+      'artifacts/resolve',
+      query: {
+        'workspaceId': workspaceId,
+        'sessionId': sessionId,
+        'reference': reference,
+      },
+    );
+    final artifact = value['artifact'];
+    return artifact == null
+        ? null
+        : ArtifactEntry.fromJson(jsonObject(artifact));
+  }
+
   Future<String> fileText(
     String workspaceId,
     String artifactId,
