@@ -34,6 +34,7 @@ extension AppValueText on AppLocalizations {
       'reauthentication_required' => reauthenticationRequired,
       'outcome_unconfirmed' => outcomeUnconfirmed,
       'request_in_progress' => requestInProgress,
+      'invalid_name' => invalidComputerName,
       _ => requestFailed,
     };
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +62,10 @@ void main() {
     expect(
       en.errorText(Exception('request_in_progress')),
       en.requestInProgress,
+    );
+    expect(
+      en.errorText(const AccountException('invalid_name', status: 400)),
+      en.invalidComputerName,
     );
     expect(
       en.errorText(const ApiException('not_a_known_code')),

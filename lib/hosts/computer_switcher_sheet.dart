@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../account/account_repository.dart';
+import '../account/account_strings.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
@@ -169,7 +170,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 ),
               for (final device in devices)
                 ComputerRow(
-                  name: device.id,
+                  name: s.accountDeviceName(device),
                   tone: device.revoked
                       ? StatusTone.neutral
                       : device.online

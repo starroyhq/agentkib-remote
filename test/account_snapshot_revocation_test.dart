@@ -143,7 +143,11 @@ Future<void> _openRevocation(
   required bool computers,
 }) async {
   final page = find.byType(computers ? ComputersScreen : AccountScreen);
-  final target = find.descendant(of: page, matching: find.text(device.id));
+  // Account computers without a name read as "Computer" and their ID start.
+  final target = find.descendant(
+    of: page,
+    matching: find.text('Computer ${device.id.substring(0, 8)}'),
+  );
   await tester.scrollUntilVisible(
     target,
     180,

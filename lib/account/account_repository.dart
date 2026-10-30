@@ -69,17 +69,41 @@ class AccountDevice {
     required this.online,
     required this.revoked,
     this.lastSeenAt,
+    this.name,
+    this.renamable = false,
   });
-  factory AccountDevice.fromJson(Json value) => AccountDevice(
-    id: value['deviceId'] as String,
-    controlHost: value['controlHost'] as String? ?? '',
-    online: value['online'] == true,
-    revoked: value['revoked'] == true,
-    lastSeenAt: value['lastSeenAt']?.toString(),
-  );
+  factory AccountDevice.fromJson(Json value) {
+    final name = value['name'];
+    final revoked = value['revoked'] == true;
+    return AccountDevice(
+      id: value['deviceId'] as String,
+      controlHost: value['controlHost'] as String? ?? '',
+      online: value['online'] == true,
+      revoked: revoked,
+      lastSeenAt: value['lastSeenAt']?.toString(),
+      name:
+          name is String &&
+              name.trim().isNotEmpty &&
+              name.runes.length <= maxNameLength
+          ? name
+          : null,
+      // Brokers without computer names omit the key and have no rename.
+      renamable: !revoked && value.containsKey('name'),
+    );
+  }
+
+  /// The longest name the account service accepts, in code points.
+  static const maxNameLength = 64;
   final String id, controlHost;
   final bool online, revoked;
   final String? lastSeenAt;
+
+  /// The name the account gives this computer. Null for computers that
+  /// have none, and on account services without computer names.
+  final String? name;
+
+  /// Whether the account service can rename this computer.
+  final bool renamable;
   Uri? get connectionUri =>
       !revoked &&
           RegExp(r'^[a-f0-9]{32}$').hasMatch(id) &&
@@ -406,6 +430,22 @@ class AccountRepository extends ChangeNotifier {
     '/v1/account/devices',
     'devices',
   )).map(AccountDevice.fromJson).toList();
+
+  /// Renames an account computer. The service cleans the name and may add
+  /// " (2)" and so on; the result carries the final name.
+  Future<AccountDevice> renameDevice(String id, String name) async {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+      throw ArgumentError('Invalid account device');
+    }
+    final result = await mutate('/v1/account/devices/$id', {
+      'name': name,
+    }, 'PATCH');
+    if (result['deviceId'] != id) {
+      throw const AccountException('response_unknown');
+    }
+    return AccountDevice.fromJson(result);
+  }
+
   Future<List<Json>> sessions() => _list('/v1/account/sessions', 'sessions');
   Future<List<Json>> events() => _list('/v1/account/events', 'events');
   Future<List<Json>> _list(String path, String key) async {
@@ -449,7 +489,7 @@ class AccountRepository extends ChangeNotifier {
     String method = 'POST',
   ]) async {
     if (uncertain) throw const AccountException('outcome_unconfirmed');
-    if (!['POST', 'DELETE'].contains(method)) {
+    if (!['POST', 'PATCH', 'DELETE'].contains(method)) {
       throw ArgumentError('Invalid account mutation method');
     }
     return _run(

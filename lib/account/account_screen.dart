@@ -68,6 +68,36 @@ Future<bool> verifyAccount(
   return verified && scope.valid;
 }
 
+/// Asks for a new name for an account computer and saves it. Returns
+/// whether the account service took a new name.
+Future<bool> renameAccountDevice(
+  BuildContext context,
+  AccountRepository repository,
+  AccountDevice device, {
+  AccountIdentity? identity,
+}) async {
+  final scope = identity ?? AccountIdentity(repository);
+  if (!scope.valid || !device.renamable) return false;
+  final s = context.strings;
+  final fields = await accountInputDialog(context, scope, s.renameComputer, [
+    InputField(
+      'name',
+      s.computerName,
+      required: true,
+      initial: device.name ?? '',
+      maxLength: AccountDevice.maxNameLength,
+    ),
+  ]);
+  if (fields == null || !context.mounted || !scope.valid) return false;
+  final name = fields['name']!.trim();
+  if (name == device.name) return false;
+  final renamed = await perform(
+    context,
+    () => repository.renameDevice(device.id, name),
+  );
+  return renamed != null && scope.valid;
+}
+
 /// The "Me" tab: the account, the computers this phone knows, account
 /// settings, preferences and support.
 class AccountScreen extends ConsumerStatefulWidget {
@@ -113,6 +143,22 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
       await host.clearComputerSnapshot(device.connectionUri!.origin);
     }
     if (mounted && identity.valid) {
+      setState(() {
+        _devices = account.devices();
+      });
+    }
+  }
+
+  Future<void> _rename(AccountDevice device, AccountIdentity identity) async {
+    final account = ref.read(accountProvider);
+    if (await renameAccountDevice(
+          context,
+          account,
+          device,
+          identity: identity,
+        ) &&
+        mounted &&
+        identity.valid) {
       setState(() {
         _devices = account.devices();
       });
@@ -171,6 +217,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           onRevoke: account.busy || account.uncertain
               ? null
               : (device) => _revoke(device, identity),
+          onRename: account.busy || account.uncertain
+              ? null
+              : (device) => _rename(device, identity),
         ),
         if (profile != null) ...[
           const SizedBox(height: AppSpace.section),
@@ -451,6 +500,9 @@ class _ProfileHeader extends StatelessWidget {
 typedef _Connect =
     void Function(String address, {String? name, bool fromAccount});
 
+/// What the menu of an account computer offers.
+enum _DeviceAction { rename, revoke }
+
 /// The computers this phone knows: the current one, which opens its
 /// details, the other paired ones and the account's computers, which
 /// connect, and connecting a new one.
@@ -461,12 +513,14 @@ class _ComputersSection extends StatelessWidget {
     required this.onConnectNew,
     required this.onConnect,
     required this.onRevoke,
+    required this.onRename,
   });
   final HostRepository host;
   final Future<List<AccountDevice>>? devices;
   final VoidCallback? onConnectNew;
   final _Connect onConnect;
   final ValueChanged<AccountDevice>? onRevoke;
+  final ValueChanged<AccountDevice>? onRename;
 
   @override
   Widget build(BuildContext context) {
@@ -565,7 +619,7 @@ class _ComputersSection extends StatelessWidget {
                 ),
               for (final device in accountDevices)
                 ComputerRow(
-                  name: device.id,
+                  name: s.accountDeviceName(device),
                   icon: device.revoked
                       ? Icons.desktop_access_disabled_outlined
                       : Icons.laptop_mac_outlined,
@@ -587,28 +641,45 @@ class _ComputersSection extends StatelessWidget {
                       ? null
                       : Builder(
                           builder: (anchor) => IconButton(
-                            tooltip: s.revoke,
+                            tooltip: device.renamable && onRename != null
+                                ? s.moreOptions
+                                : s.revoke,
                             icon: Icon(
                               Icons.more_horiz,
                               color: colors.textSecondary,
                             ),
                             onPressed: () async {
-                              final choice = await showPopoverMenu<bool>(
-                                context,
-                                anchorContext: anchor,
-                                width: 220,
-                                sections: [
-                                  [
-                                    PopoverMenuItem(
-                                      value: true,
-                                      label: s.revoke,
-                                      icon: Icons.link_off,
-                                      destructive: true,
-                                    ),
-                                  ],
-                                ],
-                              );
-                              if (choice == true) onRevoke!(device);
+                              final choice =
+                                  await showPopoverMenu<_DeviceAction>(
+                                    context,
+                                    anchorContext: anchor,
+                                    width: 220,
+                                    sections: [
+                                      if (device.renamable && onRename != null)
+                                        [
+                                          PopoverMenuItem(
+                                            value: _DeviceAction.rename,
+                                            label: s.rename,
+                                            icon: Icons.edit_outlined,
+                                          ),
+                                        ],
+                                      [
+                                        PopoverMenuItem(
+                                          value: _DeviceAction.revoke,
+                                          label: s.revoke,
+                                          icon: Icons.link_off,
+                                          destructive: true,
+                                        ),
+                                      ],
+                                    ],
+                                  );
+                              switch (choice) {
+                                case _DeviceAction.rename:
+                                  onRename?.call(device);
+                                case _DeviceAction.revoke:
+                                  onRevoke?.call(device);
+                                case null:
+                              }
                             },
                           ),
                         ),
