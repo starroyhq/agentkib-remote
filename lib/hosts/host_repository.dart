@@ -81,27 +81,21 @@ class HostRepository extends ChangeNotifier {
   SavedHost? current;
   Access? access;
   ConversationCatalog? _catalog;
-  Set<String> _listedSessionIds = {}, _excludedSessionIds = {};
+  Set<String> _excludedSessionIds = {};
   ConversationCatalog? get catalog => _catalog;
   set catalog(ConversationCatalog? value) {
-    final sessions = value?.sessions ?? const <SessionSummary>[];
     // Publish the selection guard with the new catalog, before listeners can
     // reuse a previous row or resume a previously open conversation.
-    // 本连接列出过、新目录不再列出的会话同样排除：电脑不再下发子 agent 行，
-    // 而不是给它们打标记。从没列出过的会话（比如刚新建、目录还没带上的）不算。
-    final listed = value == null
-        ? <String>{}
-        : {..._listedSessionIds, for (final session in sessions) session.id};
-    _listedSessionIds = listed;
-    _excludedSessionIds = listed.difference({
-      for (final session in sessions)
-        if (isSessionVisible(session)) session.id,
-    });
+    // 只排除目录标为隐藏的行。目录里没有的会话不算：宿主读到一半索引变了会回
+    // 空目录，托管会话接手后原来的 id 也会从目录里消失，都不该关掉打开的会话。
+    _excludedSessionIds = {
+      for (final session in value?.sessions ?? <SessionSummary>[])
+        if (!isSessionVisible(session)) session.id,
+    };
     _catalog = value;
   }
 
-  /// [id] 不能列出或打开：目录把它标为隐藏、在这里删掉了，或者本连接列出过
-  /// 而目录不再列出。
+  /// [id] 不能列出或打开：目录把它标为隐藏，或者在这里删掉了。
   bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
 
   /// 删除成功后乐观地把会话排除出目录围栏，待下一次刷新落地真实状态。
