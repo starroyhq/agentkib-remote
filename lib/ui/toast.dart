@@ -25,15 +25,17 @@ void showAppToast(
   if (_shown case final previous? when previous.mounted) previous.remove();
   late final OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (_) => _Toast(
-      message: message,
-      icon: icon,
-      success: success,
-      duration: duration,
-      onDone: () {
-        if (identical(_shown, entry)) _shown = null;
-        if (entry.mounted) entry.remove();
-      },
+    builder: (_) => LiquidGlassOverlayGuard(
+      child: _Toast(
+        message: message,
+        icon: icon,
+        success: success,
+        duration: duration,
+        onDone: () {
+          if (identical(_shown, entry)) _shown = null;
+          if (entry.mounted) entry.remove();
+        },
+      ),
     ),
   );
   _shown = entry;
