@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -78,6 +79,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   bool _restoring = false, _adjustingScroll = false;
   bool _captureScheduled = false, _bottomScheduled = false;
   bool _nearBottom = true, _hasNewMessages = false;
+
+  /// 手指正在拖动会话，或松手后仍在惯性滚动。跟随最新消息要等它停下：
+  /// 懒加载列表在拖动时几乎每帧都会重估长度，这时跳到底部会打断拖动，
+  /// 离底部不到 100 点时就再也拖不上去。
+  bool get _userScrolling =>
+      scroll.hasClients &&
+      scroll.position.userScrollDirection != ScrollDirection.idle;
   int _itemCount = 0;
   int _acknowledgement = 0;
   Map<String, String> _content = {};
@@ -266,10 +274,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     setState(() {
       if (newContent && !_nearBottom) _hasNewMessages = true;
     });
-    if (newContent && _nearBottom && !_restoring && !controller.loadingMore) {
+    if (newContent &&
+        _nearBottom &&
+        !_restoring &&
+        !controller.loadingMore &&
+        !_userScrolling) {
       _bottom(animated: false);
     } else if (!_nearBottom) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreReading());
+      // 新内容到达时保持正在读的那条不动；手指拖动时位置由手指决定。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_userScrolling) _restoreReading();
+      });
     }
   }
 
@@ -837,7 +852,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     for (final turn in conversationTurns(visible)) {
       final rows = <List<ConversationItem>>[];
       for (final item in turn) {
-        if (isToolItem(item) && rows.isNotEmpty && isToolItem(rows.last.first)) {
+        if (isToolItem(item) &&
+            rows.isNotEmpty &&
+            isToolItem(rows.last.first)) {
           rows.last.add(item);
         } else {
           rows.add([item]);
@@ -856,7 +873,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           onNotification: (_) {
             // A lazy list refines its extent as rows are laid out; keyboard
             // and status changes also resize its viewport.
-            if (_nearBottom && !_restoring) _bottom(animated: false);
+            if (_nearBottom && !_restoring && !_userScrolling) {
+              _bottom(animated: false);
+            }
             return false;
           },
           child: ListView.builder(
@@ -1390,7 +1409,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          result.accepted ? context.strings.accepted : context.strings.uncertain,
+          result.accepted
+              ? context.strings.accepted
+              : context.strings.uncertain,
         ),
       ),
     );
