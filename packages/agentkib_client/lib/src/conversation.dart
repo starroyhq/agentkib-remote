@@ -164,6 +164,10 @@ ConversationState reduceSessionEvent(
       retiredEpochs: retired.length > 16
           ? retired.sublist(retired.length - 16)
           : retired,
+      // The host sends session-ready once per connection, after its replay.
+      // A later snapshot on the same subscription is a complete baseline, so
+      // the stream stays caught up; a new subscription waits for its marker.
+      ready: state.ready && event.subscriptionId == state.subscriptionId,
     );
   }
   if (!sameEpoch) return resync('epoch-changed');
