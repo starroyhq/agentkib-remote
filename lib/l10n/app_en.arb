@@ -352,6 +352,18 @@
   "manual": "Enter address manually",
   "independent": "You can scan or enter an address without signing in",
   "noAccountDevices": "No computers linked to this account",
+  "accountComputerFallback": "Computer {id}",
+  "@accountComputerFallback": {
+    "description": "An account computer without a name, by the start of its ID",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "renameComputer": "Rename computer",
+  "computerName": "Computer name",
+  "invalidComputerName": "Enter a name of 1 to 64 characters",
   "linkComputer": "Sign in with this account in AgentKib on your computer, then enable remote access. You can also pair directly using a QR code or address",
   "offlineHint": "The computer may be asleep, AgentKib may be closed, or remote access may be paused. Check it on the computer and refresh",
   "revokedHint": "Remote access was revoked. Enable it again on the computer before connecting",
@@ -386,6 +398,7 @@
   "eventDeviceRegistered": "Computer registered",
   "eventDeviceClaimed": "Computer linked to account",
   "eventDeviceRevoked": "Computer revoked",
+  "eventDeviceRenamed": "Computer renamed",
   "eventPasswordChanged": "Password changed",
   "eventRecoveryCodesChanged": "Recovery codes regenerated",
   "eventTotpSetup": "Authenticator setup started",

@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../account/account_repository.dart';
 import '../account/account_screen.dart';
 import '../account/account_scope.dart';
+import '../account/account_strings.dart';
 import '../account/auth_screen.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
@@ -234,7 +235,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                   ).colorScheme.onSurfaceVariant,
                           ),
                           title: Text(
-                            device.id,
+                            s.accountDeviceName(device),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -260,50 +261,80 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                 ),
                           trailing: device.revoked
                               ? null
-                              : IconButton(
-                                  tooltip: s.revoke,
-                                  icon: const Icon(Icons.link_off),
-                                  onPressed: account.busy || account.uncertain
-                                      ? null
-                                      : () async {
-                                          if (!await confirmAction(
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (device.renamable)
+                                      IconButton(
+                                        tooltip: s.rename,
+                                        icon: const Icon(Icons.edit_outlined),
+                                        onPressed:
+                                            account.busy || account.uncertain
+                                            ? null
+                                            : () async {
+                                                if (await renameAccountDevice(
+                                                      context,
+                                                      account,
+                                                      device,
+                                                      identity: identity,
+                                                    ) &&
+                                                    mounted &&
+                                                    identity.valid) {
+                                                  await _refresh();
+                                                }
+                                              },
+                                      ),
+                                    IconButton(
+                                      tooltip: s.revoke,
+                                      icon: const Icon(Icons.link_off),
+                                      onPressed:
+                                          account.busy || account.uncertain
+                                          ? null
+                                          : () async {
+                                              if (!await confirmAction(
+                                                    context,
+                                                    s.revoke,
+                                                    device.id,
+                                                    destructive: true,
+                                                  ) ||
+                                                  !context.mounted ||
+                                                  !identity.valid) {
+                                                return;
+                                              }
+                                              if (!await verifyAccount(
+                                                    context,
+                                                    account,
+                                                    identity: identity,
+                                                  ) ||
+                                                  !context.mounted ||
+                                                  !identity.valid) {
+                                                return;
+                                              }
+                                              final result = await perform(
                                                 context,
-                                                s.revoke,
-                                                device.id,
-                                                destructive: true,
-                                              ) ||
-                                              !context.mounted ||
-                                              !identity.valid) {
-                                            return;
-                                          }
-                                          if (!await verifyAccount(
-                                                context,
-                                                account,
-                                                identity: identity,
-                                              ) ||
-                                              !context.mounted ||
-                                              !identity.valid) {
-                                            return;
-                                          }
-                                          final result = await perform(
-                                            context,
-                                            () => account.mutate(
-                                              '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-                                              {},
-                                              'DELETE',
-                                            ),
-                                          );
-                                          if (result != null &&
-                                              identity.valid &&
-                                              device.connectionUri != null) {
-                                            await host.clearComputerSnapshot(
-                                              device.connectionUri!.origin,
-                                            );
-                                          }
-                                          if (mounted && identity.valid) {
-                                            await _refresh();
-                                          }
-                                        },
+                                                () => account.mutate(
+                                                  '/v1/account/devices/${Uri.encodeComponent(device.id)}',
+                                                  {},
+                                                  'DELETE',
+                                                ),
+                                              );
+                                              if (result != null &&
+                                                  identity.valid &&
+                                                  device.connectionUri !=
+                                                      null) {
+                                                await host
+                                                    .clearComputerSnapshot(
+                                                      device
+                                                          .connectionUri!
+                                                          .origin,
+                                                    );
+                                              }
+                                              if (mounted && identity.valid) {
+                                                await _refresh();
+                                              }
+                                            },
+                                    ),
+                                  ],
                                 ),
                         ),
                     ],

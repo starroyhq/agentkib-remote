@@ -1258,4 +1258,55 @@ void main() {
       expect(repo.error, isNull);
     },
   );
+  test(
+    'account computers carry their name and are renamable only when the service reports names',
+    () async {
+      final named = 'a' * 32, legacy = 'b' * 32;
+      Json device(String id, {Object? name, bool withName = true}) => {
+        'deviceId': id,
+        'controlHost': '$id.control.remote.agentkib.com',
+        'online': true,
+        'revoked': false,
+        if (withName) 'name': name,
+      };
+      final requests = <http.Request>[];
+      final repo = repository(MemorySecretStore(), (request) {
+        if (isLogin(request)) return response(tokens());
+        requests.add(request);
+        if (request.method == 'PATCH') {
+          if (payload(request)['name'] == '') {
+            return response({'error': 'invalid_name'}, 400);
+          }
+          return response(device(named, name: 'Studio (2)'));
+        }
+        return response({
+          'devices': [
+            device(named, name: 'Studio'),
+            device(legacy, withName: false),
+            device('c' * 32),
+          ],
+        });
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      final devices = await repo.devices();
+      expect(devices.map((d) => d.name), ['Studio', null, null]);
+      expect(devices.map((d) => d.renamable), [true, false, true]);
+      final renamed = await repo.renameDevice(named, 'Studio');
+      expect(renamed.name, 'Studio (2)');
+      final patch = requests.last;
+      expect(patch.method, 'PATCH');
+      expect(patch.url.path, '/v1/account/devices/$named');
+      expect(patch.headers['Authorization'], 'Bearer ${token('a')}');
+      expect(payload(patch), {'name': 'Studio'});
+      await expectLater(
+        repo.renameDevice(named, ''),
+        throwsA(failure('invalid_name')),
+      );
+      expect(repo.uncertain, false);
+      await expectLater(
+        repo.renameDevice('../x', 'Studio'),
+        throwsArgumentError,
+      );
+    },
+  );
 }
