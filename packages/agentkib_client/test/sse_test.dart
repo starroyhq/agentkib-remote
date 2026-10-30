@@ -8,7 +8,14 @@ import 'support.dart';
 class StreamTransport extends http.BaseClient {
   final requests = <http.BaseRequest>[];
   final streams = <StreamController<List<int>>>[];
+  final cancelledStreams = <int>[];
+  final abortedStreams = <int>[];
   bool closed = false;
+  bool honorAbort = true;
+  bool loseSendResponse = false;
+  bool receiptAccepted = false;
+  Completer<void>? nextStreamHeaders;
+  int nextStreamStatus = 200;
   JsonMap accessValue = fixture('access');
   Completer<JsonMap>? liveReply;
   @override
@@ -16,23 +23,47 @@ class StreamTransport extends http.BaseClient {
     requests.add(request);
     final path = endpoint(request);
     if (path == 'stream') {
-      final controller = StreamController<List<int>>();
+      final index = streams.length;
+      final controller = StreamController<List<int>>(
+        onCancel: () => cancelledStreams.add(index),
+      );
       streams.add(controller);
+      final headers = nextStreamHeaders;
+      final status = nextStreamStatus;
+      nextStreamHeaders = null;
+      nextStreamStatus = 200;
       if (request is http.Abortable) {
         unawaited(
           request.abortTrigger?.then((_) {
-            if (!controller.isClosed) unawaited(controller.close());
+            abortedStreams.add(index);
+            if (honorAbort && !controller.isClosed) {
+              unawaited(controller.close());
+            }
           }),
         );
       }
+      await headers?.future;
       return http.StreamedResponse(
         controller.stream,
-        200,
+        status,
         headers: {'content-type': 'text/event-stream'},
       );
     }
+    if (path == 'send' && loseSendResponse) {
+      throw http.ClientException('synthetic response loss');
+    }
     final value = path == 'access'
         ? accessValue
+        : path.startsWith('requests/')
+        ? {
+            'found': receiptAccepted,
+            'requestId': path.split('/').last,
+            if (receiptAccepted) ...{
+              'sessionId': 's1',
+              'operation': 'send',
+              'status': 'accepted',
+            },
+          }
         : path == 'live' && liveReply != null
         ? await liveReply!.future
         : fixture(path);
@@ -64,6 +95,281 @@ List<int> frame(String type, JsonMap data) =>
     utf8.encode('event: $type\ndata: ${jsonEncode(data)}\n\n');
 
 void main() {
+  test('stream idle timeout defaults to three host heartbeat intervals', () {
+    final client = AgentKibClient(
+      connection: HostConnection.https(
+        Uri.parse('https://host.example.invalid'),
+      ),
+      httpClient: StreamTransport(),
+    );
+    addTearDown(client.close);
+    expect(client.streamIdleTimeout, const Duration(seconds: 45));
+  });
+
+  test(
+    'silent body aborts and reconnects from applied cursor, awaiting matching ready',
+    () async {
+      final transport = StreamTransport()..honorAbort = false;
+      final client = AgentKibClient(
+        connection: HostConnection.https(
+          Uri.parse('https://host.example.invalid'),
+        ),
+        httpClient: transport,
+        streamIdleTimeout: const Duration(milliseconds: 80),
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final sub = client.watchSession('s1').listen(updates.add);
+      addTearDown(sub.cancel);
+      await eventually(() => transport.streams.isNotEmpty);
+      final baseline = snapshot(0, items: [item('retained')]);
+      transport.streams[0].add(frame('session-event', baseline.json));
+      transport.streams[0].add(
+        frame('session-ready', {'cursor': baseline.cursor}),
+      );
+      await eventually(() => updates.any((v) => v.state.ready));
+      await eventually(() => transport.streams.length == 2);
+      expect(transport.abortedStreams, contains(0));
+      expect(transport.cancelledStreams, contains(0));
+      expect(
+        transport.requests.last.url.queryParameters['afterCursor'],
+        baseline.cursor,
+      );
+      final disconnect = updates.firstWhere(
+        (v) => v.event.type == 'disconnected',
+      );
+      expect(disconnect.event.data, {'reason': 'stream_idle_timeout'});
+      expect(disconnect.state.items.single.id, 'retained');
+      expect(disconnect.connected, isFalse);
+      expect(disconnect.state.ready, isFalse);
+      expect(updates.last.state.ready, isFalse);
+
+      // A cancelled transport can still deliver buffered bytes; they must not
+      // update the cursor or regain control eligibility on the replacement.
+      transport.streams[0].add(
+        frame('session-event', snapshot(50, items: [item('late')]).json),
+      );
+      transport.streams[1].add(
+        frame('session-ready', {'cursor': 'not-applied'}),
+      );
+      await eventually(() => updates.last.event.type == 'session-ready');
+      expect(updates.last.state.ready, isFalse);
+      expect(updates.last.state.cursor, baseline.cursor);
+      transport.streams[1].add(
+        frame('session-ready', {'cursor': baseline.cursor}),
+      );
+      await eventually(() => updates.last.state.ready);
+      expect(updates.last.state.items.single.id, 'retained');
+    },
+  );
+
+  test(
+    'comment heartbeats renew the raw body deadline without emitting frames',
+    () async {
+      final transport = StreamTransport();
+      final client = AgentKibClient(
+        connection: HostConnection.https(
+          Uri.parse('https://host.example.invalid'),
+        ),
+        httpClient: transport,
+        streamIdleTimeout: const Duration(milliseconds: 150),
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final sub = client.watchSession('s1').listen(updates.add);
+      addTearDown(sub.cancel);
+      await eventually(() => updates.isNotEmpty);
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        transport.streams[0].add(utf8.encode(': heartbeat\n\n'));
+      }
+      expect(transport.streams, hasLength(1));
+      expect(updates.map((v) => v.event.type), ['connected']);
+      await eventually(() => transport.streams.length == 2);
+      expect(
+        updates
+            .firstWhere((v) => v.event.type == 'disconnected')
+            .event
+            .data['reason'],
+        'stream_idle_timeout',
+      );
+    },
+  );
+
+  test('empty chunks do not prevent timeout', () async {
+    final transport = StreamTransport()..honorAbort = false;
+    final client = AgentKibClient(
+      connection: HostConnection.https(
+        Uri.parse('https://host.example.invalid'),
+      ),
+      httpClient: transport,
+      streamIdleTimeout: const Duration(milliseconds: 80),
+      reconnectDelay: const Duration(milliseconds: 1),
+    );
+    addTearDown(client.close);
+    await client.connect();
+    final sub = client.watchSession('s1').listen((_) {});
+    addTearDown(sub.cancel);
+    await eventually(() => transport.streams.isNotEmpty);
+    final emptyChunks = Timer.periodic(
+      const Duration(milliseconds: 10),
+      (_) => transport.streams[0].add([]),
+    );
+    addTearDown(emptyChunks.cancel);
+    await eventually(() => transport.streams.length == 2);
+    expect(transport.cancelledStreams, contains(0));
+  });
+
+  test(
+    'partial UTF-8 bytes renew timeout before the decoder emits an emoji',
+    () async {
+      final transport = StreamTransport();
+      final client = AgentKibClient(
+        connection: HostConnection.https(
+          Uri.parse('https://host.example.invalid'),
+        ),
+        httpClient: transport,
+        streamIdleTimeout: const Duration(milliseconds: 250),
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final sub = client.watchSession('s1').listen(updates.add);
+      addTearDown(sub.cancel);
+      await eventually(() => transport.streams.isNotEmpty);
+      transport.streams[0].add(frame('session-event', snapshot(0).json));
+      await eventually(() => updates.any((v) => v.state.seq == 0));
+      final bytes = frame(
+        'session-event',
+        envelope('text-delta', 1, {'text': '😀', 'offset': 0}).json,
+      );
+      final emoji = bytes.indexOf(0xf0);
+      expect(emoji, greaterThan(0));
+      transport.streams[0].add(bytes.sublist(0, emoji + 1));
+      for (var i = 1; i < 4; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        transport.streams[0].add([bytes[emoji + i]]);
+      }
+      transport.streams[0].add(bytes.sublist(emoji + 4));
+      await eventually(() => updates.last.state.seq == 1);
+      expect(updates.last.state.streamText, '😀');
+      expect(transport.streams, hasLength(1));
+    },
+  );
+
+  for (final closeClient in [false, true]) {
+    test(
+      '${closeClient ? 'client close' : 'subscription cancellation'} releases silent body and prevents reconnect',
+      () async {
+        final transport = StreamTransport()..honorAbort = false;
+        final client = AgentKibClient(
+          connection: HostConnection.https(
+            Uri.parse('https://host.example.invalid'),
+          ),
+          httpClient: transport,
+          streamIdleTimeout: const Duration(milliseconds: 80),
+          reconnectDelay: const Duration(milliseconds: 1),
+        );
+        addTearDown(client.close);
+        await client.connect();
+        final updates = <ConversationUpdate>[];
+        final sub = client.watchSession('s1').listen(updates.add);
+        addTearDown(sub.cancel);
+        await eventually(() => updates.isNotEmpty);
+        if (closeClient) {
+          client.close();
+        } else {
+          await sub.cancel();
+        }
+        await eventually(() => transport.cancelledStreams.contains(0));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(transport.streams, hasLength(1));
+        expect(updates.map((v) => v.event.type), ['connected']);
+      },
+    );
+  }
+
+  test(
+    'late forbidden headers from cancelled grant cannot revoke new access',
+    () async {
+      final headers = Completer<void>();
+      final transport = StreamTransport()
+        ..honorAbort = false
+        ..nextStreamHeaders = headers
+        ..nextStreamStatus = 403;
+      final client = AgentKibClient(
+        connection: HostConnection.https(
+          Uri.parse('https://host.example.invalid'),
+        ),
+        httpClient: transport,
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final sub = client.watchSession('s1').listen(updates.add);
+      addTearDown(sub.cancel);
+      await eventually(() => transport.streams.isNotEmpty);
+      transport.accessValue = {
+        ...fixture('access'),
+        'device': {...jsonObject(fixture('access')['device']), 'send': false},
+      };
+      await client.access();
+      headers.complete();
+      await eventually(() => transport.streams.length == 2);
+      expect(client.accessState!.approved, isTrue);
+      expect(client.accessState!.device!.send, isFalse);
+      expect(updates.any((v) => v.event.type == 'access-ended'), isFalse);
+      expect(transport.cancelledStreams, contains(0));
+    },
+  );
+
+  test(
+    'idle recovery retains uncertain send and only queries its receipt',
+    () async {
+      final transport = StreamTransport()..loseSendResponse = true;
+      final client = AgentKibClient(
+        connection: HostConnection.https(
+          Uri.parse('https://host.example.invalid'),
+        ),
+        httpClient: transport,
+        streamIdleTimeout: const Duration(milliseconds: 80),
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(client.close);
+      final access = await client.connect();
+      final sub = client.watchSession('s1').listen((_) {});
+      addTearDown(sub.cancel);
+      await eventually(() => transport.streams.isNotEmpty);
+      final live = await client.live('s1');
+      await expectLater(
+        client.send(ControlContext.from(access, live), text: 'synthetic'),
+        throwsA(apiError('connection_failed', outcome: 'unknown')),
+      );
+      await eventually(() => transport.streams.length == 2);
+      expect(await client.reconcilePending(), hasLength(1));
+      expect(
+        transport.requests.where((r) => endpoint(r) == 'send'),
+        hasLength(1),
+      );
+      transport.receiptAccepted = true;
+      expect(await client.reconcilePending(), isEmpty);
+      expect(
+        transport.requests.where((r) => endpoint(r) == 'send'),
+        hasLength(1),
+      );
+      expect(
+        transport.requests.where((r) => endpoint(r).startsWith('requests/')),
+        hasLength(2),
+      );
+    },
+  );
+
   test(
     'late HTTP live cannot overwrite a newly delivered native baseline even after revision reset',
     () async {

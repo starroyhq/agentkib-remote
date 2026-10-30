@@ -26,29 +26,22 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>$(PRODUCT_BUNDLE_IDENTIFIER).authentication</string>
-			<key>CFBundleURLSchemes</key>
-			<array><string>$(AGENTKIB_AUTH_SCHEME)</string></array>
-		</dict>
-	</array>
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>扫描电脑连接二维码，或拍摄需要发送到会话的图片。</string>
+	<string>扫描电脑连接二维码，或拍摄需要发送到会话的图片</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>选择需要发送到电脑会话的图片。</string>
+	<string>选择需要发送到电脑会话的图片</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>在你确认后连接同一局域网内的 AgentKib 电脑。</string>
+	<string>在你确认后连接同一局域网内的 AgentKib 电脑</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key><false/>
 		<key>NSAllowsLocalNetworking</key><true/>
 		<key>NSExceptionDomains</key>
 		<dict>
+			<key>127.0.0.1</key>
+			<dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
 			<key>10.0.0.0/8</key>
 			<dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
 			<key>172.16.0.0/12</key>

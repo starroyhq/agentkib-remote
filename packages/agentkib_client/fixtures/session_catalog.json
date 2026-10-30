@@ -1,0 +1,77 @@
+{
+  "merge": {
+    "workspaces": [
+      {"id": "main", "name": "app", "path": "/work/app", "checkout": {"repository_group_id": "repo", "kind": "primary", "primary_path": "/work/app", "name": null, "branch": "main", "status": "present"}},
+      {"id": "wt", "name": "app", "path": "/worktrees/feature/app", "checkout": {"repository_group_id": "repo", "kind": "worktree", "primary_path": "/work/app", "name": "feature", "branch": "main", "status": "present"}},
+      {"id": "home", "name": "home", "path": "/home"},
+      {"id": "other", "name": "other", "path": "/other"}
+    ],
+    "sessions": [
+      {"id": "primary", "workspace_id": "main", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-01T00:00:00Z"},
+      {"id": "registered", "workspace_id": "wt", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-02T00:00:00Z", "worktree": {"repository_group_id": "repo", "name": "feature", "path": "/worktrees/feature/app", "branch": "codex/feature", "status": "present"}},
+      {"id": "deleted", "workspace_id": "home", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-03T00:00:00Z", "worktree": {"repository_group_id": "repo", "name": "h2", "path": "/worktrees/h2/app", "branch": "codex/h2", "status": "deleted"}},
+      {"id": "plain", "workspace_id": "home", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-04T00:00:00Z"},
+      {"id": "foreign", "workspace_id": "other", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-05T00:00:00Z", "worktree": {"repository_group_id": "else", "name": "x", "path": "/worktrees/x/app", "branch": "codex/x", "status": "present"}}
+    ],
+    "expectedGroups": [
+      {"id": "other", "label": "other", "workspaceId": "other", "sessionIds": ["foreign"], "workspaceIds": ["other"], "worktrees": ["x"], "worktree": false},
+      {"id": "home", "label": "home", "workspaceId": "home", "sessionIds": ["plain"], "workspaceIds": ["home"], "worktrees": [], "worktree": false},
+      {"id": "main", "label": "app", "path": "/work/app", "workspaceId": "main", "sessionIds": ["deleted", "registered", "primary"], "workspaceIds": ["main", "wt"], "worktrees": ["feature", "h2"], "worktree": false}
+    ],
+    "expectedLabels": {"foreign": "other", "plain": "home", "deleted": "app", "registered": "app", "primary": "app"}
+  },
+  "registeredWorktree": {
+    "workspaces": [
+      {"id": "wt", "name": "app", "path": "/worktrees/feature/app", "checkout": {"repository_group_id": "repo", "kind": "worktree", "primary_path": "/work/app-main", "name": "feature", "branch": "main", "status": "present"}}
+    ],
+    "sessions": [
+      {"id": "one", "workspace_id": "wt", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-01T00:00:00Z"}
+    ],
+    "expected": {"name": "app-main", "path": "/work/app-main", "worktree": false, "workspaceIds": ["wt"]}
+  },
+  "bareWorktree": {
+    "workspaces": [
+      {"id": "wt", "name": "app", "path": "/worktrees/feature/app", "checkout": {"repository_group_id": "repo", "kind": "worktree", "primary_path": null, "name": "feature", "branch": "main", "status": "present"}}
+    ],
+    "sessions": [
+      {"id": "one", "workspace_id": "wt", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-01T00:00:00Z"}
+    ],
+    "expected": {"name": "app", "path": "/worktrees/feature/app", "worktree": true}
+  },
+  "disambiguation": {
+    "workspaces": [
+      {"id": "one", "name": "app", "path": "/work/personal/app"},
+      {"id": "two", "name": "app", "path": "/work/company/app"}
+    ],
+    "sessions": [
+      {"id": "readable", "workspace_id": "one", "agent": "codex", "title": "Review sidebar", "availability": "readable"},
+      {"id": "archived", "workspace_id": "two", "agent": "claude-code", "title": "Review sidebar", "archived": true, "availability": "readable", "updated_at": "invalid", "created_at": "2026-09-03T00:00:00Z"}
+    ],
+    "expectedGroups": [
+      {"workspaceId": "two", "label": "app · company/app", "sessionIds": ["archived"]},
+      {"workspaceId": "one", "label": "app · personal/app", "sessionIds": ["readable"]}
+    ]
+  },
+  "execution": {
+    "workspaces": [
+      {"id": "one", "name": "app", "path": "/app"}
+    ],
+    "sessions": [
+      {"id": "ordinary", "workspace_id": "one", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-01T00:00:00Z", "worktree": {"repository_group_id": "else", "name": "app-h1a", "path": "/worktrees/app-h1a/app", "branch": "codex/app-h1a", "status": "present"}},
+      {"id": "pen", "workspace_id": "one", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-02T00:00:00Z", "origin": "execution"},
+      {"id": "helper", "workspace_id": "one", "agent": "codex", "title": "Review sidebar", "availability": "readable", "updated_at": "2026-09-03T00:00:00Z", "origin": "auxiliary"}
+    ],
+    "expectedListed": ["ordinary"],
+    "expectedListedWithExecution": ["pen", "ordinary"]
+  },
+  "untitled": "Untitled session",
+  "titles": [
+    {"input": "Review sidebar", "expected": "Review sidebar"},
+    {"input": "", "expected": "Untitled session"},
+    {"input": "   ", "expected": "Untitled session"},
+    {"input": "<environment_context>\n## My request:\nFix the bug", "expected": "Fix the bug"},
+    {"input": "<environment_context>\n## My request:\nLook <image> here", "expected": "Look"},
+    {"input": "<path>only a wrapper", "expected": "Untitled session"},
+    {"input": "<content>\n## My request:\n<path>nested wrapper", "expected": "Untitled session"}
+  ]
+}

@@ -1,5 +1,8 @@
 import 'dart:convert' show utf8;
 
+import 'session_catalog.dart';
+import 'slash_commands.dart';
+
 typedef JsonMap = Map<String, Object?>;
 
 JsonMap jsonObject(Object? value) {
@@ -96,6 +99,78 @@ class Access extends WireModel {
   String? get historySearchScope => optionalString('historySearchScope');
   DeviceAccess? get device => object('device', DeviceAccess.fromJson);
   PairingPending? get pending => object('pending', PairingPending.fromJson);
+  DirectConnectionInfo? get directConnection =>
+      object('directConnection', DirectConnectionInfo.fromJson);
+}
+
+class DirectConnectionInfo {
+  DirectConnectionInfo.fromJson(JsonMap json) {
+    if (json['version'] != 1) {
+      throw const FormatException('Unsupported direct connection version');
+    }
+    controlOrigin = _origin(json['controlOrigin']);
+    previewOrigin = _origin(json['previewOrigin']);
+    if (controlOrigin == previewOrigin) {
+      throw const FormatException('Preview origin must be isolated');
+    }
+    final values = json['candidates'];
+    if (values is! List || values.length > 16) {
+      throw const FormatException('Invalid direct connection candidates');
+    }
+    candidates = List.unmodifiable(
+      values.map(
+        (value) => DirectConnectionCandidate.fromJson(jsonObject(value)),
+      ),
+    );
+  }
+  late final Uri controlOrigin, previewOrigin;
+  late final List<DirectConnectionCandidate> candidates;
+
+  static Uri _origin(Object? value) {
+    if (value is! String) throw const FormatException('Invalid direct origin');
+    final uri = Uri.parse(value);
+    if (uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw const FormatException('Invalid direct HTTPS origin');
+    }
+    return Uri.parse(uri.origin);
+  }
+}
+
+class DirectConnectionCandidate {
+  DirectConnectionCandidate.fromJson(JsonMap json) {
+    final value = json['address'];
+    if (value is! String) throw const FormatException('Invalid direct address');
+    final parts = value.split('.');
+    final numbers = parts.map(int.tryParse).toList();
+    if (parts.length != 4 ||
+        numbers.any((part) => part == null || part < 0 || part > 255) ||
+        List.generate(
+          4,
+          (index) => index,
+        ).any((i) => '${numbers[i]}' != parts[i]) ||
+        !(numbers[0] == 10 ||
+            numbers[0] == 172 && numbers[1]! >= 16 && numbers[1]! <= 31 ||
+            numbers[0] == 192 && numbers[1] == 168)) {
+      throw const FormatException('Expected private canonical IPv4');
+    }
+    address = value;
+    controlPort = _port(json['controlPort']);
+    previewPort = _port(json['previewPort']);
+  }
+  late final String address;
+  late final int controlPort, previewPort;
+  String get key => '$address:$controlPort:$previewPort';
+  static int _port(Object? value) {
+    if (value is! int || value < 1 || value > 65535) {
+      throw const FormatException('Invalid direct port');
+    }
+    return value;
+  }
 }
 
 class DeviceAccess extends WireModel {
@@ -138,6 +213,11 @@ class SessionSummary extends WireModel {
   bool get archived => flag('archived');
   bool get sidechain => flag('sidechain');
   bool get pendingInteraction => flag('pendingInteraction');
+
+  /// Whether the computer reported [pendingInteraction] at all. It is present
+  /// only for conversations the computer observes live, and current
+  /// computers leave it out entirely; absent means unknown, not false.
+  bool get reportsPendingInteraction => json['pendingInteraction'] is bool;
   int? get messageCount => optionalInt('message_count');
   String? get origin => optionalString('origin');
   String? get gitBranch => optionalString('git_branch');
@@ -147,6 +227,10 @@ class SessionSummary extends WireModel {
   List<String> get indexedSessionIds => strings('indexedSessionIds');
   DateTime? get createdAt => dateValue(json['created_at']);
   DateTime? get updatedAt => dateValue(json['updated_at']);
+
+  /// 会话运行所在的链接 git 工作树；旧 host 不带该字段时返回 null。
+  CatalogWorktree? get worktree =>
+      object('worktree', CatalogWorktree.fromJson);
 }
 
 class WorkspaceSummary extends WireModel {
@@ -154,6 +238,10 @@ class WorkspaceSummary extends WireModel {
   String get id => string('id');
   String get name => string('name');
   String get path => string('path');
+
+  /// 工作区的 git 检出；旧 host 不带该字段时返回 null。
+  CatalogCheckout? get checkout =>
+      object('checkout', CatalogCheckout.fromJson);
 }
 
 class ConversationCatalog extends WireModel {
@@ -180,6 +268,123 @@ class ConversationItem extends WireModel {
   bool get truncated => flag('truncated');
   bool get ephemeral => flag('ephemeral');
   DateTime? get timestamp => dateValue(json['timestamp']);
+
+  /// 结构化工具详情（`tool-summary` 项携带）。旧 host 不带该字段时返回 null，
+  /// 上层沿用旧的工具名/状态折叠路径。
+  ConversationToolDetail? get tool =>
+      object('tool', ConversationToolDetail.fromJson);
+
+  /// 每轮用时/结果元数据，由该轮任意一项携带；缺失时返回 null。
+  ConversationTurnMeta? get turnMeta =>
+      object('turn_meta', ConversationTurnMeta.fromJson);
+}
+
+/// 工具详情里的一个显示位置：工作区内为相对路径，家目录下为 `~/…`。
+class ConversationToolLocation extends WireModel {
+  ConversationToolLocation.fromJson(super.value);
+  String get path => string('path');
+  int? get line => optionalInt('line');
+}
+
+/// `tool.content` 的一个条目，按 `type` 键分发为 text/terminal/diff 三态。
+/// 未知 type 由 [fromJson] 返回 null，交由上层忽略（与 TS 一致）。
+abstract class ConversationToolContent extends WireModel {
+  ConversationToolContent._(super.value);
+  bool get truncated => flag('truncated');
+
+  static ConversationToolContent? fromJson(JsonMap value) {
+    switch (value['type']) {
+      case 'text':
+        return ConversationToolTextContent._(value);
+      case 'terminal':
+        return ConversationToolTerminalContent._(value);
+      case 'diff':
+        return ConversationToolDiffContent._(value);
+      default:
+        return null;
+    }
+  }
+}
+
+/// 文本内容：`label` 标注输入/输出（input|output），`text` 为文本正文。
+class ConversationToolTextContent extends ConversationToolContent {
+  ConversationToolTextContent._(super.value) : super._();
+  String? get label => optionalString('label');
+  String get text => string('text');
+}
+
+/// 终端内容：命令、输出末尾与退出码。`exit_code` 可为 null，`hasExitCode`
+/// 用于区分「显式为 null」与「字段缺失」。
+class ConversationToolTerminalContent extends ConversationToolContent {
+  ConversationToolTerminalContent._(super.value) : super._();
+  String? get command => optionalString('command');
+  String? get output => optionalString('output');
+  bool get hasExitCode => json.containsKey('exit_code');
+  int? get exitCode => optionalInt('exit_code');
+}
+
+/// 差异内容：文件路径、变更类型与增删行数，含有界、已脱敏的预览。
+class ConversationToolDiffContent extends ConversationToolContent {
+  ConversationToolDiffContent._(super.value) : super._();
+  String get path => string('path');
+  String get change => string('change');
+  String? get movePath => optionalString('move_path');
+  int get added => integer('added');
+  int get removed => integer('removed');
+  String? get preview => optionalString('preview');
+}
+
+/// MCP 工具标识：`server · tool`。
+class ConversationToolMcp extends WireModel {
+  ConversationToolMcp.fromJson(super.value);
+  String get server => string('server');
+  String get tool => string('tool');
+}
+
+/// 子代理活动：动作与可选名称。
+class ConversationToolAgent extends WireModel {
+  ConversationToolAgent.fromJson(super.value);
+  String get action => string('action');
+  String? get name => optionalString('name');
+}
+
+/// `tool-summary` 项的结构化详情，形状对齐 ACP ToolCall。
+class ConversationToolDetail extends WireModel {
+  ConversationToolDetail.fromJson(super.value);
+  String get kind => string('kind');
+  String? get title => optionalString('title');
+  List<ConversationToolLocation> get locations => list(
+    'locations',
+    (v) => ConversationToolLocation.fromJson(jsonObject(v)),
+  );
+
+  /// 解析 content 列表，忽略 type 未知（[ConversationToolContent.fromJson]
+  /// 返回 null）的条目。
+  List<ConversationToolContent> get content {
+    final value = json['content'];
+    if (value == null) return const [];
+    if (value is! List) throw const FormatException('Invalid content');
+    final parsed = <ConversationToolContent>[];
+    for (final entry in value) {
+      final item = ConversationToolContent.fromJson(jsonObject(entry));
+      if (item != null) parsed.add(item);
+    }
+    return List.unmodifiable(parsed);
+  }
+
+  int? get children => optionalInt('children');
+  ConversationToolMcp? get mcp => object('mcp', ConversationToolMcp.fromJson);
+  ConversationToolAgent? get agent =>
+      object('agent', ConversationToolAgent.fromJson);
+  bool get truncated => flag('truncated');
+}
+
+/// 每轮用时/结果元数据：`duration_ms` 毫秒，`outcome` 为
+/// completed|aborted|failed。
+class ConversationTurnMeta extends WireModel {
+  ConversationTurnMeta.fromJson(super.value);
+  int? get durationMs => optionalInt('duration_ms');
+  String? get outcome => optionalString('outcome');
 }
 
 class ConversationEventPage extends WireModel {
@@ -360,6 +565,15 @@ class SessionCapabilities extends WireModel {
     ).map((k, v) => MapEntry(k, FeatureAvailability.fromJson(jsonObject(v)))),
   );
   bool allows(String feature) => features[feature]?.available ?? false;
+
+  /// CLI 上报的命令目录（`commands`，可能缺失）。每个元素都包成一个宽容的
+  /// [ClaudeCommandEntry]：对 null 或类型错误的元素也不抛异常（与 TS 一致，保留
+  /// 畸形条目，好让更严格的拒绝规则仍然生效）。
+  List<ClaudeCommandEntry> get commands {
+    final value = json['commands'];
+    if (value is! List) return const [];
+    return List.unmodifiable(value.map(ClaudeCommandEntry.new));
+  }
 }
 
 class NamedOption extends WireModel {
@@ -561,6 +775,20 @@ class ArtifactTicket extends WireModel {
       DateTime.fromMillisecondsSinceEpoch(integer('expiresAt'), isUtc: true);
   String get revision => string('revision');
   String get kind => string('kind', 'download');
+  String? get sourceRevision => optionalString('sourceRevision');
+  List<ArtifactManifestEntry>? get manifest => json['manifest'] == null
+      ? null
+      : list(
+          'manifest',
+          (value) => ArtifactManifestEntry.fromJson(jsonObject(value)),
+        );
+}
+
+class ArtifactManifestEntry extends WireModel {
+  ArtifactManifestEntry.fromJson(super.value);
+  String get path => string('path');
+  String get mime => string('mime');
+  int get size => integer('size');
 }
 
 class GitDiff extends WireModel {

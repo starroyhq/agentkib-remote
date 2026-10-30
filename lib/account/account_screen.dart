@@ -1,14 +1,43 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../core/diagnostics.dart';
 import '../core/providers.dart';
+import '../hosts/computer_details_screen.dart';
+import '../hosts/computer_switcher_sheet.dart';
+import '../hosts/connection_flow.dart';
+import '../hosts/host_repository.dart';
 import '../core/strings.dart';
+import '../core/diagnostics_screen.dart';
+import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/computer_row.dart';
+import '../ui/group.dart';
+import '../ui/pickers.dart';
+import '../ui/popover_menu.dart';
+import '../ui/settings_row.dart';
+import '../ui/sheets.dart';
+import '../ui/toast.dart';
+import '../ui/account_rows.dart';
+import '../ui/form_fields.dart';
+import 'about_screen.dart';
 import 'account_repository.dart';
 import 'account_scope.dart';
 import 'account_strings.dart';
+import 'auth_screen.dart';
+import 'factor_fields.dart';
+import 'recovery_codes_sheet.dart';
+import '../ui/tokens.dart';
 
+/// Asks for the password and, when two-step verification is on, a second
+/// factor, then re-verifies the account before a sensitive change. Returns
+/// whether the same account is still signed in and verified.
 Future<bool> verifyAccount(
   BuildContext context,
   AccountRepository repository, {
@@ -16,18 +45,15 @@ Future<bool> verifyAccount(
 }) async {
   final scope = identity ?? AccountIdentity(repository);
   if (!scope.valid) return false;
-  final s = context.strings;
-  final fields = await accountInputDialog(context, scope, s('reauth'), [
-    InputField(
-      'password',
-      s('password'),
-      secret: true,
-      required: true,
-      maxLength: 256,
+  final fields = await showAppSheet<Map<String, String>>(
+    context,
+    title: context.strings.reauth,
+    builder: (_) => AccountIdentityGuard(
+      identity: scope,
+      dialog: true,
+      child: const _ReauthSheet(),
     ),
-    InputField('totp', s('totp'), numeric: true, maxLength: 6),
-    InputField('recoveryCode', s('recoveryCode'), secret: true, maxLength: 128),
-  ]);
+  );
   if (fields == null || !context.mounted || !scope.valid) return false;
   final verified =
       await perform(
@@ -42,183 +68,698 @@ Future<bool> verifyAccount(
   return verified && scope.valid;
 }
 
-class AccountScreen extends ConsumerWidget {
+/// The "Me" tab: the account, the computers this phone knows, account
+/// settings, preferences and support.
+class AccountScreen extends ConsumerStatefulWidget {
   const AccountScreen({super.key});
+
+  static const path = '/account';
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends ConsumerState<AccountScreen>
+    with WidgetsBindingObserver, ComputerConnectionFlow<AccountScreen> {
+  int? _accountGeneration;
+  String? _accountId;
+  Future<List<AccountDevice>>? _devices;
+
+  @override
+  String get flowPath => AccountScreen.path;
+
+  /// Removes an account computer, after confirming and verifying the
+  /// account. Disconnects when it is the current computer.
+  Future<void> _revoke(AccountDevice device, AccountIdentity identity) async {
+    final s = context.strings, account = ref.read(accountProvider);
+    if (!await confirmAction(context, s.revoke, device.id, destructive: true) ||
+        !mounted ||
+        !identity.valid ||
+        !await verifyAccount(context, account, identity: identity) ||
+        !mounted ||
+        !identity.valid) {
+      return;
+    }
+    final result = await perform(
+      context,
+      () => account.mutate(
+        '/v1/account/devices/${Uri.encodeComponent(device.id)}',
+        {},
+        'DELETE',
+      ),
+    );
+    final host = ref.read(hostProvider);
+    if (result != null && identity.valid && device.connectionUri != null) {
+      await host.clearComputerSnapshot(device.connectionUri!.origin);
+    }
+    if (mounted && identity.valid) {
+      setState(() {
+        _devices = account.devices();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final account = ref.watch(accountProvider),
+        host = ref.watch(hostProvider),
         preferences = ref.watch(preferencesProvider),
         s = context.strings;
+    navigateWhenApproved(host);
     final identity = AccountIdentity(account);
+    if (_accountGeneration != account.identityGeneration ||
+        _accountId != account.profile?.id) {
+      _accountGeneration = account.identityGeneration;
+      _accountId = account.profile?.id;
+      _devices = account.profile == null ? null : account.devices();
+    }
+    final profile = account.profile;
+    final version = ref.watch(diagnosticsProvider).buildInfo.appVersion;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 120),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.gutter,
+        0,
+        AppSpace.gutter,
+        120,
+      ),
       children: [
-        if (account.busy) const LinearProgressIndicator(),
+        AppLargeTitle(
+          s.account,
+          padding: const EdgeInsets.only(top: 12, bottom: 8),
+        ),
+        if (account.busy) const LinearProgressIndicator(minHeight: 2),
         if (account.error != null)
           ErrorNotice(
             account.error!,
-            retry: account.profile == null
+            retry: profile == null
                 ? null
                 : () => perform(context, account.refresh),
           ),
         if (preferences.error != null) ErrorNotice(preferences.error!),
-        if (account.uncertain)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(s('uncertain')),
-            ),
+        if (account.uncertain) ErrorNotice(s.uncertain),
+        _ProfileHeader(account: account, onScan: connectByScan),
+        const SizedBox(height: AppSpace.section),
+        _ComputersSection(
+          host: host,
+          devices: identity.valid ? _devices : null,
+          onConnectNew: host.busy ? null : connectByScan,
+          onConnect: (address, {name, fromAccount = false}) => connectTo(
+            address,
+            name: name,
+            identity: fromAccount ? identity : null,
           ),
-        if (account.profile == null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.account_circle_outlined, size: 42),
-                const SizedBox(height: 16),
-                Text(
-                  'AgentKib',
-                  style: Theme.of(context).textTheme.headlineSmall,
+          onRevoke: account.busy || account.uncertain
+              ? null
+              : (device) => _revoke(device, identity),
+        ),
+        if (profile != null) ...[
+          const SizedBox(height: AppSpace.section),
+          AppGroup(
+            header: s.accountGroup,
+            separatorIndent: SettingsRow.textInset,
+            children: [
+              SettingsRow(
+                key: const ValueKey('account-security'),
+                icon: Icons.shield_outlined,
+                label: s.security,
+                value: profile.totpEnabled ? s.totpOn : s.totpOff,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SecurityScreen(identity: identity),
+                  ),
                 ),
-                const SizedBox(height: 8),
-                Text(s('loginHint')),
-                const SizedBox(height: 20),
-                LiquidGlassButton(
-                  prominent: true,
-                  loading: account.busy,
-                  onPressed: account.busy
-                      ? null
-                      : () => perform(context, account.login),
-                  icon: Icons.login,
-                  sfSymbol: 'person.crop.circle',
-                  label: s('login'),
+              ),
+              SettingsRow(
+                icon: Icons.devices_outlined,
+                label: s.loginSessions,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AccountListScreen(sessions: true),
+                  ),
                 ),
-              ],
-            ),
-          )
-        else ...[
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-            title: Text(account.profile!.username),
-            subtitle: Text(
-              '${s('computers')} ${account.profile!.deviceCount} / ${account.profile!.deviceLimit}',
-            ),
-          ),
-          const SizedBox(height: 20),
-          _tile(
-            context,
-            Icons.shield_outlined,
-            s('security'),
-            () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => SecurityScreen(identity: identity),
               ),
-            ),
-          ),
-          _tile(
-            context,
-            Icons.devices,
-            s('loginSessions'),
-            () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const AccountListScreen(sessions: true),
+              SettingsRow(
+                icon: Icons.history,
+                label: s.activity,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AccountListScreen(sessions: false),
+                  ),
+                ),
               ),
-            ),
-          ),
-          _tile(
-            context,
-            Icons.history,
-            s('activity'),
-            () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const AccountListScreen(sessions: false),
-              ),
-            ),
+            ],
           ),
         ],
-        const SizedBox(height: 24),
-        Text(s('appearance'), style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 12),
-        LiquidGlassSegmentedControl<ThemeMode>(
-          segments: [
-            for (final mode in ThemeMode.values)
-              LiquidGlassSegment(value: mode, label: s(mode.name)),
+        const SizedBox(height: AppSpace.section),
+        AppGroup(
+          header: s.preferences,
+          separatorIndent: SettingsRow.textInset,
+          children: [
+            _AppearanceRow(
+              value: preferences.theme,
+              onChanged: (value) => preferences.update(theme: value),
+            ),
+            SettingsRow.toggle(
+              icon: Icons.blur_off,
+              label: s.opaque,
+              subtitle: s.opaqueHint,
+              selected: preferences.reduceTransparency,
+              onChanged: (value) => preferences.update(opaque: value),
+            ),
+            SettingsRow.toggle(
+              icon: Icons.animation,
+              label: s.reduceMotion,
+              selected: preferences.reduceMotion,
+              onChanged: (value) => preferences.update(motion: value),
+            ),
+            AppPickerRow<String>(
+              icon: Icons.translate,
+              label: s.language,
+              value: preferences.locale?.toLanguageTag() ?? 'system',
+              choices: {
+                'system': s.system,
+                'zh-Hans': '简体中文',
+                'zh-Hant': '繁體中文',
+                'en': 'English',
+                'ja': '日本語',
+              },
+              onChanged: (value) => preferences.update(language: value),
+            ),
+            AppPickerRow<String>(
+              key: const ValueKey('account-send-while-running'),
+              icon: Icons.send_outlined,
+              label: s.sendWhileRunning,
+              value: preferences.sendWhileRunning,
+              choices: {
+                'queue': s.sendWhileRunningQueue,
+                'steer': s.sendWhileRunningSteer,
+              },
+              onChanged: (value) => preferences.update(sendWhileRunning: value),
+            ),
           ],
-          selected: preferences.theme,
-          onChanged: (value) => preferences.update(theme: value),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(s('opaque')),
-          value: preferences.reduceTransparency,
-          onChanged: (value) => preferences.update(opaque: value),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(s('reduceMotion')),
-          value: preferences.reduceMotion,
-          onChanged: (value) => preferences.update(motion: value),
-        ),
-        DropdownButtonFormField<String>(
-          initialValue: preferences.locale?.toLanguageTag() ?? 'system',
-          decoration: InputDecoration(labelText: s('language')),
-          items: [
-            DropdownMenuItem(value: 'system', child: Text(s('system'))),
-            const DropdownMenuItem(value: 'zh-Hans', child: Text('简体中文')),
-            const DropdownMenuItem(value: 'zh-Hant', child: Text('繁體中文')),
-            const DropdownMenuItem(value: 'en', child: Text('English')),
-            const DropdownMenuItem(value: 'ja', child: Text('日本語')),
+        const SizedBox(height: AppSpace.section),
+        AppGroup(
+          header: s.support,
+          separatorIndent: SettingsRow.textInset,
+          children: [
+            SettingsRow(
+              icon: Icons.monitor_heart_outlined,
+              label: s.diagnostics,
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const DiagnosticsScreen(),
+                ),
+              ),
+            ),
+            SettingsRow(
+              key: const ValueKey('account-about'),
+              icon: Icons.info_outline,
+              label: s.aboutLicenses,
+              value: version,
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
+              ),
+            ),
           ],
-          onChanged: (value) {
-            if (value != null) preferences.update(language: value);
-          },
         ),
-        if (account.profile != null) ...[
-          const SizedBox(height: 32),
-          OutlinedButton.icon(
-            onPressed: account.busy
-                ? null
-                : () async {
-                    if (await confirmAction(
-                          context,
-                          s('logout'),
-                          s('logoutHint'),
-                        ) &&
-                        context.mounted &&
-                        identity.valid) {
-                      await perform(context, account.logout);
-                    }
-                  },
-            icon: const Icon(Icons.logout),
-            label: Text(s('logout')),
+        if (profile != null) ...[
+          const SizedBox(height: AppSpace.section),
+          AppGroup(
+            children: [
+              _CenteredAction(
+                key: const ValueKey('account-logout'),
+                label: s.logout,
+                onTap: account.busy
+                    ? null
+                    : () async {
+                        if (await confirmAction(
+                              context,
+                              s.logout,
+                              s.logoutHint,
+                            ) &&
+                            context.mounted &&
+                            identity.valid) {
+                          await perform(context, account.logout);
+                        }
+                      },
+              ),
+            ],
           ),
         ],
       ],
     );
   }
-
-  Widget _tile(
-    BuildContext context,
-    IconData icon,
-    String title,
-    VoidCallback onTap,
-  ) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-    leading: Icon(icon),
-    title: Text(title),
-    trailing: const Icon(Icons.chevron_right),
-    onTap: onTap,
-  );
 }
 
+/// Who is signed in and how many of the account's computer slots are used,
+/// or how to sign in. Without [showComputers] it names the account only, as
+/// at the top of Security.
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader({
+    required this.account,
+    this.showComputers = true,
+    this.onScan,
+  });
+  final AccountRepository account;
+  final bool showComputers;
+
+  /// Starts pairing a computer by its QR code, when sign-in is left for it.
+  final VoidCallback? onScan;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final profile = account.profile;
+    final avatar = Container(
+      width: 56,
+      height: 56,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: profile == null ? colors.surface2 : colors.prominent,
+      ),
+      child: profile == null
+          ? Icon(Icons.person_outline, color: colors.textSecondary)
+          : Text(
+              profile.username.characters.first.toUpperCase(),
+              style: AppText.largeTitle.copyWith(
+                fontSize: 24,
+                color: colors.onProminent,
+              ),
+            ),
+    );
+    if (profile == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              ExcludeSemantics(child: avatar),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.notSignedIn,
+                      style: AppText.sectionTitle.copyWith(
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.loginHint,
+                      style: AppText.rowSubtitle.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          LiquidGlassButton(
+            prominent: true,
+            loading: account.busy,
+            onPressed: account.busy
+                ? null
+                : () async {
+                    if (await openAccountAuthentication(context)) {
+                      onScan?.call();
+                    }
+                  },
+            icon: Icons.login,
+            sfSymbol: 'person.crop.circle',
+            label: s.login,
+          ),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        ExcludeSemantics(child: avatar),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                profile.username,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.largeTitle.copyWith(
+                  fontSize: 24,
+                  color: colors.textPrimary,
+                ),
+              ),
+              Text(
+                s.accountSignedIn,
+                style: AppText.rowSubtitle.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (showComputers) ...[
+          const SizedBox(width: 12),
+          MergeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${profile.deviceCount} / ${profile.deviceLimit}',
+                  style: AppText.sectionTitle.copyWith(
+                    color: colors.textPrimary,
+                  ),
+                ),
+                Text(
+                  s.computers,
+                  style: AppText.meta.copyWith(color: colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+typedef _Connect =
+    void Function(String address, {String? name, bool fromAccount});
+
+/// The computers this phone knows: the current one, which opens its
+/// details, the other paired ones and the account's computers, which
+/// connect, and connecting a new one.
+class _ComputersSection extends StatelessWidget {
+  const _ComputersSection({
+    required this.host,
+    required this.devices,
+    required this.onConnectNew,
+    required this.onConnect,
+    required this.onRevoke,
+  });
+  final HostRepository host;
+  final Future<List<AccountDevice>>? devices;
+  final VoidCallback? onConnectNew;
+  final _Connect onConnect;
+  final ValueChanged<AccountDevice>? onRevoke;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final current = host.current;
+    final others = host.saved
+        .where((saved) => saved.address != current?.address)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 14),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    s.computers,
+                    style: AppText.rowSubtitle.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Flexible(
+              flex: 3,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  key: const ValueKey('account-connect-computer'),
+                  onPressed: onConnectNew,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: colors.textPrimary,
+                  ),
+                  icon: const Icon(
+                    Icons.qr_code_scanner,
+                    size: AppIconSize.small,
+                  ),
+                  label: Text(
+                    s.connectNewComputer,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        FutureBuilder<List<AccountDevice>>(
+          future: devices,
+          builder: (context, snapshot) {
+            final known = {current?.address, ...others.map((v) => v.address)};
+            final accountDevices = [
+              for (final device in snapshot.data ?? const <AccountDevice>[])
+                if (!known.contains(device.connectionUri?.origin)) device,
+            ];
+            final connection = computerConnection(host);
+            final access = host.access;
+            final rows = [
+              if (current != null)
+                ComputerRow(
+                  key: const ValueKey('account-current-computer'),
+                  name: current.name,
+                  tone: connection.tone,
+                  state:
+                      access != null &&
+                          !access.approved &&
+                          access.status != 'pending' &&
+                          !host.busy
+                      ? s.notPaired
+                      : connection.label(context),
+                  detail: s.current,
+                  selected: true,
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    size: AppIconSize.small,
+                    color: colors.textTertiary,
+                  ),
+                  onTap: () => context.push(ComputerDetailsScreen.path),
+                ),
+              for (final saved in others)
+                ComputerRow(
+                  name: saved.name,
+                  tone: StatusTone.neutral,
+                  state: s.paired,
+                  detail: saved.address,
+                  onTap: host.busy
+                      ? null
+                      : () => onConnect(saved.address, name: saved.name),
+                ),
+              for (final device in accountDevices)
+                ComputerRow(
+                  name: device.id,
+                  icon: device.revoked
+                      ? Icons.desktop_access_disabled_outlined
+                      : Icons.laptop_mac_outlined,
+                  tone: !device.revoked && device.online
+                      ? StatusTone.completed
+                      : StatusTone.neutral,
+                  state: device.revoked
+                      ? s.revoked
+                      : device.online
+                      ? s.online
+                      : s.offline,
+                  detail: displayTime(context, device.lastSeenAt),
+                  hint: device.revoked
+                      ? s.revokedComputerHint
+                      : device.online
+                      ? null
+                      : s.offlineComputerHint,
+                  trailing: device.revoked || onRevoke == null
+                      ? null
+                      : Builder(
+                          builder: (anchor) => IconButton(
+                            tooltip: s.revoke,
+                            icon: Icon(
+                              Icons.more_horiz,
+                              color: colors.textSecondary,
+                            ),
+                            onPressed: () async {
+                              final choice = await showPopoverMenu<bool>(
+                                context,
+                                anchorContext: anchor,
+                                width: 220,
+                                sections: [
+                                  [
+                                    PopoverMenuItem(
+                                      value: true,
+                                      label: s.revoke,
+                                      icon: Icons.link_off,
+                                      destructive: true,
+                                    ),
+                                  ],
+                                ],
+                              );
+                              if (choice == true) onRevoke!(device);
+                            },
+                          ),
+                        ),
+                  onTap:
+                      device.revoked ||
+                          device.connectionUri == null ||
+                          host.busy
+                      ? null
+                      : () => onConnect(
+                          device.connectionUri.toString(),
+                          fromAccount: true,
+                        ),
+                ),
+            ];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppGroup(
+                  separatorIndent: ComputerRow.textInset,
+                  children: rows.isEmpty
+                      ? [
+                          SettingsRow(
+                            key: const ValueKey('account-no-computer'),
+                            icon: Icons.computer,
+                            label: s.noComputer,
+                            subtitle: s.linkComputer,
+                            onTap: onConnectNew,
+                          ),
+                        ]
+                      : rows,
+                ),
+                if (snapshot.hasError) ErrorNotice(snapshot.error!),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Appearance: follow the system, light or dark. The segments sit beside
+/// the label when they fit, otherwise below it.
+class _AppearanceRow extends StatelessWidget {
+  const _AppearanceRow({required this.value, required this.onChanged});
+  final ThemeMode value;
+  final ValueChanged<ThemeMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.brightness_6_outlined,
+          size: AppIconSize.small,
+          color: colors.textPrimary,
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            s.appearance,
+            style: AppText.rowTitle.copyWith(
+              fontWeight: FontWeight.w400,
+              color: colors.textPrimary,
+            ),
+          ),
+        ),
+      ],
+    );
+    final segments = LiquidGlassSegmentedControl<ThemeMode>(
+      key: const ValueKey('account-appearance'),
+      segments: [
+        for (final mode in ThemeMode.values)
+          LiquidGlassSegment(
+            value: mode,
+            label: switch (mode) {
+              ThemeMode.system => s.system,
+              ThemeMode.light => s.light,
+              ThemeMode.dark => s.dark,
+            },
+          ),
+      ],
+      selected: value,
+      onChanged: onChanged,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) =>
+            constraints.maxWidth >= 300 &&
+                MediaQuery.textScalerOf(context).scale(1) <= 1.3
+            ? Row(
+                children: [
+                  label,
+                  const SizedBox(width: 12),
+                  Expanded(child: segments),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: label,
+                  ),
+                  segments,
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+/// A centred action on its own row, such as signing out.
+class _CenteredAction extends StatelessWidget {
+  const _CenteredAction({super.key, required this.label, this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 52),
+          child: Center(
+            child: Text(
+              label,
+              style: AppText.rowTitle.copyWith(
+                fontSize: 16,
+                color: onTap == null ? colors.textTertiary : colors.failed.main,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Account security: the password, two-step verification, recovery codes and
+/// deleting the account. Every change verifies the account again first.
 class SecurityScreen extends ConsumerWidget {
   const SecurityScreen({super.key, required this.identity});
   final AccountIdentity identity;
+
   Future<void> _sensitive(
     BuildContext context,
     WidgetRef ref,
@@ -234,190 +775,228 @@ class SecurityScreen extends ConsumerWidget {
     await perform(context, () => action(account), showSuccess: true);
   }
 
+  Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
+    final s = context.strings;
+    final value = await accountInputDialog(
+      context,
+      identity,
+      s.changePassword,
+      [
+        InputField(
+          'password',
+          s.newPassword,
+          secret: true,
+          required: true,
+          maxLength: 256,
+        ),
+      ],
+    );
+    if (value == null || !context.mounted || !identity.valid) return;
+    await _sensitive(context, ref, (repository) async {
+      await repository.mutate('/v1/account/password', {
+        'password': value['password'],
+      });
+      if (identity.valid) await repository.refresh();
+    });
+  }
+
+  Future<void> _authenticator(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool disable,
+  }) async {
+    final s = context.strings;
+    if (disable &&
+        !await confirmAction(
+          context,
+          s.disableTotp,
+          s.reauth,
+          destructive: true,
+        )) {
+      return;
+    }
+    if (!context.mounted || !identity.valid) return;
+    await _sensitive(context, ref, (repository) async {
+      if (disable) {
+        await repository.mutate('/v1/account/totp', {'action': 'disable'});
+      } else {
+        final setup = await repository.mutate('/v1/account/totp', {
+          'action': 'setup',
+        });
+        if (!context.mounted || !identity.valid) return;
+        final code = await showAppSheet<String>(
+          context,
+          title: s.enableTotp,
+          builder: (_) => AccountIdentityGuard(
+            identity: identity,
+            dialog: true,
+            child: _AuthenticatorSetupSheet(
+              secret: '${setup['secret'] ?? ''}',
+              link: _authenticatorLink(setup['uri']),
+            ),
+          ),
+        );
+        if (code == null || !identity.valid) return;
+        await repository.mutate('/v1/account/totp', {
+          'action': 'enable',
+          'code': code,
+        });
+      }
+      if (identity.valid) await repository.refresh();
+    });
+  }
+
+  Future<void> _regenerate(BuildContext context, WidgetRef ref) async {
+    final s = context.strings;
+    if (!await confirmAction(
+          context,
+          s.regenerate,
+          s.regenerateHint,
+          destructive: true,
+        ) ||
+        !context.mounted) {
+      return;
+    }
+    await _sensitive(context, ref, (repository) async {
+      final result = await repository.mutate('/v1/account/recovery-codes');
+      if (!context.mounted || !identity.valid) return;
+      final codes = (result['recoveryCodes'] as List<Object?>)
+          .cast<String>()
+          .toList();
+      await showRecoveryCodesSheet(
+        context,
+        codes: codes,
+        message: s.recoveryHint,
+        identity: identity,
+      );
+      codes.fillRange(0, codes.length, '');
+      if (identity.valid) await repository.refresh();
+    });
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final s = context.strings;
+    if (!await confirmAction(
+          context,
+          s.deleteAccount,
+          s.deleteHint,
+          destructive: true,
+        ) ||
+        !context.mounted) {
+      return;
+    }
+    await _sensitive(context, ref, (repository) async {
+      await repository.mutate('/v1/account', {}, 'DELETE');
+      identity.check();
+      await repository.forgetLocalLogin();
+      if (context.mounted) Navigator.pop(context);
+    });
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final account = ref.watch(accountProvider), s = context.strings;
     final enabled =
         account.profile != null && !account.busy && !account.uncertain;
+    final totpOn = account.profile?.totpEnabled == true;
     return Scaffold(
-      appBar: LiquidGlassNavigationBar(
-        title: s('security'),
-        leading: [
-          LiquidGlassAction(
-            id: 'back',
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: Icons.chevron_left,
-            sfSymbol: 'chevron.left',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ],
+      appBar: appNavigationBar(
+        context,
+        title: s.security,
+        subtitle: identity.valid ? account.profile?.username : null,
       ),
       body: AccountIdentityGuard(
         identity: identity,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.gutter,
+            8,
+            AppSpace.gutter,
+            40,
+          ),
           children: [
-            if (account.busy) const LinearProgressIndicator(),
+            if (account.busy) const LinearProgressIndicator(minHeight: 2),
             if (account.uncertain)
               ErrorNotice(
                 'outcome_unconfirmed',
                 retry: () => perform(context, account.refresh),
               ),
-            ListTile(
-              leading: const Icon(Icons.password),
-              title: Text(s('changePassword')),
-              onTap: !enabled
-                  ? null
-                  : () async {
-                      final value = await accountInputDialog(
-                        context,
-                        identity,
-                        s('changePassword'),
-                        [
-                          InputField(
-                            'password',
-                            s('newPassword'),
-                            secret: true,
-                            required: true,
-                            maxLength: 256,
-                          ),
-                        ],
-                      );
-                      if (value == null ||
-                          !context.mounted ||
-                          !identity.valid) {
-                        return;
-                      }
-                      await _sensitive(context, ref, (repository) async {
-                        await repository.mutate('/v1/account/password', {
-                          'password': value['password'],
-                        });
-                        if (identity.valid) await repository.refresh();
-                      });
-                    },
-            ),
-            ListTile(
-              leading: const Icon(Icons.phonelink_lock),
-              title: Text(
-                s(
-                  account.profile?.totpEnabled == true
-                      ? 'disableTotp'
-                      : 'enableTotp',
+            _ProfileHeader(account: account, showComputers: false),
+            const SizedBox(height: AppSpace.section),
+            AppGroup(
+              header: s.password,
+              separatorIndent: SettingsRow.textInset,
+              children: [
+                SettingsRow(
+                  key: const ValueKey('security-password'),
+                  icon: Icons.key_outlined,
+                  label: s.changePassword,
+                  onTap: enabled ? () => _changePassword(context, ref) : null,
                 ),
-              ),
-              onTap: !enabled
-                  ? null
-                  : () async {
-                      final disable = account.profile!.totpEnabled;
-                      if (disable &&
-                          !await confirmAction(
-                            context,
-                            s('disableTotp'),
-                            s('reauth'),
-                            destructive: true,
-                          )) {
-                        return;
-                      }
-                      if (!context.mounted || !identity.valid) return;
-                      await _sensitive(context, ref, (repository) async {
-                        if (disable) {
-                          await repository.mutate('/v1/account/totp', {
-                            'action': 'disable',
-                          });
-                        } else {
-                          final setup = await repository.mutate(
-                            '/v1/account/totp',
-                            {'action': 'setup'},
-                          );
-                          if (!context.mounted || !identity.valid) return;
-                          final value = await accountInputDialog(
-                            context,
-                            identity,
-                            s('enableTotp'),
-                            [
-                              InputField(
-                                'code',
-                                s('code'),
-                                required: true,
-                                numeric: true,
-                                maxLength: 6,
-                              ),
-                            ],
-                            message: '${s('totpSecret')}\n\n${setup['secret']}',
-                          );
-                          if (value == null || !identity.valid) return;
-                          await repository.mutate('/v1/account/totp', {
-                            'action': 'enable',
-                            'code': value['code'],
-                          });
-                        }
-                        if (identity.valid) await repository.refresh();
-                      });
-                    },
+              ],
             ),
-            ListTile(
-              leading: const Icon(Icons.key),
-              title: Text(s('regenerate')),
-              onTap: !enabled
-                  ? null
-                  : () async {
-                      if (!await confirmAction(
-                            context,
-                            s('regenerate'),
-                            s('recoveryHint'),
-                            destructive: true,
-                          ) ||
-                          !context.mounted) {
-                        return;
-                      }
-                      await _sensitive(context, ref, (repository) async {
-                        final result = await repository.mutate(
-                          '/v1/account/recovery-codes',
-                        );
-                        if (!context.mounted || !identity.valid) return;
-                        final codes = (result['recoveryCodes'] as List<Object?>)
-                            .cast<String>()
-                            .toList();
-                        await showDialog<void>(
-                          context: context,
-                          barrierDismissible: false,
-                          builder: (_) => AccountIdentityGuard(
-                            identity: identity,
-                            dialog: true,
-                            child: _RecoveryCodes(codes: codes),
-                          ),
-                        );
-                        codes.fillRange(0, codes.length, '');
-                        if (identity.valid) await repository.refresh();
-                      });
-                    },
+            const SizedBox(height: AppSpace.section),
+            AppGroup(
+              // Wording of the group follows the existing copy until the two
+              // names for two-step verification are unified.
+              header: s.verification,
+              separatorIndent: SettingsRow.textInset,
+              children: totpOn
+                  ? [
+                      SettingsRow(
+                        icon: Icons.phone_iphone,
+                        label: s.authenticatorApp,
+                        value: s.totpOn,
+                      ),
+                      SettingsRow(
+                        key: const ValueKey('security-totp'),
+                        icon: Icons.remove_moderator_outlined,
+                        label: s.disableTotp,
+                        chevron: false,
+                        onTap: enabled
+                            ? () => _authenticator(context, ref, disable: true)
+                            : null,
+                      ),
+                    ]
+                  : [
+                      SettingsRow(
+                        key: const ValueKey('security-totp'),
+                        icon: Icons.phone_iphone,
+                        label: s.enableTotp,
+                        onTap: enabled
+                            ? () => _authenticator(context, ref, disable: false)
+                            : null,
+                      ),
+                    ],
             ),
-            const Divider(),
-            ListTile(
-              leading: Icon(
-                Icons.delete_forever,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              title: Text(s('deleteAccount')),
-              onTap: !enabled
-                  ? null
-                  : () async {
-                      if (!await confirmAction(
-                            context,
-                            s('deleteAccount'),
-                            s('deleteHint'),
-                            destructive: true,
-                          ) ||
-                          !context.mounted) {
-                        return;
-                      }
-                      await _sensitive(context, ref, (repository) async {
-                        await repository.mutate('/v1/account', {}, 'DELETE');
-                        identity.check();
-                        await repository.forgetLocalLogin();
-                        if (context.mounted) Navigator.pop(context);
-                      });
-                    },
+            const SizedBox(height: AppSpace.section),
+            AppGroup(
+              header: s.recoveryCodes,
+              footer: s.regenerateHint,
+              separatorIndent: SettingsRow.textInset,
+              children: [
+                SettingsRow(
+                  key: const ValueKey('security-recovery'),
+                  icon: Icons.settings_backup_restore,
+                  label: s.regenerate,
+                  onTap: enabled ? () => _regenerate(context, ref) : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpace.section),
+            AppGroup(
+              header: s.dangerZone,
+              footer: s.deleteHint,
+              separatorIndent: SettingsRow.textInset,
+              children: [
+                SettingsRow(
+                  key: const ValueKey('security-delete'),
+                  icon: Icons.delete_outline,
+                  label: s.deleteAccount,
+                  destructive: true,
+                  onTap: enabled ? () => _delete(context, ref) : null,
+                ),
+              ],
             ),
           ],
         ),
@@ -426,62 +1005,262 @@ class SecurityScreen extends ConsumerWidget {
   }
 }
 
-class _RecoveryCodes extends StatefulWidget {
-  const _RecoveryCodes({required this.codes});
-  final List<String> codes;
-  @override
-  State<_RecoveryCodes> createState() => _RecoveryCodesState();
+/// Only an `otpauth:` link is handed to another app; anything else from the
+/// account service is ignored.
+Uri? _authenticatorLink(Object? value) {
+  final link = value is String ? Uri.tryParse(value) : null;
+  return link != null && link.scheme == 'otpauth' ? link : null;
 }
 
-class _RecoveryCodesState extends State<_RecoveryCodes> {
-  bool saved = false;
+/// Sets up an authenticator: the key to add, in groups of four with a copy
+/// button, a button that opens the key in an authenticator on this phone
+/// when there is a link, and the six-digit code the authenticator then
+/// shows. Returns the code.
+class _AuthenticatorSetupSheet extends StatefulWidget {
+  const _AuthenticatorSetupSheet({required this.secret, this.link});
+  final String secret;
+
+  /// The `otpauth:` link that adds the key to an authenticator on this
+  /// phone, when the account service gave one.
+  final Uri? link;
+
+  /// "K7QD4XNM…" as "K7QD 4XNM …".
+  static String grouped(String value) => [
+    for (var i = 0; i < value.length; i += 4)
+      value.substring(i, math.min(i + 4, value.length)),
+  ].join(' ');
+
+  @override
+  State<_AuthenticatorSetupSheet> createState() =>
+      _AuthenticatorSetupSheetState();
+}
+
+class _AuthenticatorSetupSheetState extends State<_AuthenticatorSetupSheet> {
+  final _code = TextEditingController();
+
   @override
   void dispose() {
-    widget.codes.fillRange(0, widget.codes.length, '');
+    _code.clear();
+    _code.dispose();
     super.dispose();
   }
 
+  bool get _complete => RegExp(r'^\d{6}$').hasMatch(_code.text);
+
+  void _submit() {
+    if (_complete) Navigator.pop(context, _code.text);
+  }
+
+  Future<void> _openAuthenticator() async {
+    final s = context.strings;
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        widget.link!,
+        mode: LaunchMode.externalApplication,
+      );
+    } on PlatformException {
+      // No app handles the link; the key can still be copied by hand.
+    }
+    if (!opened && mounted) showAppToast(context, s.noAuthenticatorApp);
+  }
+
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: saved,
-    child: AlertDialog(
-      title: Text(context.strings('recoveryCodes')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(context.strings('recoveryHint')),
-            const SizedBox(height: 16),
-            SelectableText(
-              widget.codes.join('\n'),
-              style: const TextStyle(fontFamily: 'monospace'),
-            ),
-            TextButton.icon(
-              onPressed: () => Clipboard.setData(
-                ClipboardData(text: widget.codes.join('\n')),
-              ),
-              icon: const Icon(Icons.copy),
-              label: Text(context.strings('copy')),
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: saved,
-              onChanged: (value) => setState(() => saved = value ?? false),
-              title: Text(context.strings('savedCodes')),
-            ),
-          ],
-        ),
-      ),
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return AppSheetPage(
       actions: [
-        FilledButton(
-          onPressed: saved ? () => Navigator.pop(context) : null,
-          child: Text(context.strings('continue')),
+        LiquidGlassAction(
+          id: 'totp-cancel',
+          label: s.cancel,
+          onPressed: () => Navigator.pop(context),
+        ),
+        LiquidGlassAction(
+          id: 'totp-confirm',
+          label: s.confirm,
+          onPressed: _complete ? _submit : null,
         ),
       ],
-    ),
-  );
+      children: [
+        AppSheetHeader(icon: Icons.phone_iphone, title: s.enableTotp),
+        const SizedBox(height: 14),
+        Text(
+          s.totpSecret,
+          style: AppText.rowTitle.copyWith(
+            fontWeight: FontWeight.w400,
+            color: colors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsetsDirectional.fromSTEB(18, 14, 10, 14),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.secretKey,
+                      style: AppText.meta.copyWith(color: colors.textTertiary),
+                    ),
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      _AuthenticatorSetupSheet.grouped(widget.secret),
+                      key: const ValueKey('totp-secret'),
+                      style: appMono.copyWith(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        height: 1.5,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              LiquidGlassButton.icon(
+                key: const ValueKey('totp-copy'),
+                icon: Icons.copy_outlined,
+                sfSymbol: 'doc.on.doc',
+                semanticLabel: s.copy,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: widget.secret));
+                  if (context.mounted) showAppToast(context, s.copied);
+                },
+              ),
+            ],
+          ),
+        ),
+        if (widget.link != null) ...[
+          const SizedBox(height: 12),
+          LiquidGlassButton(
+            key: const ValueKey('totp-open'),
+            id: 'totp-open',
+            icon: Icons.open_in_new,
+            sfSymbol: 'arrow.up.forward.app',
+            label: s.openInAuthenticator,
+            onPressed: _openAuthenticator,
+          ),
+        ],
+        const SizedBox(height: 20),
+        FieldLabel(s.sixDigitCode),
+        const SizedBox(height: 8),
+        CodeField(
+          controller: _code,
+          length: 6,
+          groupSize: 3,
+          fieldKey: const ValueKey('totp-code'),
+          semanticLabel: s.sixDigitCode,
+          // The key is copied to the authenticator first; a keyboard would
+          // cover it.
+          autofocus: false,
+          maxBoxHeight: 60,
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
 }
 
+/// Verifies the account again before a sensitive change: the password and,
+/// when two-step verification is on, an authenticator or recovery code.
+/// Returns the fields for `AccountRepository.reauthenticate`.
+class _ReauthSheet extends StatefulWidget {
+  const _ReauthSheet();
+
+  @override
+  State<_ReauthSheet> createState() => _ReauthSheetState();
+}
+
+class _ReauthSheetState extends State<_ReauthSheet> {
+  final _form = GlobalKey<FormState>();
+  final _password = TextEditingController(),
+      _totp = TextEditingController(),
+      _recovery = TextEditingController();
+  var _factor = SecondFactor.authenticator;
+
+  @override
+  void dispose() {
+    for (final controller in [_password, _totp, _recovery]) {
+      controller.clear();
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_form.currentState!.validate()) return;
+    Navigator.pop(context, {
+      'password': _password.text,
+      if (_factor == SecondFactor.authenticator && _totp.text.isNotEmpty)
+        'totp': _totp.text,
+      if (_factor == SecondFactor.recovery && _recovery.text.trim().isNotEmpty)
+        'recoveryCode': _recovery.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return AppSheetPage(
+      formKey: _form,
+      actions: [
+        LiquidGlassAction(
+          id: 'reauth-cancel',
+          label: s.cancel,
+          onPressed: () => Navigator.pop(context),
+        ),
+        LiquidGlassAction(
+          id: 'reauth-confirm',
+          label: s.confirm,
+          onPressed: _submit,
+        ),
+      ],
+      children: [
+        AppSheetHeader(icon: Icons.lock_person_outlined, title: s.reauth),
+        const SizedBox(height: 14),
+        Text(
+          s.reauthenticationRequired,
+          style: AppText.rowTitle.copyWith(
+            fontWeight: FontWeight.w400,
+            color: colors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 18),
+        AppTextField(
+          fieldKey: const ValueKey('reauth-password'),
+          controller: _password,
+          label: s.password,
+          secret: true,
+          maxLength: 256,
+          autofillHints: const [AutofillHints.password],
+          validator: (value) =>
+              value == null || value.isEmpty ? s.fieldRequired : null,
+        ),
+        SecondFactorFields(
+          keyPrefix: 'reauth',
+          factor: _factor,
+          totp: _totp,
+          recovery: _recovery,
+          onFactorChanged: (value) => setState(() {
+            _factor = value;
+            _totp.clear();
+            _recovery.clear();
+          }),
+        ),
+      ],
+    );
+  }
+}
+
+/// The account's signed-in sessions, or its recent activity grouped by day.
 class AccountListScreen extends ConsumerStatefulWidget {
   const AccountListScreen({super.key, required this.sessions});
   final bool sessions;
@@ -508,117 +1287,233 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
         : repository.events();
   }
 
+  Future<void> _refresh() async {
+    setState(_load);
+    try {
+      await _data;
+    } catch (_) {
+      // The list shows the error.
+    }
+  }
+
+  /// Revokes another session after confirming and verifying the account.
+  /// This device's own session is not offered; signing out covers it.
+  Future<void> _revoke(Json item, String label) async {
+    final s = context.strings;
+    if (!await confirmAction(
+          context,
+          label,
+          s.sessionHint,
+          destructive: true,
+          confirmLabel: s.revoke,
+        ) ||
+        !mounted ||
+        !_identity.valid) {
+      return;
+    }
+    final repository = ref.read(accountProvider);
+    if (!await verifyAccount(context, repository, identity: _identity) ||
+        !mounted ||
+        !_identity.valid) {
+      return;
+    }
+    await perform(context, () async {
+      await repository.mutate(
+        '/v1/account/sessions/${Uri.encodeComponent(item['id'] as String)}',
+        {},
+        'DELETE',
+      );
+      if (mounted && _identity.valid) setState(_load);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final account = ref.watch(accountProvider), s = AccountStrings.of(context);
+    final account = ref.watch(accountProvider), s = context.strings;
     return Scaffold(
-      appBar: LiquidGlassNavigationBar(
-        title: context.strings(widget.sessions ? 'loginSessions' : 'activity'),
-        leading: [
-          LiquidGlassAction(
-            id: 'back',
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: Icons.chevron_left,
-            sfSymbol: 'chevron.left',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ],
-        actions: [
-          LiquidGlassAction(
-            id: 'refresh',
-            label: s('refresh'),
-            onPressed: _identity.valid ? () => setState(_load) : null,
-            icon: Icons.refresh,
-            sfSymbol: 'arrow.clockwise',
-          ),
-        ],
+      appBar: appNavigationBar(
+        context,
+        title: widget.sessions ? s.loginSessions : s.activity,
+        subtitle: _identity.valid ? account.profile?.username : null,
       ),
       body: AccountIdentityGuard(
         identity: _identity,
         child: FutureBuilder<List<Json>>(
           future: _data,
           builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return ErrorNotice(snapshot.error!, retry: () => setState(_load));
-            }
-            if (snapshot.connectionState != ConnectionState.done ||
-                !snapshot.hasData) {
+            if (!snapshot.hasError &&
+                (snapshot.connectionState != ConnectionState.done ||
+                    !snapshot.hasData)) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (snapshot.data!.isEmpty) {
-              return EmptyState(
-                icon: Icons.history,
-                message: context.strings('empty'),
+            const padding = EdgeInsets.fromLTRB(
+              AppSpace.gutter,
+              8,
+              AppSpace.gutter,
+              40,
+            );
+            final Widget list;
+            if (snapshot.hasError) {
+              list = ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: padding,
+                children: [
+                  ErrorNotice(snapshot.error!, retry: () => setState(_load)),
+                ],
+              );
+            } else if (snapshot.data!.isEmpty) {
+              list = LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: EmptyState(icon: Icons.history, message: s.empty),
+                  ),
+                ),
+              );
+            } else {
+              list = ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: padding,
+                children: widget.sessions
+                    ? [_sessions(context, account, snapshot.data!)]
+                    : _activity(context, snapshot.data!),
               );
             }
-            return ListView.builder(
-              itemCount: snapshot.data!.length,
-              itemBuilder: (context, index) {
-                final item = snapshot.data![index];
-                final label = widget.sessions
-                    ? '${s.session(item)}${item['current'] == true ? ' · ${context.strings('current')}' : ''}'
-                    : s.event(item['type']);
-                final detail = widget.sessions
-                    ? '${s('created')}: ${displayTime(item['createdAt'])}\n${s('expires')}: ${displayTime(item['expiresAt'])}'
-                    : '${displayTime(item['at'])}${item['deviceId'] is String ? '\n${item['deviceId']}' : ''}';
-                return ListTile(
-                  title: Text(label),
-                  subtitle: Text(detail),
-                  trailing: widget.sessions
-                      ? IconButton(
-                          tooltip: context.strings('revoke'),
-                          icon: const Icon(Icons.logout),
-                          onPressed:
-                              account.busy ||
-                                  account.uncertain ||
-                                  item['id'] is! String
-                              ? null
-                              : () async {
-                                  if (!await confirmAction(
-                                        context,
-                                        context.strings('revoke'),
-                                        '$label\n\n${s('sessionHint')}',
-                                        destructive: true,
-                                      ) ||
-                                      !context.mounted ||
-                                      !_identity.valid) {
-                                    return;
-                                  }
-                                  final repository = ref.read(accountProvider);
-                                  if (!await verifyAccount(
-                                        context,
-                                        repository,
-                                        identity: _identity,
-                                      ) ||
-                                      !context.mounted ||
-                                      !_identity.valid) {
-                                    return;
-                                  }
-                                  await perform(context, () async {
-                                    await repository.mutate(
-                                      '/v1/account/sessions/${Uri.encodeComponent(item['id'] as String)}',
-                                      {},
-                                      'DELETE',
-                                    );
-                                    if (item['current'] == true) {
-                                      _identity.check();
-                                      await repository.forgetLocalLogin();
-                                      if (context.mounted) {
-                                        Navigator.pop(context);
-                                      }
-                                    } else if (mounted && _identity.valid) {
-                                      setState(_load);
-                                    }
-                                  });
-                                },
-                        )
-                      : null,
-                );
-              },
-            );
+            return RefreshIndicator(onRefresh: _refresh, child: list);
           },
         ),
       ),
     );
   }
+
+  Widget _sessions(
+    BuildContext context,
+    AccountRepository account,
+    List<Json> items,
+  ) {
+    final s = context.strings, colors = AppColors.of(context);
+    return AppGroup(
+      footer: s.sessionsFooter,
+      separatorIndent: LoginSessionRow.textInset,
+      children: [
+        for (final item in items)
+          Builder(
+            builder: (context) {
+              final label = s.sessionClient(item);
+              final current = item['current'] == true;
+              return LoginSessionRow(
+                key: ValueKey('session-${item['id']}'),
+                icon: switch (item['kind']) {
+                  'web' => Icons.language,
+                  'desktop' => Icons.desktop_windows_outlined,
+                  'mobile' => Icons.phone_iphone,
+                  _ => Icons.devices_other,
+                },
+                title: label,
+                currentLabel: current ? s.current : null,
+                lines: [
+                  '${s.created} ${displayTime(context, item['createdAt'])}',
+                  '${s.expires} ${displayTime(context, item['expiresAt'])}',
+                ],
+                action: current || item['id'] is! String
+                    ? null
+                    : TextButton(
+                        key: ValueKey('session-revoke-${item['id']}'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.failed.main,
+                          minimumSize: const Size(48, 48),
+                        ),
+                        onPressed: account.busy || account.uncertain
+                            ? null
+                            : () => _revoke(item, label),
+                        child: Text(
+                          s.revoke,
+                          semanticsLabel: '${s.revoke} $label',
+                        ),
+                      ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _activity(BuildContext context, List<Json> items) {
+    final s = context.strings;
+    final l10n = MaterialLocalizations.of(context);
+    final use24 = MediaQuery.alwaysUse24HourFormatOf(context);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    // Events arrive newest first; keep that order within and across days.
+    final days = <DateTime?, List<(Json, DateTime?)>>{};
+    for (final item in items) {
+      final time = _eventTime(item['at']);
+      final day = time == null
+          ? null
+          : DateTime(time.year, time.month, time.day);
+      (days[day] ??= []).add((item, time));
+    }
+    String header(DateTime? day) {
+      if (day == null) return s.unknown;
+      final ago = today.difference(day).inDays;
+      if (ago == 0) return s.today;
+      if (ago == 1) return s.yesterday;
+      return day.year == now.year
+          ? l10n.formatShortMonthDay(day)
+          : l10n.formatShortDate(day);
+    }
+
+    return [
+      for (final MapEntry(key: day, value: events) in days.entries) ...[
+        AppGroup(
+          header: header(day),
+          separatorIndent: ActivityRow.textInset,
+          children: [
+            for (final (item, time) in events)
+              ActivityRow(
+                icon: _eventIcon(item['type']),
+                title: s.accountEvent(item['type']),
+                subtitle: item['deviceId'] is String
+                    ? item['deviceId'] as String
+                    : null,
+                time: time == null
+                    ? null
+                    : l10n.formatTimeOfDay(
+                        TimeOfDay.fromDateTime(time),
+                        alwaysUse24HourFormat: use24,
+                      ),
+                warning: item['type'] == 'refresh_replay',
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpace.section),
+      ],
+    ];
+  }
+
+  static DateTime? _eventTime(Object? value) =>
+      (value is num
+              ? DateTime.fromMillisecondsSinceEpoch(value.toInt())
+              : DateTime.tryParse(value?.toString() ?? ''))
+          ?.toLocal();
+
+  static IconData _eventIcon(Object? type) => switch (type) {
+    'mobile_login' || 'login' || 'desktop_login' => Icons.login,
+    'signup' => Icons.person_add_alt,
+    'password_reset' || 'password_changed' => Icons.key_outlined,
+    'reauthenticate' => Icons.lock_person_outlined,
+    'refresh_replay' => Icons.gpp_maybe_outlined,
+    'session_revoked' => Icons.logout,
+    'device_registered' || 'device_claimed' => Icons.laptop_mac_outlined,
+    'device_revoked' => Icons.desktop_access_disabled_outlined,
+    'recovery_codes_changed' => Icons.settings_backup_restore,
+    'totp_setup' || 'totp_enable' => Icons.verified_user_outlined,
+    'totp_disable' => Icons.remove_moderator_outlined,
+    'account_deleted' => Icons.delete_outline,
+    'operator_update' => Icons.admin_panel_settings_outlined,
+    _ => Icons.history,
+  };
 }

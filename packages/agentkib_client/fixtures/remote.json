@@ -1,10 +1,10 @@
 {
   "info": {"protocolVersion": 1, "conversationProtocolVersion": 2, "transport": "lan", "capabilities": {"read": true, "send": true, "approve": true}},
   "access": {"status": "approved", "protocolVersion": 2, "bootId": "boot-fixture", "csrfToken": "synthetic-csrf", "experimentalEnabled": true, "historySearch": true, "device": {"id": "device-fixture", "name": "Test phone", "send": true, "approve": true, "manage": true, "files": true, "attachments": true, "advancedControl": true, "organize": true, "settings": true, "extendedApproval": true}},
-  "catalog": {"sessions": [{"id": "s1", "workspace_id": "w1", "agent": "codex", "title": "Synthetic session", "availability": "readable", "message_count": 2, "created_at": "2026-10-10T00:00:00Z", "updated_at": "2026-10-10T00:01:00Z"}], "workspaces": [{"id": "w1", "name": "Fixture workspace"}], "indexEnabled": true},
+  "catalog": {"sessions": [{"id": "s1", "workspace_id": "w1", "agent": "codex", "title": "Synthetic session", "availability": "readable", "message_count": 2, "created_at": "2026-10-10T00:00:00Z", "updated_at": "2026-10-10T00:01:00Z", "worktree": {"repository_group_id": "repo-fixture", "name": "feature-wt", "path": "/repo/fixture-wt", "branch": "feature", "status": "present"}}], "workspaces": [{"id": "w1", "name": "Fixture workspace", "path": "/repo/fixture", "checkout": {"repository_group_id": "repo-fixture", "kind": "primary", "primary_path": "/repo/fixture", "name": "Fixture workspace", "branch": "main", "status": "present"}}], "indexEnabled": true},
   "events": {"events": [{"id": "history-1", "kind": "user-message", "turn_id": "turn-1", "content": "Test question", "attachment_count": 0, "truncated": false}], "next_cursor": "older-fixture", "warnings": []},
   "live": {"sessionId": "s1", "status": "idle", "revision": 7, "turnId": "turn-1", "sendEnabled": true, "stopEnabled": true, "streamText": "", "approvals": [{"requestId": 12, "turnId": "turn-1", "method": "command", "command": ["echo", "fixture"], "availableDecisions": ["accept", "decline"], "supported": true, "decisionOptions": [{"id": "once", "label": "Allow once", "decision": {"accept": {}}, "scope": "once"}, {"id": "session", "label": "Allow session", "decision": {"acceptForSession": {}}, "scope": "session"}]}], "questions": [{"requestId": "q1", "turnId": "turn-1", "supported": true, "questions": [{"id": "choice", "question": "Pick one", "options": [{"label": "A"}, {"label": "B"}], "multiSelect": false, "allowCustom": false}]}]},
-  "capabilities": {"sessionId": "s1", "executionMode": "codex-managed", "status": "idle", "features": {"send": {"available": true}, "fork": {"available": false, "reason": "unsupported"}}},
+  "capabilities": {"sessionId": "s1", "executionMode": "codex-managed", "status": "idle", "features": {"send": {"available": true}, "fork": {"available": false, "reason": "unsupported"}, "rename": {"available": true}, "archive": {"available": true}, "unarchive": {"available": false, "reason": "not_archived"}, "delete": {"available": true}}},
   "settings": {"sessionId": "s1", "available": true, "revision": 7, "current": {"modelId": "fixture-model", "effort": "high"}, "defaults": {"modelId": "fixture-model"}, "writable": {"model": {"available": true}}, "options": {"models": [{"id": "fixture-model", "efforts": ["high"], "serviceTierIds": ["default"]}], "policies": [], "serviceTiers": []}},
   "queue": {"sessionId": "s1", "data": [{"id": "queued-1", "text": "Synthetic queued prompt", "status": "pending"}], "paused": false},
   "goals": {"sessionId": "s1", "available": true, "revision": 7, "goal": {"objective": "Synthetic objective", "status": "active", "tokensUsed": 12, "tokenBudget": 100}, "actions": {"pause": {"available": true}}},
@@ -13,5 +13,20 @@
   "listing": {"directoryId": "root", "entries": [{"id": "artifact-1", "name": "fixture.txt", "kind": "file", "mime": "text/plain", "size": 3, "modifiedAt": "2026-10-10T00:00:00Z", "revision": "r1", "previewKind": "text"}]},
   "ticket": {"url": "https://preview.example.invalid/opaque-ticket", "expiresAt": 1791590500000, "revision": "r1", "kind": "text"},
   "historyStatus": {"enabled": true, "generation": "h1", "bytes": 123, "limitBytes": 1000, "budgetExceeded": false, "coverage": {"total": 1, "ready": 1, "building": 0, "partial": 0, "stale": 0, "unavailable": 0, "limitations": []}},
-  "location": {"sessionId": "s1", "recordId": "record-1", "chunkId": "chunk-1", "sourceRevision": "source-1"}
+  "location": {"sessionId": "s1", "recordId": "record-1", "chunkId": "chunk-1", "sourceRevision": "source-1"},
+  "toolDetails": {
+    "executeFailed": {"kind": "execute", "title": "npm test", "content": [{"type": "terminal", "command": "npm test", "output": "AssertionError: expected 1 to equal 2", "exit_code": 1, "truncated": true}]},
+    "editA": {"kind": "edit", "content": [{"type": "diff", "path": "src/a.ts", "change": "update", "added": 2, "removed": 1, "preview": "+x"}]},
+    "editAagain": {"kind": "edit", "content": [{"type": "diff", "path": "src/a.ts", "change": "update", "added": 3, "removed": 0, "preview": "+y"}]},
+    "editB": {"kind": "edit", "content": [{"type": "diff", "path": "src/b.ts", "change": "update", "added": 1, "removed": 0}]},
+    "editC": {"kind": "edit", "content": [{"type": "diff", "path": "src/c.ts", "change": "update", "added": 9, "removed": 9, "preview": "+z"}]},
+    "read": {"kind": "read", "title": "src/a.ts", "locations": [{"path": "src/a.ts", "line": 3}]},
+    "mcp": {"kind": "other", "title": "files · list", "mcp": {"server": "files", "tool": "list"}},
+    "agentSpawn": {"kind": "other", "agent": {"action": "spawn", "name": "builder"}},
+    "wrapper": {"kind": "other", "children": 2},
+    "mixedContent": {"kind": "other", "content": [{"type": "text", "label": "output", "text": "done", "truncated": false}, {"type": "terminal", "command": "ls", "output": "a\nb", "exit_code": 0}, {"type": "mystery", "text": "ignore me"}]},
+    "terminalNullExit": {"kind": "execute", "content": [{"type": "terminal", "command": "sleep 1", "output": "", "exit_code": null}]},
+    "terminalNoExit": {"kind": "execute", "content": [{"type": "terminal", "command": "sleep 1", "output": ""}]}
+  },
+  "turnMeta": {"duration_ms": 1500, "outcome": "completed"}
 }

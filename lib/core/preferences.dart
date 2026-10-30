@@ -13,6 +13,12 @@ class Preferences extends ChangeNotifier {
   Locale? locale;
   bool reduceTransparency = false;
   bool reduceMotion = false;
+
+  /// What the send button does while the agent is running: `queue` sends the
+  /// message when the turn ends, `steer` adds it to the running turn. A long
+  /// press offers both.
+  String sendWhileRunning = 'queue';
+  static const sendModes = ['queue', 'steer'];
   Future<void> initialize() async {
     final revision = _revision;
     try {
@@ -27,6 +33,8 @@ class Preferences extends ChangeNotifier {
       locale = language == null ? null : parseLocale(language);
       reduceTransparency = store.getBool('opaque') ?? false;
       reduceMotion = store.getBool('reduceMotion') ?? false;
+      final mode = store.getString('sendWhileRunning');
+      sendWhileRunning = sendModes.contains(mode) ? mode! : 'queue';
       notifyListeners();
     } catch (e) {
       if (!_disposed && revision == _revision) {
@@ -53,6 +61,7 @@ class Preferences extends ChangeNotifier {
     String? language,
     bool? opaque,
     bool? motion,
+    String? sendWhileRunning,
   }) {
     if (_disposed) return Future<void>.value();
     final revision = ++_revision;
@@ -62,10 +71,14 @@ class Preferences extends ChangeNotifier {
     }
     if (opaque != null) reduceTransparency = opaque;
     if (motion != null) reduceMotion = motion;
+    if (sendWhileRunning != null && sendModes.contains(sendWhileRunning)) {
+      this.sendWhileRunning = sendWhileRunning;
+    }
     error = null;
     notifyListeners();
     final themeValue = this.theme.name, languageValue = locale?.toLanguageTag();
     final opaqueValue = reduceTransparency, motionValue = reduceMotion;
+    final sendValue = this.sendWhileRunning;
     final operation = _writes
         .then((_) async {
           final store = await _loadStore();
@@ -77,6 +90,7 @@ class Preferences extends ChangeNotifier {
           }
           await store.setBool('opaque', opaqueValue);
           await store.setBool('reduceMotion', motionValue);
+          await store.setString('sendWhileRunning', sendValue);
         })
         .catchError((Object e) {
           if (!_disposed && revision == _revision) {

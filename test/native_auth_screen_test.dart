@@ -1,0 +1,635 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/account/auth_screen.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/form_fields.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'support/fakes.dart';
+import 'support/glass_back.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
+
+const _password = 'isolated native password 902';
+final _codes = List.generate(10, (i) => i.toRadixString(16).padLeft(32, '0'));
+final _config = AppConfig(
+  apiOrigin: Uri.parse('https://api.example.test'),
+  accountOrigin: Uri.parse('https://account.example.test'),
+  clientId: 'agentkib-remote-ios',
+);
+
+http.Response _response(Object value, [int status = 200]) => http.Response(
+  jsonEncode(value),
+  status,
+  headers: {'content-type': 'application/json'},
+);
+Map<String, Object?> _tokens() => {
+  'accessToken': 'a' * 43,
+  'refreshToken': 'r' * 43,
+  'expiresIn': 600,
+  'account': {
+    'id': 'native-user',
+    'username': 'native_user',
+    'deviceCount': 0,
+    'deviceLimit': 3,
+    'totpEnabled': false,
+  },
+};
+
+/// What the last sign-in returned: true when the person chose to scan.
+bool? _signInResult;
+
+Future<AccountRepository> _mount(
+  WidgetTester tester, {
+  FutureOr<http.Response> Function(http.Request)? handler,
+  NativeAuthConfig policy = const NativeAuthConfig(
+    signupEnabled: true,
+    signupRequiresCode: true,
+  ),
+  Object? configError,
+  Locale locale = const Locale('en'),
+  ThemeMode theme = ThemeMode.light,
+}) async {
+  final repository = AccountRepository(
+    config: _config,
+    store: MemorySecrets(),
+    client: MockClient((request) async {
+      if (request.url.path.endsWith('/config')) {
+        if (configError != null) return _response({'error': configError}, 404);
+        return _response({
+          'nativePasswordAuth': true,
+          'signup': {
+            'enabled': policy.signupEnabled,
+            'requiresCode': policy.signupRequiresCode,
+          },
+        });
+      }
+      if (handler != null) return await handler(request);
+      throw StateError('Unexpected request');
+    }),
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [accountProvider.overrideWith((ref) => repository)],
+      child: MaterialApp(
+        locale: locale,
+        supportedLocales: const [
+          Locale('en'),
+          Locale('zh'),
+          Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+          Locale('ja'),
+        ],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        themeMode: theme,
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        builder: (_, child) => LiquidGlassTheme(
+          data: const LiquidGlassThemeData(
+            reduceMotion: true,
+            reduceTransparency: true,
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              key: const ValueKey('open-auth'),
+              onPressed: () async =>
+                  _signInResult = await openAccountAuthentication(context),
+              child: const Text('ORIGINAL PAGE'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  _signInResult = null;
+  await tester.tap(find.byKey(const ValueKey('open-auth')));
+  await tester.pumpAndSettle();
+  return repository;
+}
+
+Finder _key(String key) => find.byKey(ValueKey('auth-$key'));
+Future<void> _tap(WidgetTester tester, String key, {bool settle = true}) async {
+  await tester.ensureVisible(_key(key));
+  // Let a relayout from the last edit, such as a cleared field error, land
+  // before the tap position is measured.
+  await tester.pump();
+  await tester.tap(_key(key));
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
+}
+
+Future<void> _enter(WidgetTester tester, String key, String value) async {
+  await tester.ensureVisible(_key(key));
+  await tester.enterText(_key(key), value);
+  await tester.pump();
+}
+
+Future<void> _credentials(WidgetTester tester) async {
+  await _enter(tester, 'username', 'native_user');
+  await _enter(tester, 'password', _password);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('connecting without an account leaves sign-in for the scan', (
+    tester,
+  ) async {
+    final s = lookupAppLocalizations(const Locale('en'));
+    await _mount(tester);
+    expect(find.text(s.noSignInNeeded), findsOneWidget);
+    expect(find.text(s.scanConnect), findsOneWidget);
+    await _tap(tester, 'scan');
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+    expect(_signInResult, isTrue);
+  });
+
+  testWidgets('only signing in offers the scan, and back is not a scan', (
+    tester,
+  ) async {
+    await _mount(tester);
+    await _tap(tester, 'mode-signup');
+    expect(_key('scan'), findsNothing);
+    await _tap(tester, 'mode-login');
+    await _tap(tester, 'mode-reset');
+    expect(_key('scan'), findsNothing);
+    await _tap(tester, 'mode-login');
+    expect(_key('scan'), findsOneWidget);
+    await tapGlassBack(tester);
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+    expect(_signInResult, isFalse);
+  });
+
+  testWidgets('login validates input and permits no second factor', (
+    tester,
+  ) async {
+    final requests = <Map<String, Object?>>[];
+    await _mount(
+      tester,
+      handler: (request) {
+        requests.add(
+          Map<String, Object?>.from(jsonDecode(request.body) as Map),
+        );
+        return _response(_tokens());
+      },
+    );
+    await _tap(tester, 'submit');
+    expect(requests, isEmpty);
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).fieldRequired),
+      findsOneWidget,
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    expect(requests.single, {
+      'clientId': _config.clientId,
+      'username': 'native_user',
+      'password': _password,
+    });
+    expect(find.text('ORIGINAL PAGE'), findsOneWidget);
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+  });
+
+  testWidgets(
+    'factor choice clears the other code and sends only the chosen factor',
+    (tester) async {
+      Map<String, Object?>? sent;
+      await _mount(
+        tester,
+        handler: (request) {
+          sent = Map<String, Object?>.from(jsonDecode(request.body) as Map);
+          return _response(_tokens());
+        },
+      );
+      await _credentials(tester);
+      await _enter(tester, 'totp', '123456');
+      final recovery = find.descendant(
+        of: _key('factor'),
+        matching: find.text('Recovery code'),
+      );
+      await tester.ensureVisible(recovery);
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      expect(_key('totp'), findsNothing);
+      await _enter(tester, 'recovery', 'unused recovery code');
+      await _tap(tester, 'submit');
+      expect(sent?['recoveryCode'], 'unused recovery code');
+      expect(sent?.containsKey('totp'), isFalse);
+    },
+  );
+
+  testWidgets(
+    'pending login dispatches once and back cancels its late result',
+    (tester) async {
+      var calls = 0;
+      final result = Completer<http.Response>();
+      final repository = await _mount(
+        tester,
+        handler: (request) {
+          calls++;
+          return result.future;
+        },
+      );
+      await _credentials(tester);
+      await _tap(tester, 'submit', settle: false);
+      expect(
+        tester.widget<LiquidGlassButton>(_key('submit')).onPressed,
+        isNull,
+      );
+      await tester.tap(_key('submit'));
+      await tester.pump();
+      expect(calls, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      result.complete(_response(_tokens()));
+      await tester.pumpAndSettle();
+      expect(repository.profile, isNull);
+      expect(find.text('ORIGINAL PAGE'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'signup validates confirmation and requires recovery-code acknowledgement',
+    (tester) async {
+      var calls = 0;
+      final repository = await _mount(
+        tester,
+        handler: (request) {
+          expect(request.url.path, '/v1/auth/native/signup');
+          calls++;
+          return _response({..._tokens(), 'recoveryCodes': _codes});
+        },
+      );
+      await _tap(tester, 'mode-signup');
+      await _credentials(tester);
+      await _enter(tester, 'confirm-password', 'different password');
+      await _enter(tester, 'signup-code', 'i' * 43);
+      await _tap(tester, 'submit');
+      expect(calls, 0);
+      expect(
+        find.text(lookupAppLocalizations(const Locale('en')).passwordMismatch),
+        findsOneWidget,
+      );
+      await _enter(tester, 'confirm-password', _password);
+      await _tap(tester, 'submit');
+      expect(calls, 1);
+      expect(repository.profile, isNotNull);
+      expect(_key('recovery-codes'), findsOneWidget);
+      expect(
+        tester.widget<LiquidGlassButton>(_key('finish')).onPressed,
+        isNull,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_key('recovery-codes'), findsOneWidget);
+      await _tap(tester, 'recovery-confirm');
+      await _tap(tester, 'finish');
+      expect(find.byType(AccountAuthenticationScreen), findsNothing);
+      expect(repository.profile, isNotNull);
+    },
+  );
+
+  testWidgets('registration codes ignore taps outside their sheet', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      handler: (request) => _response({..._tokens(), 'recoveryCodes': _codes}),
+    );
+    await _tap(tester, 'mode-signup');
+    await _credentials(tester);
+    await _enter(tester, 'confirm-password', _password);
+    await _enter(tester, 'signup-code', 'i' * 43);
+    await _tap(tester, 'submit');
+    expect(_key('recovery-codes'), findsOneWidget);
+    expect(
+      find.text(
+        lookupAppLocalizations(const Locale('en')).registrationCodesHint,
+      ),
+      findsOneWidget,
+    );
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(_key('recovery-codes'), findsOneWidget);
+    expect(find.byType(AccountAuthenticationScreen), findsOneWidget);
+  });
+
+  testWidgets('a rejected username shows at its field and clears on edit', (
+    tester,
+  ) async {
+    final s = lookupAppLocalizations(const Locale('en'));
+    var calls = 0;
+    await _mount(
+      tester,
+      handler: (request) {
+        calls++;
+        return _response({'error': 'username_unavailable'}, 409);
+      },
+    );
+    await _tap(tester, 'mode-signup');
+    await _credentials(tester);
+    await _enter(tester, 'confirm-password', _password);
+    await _enter(tester, 'signup-code', 'i' * 43);
+    await _tap(tester, 'submit');
+    expect(calls, 1);
+    final field = find.ancestor(
+      of: _key('username'),
+      matching: find.byType(AppTextField),
+    );
+    expect(
+      find.descendant(of: field, matching: find.text(s.usernameError)),
+      findsOneWidget,
+    );
+    // The format hint stays below the error.
+    expect(
+      find.descendant(of: field, matching: find.text(s.usernameHint)),
+      findsOneWidget,
+    );
+    expect(find.byType(ErrorNotice), findsNothing);
+    await _enter(tester, 'username', 'native_user_2');
+    expect(find.text(s.usernameError), findsNothing);
+    expect(calls, 1);
+  });
+
+  testWidgets(
+    'removing the app cancels pending authentication without a disposal notification',
+    (tester) async {
+      final response = Completer<http.Response>();
+      final repository = await _mount(tester, handler: (_) => response.future);
+      await _credentials(tester);
+      await _tap(tester, 'submit', settle: false);
+      await tester.pumpWidget(const SizedBox.shrink());
+      response.complete(_response(_tokens()));
+      await tester.pumpAndSettle();
+      expect(repository.profile, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('account invalidation discards the registration codes', (
+    tester,
+  ) async {
+    final repository = await _mount(
+      tester,
+      handler: (request) {
+        if (request.url.path == '/v1/auth/logout') {
+          return _response({'ok': true});
+        }
+        return _response({..._tokens(), 'recoveryCodes': _codes});
+      },
+    );
+    await _tap(tester, 'mode-signup');
+    await _credentials(tester);
+    await _enter(tester, 'confirm-password', _password);
+    await _enter(tester, 'signup-code', 'i' * 43);
+    await _tap(tester, 'submit');
+    expect(_key('recovery-codes'), findsOneWidget);
+    await repository.logout();
+    await tester.pumpAndSettle();
+    expect(_key('recovery-codes'), findsNothing);
+    expect(_key('mode-signup'), findsOneWidget);
+    expect(
+      find.text(
+        lookupAppLocalizations(const Locale('en')).authenticationRequired,
+      ),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('ORIGINAL PAGE'), findsOneWidget);
+  });
+
+  for (final mode in ['signup', 'reset']) {
+    testWidgets(
+      'unknown $mode result clears secrets and cannot be resubmitted',
+      (tester) async {
+        var calls = 0;
+        await _mount(
+          tester,
+          handler: (request) {
+            calls++;
+            throw http.ClientException('synthetic transport failure');
+          },
+        );
+        await _tap(tester, 'mode-$mode');
+        await _credentials(tester);
+        await _enter(tester, 'confirm-password', _password);
+        await _enter(
+          tester,
+          mode == 'signup' ? 'signup-code' : 'recovery',
+          'r' * 43,
+        );
+        await _tap(tester, 'submit');
+        expect(calls, 1);
+        // The way back shows right below the result, not past the bottom.
+        expect(
+          tester.getRect(_key('mode-login')).bottom,
+          lessThanOrEqualTo(
+            tester.view.physicalSize.height / tester.view.devicePixelRatio,
+          ),
+        );
+        expect(
+          tester.widget<LiquidGlassButton>(_key('submit')).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<TextFormField>(_key('password')).controller!.text,
+          isEmpty,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(OutcomeBanner),
+            matching: find.text(
+              mode == 'signup'
+                  ? lookupAppLocalizations(const Locale('en')).signupUnknown
+                  : lookupAppLocalizations(const Locale('en')).resetUnknown,
+            ),
+          ),
+          findsOneWidget,
+        );
+        await _tap(tester, 'mode-login');
+        expect(_key('confirm-password'), findsNothing);
+        expect(
+          tester.widget<TextFormField>(_key('username')).controller!.text,
+          'native_user',
+        );
+        expect(calls, 1);
+      },
+    );
+  }
+
+  testWidgets('password reset returns to native login without signing in', (
+    tester,
+  ) async {
+    final repository = await _mount(
+      tester,
+      handler: (request) {
+        expect(request.url.path, '/v1/auth/native/reset');
+        final body = jsonDecode(request.body) as Map;
+        expect(body['recoveryCode'], 'r' * 32);
+        expect(body['password'], _password);
+        return _response({'ok': true});
+      },
+    );
+    await _tap(tester, 'mode-reset');
+    await _credentials(tester);
+    await _enter(tester, 'confirm-password', _password);
+    await _enter(tester, 'recovery', 'r' * 32);
+    await _tap(tester, 'submit');
+    expect(repository.profile, isNull);
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).resetDone),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<TextFormField>(_key('password')).controller!.text,
+      isEmpty,
+    );
+    expect(_key('mode-signup'), findsOneWidget);
+  });
+
+  testWidgets(
+    'registration follows server policy without a fixed invitation requirement',
+    (tester) async {
+      Map<String, Object?>? sent;
+      await _mount(
+        tester,
+        policy: const NativeAuthConfig(
+          signupEnabled: true,
+          signupRequiresCode: false,
+        ),
+        handler: (request) {
+          sent = Map<String, Object?>.from(jsonDecode(request.body) as Map);
+          return _response({..._tokens(), 'recoveryCodes': _codes});
+        },
+      );
+      await _tap(tester, 'mode-signup');
+      expect(_key('signup-code'), findsNothing);
+      await _credentials(tester);
+      await _enter(tester, 'confirm-password', _password);
+      await _tap(tester, 'submit');
+      expect(sent?.containsKey('signupCode'), isFalse);
+    },
+  );
+
+  testWidgets('closed registration still permits login and password reset', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      policy: const NativeAuthConfig(
+        signupEnabled: false,
+        signupRequiresCode: true,
+      ),
+    );
+    expect(_key('mode-signup'), findsNothing);
+    expect(_key('mode-reset'), findsOneWidget);
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).signupDisabled),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'old service shows a native upgrade notice instead of a web login',
+    (tester) async {
+      await _mount(tester, configError: 'not_found');
+      expect(
+        find.text(lookupAppLocalizations(const Locale('en')).serviceUpdate),
+        findsOneWidget,
+      );
+      expect(_key('password'), findsNothing);
+      expect(find.byType(AccountAuthenticationScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets('HTTP 429 displays rate-limit guidance without retrying login', (
+    tester,
+  ) async {
+    var calls = 0;
+    final repository = await _mount(
+      tester,
+      handler: (request) {
+        calls++;
+        return _response({'error': 'Rate limit exceeded'}, 429);
+      },
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    expect(repository.error, 'request_failed');
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).rateError),
+      findsOneWidget,
+    );
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).requestError),
+      findsNothing,
+    );
+    await tester.pump(const Duration(seconds: 30));
+    expect(calls, 1);
+    expect(repository.profile, isNull);
+  });
+
+  for (final locale in [
+    const Locale('en'),
+    const Locale('zh'),
+    const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+    const Locale('ja'),
+  ]) {
+    for (final theme in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets(
+        'native form fits ${locale.toLanguageTag()} ${theme.name} with keyboard and large text',
+        (tester) async {
+          tester.view.physicalSize = const Size(390, 844);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await _mount(tester, locale: locale, theme: theme);
+          await _credentials(tester);
+          final passwordField = tester.widget<TextField>(
+            find.descendant(
+              of: _key('password'),
+              matching: find.byType(TextField),
+            ),
+          );
+          expect(passwordField.obscureText, isTrue);
+          expect(passwordField.autofillHints, contains(AutofillHints.password));
+          tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(_key('submit'));
+          expect(
+            tester.getBottomLeft(_key('submit')).dy,
+            lessThanOrEqualTo(534),
+          );
+          expect(tester.takeException(), isNull);
+          tester.view.resetViewInsets();
+          await tester.pumpAndSettle();
+          await _tap(tester, 'mode-signup');
+          await tester.ensureVisible(_key('signup-code'));
+          expect(tester.takeException(), isNull);
+          await _tap(tester, 'mode-login');
+          await _tap(tester, 'mode-reset');
+          await tester.ensureVisible(_key('recovery'));
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+}

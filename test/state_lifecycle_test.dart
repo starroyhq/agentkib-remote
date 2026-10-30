@@ -1,19 +1,20 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/account/account_scope.dart';
-import 'package:agentkib_mobile/account/account_screen.dart';
-import 'package:agentkib_mobile/account/account_strings.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/ui/common.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/account/account_scope.dart';
+import 'package:agentkib_remote/account/account_screen.dart';
+import 'package:agentkib_remote/account/account_strings.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fakes.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 class _Account extends AccountRepository {
   _Account()
@@ -21,8 +22,7 @@ class _Account extends AccountRepository {
         config: AppConfig(
           apiOrigin: Uri.https('api.example.test'),
           accountOrigin: Uri.https('account.example.test'),
-          clientId: 'agentkib-mobile-ios',
-          callback: Uri.parse('com.agentkib.mobile://auth/callback'),
+          clientId: 'agentkib-remote-ios',
         ),
         store: MemorySecrets(),
       ) {
@@ -53,7 +53,7 @@ class _Account extends AccountRepository {
         {
           'id': 'session-a',
           'kind': 'mobile',
-          'clientId': 'agentkib-mobile-ios-dev',
+          'clientId': 'agentkib-remote-ios-dev',
           'createdAt': 1000,
           'expiresAt': 2000,
           'current': true,
@@ -244,36 +244,69 @@ void main() {
         const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
         const Locale('ja'),
       ]) {
-        final s = AccountStrings(locale);
+        final s = lookupAppLocalizations(locale);
         expect(
-          s.session({
+          s.sessionClient({
             'kind': 'mobile',
-            'clientId': 'agentkib-mobile-android-dev',
+            'clientId': 'agentkib-remote-android-dev',
           }),
           contains('Android'),
         );
-        expect(s.event('device_revoked'), isNot('event_device_revoked'));
-        expect(s.event('future-type'), s('unknown'));
+        expect(s.accountEvent('device_revoked'), isNot('event_device_revoked'));
+        expect(s.accountEvent('future-type'), s.unknown);
       }
     },
   );
   testWidgets(
     'account session snapshots disappear immediately when identity changes',
     (tester) async {
-      final account = _Account();
+      final account = _Account()
+        ..list = Future.value([
+          {
+            'id': 'session-a',
+            'kind': 'mobile',
+            'clientId': 'agentkib-remote-ios-dev',
+            'createdAt': 1000,
+            'expiresAt': 2000,
+            'current': true,
+          },
+          {
+            'id': 'session-b',
+            'kind': 'web',
+            'createdAt': 1000,
+            'expiresAt': 2000,
+            'current': false,
+          },
+        ]);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [accountProvider.overrideWith((ref) => account)],
-          child: const MaterialApp(home: AccountListScreen(sessions: true)),
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: AccountListScreen(sessions: true),
+          ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('iOS app · Current'), findsOneWidget);
+      expect(find.text('iOS app'), findsOneWidget);
+      expect(find.text('Current'), findsOneWidget);
+      // This device's own session cannot revoke itself here.
+      expect(
+        find.byKey(const ValueKey('session-revoke-session-a')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('session-revoke-session-b')),
+        findsOneWidget,
+      );
       account.change('account_b');
       await tester.pump();
-      expect(find.text('iOS app · Current'), findsNothing);
-      expect(find.text('Please sign in again.'), findsOneWidget);
-      expect(find.byIcon(Icons.logout), findsNothing);
+      expect(find.text('iOS app'), findsNothing);
+      expect(find.text('Please sign in again'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('session-revoke-session-b')),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -284,6 +317,7 @@ void main() {
     final identity = AccountIdentity(account);
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -306,7 +340,7 @@ void main() {
     account.change(null);
     await tester.pumpAndSettle();
     expect(find.text('synthetic-setup-key'), findsNothing);
-    expect(find.text('Please sign in again.'), findsOneWidget);
+    expect(find.text('Please sign in again'), findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

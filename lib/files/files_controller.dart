@@ -1,4 +1,5 @@
 import 'package:agentkib_client/agentkib_client.dart';
+import 'diff.dart';
 import 'host_content_scope.dart';
 
 class FileWorkspacesController extends HostContentScope {
@@ -48,6 +49,16 @@ class FilesController extends HostContentScope {
   List<ArtifactEntry> artifacts = [];
   String? cursor;
   GitDiff? patch;
+
+  /// The files of [patch].
+  List<DiffFile> diffFiles = const [];
+
+  /// When the last diff arrived. Set with a null [patch], the workspace is
+  /// not a Git repository.
+  DateTime? diffAt;
+
+  /// When the last folder listing or artifact page arrived.
+  DateTime? entriesAt;
   bool busy = false;
   int _request = 0;
   @override
@@ -57,6 +68,9 @@ class FilesController extends HostContentScope {
     artifacts = [];
     cursor = null;
     patch = null;
+    diffFiles = const [];
+    diffAt = null;
+    entriesAt = null;
     busy = false;
     error = null;
   }
@@ -90,7 +104,10 @@ class FilesController extends HostContentScope {
       workspaceId,
       directoryId: directoryId,
     );
-    if (await _accept(request)) listing = result;
+    if (await _accept(request)) {
+      listing = result;
+      entriesAt = DateTime.now();
+    }
   });
   Future<void> loadArtifacts({bool more = false}) => _load((request) async {
     if (sessionId == null || more && cursor == null) return;
@@ -109,12 +126,20 @@ class FilesController extends HostContentScope {
           entry.id: entry,
       }.values.toList();
       cursor = result.nextCursor;
+      entriesAt = DateTime.now();
     }
   });
-  Future<void> loadDiff({String kind = 'worktree', String? oid}) =>
-      _load((request) async {
-        patch = null;
-        final result = await client!.diff(workspaceId, kind: kind, oid: oid);
-        if (await _accept(request)) patch = result;
-      });
+  Future<void> loadDiff({String kind = 'worktree', String? oid}) => _load((
+    request,
+  ) async {
+    patch = null;
+    diffFiles = const [];
+    diffAt = null;
+    final result = await client!.diff(workspaceId, kind: kind, oid: oid);
+    if (await _accept(request)) {
+      patch = result;
+      diffFiles = result == null ? const [] : parseUnifiedDiff(result.patch);
+      diffAt = DateTime.now();
+    }
+  });
 }

@@ -1,15 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:http/http.dart' as http;
 import '../core/config.dart';
 import '../core/secret_store.dart';
 
 typedef Json = Map<String, Object?>;
-typedef AuthenticationBrowser = Future<String> Function(Uri url, String scheme);
 
 class AccountException implements Exception {
   const AccountException(this.code, {this.status = 0, this.uncertain = false});
@@ -18,6 +15,14 @@ class AccountException implements Exception {
   final bool uncertain;
   @override
   String toString() => code;
+}
+
+class NativeAuthConfig {
+  const NativeAuthConfig({
+    required this.signupEnabled,
+    required this.signupRequiresCode,
+  });
+  final bool signupEnabled, signupRequiresCode;
 }
 
 class AccountProfile {
@@ -88,24 +93,18 @@ class AccountRepository extends ChangeNotifier {
     required this.config,
     required this.store,
     http.Client? client,
-    AuthenticationBrowser? browser,
-  }) : _client = client ?? http.Client(),
-       _browser = browser ?? _systemBrowser {
+  }) : _client = client ?? http.Client() {
     final suffix = config.development ? '-dev' : '';
-    final callback =
-        'com.agentkib.mobile${config.development ? '.dev' : ''}://auth/callback';
     if (![
-          'agentkib-mobile-ios$suffix',
-          'agentkib-mobile-android$suffix',
-        ].contains(config.clientId) ||
-        config.callback.toString() != callback) {
-      throw ArgumentError('Invalid mobile authentication configuration');
+      'agentkib-remote-ios$suffix',
+      'agentkib-remote-android$suffix',
+    ].contains(config.clientId)) {
+      throw ArgumentError('Invalid remote authentication configuration');
     }
   }
   final AppConfig config;
   final SecretStore store;
   final http.Client _client;
-  final AuthenticationBrowser _browser;
   AccountProfile? profile;
   bool busy = false;
   bool uncertain = false;
@@ -116,23 +115,19 @@ class AccountRepository extends ChangeNotifier {
   int? _refreshGeneration;
   Future<void> _storageTail = Future<void>.value();
   int _generation = 0;
+  int _sessionGeneration = 0;
+  int _operationTicket = 0;
+  int? _authenticationGeneration;
+
   /// Binds UI dialogs and private snapshots across even same-account relogins.
   int get identityGeneration => _generation;
+
+  /// A failed/canceled credential attempt is not an account identity change.
+  /// Restoring or rotating the same saved login also retains this boundary.
+  int get sessionGeneration => _sessionGeneration;
   bool _disposed = false;
   String get _storageKey =>
       'account.v1.${sha256.convert(utf8.encode('${config.apiOrigin}|${config.clientId}'))}';
-
-  static Future<String> _systemBrowser(Uri url, String scheme) =>
-      FlutterWebAuth2.authenticate(
-        url: url.toString(),
-        callbackUrlScheme: scheme,
-      );
-  static String _random() {
-    final random = Random.secure();
-    return base64UrlEncode(
-      List<int>.generate(32, (_) => random.nextInt(256)),
-    ).replaceAll('=', '');
-  }
 
   static bool _validToken(Object? token) =>
       token is String && RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(token);
@@ -193,73 +188,207 @@ class AccountRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> login() => _run(() async {
-    if (_accessToken != null || _refreshToken != null || profile != null) {
-      throw const AccountException('account_already_signed_in');
-    }
-    final generation = ++_generation;
-    final verifier = _random(), state = _random();
-    final challenge = base64UrlEncode(
-      sha256.convert(ascii.encode(verifier)).bytes,
-    ).replaceAll('=', '');
-    final query = Uri(
-      queryParameters: {
-        'clientId': config.clientId,
-        'redirectUri': config.callback.toString(),
-        'state': state,
-        'codeChallenge': challenge,
-      },
-    ).query;
-    String result;
+  Future<NativeAuthConfig> nativeAuthConfig() async {
+    Json data;
     try {
-      result = await _browser(
-        config.accountOrigin.replace(fragment: '/native?$query'),
-        config.callback.scheme,
+      data = await _nativeRequest(
+        'GET',
+        '/v1/auth/native/config',
+        queryParameters: {'clientId': config.clientId},
       );
-    } catch (_) {
-      _checkIdentity(generation);
+    } on AccountException catch (error) {
+      // Older services route unknown account paths through the web auth gate,
+      // or a web fallback. This capability read carries no account credentials.
+      if ((error.status == 403 && error.code == 'origin_denied') ||
+          (error.status == 401 && error.code == 'authentication_required') ||
+          (error.code == 'response_unknown' &&
+              error.status >= 200 &&
+              error.status < 300)) {
+        throw const AccountException('native_auth_unavailable');
+      }
       rethrow;
     }
-    _checkIdentity(generation);
-    Uri uri;
-    try {
-      uri = Uri.parse(result);
-    } on FormatException {
-      throw const AccountException('invalid_callback');
+    final signup = data['signup'];
+    if (data['nativePasswordAuth'] != true ||
+        signup is! Map ||
+        signup['enabled'] is! bool ||
+        signup['requiresCode'] is! bool) {
+      throw const AccountException('native_auth_unavailable');
     }
-    if (result.split('?').first != config.callback.toString() ||
-        uri.hasFragment ||
-        uri.queryParametersAll['state']?.length != 1 ||
-        uri.queryParameters['state'] != state ||
-        uri.queryParametersAll['code']?.length != 1 ||
-        !_validToken(uri.queryParameters['code']) ||
-        uri.queryParameters.keys.any(
-          (key) => !['code', 'state'].contains(key),
-        )) {
-      throw const AccountException('invalid_callback');
-    }
-    final data = await _request(
-      'POST',
-      '/v1/auth/token',
-      body: {
-        'grantType': 'authorization_code',
-        'clientId': config.clientId,
-        'code': uri.queryParameters['code'],
-        'codeVerifier': verifier,
-        'redirectUri': config.callback.toString(),
-      },
-      authenticated: false,
+    return NativeAuthConfig(
+      signupEnabled: signup['enabled'] as bool,
+      signupRequiresCode: signup['requiresCode'] as bool,
     );
+  }
+
+  Future<void> login({
+    required String username,
+    required String password,
+    String? totp,
+    String? recoveryCode,
+  }) => _authenticate((generation) async {
+    if (totp != null &&
+        totp.isNotEmpty &&
+        recoveryCode != null &&
+        recoveryCode.isNotEmpty) {
+      throw const AccountException('invalid_credentials');
+    }
+    final data = await _nativeRequest(
+      'POST',
+      '/v1/auth/native/login',
+      body: {
+        'clientId': config.clientId,
+        'username': username,
+        'password': password,
+        if (totp != null && totp.isNotEmpty) 'totp': totp,
+        if (recoveryCode != null && recoveryCode.isNotEmpty)
+          'recoveryCode': recoveryCode,
+      },
+    );
+    await _acceptAuthenticationTokens(data, generation);
+  });
+
+  Future<List<String>> signup({
+    required String username,
+    required String password,
+    String? signupCode,
+  }) => _authenticate((generation) async {
+    final data = await _nativeRequest(
+      'POST',
+      '/v1/auth/native/signup',
+      body: {
+        'clientId': config.clientId,
+        'username': username,
+        'password': password,
+        if (signupCode != null && signupCode.isNotEmpty)
+          'signupCode': signupCode,
+      },
+    );
+    // A successful registration may already exist even when the response is
+    // incomplete. Never install a login that cannot show its recovery codes.
+    final codes = data['recoveryCodes'];
+    if (codes is! List ||
+        codes.length != 10 ||
+        codes.any(
+          (code) =>
+              code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code),
+        ) ||
+        codes.toSet().length != codes.length) {
+      throw const AccountException('response_unknown', uncertain: true);
+    }
     try {
-      await _acceptTokens(data, generation);
-    } catch (_) {
-      _checkIdentity(generation);
-      // A storage write can fail after committing; do not leave an apparently
-      // failed login that silently resumes on the next launch.
-      await _clear();
-      rethrow;
+      await _acceptAuthenticationTokens(data, generation);
+    } catch (error) {
+      if (error is AccountException && error.code == 'identity_changed') {
+        rethrow;
+      }
+      throw AccountException(
+        error is AccountException ? error.code : 'response_unknown',
+        status: error is AccountException ? error.status : 0,
+        uncertain: true,
+      );
+    }
+    return List<String>.from(codes);
+  });
+
+  Future<void> resetPassword({
+    required String username,
+    required String password,
+    required String recoveryCode,
+  }) => _authenticate((_) async {
+    final data = await _nativeRequest(
+      'POST',
+      '/v1/auth/native/reset',
+      body: {
+        'clientId': config.clientId,
+        'username': username,
+        'password': password,
+        'recoveryCode': recoveryCode,
+      },
+    );
+    if (data['ok'] != true) {
+      throw const AccountException('response_unknown', uncertain: true);
     }
   });
+
+  Future<T> _authenticate<T>(Future<T> Function(int generation) action) =>
+      _run(() async {
+        if (_accessToken != null || _refreshToken != null || profile != null) {
+          throw const AccountException('account_already_signed_in');
+        }
+        final generation = ++_generation;
+        _authenticationGeneration = generation;
+        try {
+          return await action(generation);
+        } finally {
+          if (_authenticationGeneration == generation) {
+            _authenticationGeneration = null;
+          }
+        }
+      });
+
+  /// Discard an unfinished authentication only. An accepted login (including a
+  /// signup whose recovery codes are being shown) is retained on route disposal.
+  Future<void> cancelAuthentication() async {
+    if (_authenticationGeneration == null || profile != null) return;
+    ++_generation;
+    _authenticationGeneration = null;
+    ++_operationTicket;
+    busy = false;
+    error = null;
+    // Route disposal invalidates identity immediately, but listeners may still
+    // be unmounting in the same frame. Notify after that teardown completes.
+    scheduleMicrotask(_changed);
+    // This deletion is queued before any new login's write, including when a
+    // canceled write is already in flight. Its late result cannot sign in.
+    try {
+      await _deleteStoredLogin();
+    } on AccountException catch (failure) {
+      // Route disposal cannot await a user-visible error. Expose the cleanup
+      // failure through the repository, without disturbing an accepted identity.
+      // A newer pending login still shares this storage; its successful write
+      // will replace any remaining credential and clear this error.
+      if (!_disposed && profile == null) {
+        error = failure.code;
+        _changed();
+      }
+    }
+  }
+
+  Future<Json> _nativeRequest(
+    String method,
+    String path, {
+    Json? body,
+    Map<String, String>? queryParameters,
+  }) async {
+    try {
+      return await _request(
+        method,
+        path,
+        body: body,
+        queryParameters: queryParameters,
+        authenticated: false,
+      );
+    } on AccountException catch (error) {
+      if ([404, 405, 501].contains(error.status)) {
+        throw const AccountException('native_auth_unavailable');
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _acceptAuthenticationTokens(Json data, int generation) async {
+    try {
+      await _acceptTokens(data, generation, newSession: true);
+    } catch (failure) {
+      _checkIdentity(generation);
+      // A storage write can fail after committing. Clear it or invalidate the
+      // saved value before reporting a failed login.
+      await _clear();
+      if (failure is AccountException) rethrow;
+      throw const AccountException('invalid_response');
+    }
+  }
 
   Future<void> refresh() => _run(() async {
     final generation = _generation;
@@ -343,6 +472,7 @@ class AccountRepository extends ChangeNotifier {
   Future<T> _run<T>(Future<T> Function() action) async {
     if (_disposed) throw const AccountException('identity_changed');
     if (busy) throw const AccountException('request_in_progress');
+    final ticket = ++_operationTicket;
     busy = true;
     error = null;
     _changed();
@@ -350,6 +480,7 @@ class AccountRepository extends ChangeNotifier {
       return await action();
     } catch (e) {
       if (!_disposed &&
+          ticket == _operationTicket &&
           !(e is AccountException && e.code == 'identity_changed')) {
         error = e is AccountException ? e.code : 'request_failed';
         if (e is AccountException && e.uncertain && profile != null) {
@@ -358,8 +489,10 @@ class AccountRepository extends ChangeNotifier {
       }
       rethrow;
     } finally {
-      busy = false;
-      _changed();
+      if (ticket == _operationTicket) {
+        busy = false;
+        _changed();
+      }
     }
   }
 
@@ -414,7 +547,11 @@ class AccountRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> _acceptTokens(Json data, int generation) async {
+  Future<void> _acceptTokens(
+    Json data,
+    int generation, {
+    bool newSession = false,
+  }) async {
     _checkIdentity(generation);
     final access = data['accessToken'],
         refresh = data['refreshToken'],
@@ -452,7 +589,9 @@ class AccountRepository extends ChangeNotifier {
     _refreshToken = refresh as String;
     _expiresAt = DateTime.now().add(Duration(seconds: expires.toInt()));
     profile = next;
+    if (newSession) ++_sessionGeneration;
     uncertain = false;
+    error = null;
     _changed();
   }
 
@@ -460,6 +599,7 @@ class AccountRepository extends ChangeNotifier {
     String method,
     String path, {
     Json? body,
+    Map<String, String>? queryParameters,
     bool authenticated = true,
   }) async {
     if (!RegExp(r'^/v1/(auth|account)(/|$)').hasMatch(path) ||
@@ -476,8 +616,10 @@ class AccountRepository extends ChangeNotifier {
     if (authenticated) await _ensureToken(generation);
     _checkIdentity(generation);
     final sentToken = _accessToken;
-    final request = http.Request(method, config.apiOrigin.resolve(path))
-      ..followRedirects = false;
+    final request = http.Request(
+      method,
+      config.apiOrigin.resolve(path).replace(queryParameters: queryParameters),
+    )..followRedirects = false;
     request.headers['Accept'] = 'application/json';
     if (authenticated) request.headers['Authorization'] = 'Bearer $sentToken';
     if (body != null) {
@@ -548,6 +690,7 @@ class AccountRepository extends ChangeNotifier {
 
   Future<void> _clear() async {
     ++_generation;
+    ++_sessionGeneration;
     _accessToken = null;
     _refreshToken = null;
     profile = null;
@@ -555,8 +698,25 @@ class AccountRepository extends ChangeNotifier {
     uncertain = false;
     error = null;
     _changed();
-    await _storage(() => store.delete(_storageKey));
+    await _deleteStoredLogin();
   }
+
+  Future<void> _deleteStoredLogin() => _storage(() async {
+    try {
+      await store.delete(_storageKey);
+    } catch (_) {
+      // A failed delete can leave a completed credential write behind. Reuse
+      // the existing rotation marker so startup never treats it as a login.
+      // If both operations fail we cannot promise durable deletion; report the
+      // failure even when this fallback succeeds rather than claiming success.
+      try {
+        await store.write(_storageKey, jsonEncode({'rotating': true}));
+      } catch (_) {
+        throw const AccountException('secure_storage_unavailable');
+      }
+      throw const AccountException('secure_storage_unavailable');
+    }
+  });
 
   @override
   void dispose() {

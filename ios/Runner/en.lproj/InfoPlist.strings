@@ -1,3 +1,3 @@
-"NSCameraUsageDescription" = "Scan a computer pairing code or take a photo to send to a conversation.";
-"NSPhotoLibraryUsageDescription" = "Choose photos to send to a conversation on your computer.";
-"NSLocalNetworkUsageDescription" = "Connect to your AgentKib computer on the local network after your confirmation.";
+"NSCameraUsageDescription" = "Scan a computer pairing code or take a photo to send to a conversation";
+"NSPhotoLibraryUsageDescription" = "Choose photos to send to a conversation on your computer";
+"NSLocalNetworkUsageDescription" = "Connect to your AgentKib computer on the local network after your confirmation";

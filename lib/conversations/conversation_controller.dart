@@ -3,19 +3,65 @@ import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import '../hosts/host_repository.dart';
+import '../core/diagnostics.dart';
+
+enum ComposerAvailability {
+  ended,
+  verifying,
+  loading,
+  reconnecting,
+  readOnlyProtocol,
+  readOnlyHost,
+  readOnlyPermission,
+  submitting,
+  resolving,
+  uploading,
+  invalidAttachments,
+  compacting,
+  awaitingApproval,
+  awaitingAnswer,
+  running,
+  unavailable,
+  ready,
+}
+
+class ConversationReadingPosition {
+  bool followLatest = true;
+  String? itemId, historyCacheEpoch;
+  double viewportOffset = 0, scrollOffset = 0;
+  void reset() {
+    followLatest = true;
+    itemId = historyCacheEpoch = null;
+    viewportOffset = scrollOffset = 0;
+  }
+}
 
 /// A page can never regain an authorization once its original identity ended.
 class ConversationController extends ChangeNotifier {
-  ConversationController(this.host, this.session)
-    : client = host.client!,
-      hostGeneration = host.generation,
-      _bootId = host.access?.bootId,
-      _deviceId = host.access?.device?.id,
-      _historyScope = host.access?.historySearchScope {
+  /// With [loadHistory] false the controller reads only the live state and
+  /// its pending controls, for acting on approvals and questions away from
+  /// the conversation; it never loads messages or settings.
+  ///
+  /// [watch] 为 false 时不打开这个会话的事件流（电脑对每台设备只给两条流，
+  /// 留给目录和正在看的会话）：[initialize] 读一次实时状态，之后由所有者在
+  /// 电脑报告变化时调用 [refreshLive] 重读。读到的状态即视为已连接，审批与
+  /// 回答仍走同一条控制路径：请求 ID、boot ID、期望 revision 与待确认控制存储。
+  ConversationController(
+    this.host,
+    this.session, {
+    this.loadHistory = true,
+    this.watch = true,
+  }) : client = host.client!,
+       hostGeneration = host.generation,
+       _bootId = host.access?.bootId,
+       _deviceId = host.access?.device?.id,
+       _routeRecovery = host.routeRecovery,
+       _historyScope = host.access?.historySearchScope {
     host.addListener(_hostChanged);
   }
   final HostRepository host;
   final SessionSummary session;
+  final bool loadHistory, watch;
   final AgentKibClient client;
   final int hostGeneration;
   final String? _bootId, _deviceId;
@@ -25,6 +71,92 @@ class ConversationController extends ChangeNotifier {
   List<ConversationItem> get items => history.items;
   LiveState? live;
   SessionCapabilities? capabilities;
+  SessionSettings? settings;
+
+  /// Composer-only projection. Wire settings are lazy models and may contain
+  /// malformed optional fields; none of those getters may escape into build.
+  SessionSettings? get effectiveSettings {
+    if (!valid || live == null) return null;
+    try {
+      final embedded = _projectSettings(live!.settings);
+      if (embedded != null) return embedded;
+    } on FormatException {
+      // A malformed optional live projection cannot hide a valid HTTP read.
+    } on TypeError {
+      // Treat unknown wire shapes as unavailable, never as writable defaults.
+    }
+    try {
+      return _projectSettings(settings);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
+  SessionSettings? _projectSettings(SessionSettings? value) {
+    if (value == null ||
+        value.sessionId != session.id ||
+        value.revision != live?.revision) {
+      return null;
+    }
+    final current = value.current;
+    return SessionSettings.fromJson({
+      'sessionId': value.sessionId,
+      'revision': value.revision,
+      'available': value.available,
+      'applicationStatus': value.applicationStatus,
+      'current': {'modelId': current.modelId, 'effort': current.effort},
+    });
+  }
+
+  /// Optional usage reports must not make the conversation unrenderable.
+  ContextUsage? get effectiveUsage {
+    if (!valid || live == null) return null;
+    try {
+      final direct = _projectUsage(live!.usage);
+      if (direct != null) return direct;
+    } on FormatException {
+      // A settings report can still be usable if the direct report is not.
+    } on TypeError {
+      // Unknown wire shapes remain unavailable.
+    }
+    try {
+      return _projectUsage(live!.settings?.usage);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
+  ContextUsage? _projectUsage(ContextUsage? value) {
+    if (value == null) return null;
+    final updatedAt = value.optionalString('updatedAt');
+    if (updatedAt != null && updatedAt.length > 128) {
+      throw const FormatException('Invalid usage timestamp');
+    }
+    final percent = value.percent;
+    if (percent != null && !percent.isFinite) {
+      throw const FormatException('Invalid usage percent');
+    }
+    return ContextUsage.fromJson({
+      'available': value.available,
+      'state': value.state,
+      'reason': value.reason,
+      'usedTokens': value.usedTokens,
+      'contextWindow': value.contextWindow,
+      'totalTokens': value.totalTokens,
+      'percent': percent,
+      'reportGeneration': value.reportGeneration,
+      'reportId': value.reportId,
+      'updatedAt': updatedAt,
+    });
+  }
+
+  final readingPosition = ConversationReadingPosition();
+  final invalidAttachmentIds = <String>{};
+  bool _initialized = false;
   List<PendingControl> pending = [];
   List<UploadedAttachment> attachments = [];
   List<HistoryReference> references = [];
@@ -48,19 +180,97 @@ class ConversationController extends ChangeNotifier {
       connected = false,
       resolvingReferences = false;
   bool _disposed = false, _ended = false, _suspended = false;
+  bool _resumeRequested = false, _resumeRetryPending = false;
+  Future<void>? _resumeFlight;
+  int _resumeEpoch = 0;
+  int _routeRecovery;
   int _loadEpoch = 0,
       _referenceEpoch = 0,
       _capabilityEpoch = 0,
+      _settingsEpoch = 0,
       _historyReloadEpoch = 0;
   Future<void>? _historyReloadFlight;
   Object? _referenceFlight;
   CancellationToken? uploadCancellation;
   double? uploadProgress;
   String _draftText = '';
-  _SentDraft? _uncertainSend;
+  _SubmittedDraft? _uncertainSend;
   int draftAcknowledgement = 0;
   String? acknowledgedDraft;
   bool get hasUncertainSend => _uncertainSend != null;
+  String get draftText => _draftText;
+  bool get suspended => _suspended;
+  bool get hasDraft =>
+      _draftText.isNotEmpty ||
+      attachments.isNotEmpty ||
+      references.isNotEmpty ||
+      resourceIds.isNotEmpty;
+  ComposerAvailability get composerAvailability {
+    if (!valid) return ComposerAvailability.ended;
+    if (pending.isNotEmpty || hasUncertainSend) {
+      return ComposerAvailability.verifying;
+    }
+    if (loading) return ComposerAvailability.loading;
+    if (!client.supportsControl) return ComposerAvailability.readOnlyProtocol;
+    if (host.access?.experimentalEnabled != true) {
+      return ComposerAvailability.readOnlyHost;
+    }
+    if (host.access?.device?.send != true) {
+      return ComposerAvailability.readOnlyPermission;
+    }
+    if (_suspended ||
+        !connected ||
+        client.routeState == ConnectionRouteState.recovering) {
+      return ComposerAvailability.reconnecting;
+    }
+    if (acting) return ComposerAvailability.submitting;
+    if (resolvingReferences) return ComposerAvailability.resolving;
+    if (uploadCancellation != null) return ComposerAvailability.uploading;
+    if (invalidAttachmentIds.isNotEmpty) {
+      return ComposerAvailability.invalidAttachments;
+    }
+    if (live?.activity == 'compacting') return ComposerAvailability.compacting;
+    if (live?.approvals.isNotEmpty == true) {
+      return ComposerAvailability.awaitingApproval;
+    }
+    if (live?.questions.isNotEmpty == true) {
+      return ComposerAvailability.awaitingAnswer;
+    }
+    if (live != null && live?.status != 'idle') {
+      return ComposerAvailability.running;
+    }
+    return canSend
+        ? ComposerAvailability.ready
+        : ComposerAvailability.unavailable;
+  }
+
+  bool canSubmitDraft(String operation) {
+    if (uploadCancellation != null || invalidAttachmentIds.isNotEmpty) {
+      return false;
+    }
+    if (operation == 'send') return canSend;
+    if (!{'steer', 'queue-add'}.contains(operation) ||
+        !canControl ||
+        !['codex', 'claude-code'].contains(session.agent) ||
+        host.access?.device?.advancedControl != true ||
+        capabilities?.sessionId != session.id ||
+        capabilities?.allows(operation) != true) {
+      return false;
+    }
+    if (operation == 'steer') {
+      return live?.turnId != null && live?.activity != 'compacting';
+    }
+    return session.agent != 'codex' || live?.status == 'running';
+  }
+
+  /// History can be evicted independently of drafts and uncertain submissions.
+  void evictHistory() {
+    if (!_suspended) return;
+    history.clear();
+    streamText = '';
+    readingPosition.reset();
+  }
+
   bool _matches(Access? access) =>
       access?.approved == true &&
       access?.bootId == _bootId &&
@@ -71,11 +281,61 @@ class ConversationController extends ChangeNotifier {
       !client.isClosed &&
       _matches(host.access) &&
       _matches(client.accessState);
-  bool get valid => !_disposed && !_ended && _sameIdentity;
+  bool get valid =>
+      !_disposed &&
+      !_ended &&
+      _sameIdentity &&
+      isSessionVisible(session) &&
+      !host.isSessionExcluded(session.id);
+  void reportResumeFailure(Object failure) {
+    if (!valid) return;
+    error = failure;
+    _changed();
+  }
+
+  /// Kept separate from suspension: an off-page draft must never reopen SSE,
+  /// while a visible page awaiting network recovery should resume itself.
+  Future<void> resume() {
+    if (!valid) return Future<void>.value();
+    if (_resumeFlight != null) return _resumeFlight!;
+    _resumeRequested = true;
+    final epoch = ++_resumeEpoch;
+    bool current() => valid && epoch == _resumeEpoch && host.isForeground;
+    final operation = () async {
+      try {
+        await host.resume();
+        if (!current()) return;
+        await initialize();
+        if (current() && error == null) _resumeRequested = false;
+      } catch (e) {
+        if (current()) reportResumeFailure(e);
+      }
+    }();
+    _resumeFlight = operation;
+    return operation.whenComplete(() {
+      if (!identical(_resumeFlight, operation)) return;
+      _resumeFlight = null;
+      final retry = _resumeRetryPending;
+      _resumeRetryPending = false;
+      if (retry &&
+          current() &&
+          _resumeRequested &&
+          client.routeState != ConnectionRouteState.recovering) {
+        unawaited(resume());
+      }
+    });
+  }
+
+  void invalidate() {
+    _end();
+    _changed();
+  }
+
   bool get canControl =>
       valid &&
       !_suspended &&
       connected &&
+      client.routeState != ConnectionRouteState.recovering &&
       !acting &&
       !resolvingReferences &&
       pending.isEmpty &&
@@ -97,6 +357,8 @@ class ConversationController extends ChangeNotifier {
   bool get canUpload =>
       valid &&
       !_suspended &&
+      (!client.supportsControl || connected) &&
+      client.routeState != ConnectionRouteState.recovering &&
       !acting &&
       !resolvingReferences &&
       pending.isEmpty &&
@@ -125,6 +387,10 @@ class ConversationController extends ChangeNotifier {
   void _end() {
     if (_ended || _disposed) return;
     _ended = true;
+    _resumeRequested = false;
+    _resumeRetryPending = false;
+    _resumeFlight = null;
+    ++_resumeEpoch;
     ++_loadEpoch;
     ++_referenceEpoch;
     ++_capabilityEpoch;
@@ -137,6 +403,9 @@ class ConversationController extends ChangeNotifier {
     history.clear();
     live = null;
     capabilities = null;
+    settings = null;
+    invalidAttachmentIds.clear();
+    readingPosition.reset();
     attachments = [];
     references = [];
     resolvedReferences = [];
@@ -151,6 +420,8 @@ class ConversationController extends ChangeNotifier {
   }
 
   void _hostChanged() {
+    final recovered = _routeRecovery != host.routeRecovery;
+    _routeRecovery = host.routeRecovery;
     if (!valid) _end();
     if (valid &&
         (_historyScope != host.access?.historySearchScope ||
@@ -165,6 +436,14 @@ class ConversationController extends ChangeNotifier {
     if (valid && host.access?.device?.attachments != true) {
       uploadCancellation?.cancel();
       attachments = [];
+      invalidAttachmentIds.clear();
+    }
+    if (valid && _resumeRequested && recovered && host.isForeground) {
+      if (_resumeFlight != null) {
+        _resumeRetryPending = true;
+      } else {
+        unawaited(resume());
+      }
     }
     _changed();
   }
@@ -175,7 +454,10 @@ class ConversationController extends ChangeNotifier {
       _changed();
       return;
     }
+    final resuming = _initialized;
+    _initialized = true;
     _suspended = false;
+    _liveAgain = false;
     final epoch = ++_loadEpoch;
     ++_historyReloadEpoch;
     _historyReloadFlight = null;
@@ -191,9 +473,12 @@ class ConversationController extends ChangeNotifier {
     _subscription = null;
     await previous?.cancel();
     try {
-      final page = await client.events(session.id);
       if (!_current(epoch)) return;
-      history.mergePage(page);
+      if (loadHistory) {
+        final page = await client.events(session.id);
+        if (!_current(epoch)) return;
+        history.mergePage(page);
+      }
       if (!client.supportsControl) return;
       final nextLive = await client.live(session.id);
       if (!_current(epoch)) return;
@@ -220,6 +505,14 @@ class ConversationController extends ChangeNotifier {
       final nextPending = await client.reconcilePending();
       if (!_current(epoch)) return;
       pending = _sessionPending(nextPending);
+      if (resuming) await _revalidateAttachments(epoch);
+      if (!_current(epoch)) return;
+      if (loadHistory) unawaited(refreshSettings());
+      if (!watch) {
+        // 不开事件流：刚读到的就是当前状态，之后由 refreshLive 重读。
+        connected = true;
+        return;
+      }
       _subscription = client
           .watchSession(session.id)
           .listen(
@@ -247,12 +540,84 @@ class ConversationController extends ChangeNotifier {
       if (!_disposed && epoch == _loadEpoch) {
         loading = false;
         _changed();
+        // 读的过程中电脑又报告了变化，刚读到的可能已过时，再读一次；读完才算
+        // 加载结束，等着加载结果的人看到的是这次重读的结果。
+        if (!watch && _liveAgain) await refreshLive();
       }
+    }
+  }
+
+  /// 正在进行的重读；期间再来的请求等它（包括为它们补的那次重读）结束。
+  Completer<void>? _liveFlight;
+  bool _liveAgain = false;
+
+  /// 不开事件流（[watch] 为 false）时重读实时状态和这个会话在本地记录的待确认
+  /// 控制。重读期间保留上一次读到的状态，界面不闪；正在读时又被要求重读，就在
+  /// 这次读完后再读一次，以最后一次为准，返回的 Future 也在那之后才完成；正在
+  /// 加载时由 [initialize] 结束前补读。失败时记下 [error] 并视为未连接。
+  /// 不核对回执（由调用方统一核对，见 [AgentKibClient.reconcilePending]），
+  /// 绝不重发控制。
+  Future<void> refreshLive() async {
+    _liveAgain = true;
+    if (_liveFlight case final flight?) return flight.future;
+    final flight = _liveFlight = Completer<void>();
+    try {
+      // 跟着事件流的会话由流更新状态，这里不碰它的 connected。
+      while (_liveAgain &&
+          !watch &&
+          valid &&
+          !_suspended &&
+          !loading &&
+          _initialized &&
+          client.supportsControl) {
+        _liveAgain = false;
+        final epoch = _loadEpoch;
+        try {
+          final entries = await client.pendingControls();
+          if (!_current(epoch)) continue;
+          pending = _sessionPending(entries);
+          final next = await client.live(session.id);
+          if (!_current(epoch)) continue;
+          if (next.sessionId != session.id) {
+            throw const ApiException('session_mismatch');
+          }
+          live = next;
+          streamText = next.streamText;
+          connected = true;
+          error = null;
+        } catch (e) {
+          if (!_current(epoch)) continue;
+          error = e;
+          connected = false;
+        }
+        _changed();
+      }
+    } finally {
+      // 先清掉再完成：之后的请求开新的一次，不会拿到已结束的这次。
+      _liveFlight = null;
+      flight.complete();
     }
   }
 
   void _onUpdate(ConversationUpdate update) {
     if (!valid || _suspended || update.state.sessionId != session.id) return;
+    final diagnosticState = switch (update.event.type) {
+      'connected' => DiagnosticConnectionState.connected,
+      'session-ready' => DiagnosticConnectionState.ready,
+      'disconnected' => DiagnosticConnectionState.disconnected,
+      'access-ended' => DiagnosticConnectionState.accessEnded,
+      _ => null,
+    };
+    if (diagnosticState != null) {
+      host.diagnostics.recordConnection(
+        hostKey: client.connection.baseUri.origin,
+        sessionKey: session.id,
+        state: diagnosticState,
+        reason: DiagnosticDisconnectReason.fromWire(
+          update.event.data['reason'],
+        ),
+      );
+    }
     if (update.event.type == 'access-changed' ||
         update.event.type == 'access-ended') {
       host.synchronizeAccess();
@@ -277,7 +642,9 @@ class ConversationController extends ChangeNotifier {
         _changed();
         return;
       }
-      if (history.applyStream(update)) unawaited(_refreshHistory());
+      if (loadHistory && history.applyStream(update)) {
+        unawaited(_refreshHistory());
+      }
       if (update.state.live?.sessionId == session.id) live = update.state.live;
       streamText = update.state.streamText;
       if (event.type == 'invalidate') unawaited(refreshCapabilities());
@@ -336,6 +703,15 @@ class ConversationController extends ChangeNotifier {
   void suspend() {
     if (_disposed) return;
     _suspended = true;
+    _resumeRequested = false;
+    _resumeRetryPending = false;
+    _resumeFlight = null;
+    ++_resumeEpoch;
+    host.diagnostics.recordConnection(
+      hostKey: client.connection.baseUri.origin,
+      sessionKey: session.id,
+      state: DiagnosticConnectionState.suspended,
+    );
     ++_loadEpoch;
     ++_referenceEpoch;
     ++_capabilityEpoch;
@@ -369,6 +745,46 @@ class ConversationController extends ChangeNotifier {
       if (_current(epoch) && request == _capabilityEpoch) {
         error = e;
         _changed();
+      }
+    }
+  }
+
+  Future<void> refreshSettings() async {
+    if (!valid ||
+        _suspended ||
+        capabilities?.features.containsKey('settings') != true) {
+      return;
+    }
+    final epoch = _loadEpoch,
+        revision = live?.revision,
+        request = ++_settingsEpoch;
+    try {
+      final value = await client.sessionSettings(
+        session.id,
+        agent: session.agent,
+      );
+      // The settings sheet opens with this read and refreshes behind it.
+      if (_current(epoch) && value.sessionId == session.id) {
+        host.rememberSessionSettings(value);
+      }
+      if (_current(epoch) &&
+          request == _settingsEpoch &&
+          value.sessionId == session.id &&
+          live?.revision == revision) {
+        final projected = _projectSettings(value);
+        if (projected == null) return;
+        settings = projected;
+        _changed();
+      }
+    } catch (e) {
+      // Settings are optional; reading the conversation must still work.
+      if (_current(epoch) && request == _settingsEpoch) {
+        host.diagnostics.recordError(
+          e,
+          source: DiagnosticErrorSource.conversation,
+          hostKey: client.connection.baseUri.origin,
+          sessionKey: session.id,
+        );
       }
     }
   }
@@ -441,6 +857,7 @@ class ConversationController extends ChangeNotifier {
 
   bool validDraft(String text) =>
       validMessage(text) &&
+      invalidAttachmentIds.isEmpty &&
       references.length <= 5 &&
       (references.isEmpty ||
           resolvedReferences.length == references.length &&
@@ -558,16 +975,37 @@ class ConversationController extends ChangeNotifier {
     _changed();
   }
 
-  Future<ControlResult> send(String text) async {
-    if (!canSend || uploadCancellation != null) {
+  Future<ControlResult> send(String text) => submitDraft('send', text);
+
+  /// 斜杠命令触发的无参会话动作（Codex `/compact`、`/stop`）。走 [run]，
+  /// 结果未知时只记录、绝不自动重发。
+  Future<ControlResult> commandAction(
+    String action, {
+    JsonMap parameters = const {},
+  }) => run(
+    (context) => client.sessionAction(
+      action,
+      context,
+      agent: session.agent,
+      parameters: parameters,
+    ),
+  );
+
+  Future<ControlResult> submitDraft(String operation, String text) async {
+    if (!canSubmitDraft(operation)) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',
       );
     }
-    final draft = _SentDraft(text, [...attachments], [...references], [
-      ...resourceIds,
-    ]);
+    final draft = _SubmittedDraft(
+      operation,
+      text,
+      [...attachments],
+      [...references],
+      [...resourceIds],
+    );
+    final turnId = live?.turnId, revision = live?.revision;
     final epoch = _loadEpoch;
     var dispatched = false;
     try {
@@ -575,7 +1013,12 @@ class ConversationController extends ChangeNotifier {
         await _resolve(draft.references, text);
         if (!_current(epoch) ||
             !connected ||
-            host.access?.device?.send != true ||
+            live?.revision != revision ||
+            (operation == 'steer' && live?.turnId != turnId) ||
+            (operation == 'send'
+                ? host.access?.device?.send != true
+                : host.access?.device?.advancedControl != true ||
+                      capabilities?.allows(operation) != true) ||
             draft.attachments.isNotEmpty &&
                 (host.access?.device?.attachments != true ||
                     capabilities?.allows('attachments') != true) ||
@@ -587,6 +1030,26 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        if (operation != 'send') {
+          return client.sessionAction(
+            operation,
+            context,
+            agent: session.agent,
+            parameters: {
+              'text': text,
+              if (operation == 'steer') 'turnId': turnId,
+              if (draft.attachments.isNotEmpty)
+                'attachmentIds': draft.attachments
+                    .map((value) => value.id)
+                    .toList(),
+              if (draft.resources.isNotEmpty) 'resourceIds': draft.resources,
+              if (draft.references.isNotEmpty)
+                'historyReferences': draft.references
+                    .map((value) => value.json)
+                    .toList(),
+            },
+          );
+        }
         return client.send(
           context,
           text: text,
@@ -600,6 +1063,7 @@ class ConversationController extends ChangeNotifier {
       } else {
         draft.requestId = result.requestId;
         _uncertainSend = draft;
+        _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         _changed();
       }
       return result;
@@ -610,19 +1074,21 @@ class ConversationController extends ChangeNotifier {
         draft.requestId = e is ApiException ? e.requestId : null;
         draft.requestId ??= pending
             .where(
-              (item) => item.kind == 'send' && item.sessionId == session.id,
+              (item) => item.kind == operation && item.sessionId == session.id,
             )
             .firstOrNull
             ?.requestId;
         _uncertainSend = draft;
+        _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         _changed();
       }
       rethrow;
     }
   }
 
-  void _acknowledge(_SentDraft draft) {
+  void _acknowledge(_SubmittedDraft draft) {
     if (!valid) return;
+    _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     attachments = attachments
         .where((value) => !draft.attachments.any((sent) => sent.id == value.id))
         .toList();
@@ -642,6 +1108,7 @@ class ConversationController extends ChangeNotifier {
         .where((value) => !draft.resources.contains(value))
         .toList();
     acknowledgedDraft = draft.text;
+    if (_draftText == draft.text) _draftText = '';
     draftAcknowledgement++;
     _uncertainSend = null;
     _changed();
@@ -651,6 +1118,9 @@ class ConversationController extends ChangeNotifier {
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
     if (draft == null || requestId == null) return;
     final receipt = await client.receipt(requestId);
+    if (valid && identical(draft, _uncertainSend) && !receipt.found) {
+      _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
+    }
     if (!valid ||
         !identical(draft, _uncertainSend) ||
         !receipt.found ||
@@ -663,14 +1133,27 @@ class ConversationController extends ChangeNotifier {
     }
     if (receipt.json['recovery'] != null ||
         receipt.sessionId != session.id ||
-        receipt.operation != 'send') {
+        receipt.operation != draft.operation) {
       return;
     }
     if (receipt.status == 'accepted') {
       _acknowledge(draft);
     } else if (receipt.status == 'not-dispatched') {
+      _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
       _uncertainSend = null;
     }
+  }
+
+  void _recordDraftResult(
+    _SubmittedDraft draft,
+    DiagnosticReceiptOutcome outcome,
+  ) {
+    host.diagnostics.recordReceipt(
+      hostKey: client.connection.baseUri.origin,
+      sessionKey: session.id,
+      operation: DiagnosticOperation.fromWire(draft.operation),
+      outcome: outcome,
+    );
   }
 
   Future<void> reconcile() async {
@@ -689,6 +1172,7 @@ class ConversationController extends ChangeNotifier {
         if (state.revision >= (live?.revision ?? -1)) live = state;
         error = null;
       }
+      if (_current(epoch)) await _revalidateAttachments(epoch);
     } finally {
       if (!_disposed) {
         acting = false;
@@ -739,6 +1223,13 @@ class ConversationController extends ChangeNotifier {
         );
       }
       pending = _sessionPending(entries);
+      await _revalidateAttachments(epoch);
+      if (!_current(epoch) || !_canReconcileManaged) {
+        throw const ApiException(
+          'connection_closed',
+          controlOutcome: 'not-dispatched',
+        );
+      }
       // The client permits reconciliation of other uncertain operations, but
       // an uncertain reconciliation itself must be resolved before another one.
       if (pending.any(
@@ -776,6 +1267,52 @@ class ConversationController extends ChangeNotifier {
         acting = false;
         _changed();
       }
+    }
+  }
+
+  Future<void> _revalidateAttachments(int epoch) async {
+    if (!_current(epoch) ||
+        attachments.isEmpty ||
+        hasUncertainSend ||
+        pending.isNotEmpty) {
+      return;
+    }
+    // An unresolved submission owns its attachment snapshot. Validate only
+    // after its receipt is known, before loading/acting releases the send gate.
+    final checking = [...attachments];
+    try {
+      final available = await client.attachments(session.id);
+      if (!_current(epoch)) return;
+      final currentIds = attachments.map((item) => item.id).toSet();
+      final checkedIds = checking.map((item) => item.id).toSet();
+      invalidAttachmentIds.removeWhere(
+        (id) => !currentIds.contains(id) || checkedIds.contains(id),
+      );
+      for (final item in attachments) {
+        if (checking.any(
+              (checked) =>
+                  checked.id == item.id && checked.version == item.version,
+            ) &&
+            !available.any(
+              (candidate) =>
+                  candidate.id == item.id && candidate.version == item.version,
+            )) {
+          invalidAttachmentIds.add(item.id);
+        }
+      }
+    } catch (e) {
+      if (!_current(epoch)) return;
+      invalidAttachmentIds.addAll(
+        attachments
+            .where(
+              (item) => checking.any(
+                (checked) =>
+                    checked.id == item.id && checked.version == item.version,
+              ),
+            )
+            .map((item) => item.id),
+      );
+      error = e;
     }
   }
 
@@ -829,8 +1366,15 @@ class ConversationController extends ChangeNotifier {
 
   Future<void> removeAttachment(UploadedAttachment value) async {
     if (!valid || acting || hasUncertainSend || pending.isNotEmpty) return;
-    await client.deleteAttachment(session.id, value.id, version: value.version);
+    if (!invalidAttachmentIds.contains(value.id)) {
+      await client.deleteAttachment(
+        session.id,
+        value.id,
+        version: value.version,
+      );
+    }
     if (valid) {
+      invalidAttachmentIds.remove(value.id);
       attachments = attachments.where((item) => item.id != value.id).toList();
       _changed();
     }
@@ -909,6 +1453,7 @@ class ConversationController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     final unused = attachments
         .where((value) => _uncertainSend == null && !acting && pending.isEmpty)
         .toList();
@@ -920,9 +1465,15 @@ class ConversationController extends ChangeNotifier {
   }
 }
 
-class _SentDraft {
-  _SentDraft(this.text, this.attachments, this.references, this.resources);
-  final String text;
+class _SubmittedDraft {
+  _SubmittedDraft(
+    this.operation,
+    this.text,
+    this.attachments,
+    this.references,
+    this.resources,
+  );
+  final String operation, text;
   final List<UploadedAttachment> attachments;
   final List<HistoryReference> references;
   final List<String> resources;

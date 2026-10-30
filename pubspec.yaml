@@ -1,7 +1,7 @@
-name: agentkib_mobile
-description: AgentKib mobile account and remote conversation client.
+name: agentkib_remote
+description: AgentKib remote account and conversation client for iOS and Android.
 publish_to: none
-version: 0.1.0+1
+version: 0.3.0+10
 environment:
   sdk: '>=3.11.0 <4.0.0'
 dependencies:
@@ -13,7 +13,6 @@ dependencies:
   go_router: ^17.3.0
   http: ^1.6.0
   flutter_secure_storage: ^10.0.0
-  flutter_web_auth_2: 5.1.0
   crypto: ^3.0.7
   uuid: ^4.6.0
   shared_preferences: ^2.5.4
@@ -30,10 +29,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   agentkib_client:
     path: packages/agentkib_client
-  flutter_adaptive_liquid_glass:
-    git:
-      url: https://github.com/starroyhq/flutter-adaptive-liquid-glass.git
-      ref: d5acda752f4ce291a8353e8a901c8e586004d035
+  flutter_adaptive_liquid_glass: ^0.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -42,6 +38,10 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   mocktail: ^1.0.4
 flutter:
+  generate: true
   uses-material-design: true
+  assets:
+    - assets/agents/
+    - assets/app/
   config:
     enable-swift-package-manager: false

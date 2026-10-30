@@ -4,133 +4,157 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import '../core/providers.dart';
+import '../hosts/computer_switcher_sheet.dart';
+import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
+import '../hosts/connection_route_label.dart';
+import '../inbox/inbox_controller.dart';
+import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/group.dart';
+import '../ui/pickers.dart';
+import '../ui/session_row.dart';
+import '../ui/settings_row.dart';
+import '../ui/sheets.dart';
+import '../ui/status_tag.dart';
+import '../ui/tokens.dart';
+import '../ui/agent_identity.dart';
+import '../ui/verify_card.dart';
+import 'conversation_screen.dart' show ConversationLaunch;
+import 'session_row_menu.dart';
 
+/// The conversations of the current computer: active or archived, by
+/// agent, grouped by workspace with a way into each workspace's files.
+/// Searching lives on the tab bar.
 class CatalogScreen extends ConsumerStatefulWidget {
   const CatalogScreen({super.key});
   @override
   ConsumerState<CatalogScreen> createState() => _CatalogScreenState();
 }
 
-class _CatalogScreenState extends ConsumerState<CatalogScreen> {
-  String query = '', agent = '', archive = 'active';
-  bool pendingOnly = false,
-      creating = false,
-      searching = false,
-      filtering = false;
+class _CatalogScreenState extends ConsumerState<CatalogScreen>
+    with WidgetsBindingObserver, ComputerConnectionFlow<CatalogScreen> {
+  @override
+  String get flowPath => '/sessions';
 
-  Widget _header(HostRepository host) {
+  String agent = '', archive = 'active';
+  bool creating = false;
+
+  bool _canUseComputer(HostRepository host) =>
+      host.client != null &&
+      host.access?.approved == true &&
+      !host.catalogIsStale &&
+      host.routeState != ConnectionRouteState.recovering;
+
+  Future<void> _refreshCatalog(HostRepository host) async {
+    // Cached conversations remain useful when the background refresh fails.
+    // The connection state and an explicit retry cover computers with no cache.
+    try {
+      if (_canUseComputer(host)) {
+        await host.refresh();
+      } else {
+        await host.ensureConnected();
+      }
+    } catch (_) {
+      // Keep the last catalog visible without interrupting browsing.
+    }
+  }
+
+  Widget _emptyCatalog(
+    HostRepository host, {
+    required bool hasConversations,
+    required bool otherArchive,
+  }) {
     final s = context.strings;
-    final connected = host.access?.approved == true;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 16, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              s('sessions'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -.7,
-              ),
+    // One way on: show everything when a filter hides the conversations,
+    // otherwise refresh. Creating stays in the header.
+    return EmptyState(
+      icon: Icons.chat_bubble_outline,
+      title: hasConversations ? null : s.noSessionsTitle,
+      message: hasConversations ? s.noFilterResults : s.noSessionsHint,
+      action: hasConversations
+          ? LiquidGlassButton(
+              key: const ValueKey('catalog-clear-empty'),
+              id: 'catalog-clear-empty',
+              icon: Icons.filter_alt_off_outlined,
+              sfSymbol: 'line.3.horizontal.decrease.circle',
+              label: s.showAll,
+              // Clears the agent filter and, when only the other tab has
+              // conversations, opens that tab.
+              onPressed: () => setState(() {
+                agent = '';
+                if (otherArchive) {
+                  archive = archive == 'active' ? 'archived' : 'active';
+                }
+              }),
+            )
+          : LiquidGlassButton(
+              key: const ValueKey('catalog-empty-refresh'),
+              id: 'catalog-empty-refresh',
+              icon: Icons.refresh,
+              sfSymbol: 'arrow.clockwise',
+              label: s.refresh,
+              onPressed: host.busy ? null : () => _refreshCatalog(host),
             ),
-          ),
-          if (connected)
-            LiquidGlassButtonGroup(
-              actions: [
-                LiquidGlassAction(
-                  id: 'catalog-search',
-                  icon: searching ? Icons.close : Icons.search,
-                  sfSymbol: searching ? 'xmark' : 'magnifyingglass',
-                  label: s(searching ? 'close' : 'search'),
-                  onPressed: () => setState(() {
-                    searching = !searching;
-                    if (!searching) query = '';
-                  }),
-                ),
-                if (host.access?.experimentalEnabled == true &&
-                    host.access?.device?.manage == true &&
-                    host.client?.supportsControl == true)
-                  LiquidGlassAction(
-                    id: 'catalog-create',
-                    icon: Icons.edit_square,
-                    sfSymbol: 'square.and.pencil',
-                    label: s('newSession'),
-                    onPressed: creating || host.pending.isNotEmpty || host.busy
-                        ? null
-                        : _create,
-                  ),
-              ],
-            ),
-        ],
-      ),
     );
   }
 
+  Widget _header(HostRepository host) {
+    final s = context.strings;
+    final canCreate =
+        _canUseComputer(host) &&
+        host.access?.experimentalEnabled == true &&
+        host.access?.device?.manage == true &&
+        host.client?.supportsControl == true;
+    return AppLargeTitle(
+      s.sessions,
+      actions: [
+        if (canCreate)
+          LiquidGlassAction(
+            id: 'catalog-create',
+            icon: Icons.add,
+            sfSymbol: 'plus',
+            label: s.newSession,
+            onPressed: creating || host.pending.isNotEmpty || host.busy
+                ? null
+                : _create,
+          ),
+      ],
+    );
+  }
+
+  /// Creates a conversation from the sheet, then opens it. A first message
+  /// is sent by the conversation once it can send; if that does not happen,
+  /// the message stays there as the draft.
   Future<void> _create() async {
-    final host = ref.read(hostProvider), client = ref.read(hostProvider).client;
-    if (client == null ||
-        host.pending.isNotEmpty ||
-        host.access?.approved != true ||
-        host.access?.experimentalEnabled != true ||
-        host.access?.device?.manage != true ||
-        creating) {
+    final host = ref.read(hostProvider), client = host.client;
+    bool allowed() =>
+        client != null &&
+        _canUseComputer(host) &&
+        host.pending.isEmpty &&
+        host.access?.approved == true &&
+        host.access?.experimentalEnabled == true &&
+        host.access?.device?.manage == true;
+    if (!allowed() || creating) return;
+    final epoch = host.generation;
+    final values = await showAppSheet<_NewConversation>(
+      context,
+      title: context.strings.newSession,
+      builder: (_) =>
+          _CreateSheet(client: client!, computer: host.current, host: host),
+    );
+    if (values == null || !mounted || host.generation != epoch || !allowed()) {
       return;
     }
-    final epoch = host.generation;
-    final chosen = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final name in ['codex', 'claude-code'])
-              ListTile(
-                title: Text(name == 'codex' ? 'Codex' : 'Claude'),
-                onTap: () => Navigator.pop(ctx, name),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (chosen == null || !mounted || host.generation != epoch) return;
     setState(() => creating = true);
     try {
-      final options = await perform(
-        context,
-        () => client.managedOptions(agent: chosen),
-      );
-      if (!mounted || host.generation != epoch || options == null) return;
-      if (!options.available) {
-        await confirmAction(
-          context,
-          context.strings('newSession'),
-          context.strings('unsupported'),
-        );
-        return;
-      }
-      final values = await showDialog<_NewConversation>(
-        context: context,
-        builder: (_) => _CreateDialog(options: options),
-      );
-      if (values == null ||
-          !mounted ||
-          host.generation != epoch ||
-          host.access?.approved != true ||
-          host.access?.experimentalEnabled != true ||
-          host.access?.device?.manage != true ||
-          host.pending.isNotEmpty) {
-        return;
-      }
       final result = await perform(
         context,
-        () => client.managedAction(
+        () => client!.managedAction(
           'create',
-          agent: chosen,
+          agent: values.agent,
           workspaceId: values.workspace,
           model: values.model,
           effort: values.effort,
@@ -142,19 +166,23 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       if (!mounted || host.generation != epoch || result?.sessionId == null) {
         return;
       }
+      final session =
+          host.catalog?.sessions
+              .where((session) => session.id == result!.sessionId)
+              .firstOrNull ??
+          SessionSummary.fromJson({
+            'id': result!.sessionId,
+            'workspace_id': values.workspace,
+            'agent': values.agent,
+            'title': context.strings.newSession,
+            'availability': 'readable',
+          });
+      final message = values.message.trim();
       context.push(
-        '/conversation/${Uri.encodeComponent(result!.sessionId!)}',
-        extra:
-            host.catalog?.sessions
-                .where((session) => session.id == result.sessionId)
-                .firstOrNull ??
-            SessionSummary.fromJson({
-              'id': result.sessionId,
-              'workspace_id': values.workspace,
-              'agent': chosen,
-              'title': context.strings('newSession'),
-              'availability': 'readable',
-            }),
+        '/conversation/${Uri.encodeComponent(session.id)}',
+        extra: message.isEmpty
+            ? session
+            : ConversationLaunch(session, firstMessage: message),
       );
     } finally {
       if (mounted && host.generation == epoch) {
@@ -164,50 +192,80 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     }
   }
 
+  void _open(SessionSummary item) {
+    if (item.readable) {
+      context.push(
+        '/conversation/${Uri.encodeComponent(item.id)}',
+        extra: item,
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.strings.unavailableSession)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider), s = context.strings;
-    if (host.access?.approved != true) {
+    final waiting = ref.watch(inboxProvider).waitingSessionIds;
+    navigateWhenApproved(host);
+    if (!host.hasCatalogSnapshot) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(host),
-          Expanded(
-            child: EmptyState(
-              icon: Icons.computer,
-              message: s('selectComputer'),
-              action: LiquidGlassButton(
-                prominent: true,
-                icon: Icons.computer,
-                sfSymbol: 'desktopcomputer',
-                onPressed: () => context.go('/computers'),
-                label: s('computers'),
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
+            child: CurrentComputerSwitcher(
+              host: host,
+              account: ref.watch(accountProvider),
+              onChoice: handleComputerChoice,
             ),
+          ),
+          Expanded(
+            child: host.restoringSelection || host.busy
+                ? const Center(child: CircularProgressIndicator())
+                : host.current != null
+                ? ListView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.gutter,
+                    ),
+                    children: [currentComputerSection(host)],
+                  )
+                : EmptyState(
+                    icon: Icons.computer,
+                    message: s.selectComputer,
+                    action: LiquidGlassButton(
+                      prominent: true,
+                      icon: Icons.computer,
+                      sfSymbol: 'desktopcomputer',
+                      onPressed: () => context.go('/inbox'),
+                      label: s.inbox,
+                    ),
+                  ),
           ),
         ],
       );
     }
     final catalog = host.catalog;
+    // 删除成功后行被乐观地排除；刷新前不再出现在目录里。
+    final visibleSessions = (catalog?.sessions ?? [])
+        .where(
+          (item) => isSessionVisible(item) && !host.isSessionExcluded(item.id),
+        )
+        .toList();
+    bool matches(SessionSummary item, String archive) =>
+        (agent.isEmpty || item.agent == agent) &&
+        (archive == 'archived') == item.archived;
     final sessions =
-        (catalog?.sessions ?? [])
-            .where(
-              (item) =>
-                  (query.isEmpty ||
-                      item.title.toLowerCase().contains(query.toLowerCase())) &&
-                  (agent.isEmpty || item.agent == agent) &&
-                  (!pendingOnly || item.pendingInteraction) &&
-                  (archive == 'all' ||
-                      (archive == 'archived') == item.archived),
-            )
-            .toList()
-          ..sort(
-            (a, b) => (b.updatedAt ?? DateTime(1970)).compareTo(
-              a.updatedAt ?? DateTime(1970),
-            ),
-          );
+        visibleSessions.where((item) => matches(item, archive)).toList()..sort(
+          (a, b) => (b.updatedAt ?? DateTime(1970)).compareTo(
+            a.updatedAt ?? DateTime(1970),
+          ),
+        );
     final agents =
-        (catalog?.sessions ?? [])
+        visibleSessions
             .map((v) => v.agent)
             .where((v) => v.isNotEmpty)
             .toSet()
@@ -216,14 +274,19 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     final workspaces = {
       for (final v in catalog?.workspaces ?? <WorkspaceSummary>[]) v.id: v,
     };
-    final groups = <String, List<SessionSummary>>{};
-    for (final item in sessions) {
-      groups.putIfAbsent(item.workspaceId, () => []).add(item);
-    }
+    // 为 workspace_id 不在目录里的会话合成占位工作区（不丢会话）；旧 host 无
+    // workspaces 时整体退化为按 id 平铺。groupSessions 据此做 worktree 感知归组。
+    final ws = <WorkspaceSummary>[
+      ...workspaces.values,
+      for (final id in {for (final item in sessions) item.workspaceId})
+        if (!workspaces.containsKey(id))
+          WorkspaceSummary.fromJson({'id': id, 'name': id, 'path': ''}),
+    ];
+    final groups = groupSessions(sessions, ws);
+    final live = _canUseComputer(host);
+    final files = live && host.access?.device?.files == true;
     return RefreshIndicator(
-      onRefresh: () async {
-        await perform(context, host.refresh);
-      },
+      onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
@@ -232,214 +295,186 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
               children: [
-                if (host.error != null)
-                  ErrorNotice(
-                    host.error!,
-                    retry: () => perform(context, host.refresh),
-                  ),
-                if (host.busy || creating) const LinearProgressIndicator(),
-                if (host.pending.isNotEmpty)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(s('pendingRequests')),
-                    subtitle: Text(s('pendingHint')),
-                    trailing: IconButton(
-                      tooltip: s('reconcile'),
-                      icon: const Icon(Icons.sync),
-                      onPressed: () => perform(context, host.reconcile),
-                    ),
-                  ),
-                Row(
-                  children: [
-                    Flexible(
-                      child: ActionChip(
-                        avatar: const Icon(Icons.computer_outlined, size: 16),
-                        label: Text(
-                          host.current?.name ?? s('computers'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        side: BorderSide.none,
-                        backgroundColor: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainer,
-                        onPressed: () => context.go('/computers'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      key: const ValueKey('catalog-filters'),
-                      tooltip: _filterLabel(context),
-                      isSelected:
-                          filtering ||
-                          archive != 'active' ||
-                          pendingOnly ||
-                          agent.isNotEmpty,
-                      icon: const Icon(Icons.tune, size: 20),
-                      onPressed: () => setState(() => filtering = !filtering),
-                    ),
-                    if (host.access?.historySearch == true)
-                      IconButton(
-                        tooltip: s('historySearch'),
-                        icon: const Icon(Icons.manage_search, size: 22),
-                        onPressed: () => context.push('/history'),
-                      ),
-                    if (host.access?.device?.files == true)
-                      IconButton(
-                        key: const ValueKey('catalog-files'),
-                        tooltip: s('files'),
-                        icon: const Icon(Icons.folder_open_outlined, size: 21),
-                        onPressed: () => context.push('/files'),
-                      ),
-                  ],
-                ),
-                if (searching)
+                if (creating) const LinearProgressIndicator(),
+                if (live && host.pending.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: TextField(
-                      key: const ValueKey('catalog-query'),
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        hintText: s('search'),
-                        prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onChanged: (v) => setState(() => query = v),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: VerifyCard(
+                      key: const ValueKey('catalog-verify'),
+                      onVerify: () => perform(context, host.reconcile),
                     ),
                   ),
-                if (filtering) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final name in ['active', 'archived', 'all'])
-                        ChoiceChip(
-                          label: Text(s(name)),
-                          selected: archive == name,
-                          onSelected: (_) => setState(() => archive = name),
-                        ),
-                      FilterChip(
-                        label: Text(s('approvals')),
-                        selected: pendingOnly,
-                        onSelected: (v) => setState(() => pendingOnly = v),
-                      ),
-                    ],
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: CurrentComputerSwitcher(
+                    host: host,
+                    account: ref.watch(accountProvider),
+                    onChoice: handleComputerChoice,
                   ),
-                  if (agents.length > 1)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final name in ['', ...agents])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                label: Text(name.isEmpty ? s('all') : name),
-                                selected: agent == name,
-                                onSelected: (_) => setState(() => agent = name),
+                ),
+                // 缓存目录在新读到的目录替换它之前，照旧注明更新时间。
+                if ((host.catalogIsStale || host.catalogIsCached) &&
+                    host.catalogFetchedAt != null)
+                  Text(
+                    s.cachedCatalogUpdated(
+                      displayTime(
+                        context,
+                        host.catalogFetchedAt!.toIso8601String(),
+                      ),
+                    ),
+                    key: const ValueKey('catalog-cached'),
+                    style: AppText.meta.copyWith(
+                      color: AppColors.of(context).textSecondary,
+                    ),
+                  )
+                else if (live)
+                  ConnectionRouteLabel(host: host),
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final segments = LiquidGlassSegmentedControl<String>(
+                      key: const ValueKey('catalog-archive'),
+                      segments: [
+                        LiquidGlassSegment(value: 'active', label: s.active),
+                        LiquidGlassSegment(
+                          value: 'archived',
+                          label: s.archived,
+                        ),
+                      ],
+                      selected: archive,
+                      onChanged: (value) => setState(() => archive = value),
+                    );
+                    if (agents.isEmpty) return segments;
+                    final menu = LiquidGlassMenuButton<String>(
+                      key: const ValueKey('catalog-agent'),
+                      label: agent.isEmpty ? s.allAgents : agentName(agent),
+                      icon: Icons.filter_list,
+                      sfSymbol: 'line.3.horizontal.decrease',
+                      semanticLabel: s.filterConversations,
+                      menuIndicator: true,
+                      onSelected: (value) => setState(() => agent = value),
+                      items: [
+                        for (final name in ['', ...agents])
+                          LiquidGlassMenuItem<String>(
+                            value: name,
+                            label: name.isEmpty ? s.allAgents : agentName(name),
+                            selected: agent == name,
+                          ),
+                      ],
+                    );
+                    // Side by side when both fit; on a narrow screen or with
+                    // large text the agent menu goes below the tabs.
+                    final roomy =
+                        constraints.maxWidth >= 330 &&
+                        MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+                    return roomy
+                        ? Row(
+                            children: [
+                              Expanded(child: segments),
+                              const SizedBox(width: 8),
+                              menu,
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              segments,
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: menu,
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
+                            ],
+                          );
+                  },
+                ),
               ],
             ),
           ),
-          if (catalog == null && host.error == null)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (sessions.isEmpty)
+          if (sessions.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: EmptyState(
-                icon: Icons.chat_bubble_outline,
-                message: s('empty'),
+              child: _emptyCatalog(
+                host,
+                hasConversations: visibleSessions.isNotEmpty,
+                otherArchive: visibleSessions.any(
+                  (item) => matches(
+                    item,
+                    archive == 'active' ? 'archived' : 'active',
+                  ),
+                ),
               ),
             ),
-          for (final group in groups.entries) ...[
+          for (final group in groups) ...[
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 18, 16, 0),
-                child: Row(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.gutter,
+                  14,
+                  AppSpace.gutter - 8,
+                  4,
+                ),
+                child: WorkspaceGroupHeader(
+                  name: group.label,
+                  count: group.sessions.length,
+                  worktreeCount: group.worktrees.length,
+                  isWorktreeGroup: group.worktree,
+                  filesKey: ValueKey('catalog-files:${group.id}'),
+                  onFiles: files
+                      ? () => context.push(
+                          '/workspace/${Uri.encodeComponent(group.workspace.id)}/files',
+                        )
+                      : null,
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
+              sliver: SliverToBoxAdapter(
+                child: AppGroup(
+                  separatorIndent: SessionRow.textInset,
                   children: [
-                    Expanded(
-                      child: Text(
-                        workspaces[group.key]?.name ?? group.key,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    for (final item in group.sessions)
+                      SessionRow(
+                        key: ValueKey('session:${item.id}'),
+                        title: displaySessionTitle(
+                          item.title,
+                          s.untitledSession,
                         ),
-                      ),
-                    ),
-                    if (host.access?.device?.files == true)
-                      IconButton(
-                        tooltip: s('files'),
-                        icon: const Icon(Icons.folder_open_outlined),
-                        onPressed: () => context.push(
-                          '/workspace/${Uri.encodeComponent(group.key)}/files',
-                        ),
+                        agent: item.agent,
+                        // The catalog reports only whether a conversation
+                        // waits for the person, and only when the computer
+                        // observes it; the inbox adds what it read live.
+                        // Other states need the live state and are not
+                        // shown here.
+                        // 缓存目录的标记要等新读到的目录。
+                        status:
+                            live &&
+                                !host.catalogIsCached &&
+                                (item.pendingInteraction ||
+                                    waiting.contains(item.id)) &&
+                                !item.archived
+                            ? AppStatus.waiting
+                            : null,
+                        worktreeName: item.worktree?.name,
+                        worktreeDeleted: item.worktree?.status == 'deleted',
+                        worktreeLabel: item.worktree == null
+                            ? null
+                            : worktreeLabel(item.worktree!, s),
+                        meta: [
+                          if (item.gitBranch?.isNotEmpty == true)
+                            item.gitBranch!,
+                          displayTime(
+                            context,
+                            item.updatedAt?.toIso8601String(),
+                          ),
+                        ].join(' · '),
+                        trailing: SessionRowMenu(session: item, host: host),
+                        onTap: () => _open(item),
                       ),
                   ],
                 ),
               ),
-            ),
-            SliverList.builder(
-              itemCount: group.value.length,
-              itemBuilder: (context, index) {
-                final item = group.value[index];
-                return ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 2,
-                  ),
-                  title: Text(
-                    item.title.isEmpty ? item.id : item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  subtitle: Text(
-                    '${item.agent} · ${displayTime(item.updatedAt?.toIso8601String())}${item.gitBranch == null ? '' : ' · ${item.gitBranch}'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  trailing: item.pendingInteraction
-                      ? Tooltip(
-                          message: s('approvals'),
-                          child: const Icon(Icons.pending_actions, size: 20),
-                        )
-                      : item.archived
-                      ? Tooltip(
-                          message: s('archived'),
-                          child: const Icon(Icons.archive_outlined, size: 18),
-                        )
-                      : null,
-                  onTap: () {
-                    if (item.readable) {
-                      context.push(
-                        '/conversation/${Uri.encodeComponent(item.id)}',
-                        extra: item,
-                      );
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(s('unavailableSession'))),
-                      );
-                    }
-                  },
-                );
-              },
             ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
@@ -449,132 +484,308 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   }
 }
 
-String _filterLabel(BuildContext context) =>
-    switch (Localizations.localeOf(context).languageCode) {
-      'zh' =>
-        Localizations.localeOf(context).scriptCode == 'Hant' ? '篩選會話' : '筛选会话',
-      'ja' => '会話を絞り込む',
-      _ => 'Filter conversations',
-    };
-
 class _NewConversation {
-  const _NewConversation(
-    this.workspace,
+  const _NewConversation({
+    required this.agent,
+    required this.workspace,
+    required this.message,
     this.model,
     this.effort,
     this.permission,
-  );
-  final String workspace;
+  });
+  final String agent, workspace, message;
   final String? model, effort, permission;
 }
 
-class _CreateDialog extends StatefulWidget {
-  const _CreateDialog({required this.options});
-  final ManagedOptions options;
+/// A new conversation: the computer, the workspace, the agent and an
+/// optional first message, with the model, effort and permission under
+/// "Advanced settings". The agent's options are read when it is chosen.
+class _CreateSheet extends StatefulWidget {
+  const _CreateSheet({
+    required this.client,
+    required this.computer,
+    required this.host,
+  });
+  final AgentKibClient client;
+  final SavedHost? computer;
+
+  /// Holds the options read last time, shown while they are read again.
+  final HostRepository host;
   @override
-  State<_CreateDialog> createState() => _CreateDialogState();
+  State<_CreateSheet> createState() => _CreateSheetState();
 }
 
-class _CreateDialogState extends State<_CreateDialog> {
+class _CreateSheetState extends State<_CreateSheet> {
+  static const _agents = ['codex', 'claude-code'];
+  String agent = 'codex';
   String? workspace, model, effort, permission;
-  @override
-  void initState() {
-    super.initState();
-    if (widget.options.workspaces.length == 1) {
-      workspace = widget.options.workspaces.first.id;
-    }
-  }
+  bool advanced = false;
+  final message = TextEditingController();
+  final _options = <String, Future<ManagedOptions>>{};
+
+  Future<ManagedOptions> _load(String agent) => _options.putIfAbsent(
+    agent,
+    () => widget.client.managedOptions(agent: agent).then((value) {
+      widget.host.rememberManagedOptions(agent, value);
+      return value;
+    }),
+  );
 
   @override
-  Widget build(BuildContext context) {
-    final s = context.strings;
-    final efforts =
-        widget.options.models
-            .where((v) => v.id == model)
-            .firstOrNull
-            ?.efforts ??
-        <String>[];
-    return AlertDialog(
-      title: Text(s('newSession')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: workspace,
-              isExpanded: true,
-              decoration: InputDecoration(labelText: s('workspace')),
-              items: [
-                for (final v in widget.options.workspaces)
-                  DropdownMenuItem(
-                    value: v.id,
-                    child: Text(v.name, overflow: TextOverflow.ellipsis),
+  void dispose() {
+    message.dispose();
+    super.dispose();
+  }
+
+  void _choose(String value) => setState(() {
+    agent = value;
+    workspace = model = effort = permission = null;
+  });
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<ManagedOptions>(
+    // One builder per agent: a switch never shows the other agent's options.
+    key: ValueKey(agent),
+    future: _load(agent),
+    builder: (context, snapshot) {
+      final s = context.strings, colors = AppColors.of(context);
+      // The options read last time show at once and stay if this read fails.
+      final cached = widget.host.cachedManagedOptions(agent);
+      final options = snapshot.data ?? cached;
+      final reading =
+          snapshot.connectionState != ConnectionState.done && options == null;
+      final failed = snapshot.hasError && options == null;
+      final available = options?.available == true;
+      final workspaces = options?.workspaces ?? const <WorkspaceSummary>[];
+      final chosenWorkspace =
+          workspace ?? (workspaces.length == 1 ? workspaces.first.id : null);
+      final efforts =
+          options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
+          const <String>[];
+      final permissions = (options?.permissionModes ?? const <NamedOption>[])
+          .where((v) => {'default', 'plan', 'acceptEdits'}.contains(v.id))
+          .toList();
+      final summary = [
+        if (model != null)
+          options?.models.where((v) => v.id == model).firstOrNull?.name ??
+              model!,
+        if (effort != null) s.effortLabel(effort!),
+        if (permission != null)
+          permissions.where((v) => v.id == permission).firstOrNull?.name ??
+              permission!,
+      ];
+      return AppSheetPage(
+        title: s.newSession,
+        actions: [
+          LiquidGlassAction(
+            id: 'create-cancel',
+            label: s.cancel,
+            onPressed: () => Navigator.pop(context),
+          ),
+          LiquidGlassAction(
+            id: 'create-submit',
+            label: s.start,
+            onPressed: !available || chosenWorkspace == null
+                ? null
+                : () => Navigator.pop(
+                    context,
+                    _NewConversation(
+                      agent: agent,
+                      workspace: chosenWorkspace,
+                      message: message.text,
+                      model: model,
+                      effort: effort,
+                      permission: permission,
+                    ),
                   ),
-              ],
-              onChanged: (v) => setState(() => workspace = v),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              decoration: InputDecoration(labelText: s('model')),
-              items: [
-                DropdownMenuItem(value: '', child: Text(s('inherit'))),
-                for (final v in widget.options.models)
-                  DropdownMenuItem(
-                    value: v.id,
-                    child: Text(v.name, overflow: TextOverflow.ellipsis),
+          ),
+        ],
+        children: [
+          Text(
+            s.newSessionHint,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 14),
+          AppGroup(
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 14, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        s.computer,
+                        style: AppText.rowTitle.copyWith(
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.computer?.name ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: AppText.rowTitle.copyWith(
+                            fontWeight: FontWeight.w400,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        Icons.lock_outline,
+                        size: AppIconSize.tiny,
+                        color: colors.textTertiary,
+                      ),
+                    ],
                   ),
-              ],
-              onChanged: (v) => setState(() {
-                model = v == '' ? null : v;
-                effort = null;
-              }),
-            ),
-            if (efforts.isNotEmpty)
-              DropdownButtonFormField<String>(
-                key: ValueKey(model),
-                decoration: InputDecoration(labelText: s('effort')),
-                items: [
-                  for (final v in efforts)
-                    DropdownMenuItem(value: v, child: Text(v)),
-                ],
-                onChanged: (v) => setState(() => effort = v),
+                ),
               ),
-            if (widget.options.permissionModes.isNotEmpty)
-              DropdownButtonFormField<String>(
-                isExpanded: true,
-                decoration: InputDecoration(labelText: s('permission')),
-                items: [
-                  DropdownMenuItem(value: '', child: Text(s('inherit'))),
-                  for (final v in widget.options.permissionModes.where(
-                    (v) => {'default', 'plan', 'acceptEdits'}.contains(v.id),
-                  ))
-                    DropdownMenuItem(
-                      value: v.id,
-                      child: Text(v.name, overflow: TextOverflow.ellipsis),
+              AppPickerRow<String>(
+                key: ValueKey('create-workspace:$agent'),
+                label: s.workspace,
+                value: chosenWorkspace,
+                choices: {for (final v in workspaces) v.id: v.name},
+                onChanged: available
+                    ? (v) => setState(() => workspace = v)
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            s.agent,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          LiquidGlassSegmentedControl<String>(
+            key: const ValueKey('create-agent'),
+            segments: [
+              for (final name in _agents)
+                LiquidGlassSegment(value: name, label: agentName(name)),
+            ],
+            selected: agent,
+            onChanged: _choose,
+          ),
+          if (reading)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: LinearProgressIndicator(),
+            )
+          else if (failed)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: ErrorNotice(
+                snapshot.error!,
+                retry: () => setState(() => _options.remove(agent)),
+              ),
+            )
+          else if (!available)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                options?.reason ?? s.unsupported,
+                style: AppText.rowSubtitle.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+          const SizedBox(height: 14),
+          Text(
+            s.firstMessage,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          Material(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    key: const ValueKey('create-message'),
+                    controller: message,
+                    minLines: 3,
+                    maxLines: 6,
+                    maxLength: 16000,
+                    decoration: InputDecoration(
+                      hintText: s.firstMessageHint,
+                      counterText: '',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                  ),
+                  if (summary.isNotEmpty)
+                    Text(
+                      summary.join(' · '),
+                      textAlign: TextAlign.end,
+                      style: AppText.meta.copyWith(color: colors.textTertiary),
                     ),
                 ],
-                onChanged: (v) =>
-                    setState(() => permission = v == '' ? null : v),
               ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(s('cancel')),
-        ),
-        FilledButton(
-          onPressed: workspace == null
-              ? null
-              : () => Navigator.pop(
-                  context,
-                  _NewConversation(workspace!, model, effort, permission),
+            ),
+          ),
+          const SizedBox(height: 14),
+          AppGroup(
+            children: [
+              SettingsRow(
+                key: const ValueKey('create-advanced'),
+                icon: Icons.tune,
+                label: s.advancedSettings,
+                value: summary.isEmpty ? s.inherit : summary.join(' · '),
+                chevron: true,
+                onTap: available
+                    ? () => setState(() => advanced = !advanced)
+                    : null,
+              ),
+              if (advanced && available) ...[
+                AppPickerRow<String>(
+                  label: s.model,
+                  value: model ?? '',
+                  choices: {
+                    '': s.inherit,
+                    for (final v in options!.models) v.id: v.name,
+                  },
+                  onChanged: (v) => setState(() {
+                    model = v.isEmpty ? null : v;
+                    effort = null;
+                  }),
                 ),
-          child: Text(s('newSession')),
-        ),
-      ],
-    );
-  }
+                if (efforts.isNotEmpty)
+                  AppPickerRow<String>(
+                    key: ValueKey('create-effort:$model'),
+                    label: s.effort,
+                    value: effort ?? '',
+                    choices: {
+                      '': s.inherit,
+                      for (final v in efforts) v: s.effortLabel(v),
+                    },
+                    onChanged: (v) =>
+                        setState(() => effort = v.isEmpty ? null : v),
+                  ),
+                if (permissions.isNotEmpty)
+                  AppPickerRow<String>(
+                    label: s.permission,
+                    value: permission ?? '',
+                    choices: {
+                      '': s.inherit,
+                      for (final v in permissions) v.id: v.name,
+                    },
+                    onChanged: (v) =>
+                        setState(() => permission = v.isEmpty ? null : v),
+                  ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+      );
+    },
+  );
 }

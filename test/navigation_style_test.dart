@@ -1,13 +1,15 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/conversations/catalog_screen.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/computers_screen.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/conversations/catalog_screen.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'support/fakes.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 
 class _CatalogClient extends FakeHostClient {
   _CatalogClient(super.connection);
@@ -89,11 +92,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final computers = find.byType(ComputersScreen);
+      final computers = find.byType(InboxScreen);
       final theme = Theme.of(tester.element(computers));
       expect(
         theme.scaffoldBackgroundColor,
-        mode == ThemeMode.dark ? Colors.black : Colors.white,
+        mode == ThemeMode.dark
+            ? AppColors.dark.background
+            : AppColors.light.background,
       );
       for (final color in [
         theme.colorScheme.primary,
@@ -101,18 +106,31 @@ void main() {
         theme.colorScheme.surfaceContainer,
         theme.colorScheme.outlineVariant,
       ]) {
-        expect(color.r, color.g);
-        expect(color.g, color.b);
+        // The frame stays grey. The redesign's greys lean slightly cool, as
+        // the system greys do; an accent hue would differ far more.
+        final channels = [color.r, color.g, color.b];
+        expect(
+          channels.reduce(math.max) - channels.reduce(math.min),
+          lessThanOrEqualTo(6 / 255),
+        );
       }
       expect(
         find.descendant(of: computers, matching: find.byType(Card)),
         findsNothing,
       );
       expect(
-        tester.getSize(find.byKey(const ValueKey('computers-connect'))),
-        const Size(48, 48),
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.byIcon(Icons.search),
+        ),
+        findsOneWidget,
       );
-      await tester.tap(find.byKey(const ValueKey('computer-conversations')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.text('Conversations'),
+        ),
+      );
       await tester.pumpAndSettle();
       final catalog = find.byType(CatalogScreen);
       expect(find.text('Studio Mac'), findsOneWidget);
@@ -120,13 +138,18 @@ void main() {
         find.descendant(of: catalog, matching: find.byType(Card)),
         findsNothing,
       );
-      expect(find.byKey(const ValueKey('catalog-files')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget.key is ValueKey<String> &&
+              (widget.key! as ValueKey<String>).value.startsWith(
+                'catalog-files:',
+              ),
+        ),
+        findsWidgets,
+      );
       expect(find.text('Build a quieter mobile interface'), findsOneWidget);
       expect(find.text('Archived notes'), findsNothing);
-      expect(
-        tester.getSize(find.byKey(const ValueKey('catalog-search'))),
-        const Size(48, 48),
-      );
       expect(
         tester.getSize(find.byKey(const ValueKey('catalog-create'))),
         const Size(48, 48),
@@ -149,37 +172,28 @@ void main() {
         });
       }
 
-      await tester.tap(find.byKey(const ValueKey('catalog-search')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('catalog-query')),
-        'quieter',
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('catalog-archive')),
+          matching: find.text('Archived'),
+        ),
       );
-      await tester.pumpAndSettle();
-      expect(find.text('Review the connection flow'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('catalog-search')));
-      await tester.pumpAndSettle();
-      expect(find.text('Review the connection flow'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('catalog-filters')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Archived'));
       await tester.pumpAndSettle();
       expect(find.text('Archived notes'), findsOneWidget);
       expect(find.text('Build a quieter mobile interface'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('catalog-create')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Codex'));
       await tester.pump();
-      // The creation workflow keeps an indeterminate progress indicator behind
-      // the dialog; settling all animation frames cannot finish while it is open.
+      // The sheet reads the agent's options behind an indeterminate
+      // indicator; settling every frame cannot finish while it loads.
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(AppSheetPage), findsOneWidget);
+      // The first message is the sheet's only text field.
       expect(
         find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextField),
+          of: find.byType(AppSheetPage),
+          matching: find.byKey(const ValueKey('create-message')),
         ),
-        findsNothing,
+        findsOneWidget,
       );
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
@@ -220,12 +234,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('computer-conversations')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidGlassTabBar),
+          matching: find.text('会話'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(LiquidGlassTabBar), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const ValueKey('catalog-filters')));
-      await tester.pumpAndSettle();
+      for (final key in ['catalog-archive', 'catalog-create']) {
+        expect(find.byKey(ValueKey(key)).hitTestable(), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

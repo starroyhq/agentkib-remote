@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Cookie;
+import 'dart:io' show Cookie, HttpClient, HttpDate, SecurityContext;
+import 'dart:math' show Random, min;
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
 import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
 import 'sse.dart';
 import 'storage.dart';
+import 'direct_transport.dart';
 
 class CancellationToken {
   final Completer<void> _cancelled = Completer<void>();
@@ -29,20 +32,102 @@ class AgentKibClient {
     this.requestTimeout = const Duration(seconds: 25),
     this.uploadTimeout = const Duration(minutes: 2),
     this.reconnectDelay = const Duration(seconds: 2),
+    this.streamIdleTimeout = const Duration(seconds: 45),
+    this.streamLimitDelay = const Duration(seconds: 2),
+    this.streamLimitMaxDelay = const Duration(seconds: 30),
+    this.streamRetryAfterMaxDelay = const Duration(minutes: 5),
+    this.enableDirectConnections = false,
+    SecurityContext? directSecurityContext,
+    DirectConnectionHttpClientFactory? directHttpClientFactory,
+    http.Client Function()? publicHttpClientFactory,
+    this.directProbeTimeout = const Duration(seconds: 3),
+    this.directRefreshInterval = const Duration(seconds: 30),
+    this.directFailureCooldown = const Duration(seconds: 30),
     DateTime Function()? now,
     String Function()? requestIdFactory,
-  }) : _http = httpClient ?? http.Client(),
+    double Function()? random,
+  }) : _http =
+           httpClient ?? IOClient(HttpClient(context: directSecurityContext)),
        _credentialStore = credentialStore ?? MemoryCredentialStore(),
        _pendingStore = pendingStore ?? MemoryPendingControlStore(),
        _now = now ?? DateTime.now,
-       _requestId = requestIdFactory ?? const Uuid().v4;
+       _requestId = requestIdFactory ?? const Uuid().v4,
+       _random = random ?? Random().nextDouble {
+    http.Client publicFactory() =>
+        publicHttpClientFactory?.call() ??
+        IOClient(
+          HttpClient(context: directSecurityContext)
+            ..connectionTimeout = directProbeTimeout,
+        );
+    _previewFactory = publicFactory;
+    if (enableDirectConnections && !connection.isLan) {
+      _directFactory =
+          directHttpClientFactory ??
+          (candidate, preview) => directConnectionHttpClient(
+            preview ? _directInfo!.previewOrigin : connection.baseUri,
+            candidate,
+            preview: preview,
+            securityContext: directSecurityContext,
+          );
+      _routed = RoutedHostHttpClient(
+        controlOrigin: connection.baseUri,
+        publicClient: _http,
+        publicFactory: publicFactory,
+        directFactory: (candidate, preview) =>
+            _directFactory!(candidate, preview),
+        onFailure: (category) => _transportFailed(category: category),
+      );
+      _http = _routed!;
+    }
+  }
   final HostConnection connection;
-  final http.Client _http;
+  late http.Client _http;
   final CredentialStore _credentialStore;
   final PendingControlStore _pendingStore;
   final Duration requestTimeout, uploadTimeout, reconnectDelay;
+
+  /// Hosts send an SSE comment heartbeat every 15 seconds. Any non-empty raw
+  /// chunk renews this deadline, including comments and partial UTF-8 sequences.
+  final Duration streamIdleTimeout;
+
+  /// 宿主用 HTTP 429 拒绝事件流时的等待（流名额已满，或这台设备每分钟的请求
+  /// 额度用完）：有 Retry-After 就照它等，不短于 [reconnectDelay]，只有离谱的
+  /// 值才截到 [streamRetryAfterMaxDelay]；没有就从 [streamLimitDelay] 起按次
+  /// 翻倍，封顶 [streamLimitMaxDelay] 后再加至多四分之一的随机抖动（默认单次
+  /// 最长 37.5 秒）。拿到 200 后清零。普通断流仍按 [reconnectDelay] 快速重连。
+  final Duration streamLimitDelay,
+      streamLimitMaxDelay,
+      streamRetryAfterMaxDelay;
+  final bool enableDirectConnections;
+  final Duration directProbeTimeout,
+      directRefreshInterval,
+      directFailureCooldown;
+  RoutedHostHttpClient? _routed;
+  late final http.Client Function() _previewFactory;
+  final Set<http.Client> _publicPreviews = {};
+  DirectConnectionHttpClientFactory? _directFactory;
+  DirectConnectionInfo? _directInfo;
+  final _routeChanges = StreamController<ConnectionRouteState>.broadcast();
+  final _routeFailures = StreamController<ConnectionRouteFailure>.broadcast();
+  ConnectionRouteState _routeState = ConnectionRouteState.public;
+  ConnectionRouteState get routeState => _routeState;
+  Stream<ConnectionRouteState> get routeChanges => _routeChanges.stream;
+  Stream<ConnectionRouteFailure> get routeFailures => _routeFailures.stream;
+  bool _foreground = true;
+  Completer<void> _foregroundSignal = Completer<void>();
+  Timer? _directTimer, _networkTimer;
+  Completer<void>? _networkEvent;
+  int _accessReads = 0, _accessVersion = 0;
+  int _routeEpoch = 0, _probeEpoch = 0;
+  int _recoveryEpoch = -1;
+  Future<void>? _directFlight, _recoveryFlight;
+  final Set<http.Client> _probes = {};
+  final Map<String, DateTime> _cooldowns = {};
   final DateTime Function() _now;
   final String Function() _requestId;
+
+  /// 抖动来源，返回 [0, 1) 之间的数。
+  final double Function() _random;
   final CancellationToken _closedToken = CancellationToken();
   final Set<_SessionWatcher> _watchers = {};
   final Set<String> _controlFlights = {};
@@ -62,6 +147,497 @@ class AgentKibClient {
   HostInfo? get hostInfo => _info;
   bool get isClosed => _closed;
   bool get supportsControl => _access?.protocolVersion == 2;
+
+  http.Client createPreviewHttpClient() {
+    if (_closed) throw http.ClientException('Connection closed');
+    if (_routed case final routed?) return routed.createPreviewClient();
+    final client = anonymousPreviewHttpClient(
+      controlOrigin: connection.baseUri,
+      publicFactory: _previewFactory,
+      onClosed: _publicPreviews.remove,
+    );
+    _publicPreviews.add(client);
+    return client;
+  }
+
+  void _publishRoute(ConnectionRouteState state) {
+    if (_closed) return;
+    _routeState = state;
+    _routeChanges.add(state);
+  }
+
+  void _publishRouteFailure(
+    ConnectionRouteState route,
+    ConnectionRouteFailureStage stage,
+    ConnectionRouteFailureCategory? category,
+  ) {
+    if (_closed || !_foreground || category == null) return;
+    _routeFailures.add(
+      ConnectionRouteFailure(route: route, stage: stage, category: category),
+    );
+  }
+
+  void _restartStreams() {
+    for (final watcher in _watchers.toList()) {
+      watcher.state = watcher.state.copyWith(ready: false);
+      watcher.immediateReconnect = true;
+      watcher.reconnectSignal.cancel();
+      watcher.reconnectSignal = CancellationToken();
+      watcher.emit(
+        const HostEvent(
+          type: 'disconnected',
+          data: {'reason': 'route_changed'},
+        ),
+        connected: false,
+      );
+      watcher.connectionToken?.cancel();
+    }
+  }
+
+  void _cancelProbes() {
+    _probeEpoch++;
+    _directFlight = null;
+    for (final probe in _probes.toList()) {
+      probe.close();
+    }
+    _probes.clear();
+  }
+
+  void setForeground(bool value) {
+    if (_closed || _foreground == value) return;
+    _foreground = value;
+    if (_routed == null) return;
+    if (!value) {
+      _directTimer?.cancel();
+      _directTimer = null;
+      _cancelNetworkEvent();
+      _cancelProbes();
+      _recoveryFlight = null;
+      _routeEpoch++;
+      _publishRoute(ConnectionRouteState.recovering);
+      _restartStreams();
+      _routed!.select(null, force: true);
+      _foregroundSignal = Completer<void>();
+    } else {
+      if (!_foregroundSignal.isCompleted) _foregroundSignal.complete();
+      unawaited(_recoverRoute());
+    }
+  }
+
+  /// Foreground consumers can use whichever route is verified first. A stale
+  /// public request must not hold up a LAN grant that has already been checked.
+  Future<Access> accessWhenAvailable() async {
+    _ensureOpen();
+    if (_routed == null) return access();
+    if (!_foreground) throw const ApiException('foreground_paused');
+    final completion = Completer<Access>();
+    void available() {
+      if (completion.isCompleted) return;
+      if (!_foreground) {
+        completion.completeError(const ApiException('foreground_paused'));
+      } else if (_access != null &&
+          (!_access!.approved ||
+              _routeState != ConnectionRouteState.recovering)) {
+        completion.complete(_access!);
+      }
+    }
+
+    final subscription = routeChanges.listen(
+      (_) => available(),
+      onDone: () {
+        if (!completion.isCompleted) {
+          completion.completeError(const ApiException('client_closed'));
+        }
+      },
+    );
+    try {
+      if (_routeState != ConnectionRouteState.recovering) {
+        unawaited(
+          access().then(
+            (value) {
+              if (!completion.isCompleted && _foreground) {
+                completion.complete(value);
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              if (!completion.isCompleted &&
+                  _routeState != ConnectionRouteState.recovering) {
+                completion.completeError(error, stack);
+              }
+            },
+          ),
+        );
+      }
+      return await completion.future.timeout(requestTimeout);
+    } finally {
+      await subscription.cancel();
+    }
+  }
+
+  void _cancelNetworkEvent() {
+    _networkTimer?.cancel();
+    _networkTimer = null;
+    final completion = _networkEvent;
+    _networkEvent = null;
+    if (completion != null && !completion.isCompleted) completion.complete();
+  }
+
+  Future<void> networkChanged() {
+    if (_closed || _routed == null || !_foreground) return Future.value();
+    _networkTimer?.cancel();
+    final completion = _networkEvent ??= Completer<void>();
+    _networkTimer = Timer(const Duration(milliseconds: 250), () async {
+      _networkTimer = null;
+      _networkEvent = null;
+      try {
+        await _checkNetwork();
+      } finally {
+        if (!completion.isCompleted) completion.complete();
+      }
+    });
+    return completion.future;
+  }
+
+  Future<void> _checkNetwork() async {
+    if (_closed ||
+        !_foreground ||
+        _routed == null ||
+        _access?.approved != true) {
+      return;
+    }
+    _cooldowns.clear();
+    _cancelProbes();
+    final epoch = _routeEpoch;
+    final generation = _identityGeneration;
+    final read = ++_accessReads;
+    final candidate = _routed!.candidate;
+    http.Client? probe;
+    bool current() =>
+        !_closed &&
+        _foreground &&
+        epoch == _routeEpoch &&
+        generation == _identityGeneration &&
+        read == _accessReads;
+    try {
+      probe = candidate == null
+          ? _routed!.publicFactory()
+          : _directFactory!(candidate, false);
+      _probes.add(probe);
+      final next = await _probeAccess(probe);
+      if (!current()) return;
+      await _applyAccess(next);
+      // A healthy path keeps both SSE and in-flight finite requests untouched.
+      if (_routeState == ConnectionRouteState.recovering) {
+        _recoveryFlight = null;
+        _publishRoute(
+          candidate == null
+              ? ConnectionRouteState.public
+              : ConnectionRouteState.lan,
+        );
+        _restartStreams();
+      }
+      await _probeCandidates();
+    } catch (error) {
+      if (!current()) return;
+      _publishRouteFailure(
+        candidate == null
+            ? ConnectionRouteState.public
+            : ConnectionRouteState.lan,
+        ConnectionRouteFailureStage.networkProbe,
+        ConnectionRouteFailureCategory.fromError(error),
+      );
+      if (error is ApiException && [401, 403].contains(error.statusCode)) {
+        await _endAccess();
+      } else {
+        if (candidate != null) {
+          _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+        }
+        // A probe failure is not proof an existing POST failed. Drain its pool;
+        // only an actual active-transport failure force-closes its requests.
+        await _recoverRoute(forceOld: false);
+      }
+    } finally {
+      _probes.remove(probe);
+      probe?.close();
+    }
+  }
+
+  void _transportFailed({
+    int? routeEpoch,
+    ConnectionRouteFailureCategory category =
+        ConnectionRouteFailureCategory.network,
+  }) {
+    if (_closed ||
+        !_foreground ||
+        _routed == null ||
+        (routeEpoch != null && routeEpoch != _routeEpoch) ||
+        _access?.approved != true) {
+      return;
+    }
+    final candidate = _routed!.candidate;
+    _publishRouteFailure(
+      candidate == null
+          ? ConnectionRouteState.public
+          : ConnectionRouteState.lan,
+      ConnectionRouteFailureStage.transport,
+      category,
+    );
+    if (candidate != null) {
+      _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+    }
+    unawaited(_recoverRoute());
+  }
+
+  Future<void> _recoverRoute({bool forceOld = true}) {
+    if (_closed || !_foreground || _routed == null) return Future.value();
+    // LAN may win while the previous public read is still draining. Its later
+    // failure needs a new recovery, independent of that abandoned read.
+    if (_recoveryFlight != null && _recoveryEpoch == _routeEpoch) {
+      return _recoveryFlight!;
+    }
+    _cancelProbes();
+    final epoch = ++_routeEpoch;
+    _recoveryEpoch = epoch;
+    _publishRoute(ConnectionRouteState.recovering);
+    _restartStreams();
+    _routed!.select(null, force: forceOld);
+    // An access request on an abandoned route must not delay this recovery.
+    _accessFlight = null;
+    final operation = () async {
+      try {
+        // A cached, authenticated locator may still be reachable when the
+        // public route is down. Its probe revalidates TLS and the same grant.
+        unawaited(_probeCandidates());
+        await access();
+        if (_closed || !_foreground || epoch != _routeEpoch) return;
+        _publishRoute(ConnectionRouteState.public);
+        _restartStreams();
+        await _probeCandidates();
+      } catch (error) {
+        if (!_closed && _foreground && epoch == _routeEpoch) {
+          _publishRouteFailure(
+            ConnectionRouteState.public,
+            ConnectionRouteFailureStage.recovery,
+            ConnectionRouteFailureCategory.fromError(error),
+          );
+        }
+        // Keep authorization and drafts while offline. Only a validated access
+        // response can revoke them; the foreground timer retries safe reads.
+      } finally {
+        if (epoch == _routeEpoch) _scheduleDirectRefresh();
+      }
+    }();
+    _recoveryFlight = operation;
+    operation.whenComplete(() {
+      if (identical(_recoveryFlight, operation)) _recoveryFlight = null;
+    });
+    return operation;
+  }
+
+  void _scheduleDirectRefresh() {
+    _directTimer?.cancel();
+    _directTimer = null;
+    if (_closed ||
+        !_foreground ||
+        _routed == null ||
+        _access?.approved != true) {
+      return;
+    }
+    _directTimer = Timer(directRefreshInterval, () {
+      unawaited(_refreshDirect());
+    });
+  }
+
+  Future<void> _refreshDirect() async {
+    if (_closed || !_foreground || _routed == null) return;
+    try {
+      if (_routeState == ConnectionRouteState.recovering) {
+        await _recoverRoute();
+      } else {
+        await access();
+        await _probeCandidates();
+      }
+    } catch (_) {
+      // The request failure itself triggers transport recovery when appropriate.
+    } finally {
+      _scheduleDirectRefresh();
+    }
+  }
+
+  void _configureDirect(Access access) {
+    if (_routed == null || _closed) return;
+    DirectConnectionInfo? next;
+    if (access.approved) {
+      try {
+        next = access.directConnection;
+        if (next?.controlOrigin != connection.baseUri) next = null;
+      } on FormatException {
+        // An unknown/invalid optional capability must not break old hosts.
+        next = null;
+      }
+    }
+    final previous = _directInfo;
+    if (previous?.previewOrigin != next?.previewOrigin ||
+        previous?.candidates.map((v) => v.key).join(',') !=
+            next?.candidates.map((v) => v.key).join(',')) {
+      _cancelProbes();
+    }
+    _directInfo = next;
+    _routed!.previewOrigin = next?.previewOrigin;
+    final current = _routed!.candidate;
+    if (current != null &&
+        (next == null ||
+            !next.candidates.any((value) => value.key == current.key))) {
+      _cancelProbes();
+      _routeEpoch++;
+      _restartStreams();
+      _routed!.select(null);
+      _publishRoute(ConnectionRouteState.public);
+    } else {
+      // Also notify the App when grants/boot identity changed on a timer read.
+      _publishRoute(_routeState);
+    }
+    _scheduleDirectRefresh();
+    if (_foreground &&
+        access.approved &&
+        _routeState != ConnectionRouteState.recovering) {
+      unawaited(_probeCandidates());
+    }
+  }
+
+  Future<void> _probeCandidates() {
+    if (_closed ||
+        !_foreground ||
+        _directInfo == null ||
+        _access?.approved != true ||
+        _routed?.candidate != null) {
+      return Future.value();
+    }
+    if (_directFlight != null) return _directFlight!;
+    final info = _directInfo!;
+    final identity = _access!;
+    final version = _accessVersion;
+    final epoch = _probeEpoch;
+    final candidates = info.candidates
+        .where(
+          (candidate) => !(_cooldowns[candidate.key]?.isAfter(_now()) ?? false),
+        )
+        .toList();
+    var index = 0;
+    var chosen = false;
+    bool current() =>
+        !_closed &&
+        _foreground &&
+        epoch == _probeEpoch &&
+        version == _accessVersion &&
+        _access?.approved == true &&
+        _access?.bootId == identity.bootId &&
+        _access?.device?.id == identity.device?.id;
+    Future<void> worker() async {
+      while (current() && !chosen && index < candidates.length) {
+        final candidate = candidates[index++];
+        late final http.Client probe;
+        try {
+          probe = _directFactory!(candidate, false);
+        } catch (error) {
+          if (current() && !chosen) {
+            _publishRouteFailure(
+              ConnectionRouteState.lan,
+              ConnectionRouteFailureStage.candidateProbe,
+              ConnectionRouteFailureCategory.fromError(error),
+            );
+            _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+          }
+          continue;
+        }
+        _probes.add(probe);
+        var transferred = false;
+        try {
+          final result = await _probeAccess(probe);
+          if (!current() || chosen) continue;
+          if (!result.approved ||
+              result.bootId != identity.bootId ||
+              result.protocolVersion != identity.protocolVersion ||
+              !sameJson(result.device?.json, identity.device?.json)) {
+            _publishRouteFailure(
+              ConnectionRouteState.lan,
+              ConnectionRouteFailureStage.candidateProbe,
+              !result.approved
+                  ? ConnectionRouteFailureCategory.authorization
+                  : result.protocolVersion != identity.protocolVersion
+                  ? ConnectionRouteFailureCategory.invalidResponse
+                  : ConnectionRouteFailureCategory.identityMismatch,
+            );
+            _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+            continue;
+          }
+          chosen = true;
+          transferred = true;
+          _access = result;
+          _accessVersion++;
+          // This validated grant supersedes an access read still draining on
+          // the old route; foreground consumers must not join that old flight.
+          _accessReads++;
+          _accessFlight = null;
+          _routeEpoch++;
+          _restartStreams();
+          _routed!.select(candidate, preparedClient: probe);
+          _publishRoute(ConnectionRouteState.lan);
+          _scheduleDirectRefresh();
+        } catch (error) {
+          if (current() && !chosen) {
+            _publishRouteFailure(
+              ConnectionRouteState.lan,
+              ConnectionRouteFailureStage.candidateProbe,
+              ConnectionRouteFailureCategory.fromError(error),
+            );
+            _cooldowns[candidate.key] = _now().add(directFailureCooldown);
+          }
+        } finally {
+          _probes.remove(probe);
+          if (!transferred) probe.close();
+        }
+      }
+    }
+
+    final operation = Future.wait([worker(), worker()]).then<void>((_) {});
+    _directFlight = operation;
+    operation.whenComplete(() {
+      if (identical(_directFlight, operation)) _directFlight = null;
+    });
+    return operation;
+  }
+
+  Future<Access> _probeAccess(http.Client probe) async {
+    final abort = CancellationToken();
+    try {
+      final uri = connection.endpoint('access');
+      final request =
+          http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
+            ..followRedirects = false
+            ..headers.addAll(_headers(uri));
+      return await (() async {
+        final response = await probe.send(request);
+        if (response.statusCode != 200) {
+          await response.stream.listen(null).cancel();
+          throw ApiException(
+            'direct_probe_failed',
+            statusCode: response.statusCode,
+          );
+        }
+        final bytes = <int>[];
+        await for (final chunk in response.stream) {
+          if (bytes.length + chunk.length > 64 * 1024) {
+            throw const FormatException('Probe response too large');
+          }
+          bytes.addAll(chunk);
+        }
+        return Access.fromJson(jsonObject(jsonDecode(utf8.decode(bytes))));
+      })().timeout(directProbeTimeout);
+    } finally {
+      abort.cancel();
+    }
+  }
 
   Future<void> _restore() => _restoreFlight ??= () async {
     try {
@@ -101,16 +677,20 @@ class AgentKibClient {
 
   Future<Access> access() {
     _ensureOpen();
-    return _accessFlight ??= _readAccess().whenComplete(
-      () => _accessFlight = null,
-    );
+    if (_accessFlight != null) return _accessFlight!;
+    final operation = _readAccess();
+    _accessFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_accessFlight, operation)) _accessFlight = null;
+    });
   }
 
   Future<Access> _readAccess() async {
     if (connection.isLan && _info == null) await info();
     final generation = _identityGeneration;
-    final data = await _object('access');
-    if (generation != _identityGeneration) {
+    final read = ++_accessReads;
+    final data = await _object('access', accessRead: read);
+    if (generation != _identityGeneration || read != _accessReads) {
       throw const ApiException('stale_response');
     }
     if (connection.isLan && _credentials.bearerToken.isEmpty) {
@@ -125,9 +705,15 @@ class AgentKibClient {
       }
     }
     final next = Access.fromJson(data);
+    return _applyAccess(next);
+  }
+
+  Future<Access> _applyAccess(Access next) async {
     if (!{'unpaired', 'pending', 'approved', 'ended'}.contains(next.status)) {
       throw const ApiException('invalid_response');
     }
+    _accessVersion++;
+    _cancelProbes();
     final old = _access;
     if (old != null &&
         (old.bootId != next.bootId ||
@@ -146,6 +732,7 @@ class AgentKibClient {
     }
     _access = next;
     if (next.status == 'ended') await _endAccess();
+    _configureDirect(next);
     return next;
   }
 
@@ -184,6 +771,16 @@ class AgentKibClient {
     // In particular, a late logout response cannot delete a new pairing.
     if (_closed) return;
     _identityGeneration++;
+    _cancelProbes();
+    _directTimer?.cancel();
+    _directTimer = null;
+    _cancelNetworkEvent();
+    _directInfo = null;
+    _routed?.previewOrigin = null;
+    if (_routed != null) {
+      _routeEpoch++;
+      _routed!.select(null, force: true);
+    }
     _live.clear();
     _livePublications.clear();
     _liveReadsIssued.clear();
@@ -201,6 +798,7 @@ class AgentKibClient {
       watcher.stop();
     }
     await _writeCredentials(null);
+    _publishRoute(ConnectionRouteState.public);
   }
 
   Future<void> _saveCredentials() => _writeCredentials(_credentials);
@@ -291,6 +889,16 @@ class AgentKibClient {
 
   void _checkRequest(String path, bool hasBody, bool mutation) {
     _ensureOpen();
+    if (_routed != null &&
+        hasBody &&
+        mutation &&
+        !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
+        (!_foreground || _routeState == ConnectionRouteState.recovering)) {
+      throw const ApiException(
+        'control_not_ready',
+        controlOutcome: 'not-dispatched',
+      );
+    }
     if (hasBody &&
         mutation &&
         !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
@@ -319,6 +927,7 @@ class AgentKibClient {
     Map<String, String>? query,
     bool mutation = true,
     CancellationToken? cancellation,
+    int? accessRead,
   }) async {
     final value = await _request(
       path,
@@ -326,6 +935,7 @@ class AgentKibClient {
       query: query,
       mutation: mutation,
       cancellation: cancellation,
+      accessRead: accessRead,
     );
     return value == null ? const {} : jsonObject(value);
   }
@@ -336,53 +946,86 @@ class AgentKibClient {
     Map<String, String>? query,
     bool mutation = true,
     CancellationToken? cancellation,
+    int? accessRead,
   }) async {
     await _restore();
     _checkRequest(path, body != null, mutation);
     final uri = connection.endpoint(path, query);
     final abort = CancellationToken();
-    final request =
-        http.AbortableRequest(
-            body == null ? 'GET' : 'POST',
-            uri,
-            abortTrigger: Future.any([
-              abort.whenCancelled,
-              _closedToken.whenCancelled,
-              if (cancellation != null) cancellation.whenCancelled,
-            ]),
-          )
-          ..followRedirects = false
-          ..headers.addAll(_headers(uri, body: body != null));
-    if (body != null) request.body = jsonEncode(body);
     final writes = body != null && mutation;
     final generation = _identityGeneration;
+    var routeEpoch = _routeEpoch;
     try {
       return await (() async {
-        final response = await _http.send(request);
-        final value = await _decode(
-          response,
-          uri,
-          mutation: writes,
-          requestId: body?['requestId'] as String?,
-          generation: generation,
-          isCancelled: () =>
-              abort.isCancelled || cancellation?.isCancelled == true,
-        );
-        if (_closed) {
-          throw ApiException(
-            'client_closed',
-            controlOutcome: writes ? 'unknown' : null,
-            requestId: body?['requestId'] as String?,
-          );
+        for (var retries = 0; ; retries++) {
+          routeEpoch = _routeEpoch;
+          final request =
+              http.AbortableRequest(
+                  body == null ? 'GET' : 'POST',
+                  uri,
+                  abortTrigger: Future.any([
+                    abort.whenCancelled,
+                    _closedToken.whenCancelled,
+                    if (cancellation != null) cancellation.whenCancelled,
+                  ]),
+                )
+                ..followRedirects = false
+                ..headers.addAll(_headers(uri, body: body != null));
+          if (body != null) request.body = jsonEncode(body);
+          try {
+            final response = await _http.send(request);
+            final value = await _decode(
+              response,
+              uri,
+              mutation: writes,
+              requestId: body?['requestId'] as String?,
+              generation: generation,
+              routeEpoch: writes ? null : routeEpoch,
+              accessRead: accessRead,
+              isCancelled: () =>
+                  abort.isCancelled || cancellation?.isCancelled == true,
+            );
+            if (_closed) {
+              throw ApiException(
+                'client_closed',
+                controlOutcome: writes ? 'unknown' : null,
+                requestId: body?['requestId'] as String?,
+              );
+            }
+            if (generation != _identityGeneration) {
+              throw const ApiException('stale_response');
+            }
+            return value;
+          } on ApiException catch (error) {
+            // A verified handover fences the old GET response, but its caller
+            // still needs fresh data (including the initial catalog). Retry
+            // only this route race, within the original deadline and identity;
+            // never replay POSTs or superseded authorization reads.
+            if (error.code != 'stale_response' ||
+                body != null ||
+                retries >= 2 ||
+                routeEpoch == _routeEpoch ||
+                generation != _identityGeneration ||
+                (accessRead != null && accessRead != _accessReads) ||
+                _closed ||
+                !_foreground ||
+                _access?.approved != true ||
+                abort.isCancelled ||
+                cancellation?.isCancelled == true) {
+              rethrow;
+            }
+          }
         }
-        if (generation != _identityGeneration) {
-          throw const ApiException('stale_response');
-        }
-        return value;
       })().timeout(
         requestTimeout,
         onTimeout: () {
           abort.cancel();
+          if (cancellation?.isCancelled != true) {
+            _transportFailed(
+              routeEpoch: routeEpoch,
+              category: ConnectionRouteFailureCategory.timeout,
+            );
+          }
           throw TimeoutException('request_timeout');
         },
       );
@@ -411,6 +1054,8 @@ class AgentKibClient {
     bool mutation = false,
     String? requestId,
     int? generation,
+    int? routeEpoch,
+    int? accessRead,
     bool Function()? isCancelled,
   }) async {
     if (response.statusCode >= 300 && response.statusCode < 400) {
@@ -453,6 +1098,12 @@ class AgentKibClient {
         controlOutcome: mutation ? 'unknown' : null,
         requestId: requestId,
       );
+    }
+    if (routeEpoch != null && routeEpoch != _routeEpoch) {
+      throw const ApiException('stale_response');
+    }
+    if (accessRead != null && accessRead != _accessReads) {
+      throw const ApiException('stale_response');
     }
     // Even an HTML proxy response must revoke the current access on 401.
     if (response.statusCode == 401 && _access?.approved == true) {
@@ -590,9 +1241,23 @@ class AgentKibClient {
     (entries) => entries.where((v) => v.requestId != id).toList(),
   );
 
+  bool _routeReadyForControl(String? sessionId) =>
+      _routed == null ||
+      (_foreground &&
+          _routeState != ConnectionRouteState.recovering &&
+          !_watchers.any(
+            (watcher) => watcher.sessionId == sessionId && !watcher.state.ready,
+          ));
+
   void _guard(ControlContext context, {String? permission}) {
     _ensureOpen();
     final access = _access;
+    if (!_routeReadyForControl(context.sessionId)) {
+      throw const ApiException(
+        'control_not_ready',
+        controlOutcome: 'not-dispatched',
+      );
+    }
     if (access?.approved != true ||
         access?.experimentalEnabled != true ||
         access?.protocolVersion != 2 ||
@@ -683,7 +1348,8 @@ class AgentKibClient {
       }
       if (_closed ||
           generation != _identityGeneration ||
-          _access?.approved != true) {
+          _access?.approved != true ||
+          !_routeReadyForControl(sessionId)) {
         throw const ApiException(
           'control_not_ready',
           controlOutcome: 'not-dispatched',
@@ -925,6 +1591,58 @@ class AgentKibClient {
       query: _agentQuery(sessionId, agent),
     ),
   );
+
+  /// 会话列表在不打开会话的前提下能提供的管理动作，顺序照搬 TS。
+  static const sessionManagementActions = [
+    'rename',
+    'archive',
+    'unarchive',
+    'delete',
+  ];
+
+  /// host 为某会话上报的管理动作，按其自身视图读取：只回传 host 命名的项（一个
+  /// 无法归档的 agent 不返回 archive）。镜像 TS web-client 的
+  /// sessionManagementFeatures。
+  Future<Map<String, FeatureAvailability>> sessionManagementFeatures(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    _agent(agent);
+    final features = (await sessionCapabilities(
+      sessionId,
+      agent: agent,
+    )).features;
+    return {
+      for (final action in sessionManagementActions)
+        if (features[action] != null) action: features[action]!,
+    };
+  }
+
+  /// 对会话当前 revision 跑一个管理动作，像其自身视图那样用全新 requestId 下发。
+  /// 拒绝会以带 host 原因的 ApiException 返回。镜像 TS web-client 的
+  /// runSessionManagement。
+  Future<ControlResult> runSessionManagement(
+    String sessionId, {
+    required String agent,
+    required String action,
+    String? name,
+  }) async {
+    if (_access?.approved != true) {
+      throw const ApiException(
+        'access_ended',
+        statusCode: 401,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final state = await live(sessionId);
+    return sessionAction(
+      action,
+      ControlContext.from(_access!, state),
+      agent: agent,
+      parameters: {'name': ?name},
+    );
+  }
+
   Future<SessionSettings> sessionSettings(
     String sessionId, {
     String agent = 'codex',
@@ -934,6 +1652,31 @@ class AgentKibClient {
       query: _agentQuery(sessionId, agent),
     ),
   );
+
+  /// Asks Claude Code for its current models and settings, the way the
+  /// desktop does when its settings panel opens. The computer starts the
+  /// session's CLI only to read them; no message or setting is sent.
+  Future<SessionSettings> prepareSessionSettings(
+    String sessionId, {
+    required int expectedRevision,
+  }) async {
+    final bootId = _access?.bootId;
+    if (bootId == null || bootId.isEmpty || connection.isLan) {
+      throw const ApiException('operation_unavailable');
+    }
+    return SessionSettings.fromJson(
+      await _object(
+        'managed/settings-prepare',
+        body: {
+          'sessionId': sessionId,
+          'bootId': bootId,
+          'expectedRevision': expectedRevision,
+        },
+        mutation: false,
+      ),
+    );
+  }
+
   Future<SessionQueue> sessionQueue(
     String sessionId, {
     String agent = 'codex',
@@ -1034,12 +1777,15 @@ class AgentKibClient {
     'rename',
     'archive',
     'unarchive',
+    'delete',
     'fork',
     'settings',
     'goal-set',
     'goal-pause',
     'goal-resume',
     'goal-clear',
+    'compact',
+    'terminals-clean',
   };
   static const actionParameters = {
     'handoffConfirmed',
@@ -1156,6 +1902,12 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
+    if (!_routeReadyForControl(sessionId)) {
+      throw const ApiException(
+        'control_not_ready',
+        controlOutcome: 'not-dispatched',
+      );
+    }
     final uri = connection.endpoint('attachments', {
       'sessionId': sessionId,
       'name': name,
@@ -1173,6 +1925,7 @@ class AgentKibClient {
           ..contentLength = total
           ..headers.addAll(_headers(uri, body: true));
     request.headers['Content-Type'] = 'application/octet-stream';
+    final routeEpoch = _routeEpoch;
     try {
       return await (() async {
         final responseFuture = _http.send(request);
@@ -1180,7 +1933,10 @@ class AgentKibClient {
         // uncaught error while the producer is still yielding file chunks.
         final responseResult = responseFuture.then<Object>(
           (v) => v,
-          onError: (Object error) => error,
+          onError: (Object error) {
+            abort.cancel();
+            return error;
+          },
         );
         var sent = 0;
         final source = StreamIterator(stream ?? Stream.value(bytes!));
@@ -1231,6 +1987,12 @@ class AgentKibClient {
         uploadTimeout,
         onTimeout: () {
           abort.cancel();
+          if (cancellation?.isCancelled != true) {
+            _transportFailed(
+              routeEpoch: routeEpoch,
+              category: ConnectionRouteFailureCategory.timeout,
+            );
+          }
           throw const ApiException('upload_timeout');
         },
       );
@@ -1290,6 +2052,7 @@ class AgentKibClient {
     String workspaceId,
     String artifactId, {
     bool download = false,
+    String? expectedRevision,
   }) async {
     final ticket = ArtifactTicket.fromJson(
       await _object(
@@ -1298,6 +2061,7 @@ class AgentKibClient {
           'workspaceId': workspaceId,
           'artifactId': artifactId,
           if (download) 'download': true,
+          'expectedRevision': ?expectedRevision,
         },
       ),
     );
@@ -1393,9 +2157,24 @@ class AgentKibClient {
 
   Future<void> _runWatcher(_SessionWatcher watcher) async {
     var consecutiveResync = 0;
+    // 连续被 429 拒绝的次数，拿到 200 才清零。
+    var refusals = 0;
     while (!watcher.stopped && !_closed) {
+      if (_routed != null && !_foreground) {
+        await Future.any([
+          _foregroundSignal.future,
+          watcher.stopToken.whenCancelled,
+          _closedToken.whenCancelled,
+        ]);
+        continue;
+      }
       final token = CancellationToken();
       watcher.connectionToken = token;
+      StreamIterator<String>? chunks;
+      String? disconnectReason;
+      // 本轮被 429 拒绝后的等待；其他情况仍等 reconnectDelay。
+      Duration? refusalDelay;
+      unawaited(token.whenCancelled.then((_) => chunks?.cancel()));
       try {
         if (_access?.approved != true || !supportsControl) {
           throw const ApiException('control_not_ready');
@@ -1421,19 +2200,44 @@ class AgentKibClient {
               ..followRedirects = false
               ..headers.addAll(_headers(uri));
         request.headers['Accept'] = 'text/event-stream';
+        final routeEpoch = _routeEpoch;
         final response = await _http
             .send(request)
             .timeout(
               requestTimeout,
               onTimeout: () {
+                disconnectReason = 'stream_connect_timeout';
+                final active = !token.isCancelled && !watcher.stopped;
                 token.cancel();
+                if (active) {
+                  _transportFailed(
+                    routeEpoch: routeEpoch,
+                    category: ConnectionRouteFailureCategory.timeout,
+                  );
+                }
                 throw TimeoutException('stream_connect_timeout');
               },
             );
+        if (watcher.stopped || _closed || token.isCancelled) {
+          await response.stream.listen(null).cancel();
+          continue;
+        }
         if (response.statusCode == 401 || response.statusCode == 403) {
           await response.stream.listen(null).cancel();
           await _endAccess();
           return;
+        }
+        if (response.statusCode == 429) {
+          // 立刻重连只会再被拒。宿主有两种 429：流名额已满（stream_limit，含
+          // 半开旧连接仍占着名额），以及这台设备每分钟的请求额度用完
+          // （rate_limited）。两种都退避，诊断里分开记。
+          final retryAfter = response.headers['retry-after'];
+          final code = await _refusalCode(response);
+          refusalDelay = _streamLimitDelay(++refusals, retryAfter);
+          throw ApiException(
+            code == 'rate_limited' ? 'stream_rate_limited' : 'stream_limit',
+            statusCode: 429,
+          );
         }
         if (response.statusCode != 200 ||
             !(response.headers['content-type'] ?? '').contains(
@@ -1442,12 +2246,35 @@ class AgentKibClient {
           await response.stream.listen(null).cancel();
           throw const ApiException('stream_unavailable');
         }
+        refusals = 0;
+        watcher.state = watcher.state.copyWith(ready: false);
         watcher.emit(const HostEvent(type: 'connected'));
         final frames = <SseFrame>[];
         final parser = SseParser(frames.add);
-        await for (final chunk in response.stream.transform(utf8.decoder)) {
+        chunks = StreamIterator(
+          response.stream
+              .where((bytes) => bytes.isNotEmpty)
+              .timeout(
+                streamIdleTimeout,
+                onTimeout: (sink) {
+                  disconnectReason = 'stream_idle_timeout';
+                  sink.addError(TimeoutException('stream_idle_timeout'));
+                  sink.close();
+                  final active = !token.isCancelled && !watcher.stopped;
+                  token.cancel();
+                  if (active) {
+                    _transportFailed(
+                      routeEpoch: routeEpoch,
+                      category: ConnectionRouteFailureCategory.timeout,
+                    );
+                  }
+                },
+              )
+              .transform(utf8.decoder),
+        );
+        while (await chunks.moveNext()) {
           if (watcher.stopped || _closed || token.isCancelled) break;
-          parser.add(chunk);
+          parser.add(chunks.current);
           for (final frame in frames) {
             if (watcher.stopped || _closed || token.isCancelled) break;
             final data = frame.data.isEmpty
@@ -1505,7 +2332,13 @@ class AgentKibClient {
         }
         if (!watcher.stopped && !_closed) {
           watcher.state = watcher.state.copyWith(ready: false);
-          watcher.emit(const HostEvent(type: 'disconnected'), connected: false);
+          watcher.emit(
+            HostEvent(
+              type: 'disconnected',
+              data: {'reason': disconnectReason ?? 'stream_closed'},
+            ),
+            connected: false,
+          );
         }
       } on _Resync {
         // The retained state rejects old epochs; no cursor is sent until a new
@@ -1536,23 +2369,110 @@ class AgentKibClient {
           return;
         }
         watcher.state = watcher.state.copyWith(ready: false);
-        watcher.emit(const HostEvent(type: 'disconnected'), connected: false);
+        watcher.emit(
+          HostEvent(
+            type: 'disconnected',
+            data: {
+              'reason':
+                  disconnectReason ??
+                  (error is FormatException || error is TypeError
+                      ? 'stream_invalid_event'
+                      : error is ApiException &&
+                            {
+                              'stream_unavailable',
+                              'stream_limit',
+                              'stream_rate_limited',
+                            }.contains(error.code)
+                      ? error.code
+                      : 'stream_connection_failed'),
+            },
+          ),
+          connected: false,
+        );
       } finally {
         token.cancel();
+        await chunks?.cancel();
       }
-      if (!watcher.stopped && !_closed) {
-        await Future.any([
-          Future<void>.delayed(reconnectDelay),
+      if (!watcher.stopped && !_closed && !watcher.immediateReconnect) {
+        await _sleep(refusalDelay ?? reconnectDelay, [
+          watcher.reconnectSignal.whenCancelled,
           watcher.stopToken.whenCancelled,
           _closedToken.whenCancelled,
         ]);
       }
+      watcher.immediateReconnect = false;
     }
+  }
+
+  /// 拒绝响应体里的 error 字段，最多读 4KB；读不出来时为 null。
+  Future<String?> _refusalCode(http.StreamedResponse response) async {
+    final bytes = <int>[];
+    try {
+      await for (final chunk in response.stream.timeout(requestTimeout)) {
+        bytes.addAll(chunk);
+        if (bytes.length > 4096) return null;
+      }
+      final value = jsonDecode(utf8.decode(bytes));
+      final code = value is Map ? value['error'] : null;
+      return code is String ? code : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 被 429 拒绝后的等待，规则见 [streamLimitDelay]。
+  Duration _streamLimitDelay(int refusals, String? retryAfter) {
+    final requested = _retryAfter(retryAfter);
+    if (requested != null) {
+      if (requested > streamRetryAfterMaxDelay) return streamRetryAfterMaxDelay;
+      return requested < reconnectDelay ? reconnectDelay : requested;
+    }
+    final doubled = streamLimitDelay * (1 << min(refusals - 1, 20));
+    final base = doubled > streamLimitMaxDelay ? streamLimitMaxDelay : doubled;
+    return base + base * (_random() / 4);
+  }
+
+  /// Retry-After 可以是秒数，也可以是 HTTP 日期；无法解析时按没有处理。
+  Duration? _retryAfter(String? value) {
+    if (value == null) return null;
+    final text = value.trim();
+    final seconds = int.tryParse(text);
+    if (seconds != null) {
+      return seconds < 0 ? null : Duration(seconds: min(seconds, 86400));
+    }
+    try {
+      final delay = HttpDate.parse(text).difference(_now());
+      return delay.isNegative ? Duration.zero : delay;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 等待 [delay]，[wake] 中任一完成就提前结束；计时器随之取消，停掉或关闭的
+  /// 订阅不会留下长达数十秒的定时器。
+  static Future<void> _sleep(Duration delay, List<Future<void>> wake) {
+    final done = Completer<void>();
+    late final Timer timer;
+    void finish() {
+      timer.cancel();
+      if (!done.isCompleted) done.complete();
+    }
+
+    timer = Timer(delay, finish);
+    for (final signal in wake) {
+      unawaited(signal.then((_) => finish()));
+    }
+    return done.future;
   }
 
   void close() {
     if (_closed) return;
     _closed = true;
+    _directTimer?.cancel();
+    _cancelNetworkEvent();
+    _cancelProbes();
+    unawaited(_routeChanges.close());
+    unawaited(_routeFailures.close());
     _identityGeneration++;
     _closedToken.cancel();
     for (final watcher in _watchers.toList()) {
@@ -1562,6 +2482,9 @@ class AgentKibClient {
     _livePublications.clear();
     _liveReadsIssued.clear();
     _liveReadsApplied.clear();
+    for (final preview in _publicPreviews.toList()) {
+      preview.close();
+    }
     _http.close();
   }
 
@@ -1603,6 +2526,8 @@ class _SessionWatcher {
   ConversationState state;
   final CancellationToken stopToken = CancellationToken();
   CancellationToken? connectionToken;
+  CancellationToken reconnectSignal = CancellationToken();
+  bool immediateReconnect = false;
   bool stopped = false;
   void emit(HostEvent event, {bool connected = true}) {
     if (!stopped && !controller.isClosed) {

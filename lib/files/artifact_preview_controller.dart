@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:agentkib_client/agentkib_client.dart';
+import 'artifact_preview_bridge.dart';
 import 'artifact_transport.dart';
 import 'host_content_scope.dart';
 
@@ -10,7 +11,9 @@ class ArtifactPreviewController extends HostContentScope {
     required this.workspaceId,
     required this.entry,
     ArtifactTransport? transport,
-  }) : transport = transport ?? ArtifactTransport(),
+  }) : transport =
+           transport ??
+           ArtifactTransport(client: host.client?.createPreviewHttpClient()),
        super(history: false);
   final String workspaceId;
   final ArtifactEntry entry;
@@ -18,18 +21,27 @@ class ArtifactPreviewController extends HostContentScope {
   String? text;
   Uint8List? bytes;
   ArtifactTicket? ticket;
+  ArtifactPreviewBridge? bridge;
   bool busy = false, exporting = false;
   int loadedBytes = 0;
   int? totalBytes;
   int _request = 0;
-  Timer? _expiry, _renewal;
+  Timer? _expiry, _renewal, _resumeRetry;
   CancellationToken? _cancel;
+  bool _foreground = true;
+  bool _resumeContent = false;
+  Uri? get previewUrl => bridge?.wrapperUrl;
+  bool get usesContentBridge => ticket != null && _usesBridge(ticket!);
   @override
   void clearPrivate() {
     _request++;
     _cancel?.cancel();
     _expiry?.cancel();
     _renewal?.cancel();
+    _resumeRetry?.cancel();
+    final previous = bridge;
+    bridge = null;
+    if (previous != null) unawaited(previous.close());
     text = null;
     bytes = null;
     ticket = null;
@@ -42,6 +54,7 @@ class ArtifactPreviewController extends HostContentScope {
       invalidate();
       return;
     }
+    if (!_foreground) return;
     clearPrivate();
     final request = _request;
     final cancel = _cancel = CancellationToken();
@@ -61,7 +74,11 @@ class ArtifactPreviewController extends HostContentScope {
           text = result;
         }
       } else {
-        final result = await client!.artifactTicket(workspaceId, entry.id);
+        final result = await client!.artifactTicket(
+          workspaceId,
+          entry.id,
+          expectedRevision: entry.revision,
+        );
         if (!current || request != _request) return;
         validateArtifactTicket(
           result,
@@ -69,7 +86,8 @@ class ArtifactPreviewController extends HostContentScope {
           entry.revision,
         );
         Uint8List? data;
-        if (['image', 'video', 'audio'].contains(result.kind)) {
+        if (!_usesBridge(result) &&
+            ['image', 'video', 'audio'].contains(result.kind)) {
           if (entry.size > artifactByteLimit) {
             throw const ApiException('artifact_too_large');
           }
@@ -85,6 +103,7 @@ class ArtifactPreviewController extends HostContentScope {
           client!.connection.baseUri,
           entry.revision,
         );
+        if (_usesBridge(result) && !await _openBridge(result, request)) return;
         bytes = data;
         _acceptTicket(result, request);
       }
@@ -95,6 +114,85 @@ class ArtifactPreviewController extends HostContentScope {
         busy = false;
         changed();
       }
+    }
+  }
+
+  bool _usesBridge(ArtifactTicket value) =>
+      value.kind == 'html' ||
+      value.kind == 'image' &&
+          entry.mime.split(';').first.trim() == 'image/svg+xml';
+
+  Future<bool> _openBridge(ArtifactTicket value, int request) async {
+    final next = await ArtifactPreviewBridge.start(
+      ticket: value,
+      transport: transport,
+      controlOrigin: client!.connection.baseUri,
+      isCurrent: () => current && _foreground,
+      entryMime: entry.mime,
+      entrySize: entry.size,
+    );
+    if (!current || !_foreground || request != _request) {
+      await next.close();
+      return false;
+    }
+    final previous = bridge;
+    bridge = next;
+    if (previous != null) await previous.close();
+    return current && _foreground && request == _request;
+  }
+
+  /// Recreate only the local presentation after backgrounding. A network route
+  /// change does not replace the bridge or discard the document's live state.
+  Future<void> setForeground(bool value) async {
+    if (disposed || _foreground == value) return;
+    _foreground = value;
+    setVerificationActive(value);
+    if (!value) {
+      _resumeContent = busy || ticket != null || text != null;
+      _request++;
+      _cancel?.cancel();
+      _renewal?.cancel();
+      _resumeRetry?.cancel();
+      busy = exporting = false;
+      final previous = bridge;
+      bridge = null;
+      changed();
+      if (previous != null) await previous.close();
+      return;
+    }
+    await _restoreForeground();
+  }
+
+  Future<void> _restoreForeground() async {
+    if (!current || !_foreground) return;
+    final request = _request;
+    if (!await verifyAccess()) {
+      if (current && _foreground && request == _request && _resumeContent) {
+        _resumeRetry?.cancel();
+        _resumeRetry = Timer(
+          const Duration(seconds: 2),
+          () => unawaited(_restoreForeground()),
+        );
+      }
+      return;
+    }
+    if (!_foreground || request != _request) return;
+    if (!_resumeContent) return;
+    _resumeContent = false;
+    final retained = ticket;
+    if (retained == null || !retained.expiresAt.isAfter(DateTime.now())) {
+      if (text == null) await load();
+      return;
+    }
+    try {
+      if (_usesBridge(retained) && !await _openBridge(retained, request)) {
+        return;
+      }
+      _acceptTicket(retained, request);
+      error = null;
+      changed();
+    } catch (e) {
+      if (request == _request && current) fail(e);
     }
   }
 
@@ -124,12 +222,13 @@ class ArtifactPreviewController extends HostContentScope {
     _renewal?.cancel();
     final remaining = value.expiresAt.difference(DateTime.now());
     _expiry = Timer(remaining, () {
-      if (!disposed && request == _request) {
+      if (!disposed && identical(ticket, value)) {
         clearPrivate();
         error = const ApiException('artifact_expired');
         changed();
       }
     });
+    if (!_foreground) return;
     final delay = remaining - const Duration(seconds: 30);
     _renewal = Timer(
       delay < const Duration(seconds: 1) ? const Duration(seconds: 1) : delay,
@@ -138,9 +237,15 @@ class ArtifactPreviewController extends HostContentScope {
   }
 
   Future<void> _renew(int request) async {
-    if (!current || request != _request || ticket == null) return;
+    if (!current || !_foreground || request != _request || ticket == null) {
+      return;
+    }
     try {
-      final next = await client!.artifactTicket(workspaceId, entry.id);
+      final next = await client!.artifactTicket(
+        workspaceId,
+        entry.id,
+        expectedRevision: entry.revision,
+      );
       if (!current ||
           request != _request ||
           !await verifyAccess() ||
@@ -151,6 +256,7 @@ class ArtifactPreviewController extends HostContentScope {
       if (next.kind != ticket?.kind) {
         throw const ApiException('artifact_changed');
       }
+      bridge?.renew(next);
       _acceptTicket(next, request);
       changed();
     } catch (e) {
@@ -161,6 +267,8 @@ class ArtifactPreviewController extends HostContentScope {
                 'artifact_changed',
                 'artifact_expired',
                 'invalid_preview_url',
+                'invalid_preview_manifest',
+                'preview_host_update_required',
               ].contains(e.code))) {
         clearPrivate();
         fail(e);
@@ -176,7 +284,10 @@ class ArtifactPreviewController extends HostContentScope {
   }
 
   Future<Uint8List?> download() async {
-    if (!current || exporting || entry.size > artifactByteLimit) {
+    if (!current ||
+        !_foreground ||
+        exporting ||
+        entry.size > artifactByteLimit) {
       if (entry.size > artifactByteLimit) {
         error = const ApiException('artifact_too_large');
         changed();
@@ -195,12 +306,14 @@ class ArtifactPreviewController extends HostContentScope {
         workspaceId,
         entry.id,
         download: true,
+        expectedRevision: entry.revision,
       );
       if (!current || request != _request) return null;
       validateArtifactTicket(
         result,
         client!.connection.baseUri,
         entry.revision,
+        requireHtmlBundle: false,
       );
       final data = await transport.download(
         result.url,
@@ -220,6 +333,7 @@ class ArtifactPreviewController extends HostContentScope {
         result,
         client!.connection.baseUri,
         entry.revision,
+        requireHtmlBundle: false,
       );
       return data;
     } catch (e) {

@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/secret_store.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/secret_store.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -33,8 +34,7 @@ class MemorySecretStore implements SecretStore {
 final config = AppConfig(
   apiOrigin: Uri.parse('https://api.example.test'),
   accountOrigin: Uri.parse('https://account.example.test'),
-  clientId: 'agentkib-mobile-ios',
-  callback: Uri.parse('com.agentkib.mobile://auth/callback'),
+  clientId: 'agentkib-remote-ios',
 );
 String get storageKey =>
     'account.v1.${sha256.convert(utf8.encode('${config.apiOrigin}|${config.clientId}'))}';
@@ -64,28 +64,21 @@ http.Response response(Object body, [int status = 200]) => http.Response(
 );
 Json payload(http.Request request) =>
     Map<String, Object?>.from(jsonDecode(request.body) as Map);
-Map<String, String> parameters(Uri uri) =>
-    Uri.splitQueryString(uri.fragment.substring('/native?'.length));
-String callback(Uri uri) {
-  final params = parameters(uri);
-  return Uri.parse(params['redirectUri']!)
-      .replace(queryParameters: {'state': params['state']!, 'code': token('c')})
-      .toString();
-}
+bool isLogin(http.Request request) =>
+    request.url.path == '/v1/auth/native/login';
+List<String> recoveryCodes() =>
+    List.generate(10, (index) => index.toRadixString(16).padLeft(32, '0'));
 
-Future<String> browser(Uri uri, String scheme) async => callback(uri);
 Matcher failure(String code) =>
     isA<AccountException>().having((error) => error.code, 'code', code);
 AccountRepository repository(
   MemorySecretStore store,
-  FutureOr<http.Response> Function(http.Request) handler, {
-  AuthenticationBrowser? openBrowser,
-}) {
+  FutureOr<http.Response> Function(http.Request) handler,
+) {
   final result = AccountRepository(
     config: config,
     store: store,
     client: MockClient((request) async => handler(request)),
-    browser: openBrowser ?? browser,
   );
   addTearDown(result.dispose);
   return result;
@@ -93,110 +86,615 @@ AccountRepository repository(
 
 void main() {
   test(
-    'browser login binds PKCE, fixed callback and client ID without sending web credentials',
+    'native login sends credentials only to the fixed API without web credentials',
     () async {
       final store = MemorySecretStore();
-      Uri? opened;
-      final repo = repository(
-        store,
-        (request) {
-          expect(request.method, 'POST');
-          expect(request.url.path, '/v1/auth/token');
-          expect(request.followRedirects, false);
+      final repo = repository(store, (request) {
+        expect(request.method, 'POST');
+        expect(
+          request.url,
+          Uri.parse('https://api.example.test/v1/auth/native/login'),
+        );
+        expect(request.followRedirects, false);
+        for (final name in ['authorization', 'cookie', 'origin']) {
           expect(
             request.headers.keys.map((key) => key.toLowerCase()),
-            isNot(contains('authorization')),
+            isNot(contains(name)),
           );
-          expect(
-            request.headers.keys.map((key) => key.toLowerCase()),
-            isNot(contains('cookie')),
-          );
-          expect(
-            request.headers.keys.map((key) => key.toLowerCase()),
-            isNot(contains('origin')),
-          );
-          final body = payload(request), params = parameters(opened!);
-          expect(body['clientId'], config.clientId);
-          expect(body['redirectUri'], config.callback.toString());
-          expect(body['grantType'], 'authorization_code');
-          final challenge = base64UrlEncode(
-            sha256.convert(ascii.encode(body['codeVerifier'] as String)).bytes,
-          ).replaceAll('=', '');
-          expect(challenge, params['codeChallenge']);
-          expect(params['state']!.length, 43);
-          return response(tokens());
-        },
-        openBrowser: (uri, scheme) async {
-          opened = uri;
-          expect(scheme, config.callback.scheme);
-          return callback(uri);
-        },
+        }
+        expect(payload(request), {
+          'clientId': config.clientId,
+          'username': 'account_a',
+          'password': 'synthetic password',
+          'totp': '123456',
+        });
+        return response(tokens());
+      });
+      await repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+        totp: '123456',
       );
-      await repo.login();
       expect(repo.profile!.id, 'account_a');
       expect(jsonDecode(store.values[storageKey]!), {
         'refreshToken': token('r'),
         'rotating': false,
       });
-      expect(store.values[storageKey], isNot(contains(token('a'))));
+      for (final secret in [token('a'), 'synthetic password', '123456']) {
+        expect(store.values[storageKey], isNot(contains(secret)));
+      }
       await expectLater(
-        repo.login(),
+        repo.login(username: 'account_a', password: 'synthetic password'),
         throwsA(failure('account_already_signed_in')),
       );
     },
   );
 
+  test('production repository rejects unknown or development clients', () {
+    for (final id in [
+      'unknown',
+      'agentkib-remote-ios-dev',
+      'agentkib-remote-android-dev',
+    ]) {
+      expect(
+        () => AccountRepository(
+          config: AppConfig(
+            apiOrigin: config.apiOrigin,
+            accountOrigin: config.accountOrigin,
+            clientId: id,
+          ),
+          store: MemorySecretStore(),
+        ),
+        throwsArgumentError,
+      );
+    }
+  });
+
   test(
-    'production repository rejects mismatched or development client callbacks',
-    () {
-      for (final bad in [
-        AppConfig(
-          apiOrigin: config.apiOrigin,
-          accountOrigin: config.accountOrigin,
-          clientId: 'agentkib-mobile-ios-dev',
-          callback: Uri.parse('com.agentkib.mobile.dev://auth/callback'),
-        ),
-        AppConfig(
-          apiOrigin: config.apiOrigin,
-          accountOrigin: config.accountOrigin,
-          clientId: config.clientId,
-          callback: Uri.parse('other://auth/callback'),
-        ),
+    'config safely sends client ID in query without a credential body',
+    () async {
+      final repo = repository(MemorySecretStore(), (request) {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/v1/auth/native/config');
+        expect(request.url.queryParameters, {'clientId': config.clientId});
+        expect(request.body, isEmpty);
+        expect(request.headers['authorization'], isNull);
+        return response({
+          'nativePasswordAuth': true,
+          'signup': {'enabled': true, 'requiresCode': false},
+        });
+      });
+      final result = await repo.nativeAuthConfig();
+      expect(result.signupEnabled, isTrue);
+      expect(result.signupRequiresCode, isFalse);
+      expect(repo.profile, isNull);
+    },
+  );
+
+  test(
+    'absent or unsupported native config requires a service update',
+    () async {
+      for (final result in [
+        http.Response('Not Found', 404),
+        http.Response('<html>Account website</html>', 200),
+        response({'error': 'authentication_required'}, 401),
+        response({'error': 'origin_denied'}, 403),
+        response({'error': 'method_not_allowed'}, 405),
+        response({
+          'nativePasswordAuth': false,
+          'signup': {'enabled': true, 'requiresCode': true},
+        }),
+        response({
+          'nativePasswordAuth': true,
+          'signup': {'enabled': 'yes', 'requiresCode': true},
+        }),
       ]) {
-        expect(
-          () => AccountRepository(config: bad, store: MemorySecretStore()),
-          throwsArgumentError,
+        final repo = repository(MemorySecretStore(), (_) => result);
+        await expectLater(
+          repo.nativeAuthConfig(),
+          throwsA(failure('native_auth_unavailable')),
         );
       }
     },
   );
 
   test(
-    'invalid, duplicated or unbound callback fields never reach token exchange',
+    'credential rejections are not mistaken for an unsupported service',
     () async {
-      final changes = <String Function(String)>[
-        (value) => value.replaceFirst('com.agentkib.mobile:', 'other:'),
-        (value) => value.replaceFirst('//auth/', '//evil/'),
-        (value) => value.replaceFirst('//auth/', '//auth:0/'),
-        (value) => value.replaceFirst('/callback', '/%63allback'),
-        (value) => value.replaceFirst('/callback', '/callback/'),
-        (value) => '$value#fragment',
-        (value) => '$value&state=duplicate',
-        (value) => '$value&code=${token('x')}',
-        (value) => '$value&accessToken=${token('x')}',
-        (value) =>
-            value.replaceFirst(RegExp('state=[^&]+'), 'state=${token('x')}'),
-        (value) => value.replaceFirst(RegExp('code=[^&]+'), 'code=short'),
-      ];
-      for (final change in changes) {
-        var calls = 0;
-        final repo = repository(MemorySecretStore(), (_) {
-          calls++;
-          return response(tokens());
-        }, openBrowser: (uri, _) async => change(callback(uri)));
-        await expectLater(repo.login(), throwsA(failure('invalid_callback')));
-        expect(calls, 0);
+      for (final code in ['invalid_credentials', 'authentication_required']) {
+        final repo = repository(
+          MemorySecretStore(),
+          (_) => response({'error': code}, 401),
+        );
+        await expectLater(
+          repo.login(username: 'account_a', password: 'wrong password'),
+          throwsA(failure(code)),
+        );
+      }
+      for (final result in [
+        response({'error': 'invalid_client'}, 403),
+        response({'error': 'rate_limited'}, 429),
+      ]) {
+        final repo = repository(MemorySecretStore(), (_) => result);
+        await expectLater(
+          repo.nativeAuthConfig(),
+          throwsA(
+            isA<AccountException>().having(
+              (error) => error.code,
+              'code',
+              isNot('native_auth_unavailable'),
+            ),
+          ),
+        );
+      }
+    },
+  );
+
+  test(
+    'login accepts one second factor and rejects two before dispatch',
+    () async {
+      var requests = 0;
+      final repo = repository(MemorySecretStore(), (request) {
+        requests++;
+        expect(payload(request)['recoveryCode'], recoveryCodes().first);
+        expect(payload(request).containsKey('totp'), isFalse);
+        return response(tokens());
+      });
+      await expectLater(
+        repo.login(
+          username: 'account_a',
+          password: 'synthetic password',
+          totp: '123456',
+          recoveryCode: recoveryCodes().first,
+        ),
+        throwsA(failure('invalid_credentials')),
+      );
+      expect(requests, 0);
+      await repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+        totp: '',
+        recoveryCode: recoveryCodes().first,
+      );
+      expect(requests, 1);
+    },
+  );
+
+  test(
+    'signup installs one mobile session and returns recovery codes only in memory',
+    () async {
+      final store = MemorySecretStore();
+      var requests = 0;
+      final repo = repository(store, (request) {
+        requests++;
+        expect(request.url.path, '/v1/auth/native/signup');
+        expect(payload(request), {
+          'clientId': config.clientId,
+          'username': 'account_a',
+          'password': 'synthetic password',
+          'signupCode': token('i'),
+        });
+        return response({...tokens(), 'recoveryCodes': recoveryCodes()}, 201);
+      });
+      final codes = await repo.signup(
+        username: 'account_a',
+        password: 'synthetic password',
+        signupCode: token('i'),
+      );
+      expect(codes, recoveryCodes());
+      expect(requests, 1);
+      expect(repo.profile!.id, 'account_a');
+      expect(store.values[storageKey], isNot(contains(codes.first)));
+      final generation = repo.identityGeneration;
+      await repo.cancelAuthentication();
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.identityGeneration, generation);
+    },
+  );
+
+  test(
+    'signup omits unused invitation and rejects incomplete recovery response without installing tokens',
+    () async {
+      for (final codes in [
+        null,
+        <String>[],
+        ['not a recovery code'],
+        List.filled(10, token('r')),
+        List.filled(10, 'a' * 32),
+        [...recoveryCodes().take(9), 123],
+      ]) {
+        final store = MemorySecretStore();
+        var requests = 0;
+        final repo = repository(store, (request) {
+          requests++;
+          expect(payload(request).containsKey('signupCode'), isFalse);
+          return response({...tokens(), 'recoveryCodes': codes}, 201);
+        });
+        await expectLater(
+          repo.signup(username: 'account_a', password: 'synthetic password'),
+          throwsA(
+            isA<AccountException>()
+                .having((error) => error.code, 'code', 'response_unknown')
+                .having((error) => error.uncertain, 'uncertain', true),
+          ),
+        );
+        expect(requests, 1);
         expect(repo.profile, isNull);
+        expect(store.values, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'signup storage failure reports created-account uncertainty without durable credentials',
+    () async {
+      final store = MemorySecretStore();
+      store.onWrite = (key, value) async {
+        store.values[key] = value;
+        throw StateError('write response lost');
+      };
+      final repo = repository(
+        store,
+        (_) => response({...tokens(), 'recoveryCodes': recoveryCodes()}, 201),
+      );
+      await expectLater(
+        repo.signup(username: 'account_a', password: 'synthetic password'),
+        throwsA(
+          isA<AccountException>()
+              .having(
+                (error) => error.code,
+                'code',
+                'secure_storage_unavailable',
+              )
+              .having((error) => error.uncertain, 'uncertain', true),
+        ),
+      );
+      expect(repo.profile, isNull);
+      expect(store.values, isEmpty);
+    },
+  );
+
+  test(
+    'reset returns to signed-out state and sends no web or bearer credentials',
+    () async {
+      final store = MemorySecretStore();
+      final repo = repository(store, (request) {
+        expect(request.url.path, '/v1/auth/native/reset');
+        expect(payload(request), {
+          'clientId': config.clientId,
+          'username': 'account_a',
+          'password': 'new synthetic password',
+          'recoveryCode': recoveryCodes().first,
+        });
+        expect(request.headers['authorization'], isNull);
+        return response({'ok': true});
+      });
+      await repo.resetPassword(
+        username: 'account_a',
+        password: 'new synthetic password',
+        recoveryCode: recoveryCodes().first,
+      );
+      expect(repo.profile, isNull);
+      expect(store.values, isEmpty);
+      expect(repo.error, isNull);
+    },
+  );
+
+  test(
+    'unknown signup and reset outcomes are never retried automatically',
+    () async {
+      for (final signup in [true, false]) {
+        for (final kind in ['network', 'server', 'malformed', 'incomplete']) {
+          var requests = 0;
+          final repo = repository(MemorySecretStore(), (_) {
+            requests++;
+            switch (kind) {
+              case 'network':
+                throw http.ClientException('lost response');
+              case 'server':
+                return response({'error': 'account_storage_unavailable'}, 503);
+              case 'malformed':
+                return http.Response('<not-json>', 200);
+              default:
+                return response({});
+            }
+          });
+          final result = signup
+              ? repo.signup(
+                  username: 'account_a',
+                  password: 'synthetic password',
+                )
+              : repo.resetPassword(
+                  username: 'account_a',
+                  password: 'new synthetic password',
+                  recoveryCode: recoveryCodes().first,
+                );
+          await expectLater(
+            result,
+            throwsA(
+              isA<AccountException>().having(
+                (error) => error.uncertain,
+                'uncertain',
+                true,
+              ),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(requests, 1);
+          expect(repo.profile, isNull);
+        }
+      }
+    },
+  );
+
+  test(
+    'duplicate submissions fail locally while an authentication request is pending',
+    () async {
+      final entered = Completer<void>(), reply = Completer<http.Response>();
+      var requests = 0;
+      final repo = repository(MemorySecretStore(), (_) {
+        requests++;
+        entered.complete();
+        return reply.future;
+      });
+      final first = repo.signup(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
+      await entered.future;
+      await expectLater(
+        repo.signup(username: 'account_a', password: 'synthetic password'),
+        throwsA(failure('request_in_progress')),
+      );
+      await expectLater(
+        repo.login(username: 'account_a', password: 'synthetic password'),
+        throwsA(failure('request_in_progress')),
+      );
+      reply.complete(
+        response({...tokens(), 'recoveryCodes': recoveryCodes()}, 201),
+      );
+      await first;
+      expect(requests, 1);
+    },
+  );
+
+  test(
+    'a canceled secure write is deleted before new authentication storage and cannot clear its busy state',
+    () async {
+      final store = MemorySecretStore();
+      final writeEntered = Completer<void>(), releaseWrite = Completer<void>();
+      final secondEntered = Completer<void>(),
+          secondReply = Completer<http.Response>();
+      store.onWrite = (_, value) async {
+        if ((jsonDecode(value) as Map)['refreshToken'] == token('r')) {
+          writeEntered.complete();
+          await releaseWrite.future;
+        }
+      };
+      var calls = 0;
+      final repo = repository(store, (_) {
+        if (++calls == 1) return response(tokens());
+        secondEntered.complete();
+        return secondReply.future;
+      });
+      final first = repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
+      final assertion = expectLater(
+        first,
+        throwsA(failure('identity_changed')),
+      );
+      await writeEntered.future;
+      final canceled = repo.cancelAuthentication();
+      final second = repo.login(
+        username: 'account_b',
+        password: 'other password',
+      );
+      await secondEntered.future;
+      releaseWrite.complete();
+      await Future.wait([canceled, assertion]);
+      expect(repo.busy, isTrue);
+      expect(repo.error, isNull);
+      expect(store.values, isEmpty);
+      secondReply.complete(
+        response(tokens(id: 'account_b', access: 'b', refresh: 's')),
+      );
+      await second;
+      expect(repo.profile!.id, 'account_b');
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+    },
+  );
+
+  test(
+    'cancel cleanup failure is observable and writes a startup invalidation marker',
+    () async {
+      final store = MemorySecretStore();
+      final written = Completer<void>(), release = Completer<void>();
+      store.onWrite = (_, value) async {
+        if ((jsonDecode(value) as Map)['refreshToken'] != null) {
+          written.complete();
+          await release.future;
+        }
+      };
+      store.onDelete = (_) async =>
+          throw PlatformException(code: 'storage_error');
+      final repo = repository(store, (_) => response(tokens()));
+      final first = repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
+      final assertion = expectLater(
+        first,
+        throwsA(failure('identity_changed')),
+      );
+      await written.future;
+      final canceled = repo.cancelAuthentication();
+      release.complete();
+      await Future.wait([canceled, assertion]);
+      expect(repo.error, 'secure_storage_unavailable');
+      expect(repo.profile, isNull);
+      expect(repo.busy, isFalse);
+      expect(jsonDecode(store.values[storageKey]!), {'rotating': true});
+      store.onDelete = null;
+      store.onWrite = null;
+      var requests = 0;
+      final reopened = repository(store, (_) {
+        requests++;
+        return response(tokens());
+      });
+      await reopened.initialize();
+      expect(requests, 0);
+      expect(reopened.profile, isNull);
+      expect(store.values, isEmpty);
+    },
+  );
+
+  test(
+    'cancel does not claim deletion when both storage cleanup operations fail',
+    () async {
+      final store = MemorySecretStore();
+      final written = Completer<void>(), release = Completer<void>();
+      store.onWrite = (_, value) async {
+        if ((jsonDecode(value) as Map)['refreshToken'] != null) {
+          written.complete();
+          await release.future;
+        } else {
+          throw PlatformException(code: 'storage_error');
+        }
+      };
+      store.onDelete = (_) async =>
+          throw PlatformException(code: 'storage_error');
+      final repo = repository(store, (_) => response(tokens()));
+      final assertion = expectLater(
+        repo.login(username: 'account_a', password: 'synthetic password'),
+        throwsA(failure('identity_changed')),
+      );
+      await written.future;
+      final canceled = repo.cancelAuthentication();
+      release.complete();
+      await Future.wait([canceled, assertion]);
+      expect(repo.profile, isNull);
+      expect(repo.busy, isFalse);
+      expect(repo.error, 'secure_storage_unavailable');
+      // The storage refused both cleanup attempts. Preserve the visible failure;
+      // do not assert that a credential known to remain was deleted.
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('r'));
+    },
+  );
+
+  test(
+    'signup cleanup platform errors remain typed and preserve account creation uncertainty',
+    () async {
+      final store = MemorySecretStore();
+      store.onWrite = (key, value) async {
+        store.values[key] = value;
+        throw PlatformException(code: 'storage_write_error');
+      };
+      store.onDelete = (_) async =>
+          throw PlatformException(code: 'storage_delete_error');
+      final repo = repository(
+        store,
+        (_) => response({...tokens(), 'recoveryCodes': recoveryCodes()}, 201),
+      );
+      await expectLater(
+        repo.signup(username: 'account_a', password: 'synthetic password'),
+        throwsA(
+          isA<AccountException>()
+              .having(
+                (error) => error.code,
+                'code',
+                'secure_storage_unavailable',
+              )
+              .having((error) => error.uncertain, 'uncertain', true),
+        ),
+      );
+      expect(repo.error, 'secure_storage_unavailable');
+      expect(repo.profile, isNull);
+      expect(repo.busy, isFalse);
+    },
+  );
+
+  test(
+    'a new accepted login clears a prior canceled cleanup failure',
+    () async {
+      final store = MemorySecretStore();
+      final written = Completer<void>(), release = Completer<void>();
+      final secondEntered = Completer<void>(),
+          secondReply = Completer<http.Response>();
+      store.onWrite = (_, value) async {
+        if ((jsonDecode(value) as Map)['refreshToken'] == token('r')) {
+          written.complete();
+          await release.future;
+        }
+      };
+      store.onDelete = (_) async =>
+          throw PlatformException(code: 'storage_error');
+      var requests = 0;
+      final repo = repository(store, (_) {
+        if (++requests == 1) return response(tokens());
+        secondEntered.complete();
+        return secondReply.future;
+      });
+      final assertion = expectLater(
+        repo.login(username: 'account_a', password: 'synthetic password'),
+        throwsA(failure('identity_changed')),
+      );
+      await written.future;
+      final canceled = repo.cancelAuthentication();
+      final next = repo.login(
+        username: 'account_b',
+        password: 'other password',
+      );
+      await secondEntered.future;
+      release.complete();
+      await Future.wait([canceled, assertion]);
+      expect(repo.busy, isTrue);
+      expect(repo.error, 'secure_storage_unavailable');
+      secondReply.complete(
+        response(tokens(id: 'account_b', access: 'b', refresh: 's')),
+      );
+      await next;
+      expect(repo.profile!.id, 'account_b');
+      expect(repo.error, isNull);
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+    },
+  );
+
+  test(
+    'canceling signup or password reset discards its late success',
+    () async {
+      for (final signup in [true, false]) {
+        final entered = Completer<void>(), reply = Completer<http.Response>();
+        final store = MemorySecretStore();
+        final repo = repository(store, (_) {
+          entered.complete();
+          return reply.future;
+        });
+        final work = signup
+            ? repo.signup(username: 'account_a', password: 'synthetic password')
+            : repo.resetPassword(
+                username: 'account_a',
+                password: 'new synthetic password',
+                recoveryCode: recoveryCodes().first,
+              );
+        final assertion = expectLater(
+          work,
+          throwsA(failure('identity_changed')),
+        );
+        await entered.future;
+        await repo.cancelAuthentication();
+        reply.complete(
+          response(
+            signup
+                ? {...tokens(), 'recoveryCodes': recoveryCodes()}
+                : {'ok': true},
+          ),
+        );
+        await assertion;
+        expect(repo.error, isNull);
+        expect(repo.profile, isNull);
+        expect(store.values, isEmpty);
       }
     },
   );
@@ -225,7 +723,10 @@ void main() {
           store,
           (_) => response({...tokens(), ...change}),
         );
-        await expectLater(repo.login(), throwsA(failure('invalid_response')));
+        await expectLater(
+          repo.login(username: 'account_a', password: 'synthetic password'),
+          throwsA(failure('invalid_response')),
+        );
         expect(repo.profile, isNull);
         expect(store.values, isEmpty);
       }
@@ -240,9 +741,9 @@ void main() {
       final refreshEntered = Completer<void>(),
           refreshReply = Completer<http.Response>();
       final repo = repository(store, (request) {
-        if (request.url.path == '/v1/auth/token') {
+        if (isLogin(request) || request.url.path == '/v1/auth/token') {
           final body = payload(request);
-          if (body['grantType'] == 'authorization_code') {
+          if (isLogin(request)) {
             return response(tokens(expires: 1));
           }
           rotations++;
@@ -259,7 +760,7 @@ void main() {
               : {'events': <Json>[]},
         );
       });
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       final first = repo.sessions(), second = repo.events();
       await refreshEntered.future;
       expect(rotations, 1);
@@ -297,13 +798,13 @@ void main() {
       final store = MemorySecretStore();
       var rotations = 0;
       final repo = repository(store, (request) {
-        if (payload(request)['grantType'] == 'authorization_code') {
+        if (isLogin(request)) {
           return response(tokens(expires: 1));
         }
         rotations++;
         throw http.ClientException('lost response');
       });
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       await expectLater(repo.sessions(), throwsA(failure('network_unknown')));
       expect(store.values, isEmpty);
       expect(repo.profile, isNull);
@@ -322,12 +823,12 @@ void main() {
       final repo = repository(
         store,
         (request) => response(
-          payload(request)['grantType'] == 'authorization_code'
+          isLogin(request)
               ? tokens(expires: 1)
               : tokens(access: 'b', refresh: 's'),
         ),
       );
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       store.onWrite = (_, value) async {
         if ((jsonDecode(value) as Map)['refreshToken'] == token('s')) {
           throw StateError('storage failed');
@@ -358,7 +859,10 @@ void main() {
       });
       final initialized = repo.initialize();
       await entered.future;
-      final loggedIn = repo.login();
+      final loggedIn = repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
       read.complete(
         jsonEncode({'refreshToken': token('r'), 'rotating': false}),
       );
@@ -371,34 +875,47 @@ void main() {
   );
 
   test(
-    'a callback received after forgetting the pending login is not exchanged',
+    'canceling authentication discards late results and allows a new flow',
     () async {
-      final store = MemorySecretStore();
-      final opened = Completer<Uri>(), result = Completer<String>();
-      var calls = 0;
-      final repo = repository(
-        store,
-        (_) {
-          calls++;
-          return response(tokens());
-        },
-        openBrowser: (uri, _) {
-          opened.complete(uri);
-          return result.future;
-        },
-      );
-      final login = repo.login();
-      final assertion = expectLater(
-        login,
-        throwsA(failure('identity_changed')),
-      );
-      final uri = await opened.future;
-      await repo.forgetLocalLogin();
-      result.complete(callback(uri));
-      await assertion;
-      expect(calls, 0);
-      expect(repo.profile, isNull);
-      expect(store.values, isEmpty);
+      for (final oldStatus in [200, 401, 503]) {
+        final store = MemorySecretStore();
+        final entered = Completer<void>(), reply = Completer<http.Response>();
+        var calls = 0;
+        final repo = repository(store, (_) {
+          if (++calls == 1) {
+            entered.complete();
+            return reply.future;
+          }
+          return response(tokens(id: 'account_b', access: 'b', refresh: 's'));
+        });
+        final first = repo.login(
+          username: 'account_a',
+          password: 'synthetic password',
+        );
+        final assertion = expectLater(
+          first,
+          throwsA(failure('identity_changed')),
+        );
+        await entered.future;
+        await repo.cancelAuthentication();
+        expect(repo.busy, isFalse);
+        await repo.login(username: 'account_b', password: 'other password');
+        await repo.cancelAuthentication();
+        reply.complete(
+          response(
+            oldStatus == 200 ? tokens() : {'error': 'invalid_credentials'},
+            oldStatus,
+          ),
+        );
+        await assertion;
+        expect(repo.profile!.id, 'account_b');
+        expect(repo.error, isNull);
+        expect(repo.busy, isFalse);
+        expect(
+          jsonDecode(store.values[storageKey]!)['refreshToken'],
+          token('s'),
+        );
+      }
     },
   );
 
@@ -410,7 +927,7 @@ void main() {
         final entered = Completer<void>(), reply = Completer<http.Response>();
         var logins = 0;
         final repo = repository(store, (request) {
-          if (request.url.path == '/v1/auth/token') {
+          if (isLogin(request)) {
             return response(
               ++logins == 1
                   ? tokens()
@@ -420,7 +937,7 @@ void main() {
           entered.complete();
           return reply.future;
         });
-        await repo.login();
+        await repo.login(username: 'account_a', password: 'synthetic password');
         final read = repo.devices();
         final assertion = expectLater(
           read,
@@ -428,7 +945,7 @@ void main() {
         );
         await entered.future;
         await repo.forgetLocalLogin();
-        await repo.login();
+        await repo.login(username: 'account_a', password: 'synthetic password');
         reply.complete(
           response(
             oldStatus == 200
@@ -455,11 +972,11 @@ void main() {
       final entered = Completer<void>(), reply = Completer<http.Response>();
       var logins = 0, reads = 0;
       final repo = repository(store, (request) {
-        if (request.url.path != '/v1/auth/token') {
+        if (!isLogin(request) && request.url.path != '/v1/auth/token') {
           reads++;
           return response({'devices': <Json>[]});
         }
-        if (payload(request)['grantType'] == 'authorization_code') {
+        if (isLogin(request)) {
           return response(
             ++logins == 1
                 ? tokens(expires: 1)
@@ -469,12 +986,12 @@ void main() {
         entered.complete();
         return reply.future;
       });
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       final read = repo.devices();
       final assertion = expectLater(read, throwsA(failure('identity_changed')));
       await entered.future;
       await repo.forgetLocalLogin();
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       reply.complete(response(tokens(access: 'c', refresh: 't')));
       await assertion;
       expect(reads, 0);
@@ -490,8 +1007,7 @@ void main() {
       final writeEntered = Completer<void>(), releaseWrite = Completer<void>();
       var logins = 0;
       final repo = repository(store, (request) {
-        final body = payload(request);
-        if (body['grantType'] == 'authorization_code') {
+        if (isLogin(request)) {
           return response(
             ++logins == 1
                 ? tokens(expires: 1)
@@ -500,7 +1016,7 @@ void main() {
         }
         return response(tokens(access: 'c', refresh: 't'));
       });
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       store.onWrite = (_, value) async {
         if ((jsonDecode(value) as Map)['refreshToken'] == token('t')) {
           writeEntered.complete();
@@ -511,7 +1027,10 @@ void main() {
       final assertion = expectLater(read, throwsA(failure('identity_changed')));
       await writeEntered.future;
       final forget = repo.forgetLocalLogin();
-      final login = repo.login();
+      final login = repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
       releaseWrite.complete();
       await Future.wait([assertion, forget, login]);
       expect(repo.profile!.id, 'account_b');
@@ -525,9 +1044,9 @@ void main() {
       final store = MemorySecretStore();
       final entered = Completer<void>(), reply = Completer<http.Response>();
       final repo = repository(store, (request) {
-        if (request.url.path == '/v1/auth/token') {
+        if (isLogin(request) || request.url.path == '/v1/auth/token') {
           return response(
-            payload(request)['grantType'] == 'authorization_code'
+            isLogin(request)
                 ? tokens(expires: 31)
                 : tokens(access: 'b', refresh: 's'),
           );
@@ -538,7 +1057,7 @@ void main() {
         }
         return response({'events': <Json>[]});
       });
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       final read = repo.devices();
       final assertion = expectLater(
         read,
@@ -561,7 +1080,7 @@ void main() {
         final store = MemorySecretStore();
         var writes = 0;
         final repo = repository(store, (request) {
-          if (request.url.path == '/v1/auth/token') return response(tokens());
+          if (isLogin(request)) return response(tokens());
           if (request.method == 'GET') return response(account());
           writes++;
           if (serverFailure) {
@@ -569,7 +1088,7 @@ void main() {
           }
           throw http.ClientException('lost write result');
         });
-        await repo.login();
+        await repo.login(username: 'account_a', password: 'synthetic password');
         await expectLater(
           repo.mutate('/v1/account/password', {
             'password': 'synthetic password',
@@ -602,14 +1121,14 @@ void main() {
         final repo = repository(
           store,
           (request) => response(
-            request.url.path == '/v1/auth/token'
+            isLogin(request)
                 ? tokens()
                 : valid
                 ? {'ok': true, 'loginRequired': true}
                 : {},
           ),
         );
-        await repo.login();
+        await repo.login(username: 'account_a', password: 'synthetic password');
         if (valid) {
           expect(
             await repo.reauthenticate(
@@ -637,11 +1156,11 @@ void main() {
       final store = MemorySecretStore();
       var logouts = 0;
       final repo = repository(store, (request) {
-        if (request.url.path == '/v1/auth/token') return response(tokens());
+        if (isLogin(request)) return response(tokens());
         logouts++;
         throw http.ClientException('lost logout response');
       });
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       await expectLater(repo.logout(), throwsA(failure('network_unknown')));
       expect(logouts, 1);
       expect(repo.profile, isNull);
@@ -656,11 +1175,11 @@ void main() {
       final store = MemorySecretStore();
       final repo = repository(
         store,
-        (request) => request.url.path == '/v1/auth/token'
+        (request) => isLogin(request)
             ? response(tokens())
             : http.Response('Unauthorized', 401),
       );
-      await repo.login();
+      await repo.login(username: 'account_a', password: 'synthetic password');
       await expectLater(
         repo.events(),
         throwsA(failure('authentication_required')),
@@ -674,11 +1193,9 @@ void main() {
     final store = MemorySecretStore();
     final repo = repository(
       store,
-      (request) => response(
-        request.url.path == '/v1/auth/token' ? tokens() : account('account_b'),
-      ),
+      (request) => response(isLogin(request) ? tokens() : account('account_b')),
     );
-    await repo.login();
+    await repo.login(username: 'account_a', password: 'synthetic password');
     await expectLater(repo.refresh(), throwsA(failure('identity_changed')));
     expect(repo.profile, isNull);
     expect(store.values, isEmpty);
@@ -694,7 +1211,7 @@ void main() {
       };
       final repo = repository(store, (_) => response(tokens()));
       await expectLater(
-        repo.login(),
+        repo.login(username: 'account_a', password: 'synthetic password'),
         throwsA(failure('secure_storage_unavailable')),
       );
       expect(repo.profile, isNull);
@@ -720,32 +1237,6 @@ void main() {
   );
 
   test(
-    'a late browser cancellation cannot set an error after local login was forgotten',
-    () async {
-      final store = MemorySecretStore();
-      final opened = Completer<void>(), result = Completer<String>();
-      final repo = repository(
-        store,
-        (_) => response(tokens()),
-        openBrowser: (_, _) {
-          opened.complete();
-          return result.future;
-        },
-      );
-      final assertion = expectLater(
-        repo.login(),
-        throwsA(failure('identity_changed')),
-      );
-      await opened.future;
-      await repo.forgetLocalLogin();
-      result.completeError(StateError('browser cancelled'));
-      await assertion;
-      expect(repo.error, isNull);
-      expect(repo.profile, isNull);
-    },
-  );
-
-  test(
     'late failure to read startup storage cannot affect a new login',
     () async {
       final store = MemorySecretStore();
@@ -757,7 +1248,10 @@ void main() {
       final repo = repository(store, (_) => response(tokens()));
       final initialized = repo.initialize();
       await entered.future;
-      final loggedIn = repo.login();
+      final loggedIn = repo.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
       saved.completeError(StateError('read failed'));
       await Future.wait([initialized, loggedIn]);
       expect(repo.profile!.id, 'account_a');

@@ -1,15 +1,17 @@
 // UI inspection only. Never used by lib/main.dart or production builds.
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/account/account_repository.dart';
-import 'package:agentkib_mobile/core/config.dart';
-import 'package:agentkib_mobile/core/preferences.dart';
-import 'package:agentkib_mobile/core/providers.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
-import 'package:agentkib_mobile/main.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/main.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import '../test/support/fakes.dart';
 
 Future<void> main() async {
@@ -20,11 +22,17 @@ Future<void> main() async {
     secrets,
     clientFactory: (connection, _, _) => _PreviewClient(connection),
   );
-  await host.connect('https://preview.example.test', name: 'MacBook · 合成工作区');
+  // Exercise the actual signed-out, unpaired pages without credentials or a
+  // connection. This compile-time fixture flag is confined to this Debug host.
+  if (!const bool.fromEnvironment('GLASS_ACCEPTANCE_EMPTY')) {
+    await host.connect('https://preview.example.test', name: 'MacBook · 合成工作区');
+  }
   final account = AccountRepository(
     config: AppConfig.environment(),
     store: secrets,
-    browser: (_, _) async => throw const AccountException('preview_only'),
+    client: MockClient(
+      (_) async => http.Response('{"error":"native_auth_unavailable"}', 503),
+    ),
   );
   final preferences = Preferences()
     ..theme = ThemeMode.dark
@@ -55,7 +63,7 @@ class _PreviewClient extends FakeHostClient {
           'id': 'preview-agent',
           'kind': 'agent-message',
           'content':
-              '已经完成导航调整。底部保留电脑、会话和我的三个入口，当前电脑会显示在会话顶部。\n\n接下来验证：\n\n- 切换页面时保留选中状态\n- 输入框随键盘移动\n- 返回会话后继续阅读\n\n这些内容全部来自合成工作区，不会运行真实模型任务。',
+              '已经完成导航调整。底部保留待处理、会话和我的三个入口，当前电脑会显示在页面标题下方。\n\n接下来验证：\n\n- 切换页面时保留选中状态\n- 输入框随键盘移动\n- 返回会话后继续阅读\n\n这些内容全部来自合成工作区，不会运行真实模型任务。',
         },
         {
           'id': 'preview-tool',
@@ -72,6 +80,21 @@ class _PreviewClient extends FakeHostClient {
       ],
     });
   }
+  // Match the real attachment chooser's capability gate. Acceptance only opens
+  // and cancels that chooser; it does not select or upload a real device file.
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': {
+      'attachments': {
+        'available': sessionId == 'session-test' && agent == 'codex',
+      },
+    },
+  });
+
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) async* {
     if (sessionId.isNotEmpty) {

@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import '../core/secret_store.dart';
+import '../core/development_transport.dart';
+import '../core/diagnostics.dart';
+import '../core/network_monitor.dart';
+import 'catalog_snapshot_store.dart';
 
 class SecureHostCredentials implements CredentialStore {
   SecureHostCredentials(this.store);
@@ -56,8 +60,17 @@ class SavedHost {
 }
 
 class HostRepository extends ChangeNotifier {
-  HostRepository(this.store, {this.clientFactory});
+  HostRepository(
+    this.store, {
+    this.clientFactory,
+    this.networkChanges,
+    AppDiagnostics? diagnostics,
+  }) : _snapshots = CatalogSnapshotStore(store),
+       diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
+  final AppDiagnostics diagnostics;
+  final CatalogSnapshotStore _snapshots;
+  final Stream<void>? networkChanges;
   final AgentKibClient Function(
     HostConnection,
     CredentialStore,
@@ -67,20 +80,180 @@ class HostRepository extends ChangeNotifier {
   AgentKibClient? client;
   SavedHost? current;
   Access? access;
-  ConversationCatalog? catalog;
+  ConversationCatalog? _catalog;
+  Set<String> _excludedSessionIds = {};
+  ConversationCatalog? get catalog => _catalog;
+  set catalog(ConversationCatalog? value) {
+    // Publish the selection guard with the new catalog, before listeners can
+    // reuse a previous row or resume a previously open conversation.
+    // 只排除目录标为隐藏的行。目录里没有的会话不算：宿主读到一半索引变了会回
+    // 空目录，托管会话接手后原来的 id 也会从目录里消失，都不该关掉打开的会话。
+    _excludedSessionIds = {
+      for (final session in value?.sessions ?? <SessionSummary>[])
+        if (!isSessionVisible(session)) session.id,
+    };
+    _catalog = value;
+  }
+
+  /// [id] 不能列出或打开：目录把它标为隐藏，或者在这里删掉了。
+  bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
+
+  /// 删除成功后乐观地把会话排除出目录围栏，待下一次刷新落地真实状态。
+  void dropDeletedSession(String id) {
+    if (_excludedSessionIds.contains(id)) return;
+    _excludedSessionIds = {..._excludedSessionIds, id};
+    _changed();
+  }
+
+  bool restoringSelection = false;
+  DateTime? catalogFetchedAt;
+  bool _catalogStale = false, _catalogCached = false;
+  bool _snapshotInvalidated = false;
+  String? _snapshotBootId, _snapshotDeviceId;
+  bool get requiresAuthorization => access != null && !access!.approved;
+  bool get hasCatalogSnapshot => catalog != null && !requiresAuthorization;
+
+  /// 目录不能当作这台电脑的现状展示：connect() 或 accessWhenAvailable() 还没
+  /// 为目录所属的 boot 批准这台设备、上次读取失败、访问未获批准，或线路正在
+  /// 恢复。
+  bool get catalogIsStale =>
+      _catalogStale ||
+      access?.approved != true ||
+      error != null ||
+      routeState == ConnectionRouteState.recovering;
+
+  /// 目录是电脑已为同一 boot 和设备批准过的保存副本（或更早读到的目录），在
+  /// 新读到的目录替换它之前照常展示。它的行只是导航元数据：哪些事项在等人、
+  /// 打开会话，都还要等新读到的目录。
+  bool get catalogIsCached => _catalogCached && !catalogIsStale;
+
+  /// 正在连上电脑或确认这台设备的访问，电脑那边还没有可用的内容。目录可用
+  /// 时再读一次是刷新，不算连接中。
+  bool get connecting =>
+      restoringSelection ||
+      routeState == ConnectionRouteState.recovering ||
+      busy && (catalog == null || catalogIsStale);
   List<PendingControl> pending = [];
   List<SavedHost> saved = [];
+
+  /// 当前电脑上有操作在进行：连接、重读、配对或取消配对。「正在连上电脑」
+  /// 与「在可用目录背后刷新」由 [connecting] 区分。
   bool busy = false;
   Object? error;
   int generation = 0;
+
+  // 上次读到的新建选项（按 Agent）和会话设置（按会话），只存在内存里。再次打开
+  // 时先显示它们，同时在后台重读；电脑仍会在执行前按实时目录核对。
+  final _managedOptions = <String, ManagedOptions>{};
+  final _sessionSettings = <String, SessionSettings>{};
+
+  String? _cacheKey(String part) {
+    final address = current?.address;
+    return address == null ? null : '$address\n$part';
+  }
+
+  ManagedOptions? cachedManagedOptions(String agent) {
+    final key = _cacheKey(agent);
+    return key == null ? null : _managedOptions[key];
+  }
+
+  void rememberManagedOptions(String agent, ManagedOptions value) {
+    final key = _cacheKey(agent);
+    if (key != null && value.available) _managedOptions[key] = value;
+  }
+
+  SessionSettings? cachedSessionSettings(String sessionId) {
+    final key = _cacheKey(sessionId);
+    return key == null ? null : _sessionSettings[key];
+  }
+
+  void rememberSessionSettings(SessionSettings value) {
+    final key = _cacheKey(value.sessionId);
+    if (key == null || value.sessionId.isEmpty) return;
+    _sessionSettings
+      ..remove(key)
+      ..[key] = value;
+    while (_sessionSettings.length > 64) {
+      _sessionSettings.remove(_sessionSettings.keys.first);
+    }
+  }
+
+  void _forgetCachedOptions(String address) {
+    bool owned(String key) => key.startsWith('$address\n');
+    _managedOptions.removeWhere((key, _) => owned(key));
+    _sessionSettings.removeWhere((key, _) => owned(key));
+  }
+
   Timer? _pairTimer;
   Timer? _catalogDebounce;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
   bool _foreground = true;
+  bool get isForeground => _foreground;
+  int _foregroundEpoch = 0;
+  int _routeRecovery = 0;
+  int get routeRecovery => _routeRecovery;
+
+  /// 目录流每报告一次变化就加一（catalog-invalidated、control-changed、
+  /// access-changed，以及断开后重新订阅成功），在重读目录之前通知。没有
+  /// 自己事件流的读者（收件箱关注的会话）据此重读实时状态。
+  int get catalogChanges => _catalogChanges;
+  int _catalogChanges = 0;
   bool _disposed = false;
   Future<void> _indexWrites = Future<void>.value();
+  Future<void> _snapshotTasks = Future<void>.value();
+  Future<void>? _connectFlight;
   Future<void>? _clientDrain;
+  StreamSubscription<void>? _networkSubscription;
+  StreamSubscription<ConnectionRouteState>? _routeSubscription;
+  StreamSubscription<ConnectionRouteFailure>? _routeFailureSubscription;
+  ConnectionRouteState get routeState =>
+      client?.routeState ?? ConnectionRouteState.public;
+
+  void _watchNetwork() {
+    if (_disposed ||
+        !_foreground ||
+        client == null ||
+        networkChanges == null ||
+        _networkSubscription != null) {
+      return;
+    }
+    final observed = client!;
+    _networkSubscription = networkChanges!.listen(
+      (_) {
+        if (_foreground && identical(client, observed)) {
+          unawaited(
+            (observed.accessState == null && !busy
+                    ? refresh()
+                    : observed.networkChanged())
+                .catchError((Object error) {
+                  if (!_disposed && identical(client, observed)) {
+                    diagnostics.recordError(
+                      error,
+                      source: DiagnosticErrorSource.host,
+                    );
+                  }
+                }),
+          );
+        }
+      },
+      onError: (Object error) {
+        if (!_disposed && identical(client, observed)) {
+          diagnostics.recordError(
+            error,
+            source: DiagnosticErrorSource.platform,
+          );
+        }
+      },
+    );
+  }
+
   void _closeClient() {
+    unawaited(_networkSubscription?.cancel());
+    _networkSubscription = null;
+    unawaited(_routeSubscription?.cancel());
+    _routeSubscription = null;
+    unawaited(_routeFailureSubscription?.cancel());
+    _routeFailureSubscription = null;
     final previous = client;
     client = null;
     if (previous == null) return;
@@ -100,26 +273,45 @@ class HostRepository extends ChangeNotifier {
   void synchronizeAccess() {
     if (_disposed) return;
     access = client?.accessState;
-    if (access?.approved != true) {
-      catalog = null;
+    if (requiresAuthorization) {
+      if (current != null) {
+        diagnostics.recordConnection(
+          hostKey: current!.address,
+          state: DiagnosticConnectionState.accessEnded,
+        );
+      }
+      _invalidateSnapshot();
       pending = [];
+    } else if (access?.approved == true) {
+      _checkSnapshotIdentity(access!);
     }
     _changed();
   }
 
   void setForeground(bool value) {
     if (_disposed) return;
+    if (_foreground != value) ++_foregroundEpoch;
     _foreground = value;
+    client?.setForeground(value);
     if (!value) {
+      _refreshFlight = null;
+      _refreshGeneration = null;
+      unawaited(_networkSubscription?.cancel());
+      _networkSubscription = null;
       _catalogSubscription?.cancel();
       _catalogSubscription = null;
       _catalogDebounce?.cancel();
       _pairTimer?.cancel();
       _pairTimer = null;
     } else {
-      _watchCatalog();
+      _watchNetwork();
       _watchPairing();
     }
+  }
+
+  Future<void> resume() {
+    setForeground(true);
+    return refresh();
   }
 
   void _watchPairing() {
@@ -141,32 +333,59 @@ class HostRepository extends ChangeNotifier {
     if (!_foreground ||
         connection == null ||
         access?.approved != true ||
+        connection.routeState == ConnectionRouteState.recovering ||
         !connection.supportsControl ||
         _catalogSubscription != null) {
       return;
     }
+    // 断开期间的变化不会补发：重新订阅成功（session-ready）后按变化处理一次。
+    var interrupted = false;
     _catalogSubscription = connection
         .watchSession('')
         .listen(
           (update) {
             if (epoch != generation) return;
+            final type = update.event.type;
+            if (type == 'disconnected') interrupted = true;
+            final resumed = type == 'session-ready' && interrupted;
+            if (resumed) interrupted = false;
+            final state = switch (update.event.type) {
+              'connected' => DiagnosticConnectionState.connected,
+              'disconnected' => DiagnosticConnectionState.disconnected,
+              'access-ended' => DiagnosticConnectionState.accessEnded,
+              'access-changed' => DiagnosticConnectionState.accessChanged,
+              _ => null,
+            };
+            if (state != null) {
+              diagnostics.recordConnection(
+                hostKey: connection.connection.baseUri.origin,
+                state: state,
+                reason: DiagnosticDisconnectReason.fromWire(
+                  update.event.data['reason'],
+                ),
+              );
+            }
             if ([
               'access-ended',
               'access-changed',
             ].contains(update.event.type)) {
               synchronizeAccess();
             }
-            if ([
-              'catalog-invalidated',
-              'control-changed',
-              'access-changed',
-            ].contains(update.event.type)) {
+            if (resumed ||
+                [
+                  'catalog-invalidated',
+                  'control-changed',
+                  'access-changed',
+                ].contains(type)) {
               _catalogDebounce?.cancel();
               _catalogDebounce = Timer(
                 const Duration(milliseconds: 250),
                 () async {
+                  if (epoch != generation) return;
+                  ++_catalogChanges;
+                  _changed();
                   try {
-                    if (epoch == generation) await refresh();
+                    await refresh();
                   } catch (_) {
                     /* surfaced in repository.error */
                   }
@@ -176,6 +395,7 @@ class HostRepository extends ChangeNotifier {
           },
           onError: (Object e) {
             if (epoch == generation) {
+              _catalogStale = true;
               error = e;
               _changed();
             }
@@ -191,6 +411,8 @@ class HostRepository extends ChangeNotifier {
 
   Future<void> initialize() async {
     final epoch = generation;
+    restoringSelection = true;
+    _changed();
     try {
       final value = await store.read('host.index.v1');
       if (_disposed || epoch != generation) return;
@@ -203,12 +425,26 @@ class HostRepository extends ChangeNotifier {
           );
         }).toList();
       }
+      final last = await store.read('host.selection.v1');
+      if (_disposed || epoch != generation) return;
+      if (saved.isNotEmpty && current == null) {
+        final selected =
+            saved.where((host) => host.address == last).firstOrNull ??
+            saved.first;
+        unawaited(
+          connect(selected.address, name: selected.name).catchError((Object _) {
+            /* Offline startup retains the selected snapshot. */
+          }),
+        );
+      }
     } catch (_) {
       if (!_disposed && epoch == generation) {
         error = const FormatException('Invalid saved computers');
       }
+    } finally {
+      restoringSelection = false;
+      _changed();
     }
-    _changed();
   }
 
   static HostConnection connection(String value) {
@@ -226,21 +462,65 @@ class HostRepository extends ChangeNotifier {
         : HostConnection.lan(origin);
   }
 
-  Future<void> connect(String address, {String? name}) async {
+  Future<void> connect(String address, {String? name}) {
+    final operation = _connect(address, name: name);
+    _connectFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_connectFlight, operation)) _connectFlight = null;
+    });
+  }
+
+  /// A cached row is navigation metadata, never evidence of current access.
+  Future<void> ensureConnected() async {
+    final epoch = generation;
+    final operation = _connectFlight;
+    if (operation != null) {
+      await operation;
+    } else {
+      await refresh();
+    }
+    if (_disposed || epoch != generation || client == null) {
+      throw const ApiException('connection_closed');
+    }
+    if (access?.approved != true) {
+      throw const ApiException('authentication_required');
+    }
+  }
+
+  Future<void> _connect(String address, {String? name}) async {
     if (_disposed) return;
     final connection = HostRepository.connection(address);
+    diagnostics.recordConnection(
+      hostKey: connection.baseUri.origin,
+      state: DiagnosticConnectionState.connecting,
+    );
     final epoch = ++generation;
     _pairTimer?.cancel();
     _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _catalogSubscription = null;
     _closeClient();
+    current = SavedHost(
+      address: connection.baseUri.origin,
+      name:
+          name ??
+          saved
+              .where((v) => v.address == connection.baseUri.origin)
+              .firstOrNull
+              ?.name ??
+          connection.baseUri.host,
+    );
     access = null;
-    catalog = null;
+    _resetCatalog();
+    _snapshotInvalidated = false;
     pending = [];
     busy = true;
     error = null;
     _changed();
+    if (saved.any((v) => v.address == current!.address)) {
+      unawaited(_saveSelection(current!.address).catchError((Object _) {}));
+      await _restoreSnapshot(connection, epoch);
+    }
     if (_clientDrain != null) await _clientDrain;
     if (_disposed || epoch != generation) return;
     final credentials = SecureHostCredentials(store),
@@ -253,12 +533,40 @@ class HostRepository extends ChangeNotifier {
           pendingStore: requestStore,
         );
     client = next;
-    current = SavedHost(
-      address: connection.baseUri.origin,
-      name: name ?? connection.baseUri.host,
-    );
+    next.setForeground(_foreground);
+    ConnectionRouteState? lastRoute;
+    _routeSubscription = next.routeChanges.listen((route) {
+      if (_disposed || epoch != generation || !identical(client, next)) return;
+      if (route == ConnectionRouteState.recovering) _catalogStale = true;
+      final recovered =
+          lastRoute == ConnectionRouteState.recovering &&
+          route != ConnectionRouteState.recovering;
+      if (recovered) ++_routeRecovery;
+      if (lastRoute != route) {
+        diagnostics.recordRoute(
+          hostKey: connection.baseUri.origin,
+          route: route,
+        );
+        lastRoute = route;
+      }
+      synchronizeAccess();
+      if (recovered && _foreground && access?.approved == true) {
+        unawaited(
+          refresh().catchError((Object _) {
+            /* A later verified route retries safe reads; errors stay visible. */
+          }),
+        );
+      }
+    });
+    _routeFailureSubscription = next.routeFailures.listen((failure) {
+      if (_disposed || epoch != generation || !identical(client, next)) return;
+      diagnostics.recordRouteFailure(
+        hostKey: connection.baseUri.origin,
+        failure: failure,
+      );
+    });
+    _watchNetwork();
     access = null;
-    catalog = null;
     pending = [];
     error = null;
     busy = true;
@@ -267,20 +575,34 @@ class HostRepository extends ChangeNotifier {
       final result = await next.connect();
       if (epoch != generation) return;
       access = result;
+      diagnostics.recordConnection(
+        hostKey: connection.baseUri.origin,
+        state: result.approved
+            ? DiagnosticConnectionState.ready
+            : DiagnosticConnectionState.unavailable,
+        protocolVersion: result.protocolVersion,
+        capabilities: DiagnosticCapabilities.fromAccess(result),
+      );
       _watchPairing();
       if (result.approved) {
+        // 为同一 boot 和设备保存的目录立即可用，新目录在后面读取并替换它。
+        if (_confirmCatalog(result)) _changed();
         await _remember();
         if (epoch != generation) return;
         final data = await next.catalog();
         if (epoch == generation) {
-          catalog = data;
+          await _receiveCatalog(data, result);
+          if (epoch != generation) return;
           final requests = await next.pendingControls();
           if (epoch == generation) pending = requests;
         }
         if (epoch == generation) _watchCatalog();
+      } else {
+        _invalidateSnapshot();
       }
     } catch (e) {
       if (epoch == generation) {
+        _catalogStale = true;
         error = e;
         synchronizeAccess();
       }
@@ -343,12 +665,15 @@ class HostRepository extends ChangeNotifier {
 
   Future<void> refresh() {
     final connection = client;
-    if (_disposed || connection == null) return Future<void>.value();
+    if (_disposed || !_foreground || connection == null) {
+      return Future<void>.value();
+    }
+    if (_connectFlight != null) return _connectFlight!;
     final epoch = generation;
     if (_refreshGeneration == epoch && _refreshFlight != null) {
       return _refreshFlight!;
     }
-    final operation = _refresh(connection, epoch);
+    final operation = _refresh(connection, epoch, _foregroundEpoch);
     _refreshGeneration = epoch;
     _refreshFlight = operation;
     return operation.whenComplete(() {
@@ -359,35 +684,56 @@ class HostRepository extends ChangeNotifier {
     });
   }
 
-  Future<void> _refresh(AgentKibClient connection, int epoch) async {
+  Future<void> _refresh(
+    AgentKibClient connection,
+    int epoch,
+    int foregroundEpoch,
+  ) async {
+    bool current() =>
+        !_disposed &&
+        _foreground &&
+        epoch == generation &&
+        foregroundEpoch == _foregroundEpoch;
+    // Approval polling must stay cancellable even if its access read hangs.
+    // Other reads expose recovery progress without discarding the directory.
+    if (access?.status != 'pending') busy = true;
+    error = null;
+    _changed();
     try {
-      final identity = await connection.access();
-      if (epoch != generation) return;
+      final identity = await connection.accessWhenAvailable();
+      if (!current()) return;
       access = identity;
       if (!identity.approved) {
-        catalog = null;
+        _invalidateSnapshot();
         pending = [];
         _watchPairing();
       } else {
+        // 读取失败或线路恢复后留下的目录重新可用，直到新读到的目录替换它。
+        if (_confirmCatalog(identity)) _changed();
         await _remember();
-        if (epoch != generation) return;
+        if (!current()) return;
         final next = await connection.catalog();
-        if (epoch == generation) {
-          catalog = next;
+        if (current()) {
+          await _receiveCatalog(next, identity);
+          if (!current()) return;
           final requests = await connection.pendingControls();
-          if (epoch == generation) pending = requests;
+          if (current()) pending = requests;
         }
-        if (epoch == generation) _watchCatalog();
+        if (current()) _watchCatalog();
       }
-      if (epoch == generation) error = null;
+      if (current()) error = null;
     } catch (e) {
-      if (epoch == generation) {
+      if (current()) {
+        _catalogStale = true;
         error = e;
         synchronizeAccess();
       }
       rethrow;
     } finally {
-      if (epoch == generation) _changed();
+      if (current()) {
+        busy = false;
+        _changed();
+      }
     }
   }
 
@@ -412,11 +758,153 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
+  Future<T> _snapshotStorage<T>(Future<T> Function() operation) {
+    final work = _snapshotTasks.then((_) => operation());
+    _snapshotTasks = work.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return work;
+  }
+
+  void _resetCatalog() {
+    catalog = null;
+    catalogFetchedAt = null;
+    _catalogStale = _catalogCached = false;
+    _snapshotBootId = _snapshotDeviceId = null;
+  }
+
+  Future<void> _restoreSnapshot(HostConnection connection, int epoch) async {
+    try {
+      final snapshot = await _snapshotStorage(() async {
+        // A removed pairing must not regain even its metadata from disk.
+        final credentials = await SecureHostCredentials(
+          store,
+        ).read(connection.storageKey);
+        if (credentials == null ||
+            credentials.bearerToken.isEmpty && credentials.cookies.isEmpty) {
+          await _snapshots.remove(connection.baseUri.origin);
+          return null;
+        }
+        return _snapshots.read(connection.baseUri.origin);
+      });
+      if (_disposed || epoch != generation || snapshot == null) return;
+      catalog = snapshot.catalog;
+      catalogFetchedAt = snapshot.fetchedAt;
+      _snapshotBootId = snapshot.bootId;
+      _snapshotDeviceId = snapshot.deviceId;
+      _catalogStale = true;
+      _changed();
+    } catch (_) {
+      // Optional metadata cannot prevent a fresh authenticated connection.
+    }
+  }
+
+  Future<void> _receiveCatalog(
+    ConversationCatalog next,
+    Access identity,
+  ) async {
+    final address = current!.address;
+    final fetchedAt = DateTime.now().toUtc();
+    catalog = next;
+    catalogFetchedAt = fetchedAt;
+    _catalogStale = _catalogCached = false;
+    _snapshotInvalidated = false;
+    _snapshotBootId = identity.bootId;
+    _snapshotDeviceId = identity.device?.id;
+    await _snapshotStorage(
+      () => _snapshots.write(
+        address,
+        next,
+        access: identity,
+        fetchedAt: fetchedAt,
+      ),
+    );
+  }
+
+  void _invalidateSnapshot() {
+    _resetCatalog();
+    if (_snapshotInvalidated || current == null) return;
+    _snapshotInvalidated = true;
+    final address = current!.address;
+    unawaited(_snapshotStorage(() => _snapshots.remove(address)));
+  }
+
+  void _checkSnapshotIdentity(Access identity) {
+    if (_snapshotBootId != null &&
+        (_snapshotBootId != identity.bootId ||
+            _snapshotDeviceId != identity.device?.id)) {
+      _invalidateSnapshot();
+    }
+  }
+
+  /// connect() 或 accessWhenAvailable() 返回了 [identity]。别的 boot 或设备的
+  /// 目录丢弃；同一 boot 和设备的目录变为 [catalogIsCached]，直到新读到的目录
+  /// 替换它。返回它是否就此可用。
+  bool _confirmCatalog(Access identity) {
+    _checkSnapshotIdentity(identity);
+    final device = identity.device?.id;
+    if (!identity.approved ||
+        !_catalogStale ||
+        catalog == null ||
+        identity.bootId.isEmpty ||
+        device == null ||
+        _snapshotBootId != identity.bootId ||
+        _snapshotDeviceId != device) {
+      return false;
+    }
+    _catalogStale = false;
+    _catalogCached = true;
+    return true;
+  }
+
+  Future<void> _clearAllSnapshots(Set<String> addresses) {
+    final pendingIndexWrites = _indexWrites;
+    return _snapshotStorage(() async {
+      await pendingIndexWrites;
+      try {
+        final value = await store.read('host.index.v1');
+        if (value != null) {
+          for (final row in jsonDecode(value) as List<Object?>) {
+            if (row is Map && row['address'] is String) {
+              addresses.add(row['address'] as String);
+            }
+          }
+        }
+      } catch (_) {
+        /* Known addresses are still removed below. */
+      }
+      await _snapshots.clear(addresses);
+    });
+  }
+
+  Future<void> _saveSelection(String address) {
+    final work = _indexWrites.then(
+      (_) => store.write('host.selection.v1', address),
+    );
+    _indexWrites = work.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return work;
+  }
+
   Future<void> _remember() async {
-    final host = current;
+    final host = current, epoch = generation;
     if (host == null) return;
     saved = [host, ...saved.where((value) => value.address != host.address)];
     await _saveIndex();
+    if (_disposed || epoch != generation || current?.address != host.address) {
+      return;
+    }
+    await _saveSelection(host.address);
+  }
+
+  /// Account-side revocation also applies to a saved computer not selected now.
+  Future<void> clearComputerSnapshot(String address) async {
+    final normalized = connection(address).baseUri.origin;
+    if (current?.address == normalized) disconnect();
+    await _snapshotStorage(() => _snapshots.remove(normalized));
   }
 
   Future<void> _saveIndex() {
@@ -459,13 +947,27 @@ class HostRepository extends ChangeNotifier {
     await connection.logout();
     if (_disposed) return;
     if (epoch != generation && current?.address == host.address) return;
+    await _snapshotStorage(() => _snapshots.remove(host.address));
+    _forgetCachedOptions(host.address);
     saved = saved.where((v) => v.address != host.address).toList();
     await _saveIndex();
     if (epoch == generation) disconnect();
   }
 
-  void disconnect() {
+  void disconnect({bool clearCatalogSnapshots = false}) {
+    if (clearCatalogSnapshots) {
+      unawaited(
+        _clearAllSnapshots({
+          for (final host in saved) host.address,
+          if (current != null) current!.address,
+        }),
+      );
+      _managedOptions.clear();
+      _sessionSettings.clear();
+    }
     ++generation;
+    _connectFlight = null;
+    restoringSelection = false;
     _pairTimer?.cancel();
     _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
@@ -473,7 +975,7 @@ class HostRepository extends ChangeNotifier {
     _closeClient();
     current = null;
     access = null;
-    catalog = null;
+    _resetCatalog();
     pending = [];
     busy = false;
     error = null;
@@ -493,7 +995,29 @@ class HostRepository extends ChangeNotifier {
 }
 
 final hostProvider = ChangeNotifierProvider((ref) {
-  final repository = HostRepository(ref.watch(secretStoreProvider));
+  final config = ref.watch(configProvider);
+  final repository = HostRepository(
+    ref.watch(secretStoreProvider),
+    diagnostics: ref.read(diagnosticsProvider),
+    networkChanges:
+        !kIsWeb &&
+            {
+              TargetPlatform.iOS,
+              TargetPlatform.android,
+            }.contains(defaultTargetPlatform)
+        ? PlatformNetworkMonitor.changes
+        : null,
+    clientFactory: (connection, credentials, requests) => AgentKibClient(
+      connection: connection,
+      credentialStore: credentials,
+      pendingStore: requests,
+      httpClient: createDevelopmentHttpClient(development: config.development),
+      enableDirectConnections: !connection.isLan,
+      directSecurityContext: developmentSecurityContext(
+        development: config.development,
+      ),
+    ),
+  );
   unawaited(repository.initialize());
   return repository;
 });

@@ -1,0 +1,244 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/catalog_screen.dart';
+import 'package:agentkib_remote/core/strings.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'support/fakes.dart';
+
+/// 会话行菜单测试用的客户端：可配置管理 features 与下发结果，并记录调用，便于
+/// 断言门控、乐观删除与「结果不确定不重发」（AC-8/9）。
+class _MenuClient extends FakeHostClient {
+  _MenuClient(
+    super.connection, {
+    required this.sessionJson,
+    required this.featureSpec,
+    this.outcome,
+  });
+
+  final JsonMap sessionJson;
+  final Map<String, Map<String, Object?>> featureSpec;
+
+  /// null 表示接收成功；否则下发时抛出该异常。
+  ApiException? outcome;
+  int manageCalls = 0;
+  String? lastAction, lastName;
+
+  /// 删除成功后，host 的目录不再列出该会话（模拟后端已删除）。
+  bool _deleted = false;
+
+  @override
+  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    'sessions': [if (!_deleted) sessionJson],
+    'workspaces': [
+      {'id': 'ws', 'name': 'Workspace'},
+    ],
+  });
+
+  @override
+  Future<Map<String, FeatureAvailability>> sessionManagementFeatures(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => {
+    for (final entry in featureSpec.entries)
+      entry.key: FeatureAvailability.fromJson(entry.value),
+  };
+
+  @override
+  Future<ControlResult> runSessionManagement(
+    String sessionId, {
+    required String agent,
+    required String action,
+    String? name,
+  }) async {
+    manageCalls++;
+    lastAction = action;
+    lastName = name;
+    if (outcome != null) throw outcome!;
+    if (action == 'delete') _deleted = true;
+    return ControlResult.fromJson({'accepted': true});
+  }
+}
+
+Future<HostRepository> _mount(
+  WidgetTester tester, {
+  required JsonMap session,
+  required Map<String, Map<String, Object?>> features,
+  ApiException? outcome,
+}) async {
+  tester.view.physicalSize = const Size(800, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final host = HostRepository(
+    MemorySecrets(),
+    clientFactory: (connection, _, _) => _MenuClient(
+      connection,
+      sessionJson: session,
+      featureSpec: features,
+      outcome: outcome,
+    ),
+  );
+  await host.connect('https://synthetic.example.test');
+  final router = GoRouter(
+    initialLocation: '/sessions',
+    routes: [
+      GoRoute(
+        path: '/sessions',
+        builder: (_, _) => const Scaffold(body: CatalogScreen()),
+      ),
+    ],
+  );
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [hostProvider.overrideWith((_) => host)],
+      child: MaterialApp.router(
+        routerConfig: router,
+        theme: ThemeData.light(),
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (_, child) => LiquidGlassTheme(
+          data: const LiquidGlassThemeData(
+            reduceTransparency: true,
+            reduceMotion: true,
+          ),
+          child: child!,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return host;
+}
+
+JsonMap _session({
+  String agent = 'codex',
+  String title = 'Synthetic conversation',
+  bool archived = false,
+}) => {
+  'id': 'S1',
+  'title': title,
+  'workspace_id': 'ws',
+  'agent': agent,
+  'availability': 'readable',
+  'archived': archived,
+};
+
+Future<void> _openMenu(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('session-menu:S1')));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  final en = lookupAppLocalizations(const Locale('en'));
+
+  testWidgets('a disabled delete explains why the host blocks it', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      session: _session(),
+      features: {
+        'rename': {'available': true},
+        'delete': {'available': false, 'reason': 'codex-owner-busy'},
+      },
+    );
+    await _openMenu(tester);
+    // 删除项仍渲染，但禁用并给出受管占用的原因。
+    expect(find.byKey(const ValueKey('session-menu-delete')), findsOneWidget);
+    expect(find.text(en.deleteOwnerBusy), findsOneWidget);
+  });
+
+  testWidgets('a Claude session without archive shows no archive item', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      session: _session(agent: 'claude-code'),
+      features: {
+        'rename': {'available': true},
+        'delete': {'available': true},
+      },
+    );
+    await _openMenu(tester);
+    expect(find.byKey(const ValueKey('session-menu-rename')), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-menu-delete')), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-menu-archive')), findsNothing);
+  });
+
+  testWidgets('renaming opens an input and runs the rename action', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      session: _session(title: 'Old name'),
+      features: {
+        'rename': {'available': true},
+      },
+    );
+    final client = host.client! as _MenuClient;
+    await _openMenu(tester);
+    await tester.tap(find.byKey(const ValueKey('session-menu-rename')));
+    await tester.pumpAndSettle();
+    // 输入框以当前标题为初值（行标题与输入框各出现一次）。
+    expect(find.text('Old name'), findsWidgets);
+    await tester.enterText(find.byType(TextField).last, 'New name');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(en.confirm));
+    await tester.pumpAndSettle();
+    expect(client.manageCalls, 1);
+    expect(client.lastAction, 'rename');
+    expect(client.lastName, 'New name');
+  });
+
+  testWidgets('deleting confirms, drops the row and refreshes', (tester) async {
+    final host = await _mount(
+      tester,
+      session: _session(),
+      features: {
+        'delete': {'available': true},
+      },
+    );
+    final client = host.client! as _MenuClient;
+    await _openMenu(tester);
+    await tester.tap(find.byKey(const ValueKey('session-menu-delete')));
+    await tester.pumpAndSettle();
+    // 删除前确认，确认文案是永久删除。
+    expect(find.text(en.deleteSessionTitle), findsOneWidget);
+    await tester.tap(find.text(en.deleteConfirm));
+    await tester.pumpAndSettle();
+    // 乐观围栏立即排除，刷新后后端也不再列出：行从列表消失。
+    expect(client.manageCalls, 1);
+    expect(find.byKey(const ValueKey('session:S1')), findsNothing);
+  });
+
+  testWidgets('an uncertain delete keeps the row and does not resend', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      session: _session(),
+      features: {
+        'delete': {'available': true},
+      },
+      outcome: const ApiException('control_outcome_unconfirmed',
+          controlOutcome: 'unknown'),
+    );
+    final client = host.client! as _MenuClient;
+    await _openMenu(tester);
+    await tester.tap(find.byKey(const ValueKey('session-menu-delete')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(en.deleteConfirm));
+    await tester.pumpAndSettle();
+    // 结果不确定：行不移除，绝不自动重发，只提示去核实。
+    expect(client.manageCalls, 1);
+    expect(host.isSessionExcluded('S1'), isFalse);
+    expect(find.byKey(const ValueKey('session:S1')), findsOneWidget);
+    expect(find.text(en.uncertain), findsOneWidget);
+  });
+}

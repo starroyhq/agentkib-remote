@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/conversations/conversation_controller.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 
@@ -49,6 +49,35 @@ void main() {
     expect(controller.valid, false);
     expect(controller.canSend, false);
   });
+  test(
+    'route recovery retains draft and reading position but gates controls and uploads',
+    () async {
+      await controller.initialize();
+      client.ready();
+      await settle();
+      controller.updateDraft('保留这段草稿');
+      controller.readingPosition.itemId = 'one';
+      controller.readingPosition.followLatest = false;
+      final generation = host.generation;
+      client.route = ConnectionRouteState.recovering;
+      host.synchronizeAccess();
+      expect(controller.valid, true);
+      expect(controller.canSend, false);
+      expect(controller.canUpload, false);
+      expect(
+        controller.composerAvailability,
+        ComposerAvailability.reconnecting,
+      );
+      expect(controller.draftText, '保留这段草稿');
+      expect(controller.readingPosition.itemId, 'one');
+      expect(controller.readingPosition.followLatest, false);
+      client.route = ConnectionRouteState.lan;
+      host.synchronizeAccess();
+      expect(host.generation, generation);
+      expect(controller.canSend, true);
+      expect(controller.draftText, '保留这段草稿');
+    },
+  );
   test('unknown send is not resent and keeps pending guard', () async {
     await controller.initialize();
     client.ready();
@@ -593,6 +622,9 @@ UploadedAttachment uploaded() => UploadedAttachment.fromJson({
 
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
+  ConnectionRouteState route = ConnectionRouteState.public;
+  @override
+  ConnectionRouteState get routeState => route;
   Future<LiveState> Function()? onLive;
   Future<HistoryReferencesResult> Function(List<HistoryReference>)? onResolve;
   Future<UploadedAttachment> Function()? onUpload;

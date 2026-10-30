@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/core/secret_store.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_remote/core/secret_store.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:crypto/crypto.dart';
 
 class ContentMemoryStore implements SecretStore {
@@ -94,6 +94,16 @@ HistorySearchHit contentHit([String record = 'record-a']) =>
       ],
     });
 
+const contentPatch = '''diff --git a/lib/hello.txt b/lib/hello.txt
+index 1111111..2222222 100644
+--- a/lib/hello.txt
++++ b/lib/hello.txt
+@@ -1,2 +1,2 @@
+ greeting
+-world
++hello
+''';
+
 class ContentClient extends AgentKibClient {
   ContentClient()
     : super(
@@ -108,6 +118,7 @@ class ContentClient extends AgentKibClient {
   Future<ArtifactPage> Function(String?)? readArtifacts;
   Future<ArtifactTicket> Function(bool)? readTicket;
   Future<HistorySearchResult> Function(HistorySearchQuery)? searchHistory;
+  Future<GitDiff?> Function(String kind, String? oid)? readDiff;
   Future<HistoryLocatedRecord> Function(HistoryLocation)? locateHistory;
   Future<HistoryReferencesResult> Function(List<HistoryReference>)?
   resolveReferences;
@@ -135,13 +146,6 @@ class ContentClient extends AgentKibClient {
       ? ArtifactPage.fromJson({'artifacts': []})
       : readArtifacts!(cursor);
   @override
-  Future<GitDiff?> diff(
-    String workspaceId, {
-    String kind = 'worktree',
-    String? oid,
-    String? path,
-  }) async => GitDiff.fromJson({'patch': '+hello\n-world', 'truncated': true});
-  @override
   Future<String> fileText(
     String workspaceId,
     String artifactId,
@@ -153,7 +157,17 @@ class ContentClient extends AgentKibClient {
     String workspaceId,
     String artifactId, {
     bool download = false,
+    String? expectedRevision,
   }) async => readTicket == null ? contentTicket() : readTicket!(download);
+  @override
+  Future<GitDiff?> diff(
+    String workspaceId, {
+    String kind = 'worktree',
+    String? oid,
+    String? path,
+  }) async => readDiff == null
+      ? GitDiff.fromJson({'patch': contentPatch, 'truncated': true})
+      : readDiff!(kind, oid);
   @override
   Future<HistorySearchStatus> historyStatus() async => index;
   @override

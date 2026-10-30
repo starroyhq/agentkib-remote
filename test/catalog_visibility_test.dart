@@ -1,0 +1,281 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/catalog_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/core/strings.dart';
+import 'package:agentkib_remote/ui/agent_identity.dart';
+import 'package:agentkib_remote/ui/session_row.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'support/fakes.dart';
+
+class _CatalogClient extends FakeHostClient {
+  _CatalogClient(super.connection, this.sessions);
+
+  final List<JsonMap> sessions;
+
+  @override
+  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    'sessions': sessions,
+    'workspaces': [
+      {'id': 'public', 'name': 'Public workspace'},
+      {'id': 'internal', 'name': 'Internal workspace'},
+    ],
+  });
+}
+
+JsonMap _session(
+  String title, {
+  String? origin,
+  String workspace = 'public',
+  String agent = 'codex',
+  bool archived = false,
+  bool pending = false,
+}) => {
+  'id': title,
+  'title': title,
+  'workspace_id': workspace,
+  'agent': agent,
+  'availability': 'readable',
+  'origin': ?origin,
+  'archived': archived,
+  'pendingInteraction': pending,
+};
+
+Future<void> _mount(WidgetTester tester, List<JsonMap> sessions) async {
+  tester.view.physicalSize = const Size(800, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final host = HostRepository(
+    MemorySecrets(),
+    clientFactory: (connection, _, _) => _CatalogClient(connection, sessions),
+  );
+  await host.connect('https://synthetic.example.test');
+  final router = GoRouter(
+    initialLocation: '/sessions',
+    routes: [
+      GoRoute(
+        path: '/sessions',
+        builder: (_, _) => const Scaffold(body: CatalogScreen()),
+      ),
+    ],
+  );
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [hostProvider.overrideWith((_) => host)],
+      child: MaterialApp.router(
+        routerConfig: router,
+        theme: ThemeData.light(),
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (_, child) => LiquidGlassTheme(
+          data: const LiquidGlassThemeData(
+            reduceTransparency: true,
+            reduceMotion: true,
+          ),
+          child: child!,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openAgents(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('catalog-agent')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _segment(WidgetTester tester, String label) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(const ValueKey('catalog-archive')),
+      matching: find.text(label),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  final onboarding = lookupAppLocalizations(const Locale('en'));
+
+  testWidgets('internal sessions do not create rows, groups or agent filters', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      _session('Public Codex conversation', origin: 'interactive'),
+      _session('Public Claude conversation', agent: 'claude-code'),
+      _session(
+        'Internal auxiliary conversation',
+        origin: 'auxiliary',
+        workspace: 'internal',
+        agent: 'auxiliary-only-agent',
+      ),
+      _session(
+        'Internal execution conversation',
+        origin: 'execution',
+        workspace: 'internal',
+        agent: 'execution-only-agent',
+      ),
+    ]);
+    expect(find.text('Public Codex conversation'), findsOneWidget);
+    expect(find.text('Public Claude conversation'), findsOneWidget);
+    expect(find.text('Public workspace'), findsOneWidget);
+    expect(find.text('Internal auxiliary conversation'), findsNothing);
+    expect(find.text('Internal execution conversation'), findsNothing);
+    expect(find.text('Internal workspace'), findsNothing);
+
+    await _openAgents(tester);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('auxiliary-only-agent'), findsNothing);
+    expect(find.text('execution-only-agent'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('agent identity stays visible while filters use host agent IDs', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      _session('Codex conversation'),
+      _session('Claude conversation', agent: 'claude-code'),
+      _session('Future conversation', agent: 'future-agent'),
+    ]);
+    for (final entry in {
+      'Codex conversation': 'codex',
+      'Claude conversation': 'claude-code',
+      'Future conversation': 'future-agent',
+    }.entries) {
+      final row = find.byKey(ValueKey('session:${entry.key}'));
+      expect(tester.widget<SessionRow>(row).agent, entry.value);
+      expect(
+        tester
+            .widget<AgentMark>(
+              find.descendant(of: row, matching: find.byType(AgentMark)),
+            )
+            .agent,
+        entry.value,
+      );
+    }
+
+    await _openAgents(tester);
+    await tester.tap(find.text('Claude Code').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Claude conversation'), findsOneWidget);
+    expect(find.text('Codex conversation'), findsNothing);
+    expect(find.text('Future conversation'), findsNothing);
+
+    await _openAgents(tester);
+    await tester.tap(find.text('future-agent').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Future conversation'), findsOneWidget);
+    expect(find.text('Claude conversation'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('archived and filtered views cannot expose internal sessions', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      _session('Public conversation'),
+      _session('Public archived conversation', archived: true, pending: true),
+      _session(
+        'Internal auxiliary conversation',
+        origin: 'auxiliary',
+        workspace: 'internal',
+        archived: true,
+        pending: true,
+      ),
+      _session(
+        'Internal execution conversation',
+        origin: 'execution',
+        workspace: 'internal',
+        pending: true,
+      ),
+    ]);
+    await _segment(tester, 'Archived');
+    expect(find.text('Public archived conversation'), findsOneWidget);
+    expect(find.text('Internal auxiliary conversation'), findsNothing);
+    expect(find.text('Internal workspace'), findsNothing);
+    // An archived conversation shows no waiting status.
+    expect(
+      tester
+          .widget<SessionRow>(
+            find.byKey(const ValueKey('session:Public archived conversation')),
+          )
+          .status,
+      isNull,
+    );
+
+    // A filter that leaves this tab empty offers every conversation; the
+    // internal ones stay hidden.
+    await _segment(tester, 'Active');
+    await _openAgents(tester);
+    expect(find.text('Claude Code'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Public conversation'), findsOneWidget);
+    expect(find.text('Internal execution conversation'), findsNothing);
+  });
+  testWidgets('an internal-only catalog uses first-session empty state', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      _session(
+        'Internal auxiliary conversation',
+        origin: 'auxiliary',
+        workspace: 'internal',
+        agent: 'auxiliary-only-agent',
+      ),
+      _session(
+        'Internal execution conversation',
+        origin: 'execution',
+        workspace: 'internal',
+        agent: 'execution-only-agent',
+        archived: true,
+      ),
+    ]);
+    expect(find.text(onboarding.noSessionsTitle), findsOneWidget);
+    expect(find.text(onboarding.noSessionsHint), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-empty-refresh')), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
+    expect(find.text('Internal workspace'), findsNothing);
+    // Internal agents never become filter choices.
+    expect(find.byKey(const ValueKey('catalog-agent')), findsNothing);
+    await _segment(tester, 'Archived');
+    expect(find.text(onboarding.noSessionsTitle), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
+    expect(find.text('Internal auxiliary conversation'), findsNothing);
+    expect(find.text('Internal execution conversation'), findsNothing);
+  });
+  testWidgets('ordinary, missing, unknown and fork origins remain visible', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      _session('Interactive conversation', origin: 'interactive'),
+      _session('Unknown conversation', origin: 'unknown'),
+      _session('Future-origin conversation', origin: 'future-origin'),
+      _session('Legacy conversation'),
+      {
+        ..._session('Forked conversation', origin: 'interactive'),
+        'forked_from_session_id': 'synthetic-parent',
+        'spawned_by_session_id': 'synthetic-parent',
+        'sidechain': true,
+      },
+    ]);
+    for (final title in [
+      'Interactive conversation',
+      'Unknown conversation',
+      'Future-origin conversation',
+      'Legacy conversation',
+      'Forked conversation',
+    ]) {
+      expect(find.text(title), findsOneWidget);
+    }
+    expect(find.text(onboarding.noSessionsTitle), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}

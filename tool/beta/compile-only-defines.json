@@ -1,0 +1,5 @@
+{
+  "AGENTKIB_DEV": true,
+  "AGENTKIB_API_ORIGIN": "https://127.0.0.1:8444",
+  "AGENTKIB_ACCOUNT_ORIGIN": "https://127.0.0.1:8443"
+}

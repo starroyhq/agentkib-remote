@@ -1,0 +1,468 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+UploadedAttachment _attachment(String id, {String version = 'v1'}) =>
+    UploadedAttachment.fromJson({
+      'id': id,
+      'version': version,
+      'name': 'synthetic.txt',
+      'mime': 'text/plain',
+      'size': 10,
+    });
+
+SessionSettings _settings({
+  int revision = 1,
+  String model = 'synthetic-model',
+}) => SessionSettings.fromJson({
+  'sessionId': 'session-test',
+  'revision': revision,
+  'available': true,
+  'applicationStatus': 'applied',
+  'current': {'modelId': model, 'effort': 'medium'},
+});
+
+final _usage = <String, Object?>{
+  'available': true,
+  'state': 'ready',
+  'reason': 'Synthetic report',
+  'usedTokens': 20,
+  'totalTokens': 50,
+  'contextWindow': 100,
+  'percent': 20.0,
+  'reportGeneration': 1,
+  'reportId': 2,
+  'updatedAt': '2026-10-10T00:00:00Z',
+};
+
+Future<void> _settle() => Future<void>.delayed(Duration.zero);
+
+class _SafetyClient extends FakeHostClient {
+  _SafetyClient(super.connection);
+
+  SessionSettings settingsValue = _settings();
+  Future<SessionSettings> Function()? onSettings;
+  Future<List<UploadedAttachment>> Function()? onAttachments;
+  Future<List<PendingControl>> Function()? onReconcilePending;
+  ControlReceipt receiptValue = ControlReceipt.fromJson({'found': false});
+  List<UploadedAttachment> availableAttachments = [];
+  int attachmentReads = 0, managedActions = 0;
+
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': {
+      'settings': {'available': true},
+      'attachments': {'available': true},
+    },
+  });
+
+  @override
+  Future<SessionSettings> sessionSettings(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => onSettings == null ? settingsValue : onSettings!();
+
+  @override
+  Future<ControlReceipt> receipt(String requestId) async => receiptValue;
+
+  @override
+  Future<List<PendingControl>> reconcilePending() async =>
+      onReconcilePending == null ? pending : onReconcilePending!();
+
+  @override
+  Future<List<UploadedAttachment>> attachments(String sessionId) async {
+    attachmentReads++;
+    return onAttachments == null ? availableAttachments : onAttachments!();
+  }
+
+  @override
+  Future<ControlResult> managedAction(
+    String operation, {
+    String agent = 'codex',
+    String? sessionId,
+    String? workspaceId,
+    String? name,
+    String? model,
+    String? effort,
+    String? permissionMode,
+    int? expectedRevision,
+    bool? handoffConfirmed,
+    String? handoffFingerprint,
+  }) async {
+    managedActions++;
+    return ControlResult.fromJson({'accepted': true, 'reconciled': true});
+  }
+}
+
+void main() {
+  late HostRepository host;
+  late AppDiagnostics diagnostics;
+  late _SafetyClient client;
+  late ConversationController controller;
+
+  setUp(() async {
+    diagnostics = AppDiagnostics();
+    host = HostRepository(
+      MemorySecrets(),
+      diagnostics: diagnostics,
+      clientFactory: (connection, _, _) => client = _SafetyClient(connection),
+    );
+    await host.connect('https://synthetic.example.test');
+    controller = ConversationController(host, testSession());
+  });
+
+  tearDown(() {
+    controller.dispose();
+    host.dispose();
+    diagnostics.dispose();
+  });
+
+  Future<void> ready() async {
+    await controller.initialize();
+    client.ready();
+    await _settle();
+  }
+
+  Future<void> unknownDraft() async {
+    await ready();
+    controller.attachments = [_attachment('ref-1')];
+    controller.updateDraft('Original draft');
+    client.onSend = () async {
+      client.pending = [
+        const PendingControl(
+          requestId: 'unknown-1',
+          kind: 'send',
+          sessionId: 'session-test',
+        ),
+      ];
+      throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'unknown-1',
+      );
+    };
+    await expectLater(
+      controller.send(controller.draftText),
+      throwsA(isA<ApiException>()),
+    );
+    controller.suspend();
+    await ready();
+    expect(controller.hasUncertainSend, isTrue);
+    expect(controller.canSubmitDraft('send'), isFalse);
+    expect(client.attachmentReads, 0);
+    expect(client.sends, 1);
+  }
+
+  void resolvedReceipt({String status = 'not-dispatched'}) {
+    client.pending = [];
+    client.receiptValue = ControlReceipt.fromJson({
+      'found': true,
+      'requestId': 'unknown-1',
+      'sessionId': 'session-test',
+      'operation': 'send',
+      'status': status,
+    });
+  }
+
+  for (final automatic in [false, true]) {
+    test(
+      '${automatic ? 'event' : 'manual'} receipt reconciliation validates expired attachments before unlocking',
+      () async {
+        await unknownDraft();
+        resolvedReceipt();
+        final checked = Completer<List<UploadedAttachment>>();
+        client.onAttachments = () => checked.future;
+        Future<void>? flight;
+        if (automatic) {
+          client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: 'session-test',
+                live: client.state,
+                ready: true,
+              ),
+              event: const HostEvent(
+                type: 'control-changed',
+                data: {'sessionId': 'session-test'},
+              ),
+            ),
+          );
+        } else {
+          flight = controller.reconcile();
+        }
+        await _settle();
+        expect(controller.pending, isEmpty);
+        expect(controller.hasUncertainSend, isFalse);
+        expect(controller.acting, isTrue);
+        expect(controller.canSubmitDraft('send'), isFalse);
+        expect(client.attachmentReads, 1);
+        checked.complete([_attachment('ref-1', version: 'v2')]);
+        await flight;
+        await _settle();
+        expect(controller.acting, isFalse);
+        expect(controller.invalidAttachmentIds, {'ref-1'});
+        expect(controller.canSubmitDraft('send'), isFalse);
+        expect(
+          controller.composerAvailability,
+          ComposerAvailability.invalidAttachments,
+        );
+        expect(controller.draftText, 'Original draft');
+        await expectLater(
+          controller.send(controller.draftText),
+          throwsA(isA<ApiException>()),
+        );
+        expect(client.sends, 1);
+      },
+    );
+  }
+
+  test(
+    'attachment validation failure stays closed until a valid reread',
+    () async {
+      await unknownDraft();
+      resolvedReceipt();
+      client.onAttachments = () async =>
+          throw const ApiException('network_error');
+      await controller.reconcile();
+      expect(controller.invalidAttachmentIds, {'ref-1'});
+      expect(controller.canSubmitDraft('send'), isFalse);
+      expect(controller.error, isA<ApiException>());
+      client.onAttachments = null;
+      client.availableAttachments = [_attachment('ref-1')];
+      await controller.reconcile();
+      expect(controller.invalidAttachmentIds, isEmpty);
+      expect(controller.canSubmitDraft('send'), isTrue);
+      expect(client.sends, 1);
+    },
+  );
+
+  test(
+    'accepted receipt validates only attachments added after submission',
+    () async {
+      await unknownDraft();
+      // Draft state can change while a receipt is pending; acknowledgement owns
+      // only the submitted snapshot, never the subsequent draft.
+      controller.updateDraft('Subsequent draft');
+      controller.attachments = [
+        ...controller.attachments,
+        _attachment('ref-2'),
+      ];
+      resolvedReceipt(status: 'accepted');
+      client.availableAttachments = [_attachment('ref-2')];
+      await controller.reconcile();
+      expect(controller.attachments.map((item) => item.id), ['ref-2']);
+      expect(controller.draftText, 'Subsequent draft');
+      expect(controller.invalidAttachmentIds, isEmpty);
+      expect(controller.canSubmitDraft('send'), isTrue);
+      expect(client.attachmentReads, 1);
+      expect(client.sends, 1);
+    },
+  );
+
+  test(
+    'late attachment validation cannot contaminate a resumed page',
+    () async {
+      await unknownDraft();
+      resolvedReceipt();
+      final oldRead = Completer<List<UploadedAttachment>>();
+      client.onAttachments = () => oldRead.future;
+      final flight = controller.reconcile();
+      await _settle();
+      controller.suspend();
+      client.onAttachments = null;
+      client.availableAttachments = [_attachment('ref-1')];
+      await ready();
+      oldRead.complete([]);
+      await flight;
+      expect(controller.invalidAttachmentIds, isEmpty);
+      expect(controller.canSubmitDraft('send'), isTrue);
+      expect(client.sends, 1);
+    },
+  );
+
+  test(
+    'managed reconciliation also validates references after clearing receipts',
+    () async {
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'executionMode': 'codex-managed',
+      });
+      await unknownDraft();
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': 'unknown-1',
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'not-dispatched',
+      });
+      client.onReconcilePending = () async => client.pending = [];
+      final checked = Completer<List<UploadedAttachment>>();
+      client.onAttachments = () => checked.future;
+      final flight = controller.reconcileManaged();
+      await _settle();
+      expect(controller.hasUncertainSend, isFalse);
+      expect(controller.pending, isEmpty);
+      expect(controller.acting, isTrue);
+      expect(client.managedActions, 0);
+      checked.complete([]);
+      await flight;
+      expect(client.attachmentReads, greaterThan(0));
+      expect(controller.invalidAttachmentIds, {'ref-1'});
+      expect(client.managedActions, 1);
+      expect(client.sends, 1);
+    },
+  );
+
+  test('newer settings response wins within one live revision', () async {
+    await ready();
+    final oldRead = Completer<SessionSettings>();
+    client.onSettings = () => oldRead.future;
+    final oldFlight = controller.refreshSettings();
+    client.onSettings = () async => _settings(model: 'newer-model');
+    await controller.refreshSettings();
+    oldRead.complete(_settings(model: 'older-model'));
+    await oldFlight;
+    expect(controller.effectiveSettings!.current.modelId, 'newer-model');
+  });
+
+  test(
+    'settings reject a stale revision and prefer current embedded state',
+    () async {
+      await ready();
+      client.settingsValue = _settings(model: 'http-model');
+      await controller.refreshSettings();
+      controller.live = LiveState.fromJson({
+        ...idleLive(2).json,
+        'settings': _settings(revision: 2, model: 'live-model').json,
+      });
+      expect(controller.effectiveSettings!.current.modelId, 'live-model');
+      controller.live = idleLive(2);
+      expect(controller.effectiveSettings, isNull);
+      client.settingsValue = _settings(revision: 2, model: 'updated-http');
+      await controller.refreshSettings();
+      expect(controller.effectiveSettings!.current.modelId, 'updated-http');
+    },
+  );
+
+  for (final malformed in <String, Object?>{
+    'sessionId': 1,
+    'revision': 'one',
+    'current': [],
+    'applicationStatus': 1,
+  }.entries) {
+    test(
+      'invalid settings ${malformed.key} cannot escape optional refresh',
+      () async {
+        client.settingsValue = SessionSettings.fromJson({
+          ..._settings().json,
+          malformed.key: malformed.value,
+        });
+        await ready();
+        expect(controller.items, isNotEmpty);
+        expect(controller.canSend, isTrue);
+        expect(controller.error, isNull);
+        expect(controller.effectiveSettings, isNull);
+        expect(diagnostics.exportJson(), contains('invalidData'));
+      },
+    );
+  }
+
+  test(
+    'malformed live settings fall back to validated HTTP settings',
+    () async {
+      await ready();
+      for (final invalid in <Object?>[
+        [],
+        {
+          ..._settings().json,
+          'current': {'effort': 5},
+        },
+        {
+          ..._settings().json,
+          'current': {'modelId': true},
+        },
+        {..._settings().json, 'sessionId': 'other-session'},
+      ]) {
+        controller.live = LiveState.fromJson({
+          ...idleLive().json,
+          'settings': invalid,
+        });
+        final safe = controller.effectiveSettings!;
+        expect(safe.current.modelId, 'synthetic-model');
+        expect(safe.current.effort, 'medium');
+        expect(safe.applicationStatus, 'applied');
+      }
+    },
+  );
+
+  test(
+    'settings read begun before a live revision change cannot publish',
+    () async {
+      await ready();
+      final read = Completer<SessionSettings>();
+      client.onSettings = () => read.future;
+      final flight = controller.refreshSettings();
+      controller.live = idleLive(2);
+      read.complete(_settings());
+      await flight;
+      expect(controller.effectiveSettings, isNull);
+    },
+  );
+
+  test(
+    'usage prefers direct report then safely falls back to embedded settings',
+    () async {
+      await ready();
+      controller.live = LiveState.fromJson({
+        ...idleLive().json,
+        'usage': {..._usage, 'usedTokens': 30},
+        'settings': {'usage': _usage},
+      });
+      expect(controller.effectiveUsage!.usedTokens, 30);
+      controller.live = LiveState.fromJson({
+        ...idleLive().json,
+        'usage': {'usedTokens': []},
+        'settings': {'usage': _usage},
+      });
+      final safe = controller.effectiveUsage!;
+      expect(safe.usedTokens, 20);
+      expect(safe.contextWindow, 100);
+      expect(safe.reportGeneration, 1);
+      expect(safe.reportId, 2);
+      expect(safe.json['updatedAt'], _usage['updatedAt']);
+    },
+  );
+
+  for (final field in [
+    'state',
+    'reason',
+    'usedTokens',
+    'totalTokens',
+    'contextWindow',
+    'percent',
+    'reportGeneration',
+    'reportId',
+    'updatedAt',
+  ]) {
+    test('malformed usage $field stays unavailable without throwing', () async {
+      await ready();
+      controller.live = LiveState.fromJson({
+        ...idleLive().json,
+        'usage': {..._usage, field: []},
+        'settings': [],
+      });
+      expect(controller.effectiveUsage, isNull);
+      expect(controller.canSend, isTrue);
+    });
+  }
+}

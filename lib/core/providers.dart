@@ -4,11 +4,19 @@ import '../account/account_repository.dart';
 import 'config.dart';
 import 'secret_store.dart';
 import 'preferences.dart';
+import 'development_transport.dart';
 
 final configProvider = Provider((ref) => AppConfig.environment());
-final secretStoreProvider = Provider<SecretStore>((ref) => const PlatformSecretStore());
+final secretStoreProvider = Provider<SecretStore>(
+  (ref) => const PlatformSecretStore(),
+);
 final accountProvider = ChangeNotifierProvider((ref) {
-  final repository = AccountRepository(config: ref.watch(configProvider), store: ref.watch(secretStoreProvider));
+  final config = ref.watch(configProvider);
+  final repository = AccountRepository(
+    config: config,
+    store: ref.watch(secretStoreProvider),
+    client: createDevelopmentHttpClient(development: config.development),
+  );
   unawaited(repository.initialize());
   return repository;
 });

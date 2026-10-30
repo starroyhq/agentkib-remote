@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.agentkib.mobile"
+    namespace = "ai.agentkib.remote"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.agentkib.mobile"
+        applicationId = "ai.agentkib.remote"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -32,11 +32,9 @@ android {
         create("dev") {
             dimension = "environment"
             applicationIdSuffix = ".dev"
-            manifestPlaceholders["authCallbackScheme"] = "com.agentkib.mobile.dev"
         }
         create("prod") {
             dimension = "environment"
-            manifestPlaceholders["authCallbackScheme"] = "com.agentkib.mobile"
         }
     }
 

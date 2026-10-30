@@ -1,0 +1,136 @@
+name: Remote native glass acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/**'
+      - 'tool/glass_acceptance_app.dart'
+      - 'tool/preview_app.dart'
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/glass-native.yml'
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'tool/glass_acceptance_app.dart'
+      - 'tool/preview_app.dart'
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/glass-native.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: glass-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-26-interaction:
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scope: components
+            pages: 'false'
+            empty: 'false'
+            test_class: GlassInteractionUITests
+          - scope: pages
+            pages: 'true'
+            empty: 'false'
+            test_class: RemotePageUITests
+          - scope: empty-tabs
+            pages: 'true'
+            empty: 'true'
+            test_class: RemoteEmptyTabUITests
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require arm64
+        run: test "$(uname -m)" = arm64
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Configure the isolated Debug-dev host
+        run: >-
+          flutter build ios --simulator --debug --config-only --no-pub
+          --flavor dev --dart-define=AGENTKIB_DEV=true
+          --dart-define=GLASS_ACCEPTANCE_PAGES=${{ matrix.pages }}
+          --dart-define=GLASS_ACCEPTANCE_EMPTY=${{ matrix.empty }}
+          -t tool/glass_acceptance_app.dart
+      - run: pod install --deployment
+        working-directory: ios
+      - name: Create a dedicated actual iOS 26 simulator
+        id: simulator
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import plistlib
+          import subprocess
+          from pathlib import Path
+
+          def simctl(*args):
+              return subprocess.check_output(['xcrun', 'simctl', *args], text=True)
+
+          runtimes = [r for r in json.loads(simctl('list', 'runtimes', '--json'))['runtimes']
+                      if r.get('isAvailable')
+                      and r['identifier'].startswith('com.apple.CoreSimulator.SimRuntime.iOS-')
+                      and r['version'].split('.')[0] == '26']
+          if not runtimes:
+              raise SystemExit('An installed iOS 26 runtime is required. Do not substitute iOS 27 or download a runtime.')
+          runtime = max(runtimes, key=lambda r: tuple(map(int, r['version'].split('.'))))
+          device = simctl('create', 'AgentKib Native ${{ matrix.scope }} ' + os.environ['GITHUB_RUN_ID'],
+                          'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', runtime['identifier']).strip()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'device_id={device}\n')
+          subprocess.run(['xcrun', 'simctl', 'boot', device], check=True)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', device, '-b'], check=True)
+          devices = json.loads(simctl('list', 'devices', '--json'))['devices'][runtime['identifier']]
+          actual = next(d for d in devices if d['udid'] == device)
+          if actual['state'] != 'Booted':
+              raise SystemExit('The dedicated simulator did not boot.')
+          with (Path(runtime['runtimeRoot']) / 'System/Library/CoreServices/SystemVersion.plist').open('rb') as source:
+              version = plistlib.load(source)['ProductVersion']
+          if version.split('.')[0] != '26':
+              raise SystemExit(f'Incorrect runtime: {version}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f'Native input: iPhone 17 Pro, iOS {version}, arm64, Debug-dev, synthetic local state.\n')
+          PY
+      - name: Exercise UIKit input and real App popup helpers
+        working-directory: ios
+        env:
+          APP_TEST_SIMULATOR_ID: ${{ steps.simulator.outputs.device_id }}
+        run: >-
+          xcodebuild -workspace Runner.xcworkspace -scheme GlassAcceptance
+          -configuration Debug-dev -sdk iphonesimulator
+          -destination "platform=iOS Simulator,id=$APP_TEST_SIMULATOR_ID"
+          -derivedDataPath ../build/glass-native
+          -resultBundlePath ../build/glass-native.xcresult
+          -only-testing:RunnerUITests/${{ matrix.test_class }}
+          -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
+          -collect-test-diagnostics never
+          FLUTTER_TARGET=tool/glass_acceptance_app.dart
+          ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
+      - name: Preserve native interaction results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-ios-26-glass-${{ matrix.scope }}-xcresult
+          path: build/glass-native.xcresult
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove only this workflow's simulator
+        if: ${{ always() && steps.simulator.outputs.device_id != '' }}
+        env:
+          APP_TEST_SIMULATOR_ID: ${{ steps.simulator.outputs.device_id }}
+        run: |
+          xcrun simctl shutdown "$APP_TEST_SIMULATOR_ID" || true
+          xcrun simctl delete "$APP_TEST_SIMULATOR_ID"

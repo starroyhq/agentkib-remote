@@ -6,6 +6,27 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 void main() {
+  test('a missing waiting mark is unknown, not false', () {
+    SessionSummary row(Map<String, Object?> extra) => SessionSummary.fromJson({
+      'id': 'session',
+      'workspace_id': 'workspace',
+      'agent': 'codex',
+      'availability': 'readable',
+      ...extra,
+    });
+    expect(row({}).pendingInteraction, isFalse);
+    expect(row({}).reportsPendingInteraction, isFalse);
+    expect(
+      row({'pendingInteraction': false}).reportsPendingInteraction,
+      isTrue,
+    );
+    expect(row({'pendingInteraction': true}).pendingInteraction, isTrue);
+    expect(
+      row({'pendingInteraction': 'yes'}).reportsPendingInteraction,
+      isFalse,
+    );
+  });
+
   test('HTTPS origin validation and private LAN allowlist', () {
     for (final value in [
       'http://host.invalid',
@@ -453,6 +474,10 @@ void main() {
       await h.client.sessionAction('inspect', ctx, agent: 'claude-code');
       expect(endpoint(h.requests.last), 'managed/inspect');
       expect(h.requests.last.method, 'GET');
+      await h.client.sessionAction('compact', ctx);
+      expect(endpoint(h.requests.last), 'codex/compact');
+      await h.client.sessionAction('terminals-clean', ctx);
+      expect(endpoint(h.requests.last), 'codex/terminals-clean');
       await expectLater(
         h.client.sessionAction(
           'settings',

@@ -5,7 +5,6 @@ class AppConfig {
     required this.apiOrigin,
     required this.accountOrigin,
     required this.clientId,
-    required this.callback,
     this.development = false,
   }) {
     for (final uri in [apiOrigin, accountOrigin]) {
@@ -26,7 +25,6 @@ class AppConfig {
   final Uri apiOrigin;
   final Uri accountOrigin;
   final String clientId;
-  final Uri callback;
   final bool development;
 
   factory AppConfig.environment() {
@@ -54,10 +52,7 @@ class AppConfig {
           defaultValue: 'https://account.agentkib.com',
         ),
       ),
-      clientId: 'agentkib-mobile-$platform${dev ? '-dev' : ''}',
-      callback: Uri.parse(
-        'com.agentkib.mobile${dev ? '.dev' : ''}://auth/callback',
-      ),
+      clientId: 'agentkib-remote-$platform${dev ? '-dev' : ''}',
       development: dev,
     );
   }

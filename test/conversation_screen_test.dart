@@ -1,13 +1,25 @@
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:agentkib_mobile/conversations/conversation_controller.dart';
-import 'package:agentkib_mobile/conversations/conversation_screen.dart';
-import 'package:agentkib_mobile/conversations/advanced_screen.dart';
-import 'package:agentkib_mobile/hosts/host_repository.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/tool_details.dart';
+import 'package:agentkib_remote/ui/tool_activity.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
+import 'package:agentkib_remote/conversations/advanced_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'support/sheet_actions.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
+
+/// Lets a dialog and data settle while a status mark keeps turning.
+Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
 
 void main() {
   late HostRepository host;
@@ -24,12 +36,34 @@ void main() {
   tearDown(() {
     if (!providerOwnsHost) host.dispose();
   });
-  Future<void> chat(WidgetTester tester) async {
+  Future<void> chat(
+    WidgetTester tester, {
+    SessionSummary? session,
+    Size? size,
+    double textScale = 1,
+  }) async {
     providerOwnsHost = true;
+    if (size != null) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
     await tester.pumpWidget(
       ProviderScope(
         overrides: [hostProvider.overrideWith((ref) => host)],
-        child: MaterialApp(home: ConversationScreen(session: testSession())),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          builder: textScale == 1
+              ? null
+              : (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(textScale)),
+                  child: child!,
+                ),
+          home: ConversationScreen(session: session ?? testSession()),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -77,7 +111,13 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Only once',
       );
-      expect(find.byTooltip('Verify result'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-verify')),
+          matching: find.widgetWithText(OutlinedButton, 'Verify result'),
+        ),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<LiquidGlassButton>(
@@ -102,12 +142,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(MessageCard), findsNothing);
-    expect(
-      find.text(
-        'Computer disconnected or changed. Return to the conversation list.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('host-changed')), findsOneWidget);
+    expect(find.text('Computer disconnected or changed'), findsOneWidget);
+    expect(find.byKey(const ValueKey('host-changed-back')), findsOneWidget);
   });
   testWidgets(
     'question preserves multiple choices and blocks stale form submission',
@@ -138,7 +175,10 @@ void main() {
       await c.initialize();
       client.ready();
       await tester.pumpWidget(
-        MaterialApp(home: InteractionScreen(controller: c)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InteractionScreen(controller: c),
+        ),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Choose targets'));
@@ -147,8 +187,101 @@ void main() {
       await tester.tap(find.text('Android'));
       await tester.pump();
       client.state = idleLive(2);
-      await tester.tap(find.widgetWithText(FilledButton, 'Answer'));
+      await tapSheetAction(tester, 'question-submit');
       await tester.pumpAndSettle();
+      expect(client.lastAnswers, isNull);
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+  testWidgets(
+    'several questions take single, multiple and custom answers, then expire',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final question = UserQuestionRequest.fromJson({
+        'requestId': 'question-2',
+        'turnId': 'turn',
+        'supported': true,
+        'method': 'item/tool/requestUserInput',
+        'questions': [
+          {
+            'id': 'bar',
+            'question': 'Which tab bar?',
+            'allowCustom': true,
+            'options': [
+              {'label': 'Native', 'description': 'Recommended'},
+              {'label': 'Drawn'},
+            ],
+          },
+          {
+            'id': 'pages',
+            'question': 'Which pages?',
+            'multiSelect': true,
+            'options': [
+              {'label': 'Composer'},
+              {'label': 'Approvals'},
+            ],
+          },
+        ],
+      });
+      Future<ConversationController> open() async {
+        client.state = LiveState.fromJson({
+          ...idleLive().json,
+          'questions': [question.json],
+        });
+        final c = ConversationController(host, testSession());
+        await c.initialize();
+        client.ready();
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: InteractionScreen(controller: c),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // The list names every question of the request in one row.
+        await tester.tap(find.textContaining('Which tab bar?'));
+        await tester.pumpAndSettle();
+        return c;
+      }
+
+      var c = await open();
+      expect(find.text('Question 1 of 2'), findsOneWidget);
+      expect(find.text('Question 2 of 2'), findsOneWidget);
+      expect(find.text('Single choice'), findsOneWidget);
+      expect(find.text('Multiple choice'), findsOneWidget);
+      expect(sheetActionEnabled(tester, 'question-submit'), isFalse);
+      // The custom answer replaces the single choice and opens its field.
+      await tester.tap(find.text('Native'));
+      await tester.tap(find.byKey(const ValueKey('question-custom-bar')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('question-text-bar')),
+        'Native, drawn below iOS 18',
+      );
+      await tester.tap(find.text('Composer'));
+      await tester.tap(find.text('Approvals'));
+      await tester.pump();
+      expect(sheetActionEnabled(tester, 'question-submit'), isTrue);
+      await tapSheetAction(tester, 'question-submit');
+      await tester.pumpAndSettle();
+      expect(client.lastAnswers, {
+        'bar': ['Native, drawn below iOS 18'],
+        'pages': ['Composer', 'Approvals'],
+      });
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+
+      client.lastAnswers = null;
+      c = await open();
+      await tester.tap(find.text('Drawn'));
+      await tester.pump();
+      client.state = idleLive(2);
+      client.ready();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('question-expired')), findsOneWidget);
+      expect(sheetActionEnabled(tester, 'question-submit'), isFalse);
       expect(client.lastAnswers, isNull);
       await tester.pumpWidget(const SizedBox());
       c.dispose();
@@ -183,7 +316,7 @@ void main() {
         }
         client.acceptedReceipt = true;
         client.pending = [];
-        await tester.tap(find.byTooltip('Verify result'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Verify result'));
         await tester.pumpAndSettle();
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -240,7 +373,10 @@ void main() {
       await c.initialize();
       client.ready();
       await tester.pumpWidget(
-        MaterialApp(home: InteractionScreen(controller: c)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InteractionScreen(controller: c),
+        ),
       );
       await tester.pumpAndSettle();
       final details = tester
@@ -280,13 +416,14 @@ void main() {
       client.ready();
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: ContextUsageIndicator(controller: c)),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(body: ConversationStatusStrip(controller: c)),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('50%'), findsOneWidget);
-      await tester.tap(find.byTooltip('Context usage'));
-      await tester.pumpAndSettle();
+      expect(find.text('Context 50%'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('conversation-status')));
+      await settle(tester);
       expect(find.text('50 / 100 (50%)'), findsOneWidget);
       client.updates.add(
         ConversationUpdate(
@@ -299,9 +436,9 @@ void main() {
           connected: false,
         ),
       );
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(
-        find.text('Disconnected. These values are from an earlier report.'),
+        find.text('Disconnected. These values are from an earlier report'),
         findsOneWidget,
       );
       expect(find.text('Latest report'), findsNothing);
@@ -311,30 +448,30 @@ void main() {
         'activity': 'compacting',
       });
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('Compacting'), findsWidgets);
       client.state = LiveState.fromJson({...idleLive(3).json, 'usage': report});
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('Previous report'), findsWidgets);
       client.state = LiveState.fromJson({
         ...idleLive(4).json,
         'usage': {...report, 'reportId': 4, 'usedTokens': 20},
       });
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsOneWidget);
       expect(find.text('Latest report'), findsOneWidget);
       client.state = LiveState.fromJson({...idleLive(5).json, 'usage': report});
       client.ready();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsOneWidget);
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'advancedControl': false},
       });
       host.synchronizeAccess();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       c.dispose();
@@ -362,7 +499,7 @@ void main() {
         },
       });
       await chat(tester);
-      await tester.tap(find.byTooltip('Context usage'));
+      await tester.tap(find.byKey(const ValueKey('conversation-status')));
       await tester.pumpAndSettle();
       client.identity = Access.fromJson({'status': 'ended'});
       host.synchronizeAccess();
@@ -380,7 +517,6 @@ void main() {
       client.composerFeatures = true;
       await chat(tester);
       final header = find.byKey(const ValueKey('conversation-actions'));
-      final composer = find.byKey(const ValueKey('composer-actions'));
       expect(
         tester
             .widget<LiquidGlassButtonGroup>(header)
@@ -389,47 +525,68 @@ void main() {
         ['conversation-files', 'conversation-controls'],
       );
       expect(
-        tester
-            .widget<LiquidGlassButtonGroup>(composer)
-            .actions
-            .map((action) => action.id),
-        ['composer-attach', 'composer-resources'],
+        find.descendant(of: header, matching: find.byType(LiquidGlassSurface)),
+        findsOneWidget,
       );
-      for (final group in [header, composer]) {
-        expect(
-          find.descendant(of: group, matching: find.byType(LiquidGlassSurface)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: group, matching: find.byType(LiquidGlassButton)),
-          findsNothing,
-        );
-      }
-      expect(find.byTooltip('Attach files'), findsOneWidget);
+      expect(
+        find.descendant(of: header, matching: find.byType(LiquidGlassButton)),
+        findsNothing,
+      );
+      expect(find.bySemanticsLabel('Attach files'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('composer-attach')));
       await tester.pumpAndSettle();
-      expect(find.text('Photo'), findsOneWidget);
+      for (final label in [
+        'File',
+        'Photo',
+        'Take photo',
+        'Workspace resources',
+        'Reference history',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('composer-resources')));
+      expect(find.text('Take photo'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Workspace resources'));
       await tester.pumpAndSettle();
       expect(find.byType(ResourcePicker), findsOneWidget);
       expect(client.resourceReads, 1);
-      await tester.tap(find.byType(Checkbox));
+      final picker = tester.widget<ResourcePicker>(find.byType(ResourcePicker));
+      await tester.tap(find.byKey(const ValueKey('resource-resource-one')));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<ResourcePicker>(find.byType(ResourcePicker))
-            .controller
-            .resourceIds,
-        ['resource-one'],
-      );
-      await tester.pageBack();
+      // Choices reach the composer only through "Add".
+      expect(picker.controller.resourceIds, isEmpty);
+      tester
+          .widget<LiquidGlassButton>(
+            find.byKey(const ValueKey('resources-add')),
+          )
+          .onPressed!();
       await tester.pumpAndSettle();
+      expect(find.byType(ResourcePicker), findsNothing);
+      expect(picker.controller.resourceIds, ['resource-one']);
+      // The queue length for the "More" menu is read once with the page.
+      expect(client.queueReads, 1);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
+      for (final label in [
+        'Conversation settings',
+        'Goal',
+        'Queue',
+        'Rename',
+        'Archive',
+        'Fork conversation',
+        'Conversation controls',
+      ]) {
+        expect(find.text(label), findsWidgets, reason: label);
+      }
+      await tester.ensureVisible(find.byKey(const ValueKey('menu-controls')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-controls')));
+      await tester.pumpAndSettle();
       expect(find.byType(AdvancedScreen), findsOneWidget);
-      expect(client.queueReads, 1);
+      expect(client.queueReads, 2);
       expect(tester.takeException(), isNull);
     },
   );
@@ -448,6 +605,332 @@ void main() {
       expect(actions.every((action) => action.onPressed == null), true);
       expect(find.byKey(const ValueKey('composer-actions')), findsNothing);
       expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    },
+  );
+  void transcript(List<Map<String, Object?>> events) {
+    client.page = ConversationEventPage.fromJson({
+      'events': events,
+      'next_cursor': null,
+    });
+  }
+
+  testWidgets('a failed tool row starts expanded with its exit code', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 't1',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'failed',
+        'duration_ms': 1500,
+        'tool': {
+          'kind': 'execute',
+          'content': [
+            {
+              'type': 'terminal',
+              'command': 'npm test',
+              'output': 'boom\nfailed',
+              'exit_code': 1,
+              'truncated': true,
+            },
+          ],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final row = find.byType(ToolDetailRow);
+    expect(row, findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('Run')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('bash')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('Failed')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('Exit code 1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('2s')),
+      findsOneWidget,
+    );
+    // 失败的行会自动展开，输出一目了然。
+    expect(
+      find.descendant(of: row, matching: find.byType(ToolDetailBody)),
+      findsOneWidget,
+    );
+    expect(find.text('Output truncated; showing the end'), findsOneWidget);
+  });
+
+  testWidgets('a diff row shows counts and expands a coloured preview', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 'd1',
+        'kind': 'tool-summary',
+        'tool_name': 'apply_patch',
+        'tool_status': 'completed',
+        'tool': {
+          'kind': 'edit',
+          'content': [
+            {
+              'type': 'diff',
+              'path': 'lib/a.dart',
+              'change': 'update',
+              'added': 2,
+              'removed': 1,
+              'preview': '@@ -1 +1 @@\n-old\n+new',
+            },
+          ],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final row = find.byType(ToolDetailRow);
+    expect(find.descendant(of: row, matching: find.text('Edit')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('+2')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('-1')), findsOneWidget);
+    // 未失败，因此在点击前保持折叠。
+    expect(find.byType(DiffPreview), findsNothing);
+    await tester.tap(find.text('apply_patch'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DiffPreview), findsOneWidget);
+    expect(find.text('+new'), findsOneWidget);
+    expect(find.text('-old'), findsOneWidget);
+  });
+
+  testWidgets('a read row has no empty disclosure', (tester) async {
+    transcript([
+      {
+        'id': 'r1',
+        'kind': 'tool-summary',
+        'tool_name': 'read_file',
+        'tool_status': 'completed',
+        'tool': {
+          'kind': 'read',
+          'locations': [
+            {'path': 'lib/a.dart', 'line': 3},
+          ],
+          'content': <Object?>[],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final row = find.byType(ToolDetailRow);
+    expect(find.descendant(of: row, matching: find.text('Read')), findsOneWidget);
+    expect(find.byIcon(Icons.expand_more), findsNothing);
+    expect(find.byIcon(Icons.expand_less), findsNothing);
+  });
+
+  testWidgets('mcp and agent tools name their server and action', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 'm1',
+        'kind': 'tool-summary',
+        'tool_name': 'fs',
+        'tool_status': 'completed',
+        'turn_id': 't1',
+        'tool': {
+          'kind': 'other',
+          'title': 'fs · read',
+          'mcp': {'server': 'fs', 'tool': 'read'},
+          'content': <Object?>[],
+        },
+      },
+      {
+        'id': 'a1',
+        'kind': 'tool-summary',
+        'tool_name': 'task',
+        'tool_status': 'completed',
+        'turn_id': 't2',
+        'tool': {
+          'kind': 'other',
+          'agent': {'action': 'spawn', 'name': 'builder'},
+          'content': <Object?>[],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    expect(find.text('MCP'), findsOneWidget);
+    expect(find.text('fs · read'), findsOneWidget);
+    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('start · builder'), findsOneWidget);
+  });
+
+  testWidgets('a wrapped tool call is hidden and its child stays', (
+    tester,
+  ) async {
+    transcript([
+      {
+        'id': 'w',
+        'kind': 'tool-summary',
+        'tool_name': 'task',
+        'tool_status': 'completed',
+        'tool': {'kind': 'other', 'children': 2, 'content': <Object?>[]},
+      },
+      {
+        'id': 'c1',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'completed',
+        'tool': {
+          'kind': 'execute',
+          'content': [
+            {'type': 'terminal', 'command': 'ls', 'output': 'a'},
+          ],
+        },
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    expect(find.text('task'), findsNothing);
+    expect(find.byType(ToolDetailRow), findsOneWidget);
+    expect(find.text('bash'), findsOneWidget);
+  });
+
+  testWidgets('a turn file summary merges by path and opens its diff', (
+    tester,
+  ) async {
+    transcript([
+      {'id': 'u', 'kind': 'user-message', 'content': 'go', 'turn_id': 't'},
+      {
+        'id': 'e1',
+        'kind': 'tool-summary',
+        'tool_name': 'apply_patch',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'tool': {
+          'kind': 'edit',
+          'content': [
+            {
+              'type': 'diff',
+              'path': 'lib/a.dart',
+              'change': 'update',
+              'added': 2,
+              'removed': 1,
+              'preview': '+x',
+            },
+          ],
+        },
+      },
+      {
+        'id': 'e2',
+        'kind': 'tool-summary',
+        'tool_name': 'apply_patch',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'tool': {
+          'kind': 'edit',
+          'content': [
+            {
+              'type': 'diff',
+              'path': 'lib/a.dart',
+              'change': 'update',
+              'added': 3,
+              'removed': 0,
+              'preview': '+y',
+            },
+            {
+              'type': 'diff',
+              'path': 'lib/b.dart',
+              'change': 'add',
+              'added': 1,
+              'removed': 0,
+            },
+          ],
+        },
+      },
+      {'id': 'm', 'kind': 'agent-message', 'content': 'done', 'turn_id': 't'},
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    final section = find.byType(TurnFileChanges);
+    expect(section, findsOneWidget);
+    expect(
+      find.descendant(of: section, matching: find.text('Changed 2 files')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: section, matching: find.text('lib/a.dart')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: section, matching: find.text('lib/b.dart')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('lib/a.dart'));
+    await tester.pumpAndSettle();
+    expect(find.text('+x'), findsOneWidget);
+    expect(find.text('+y'), findsOneWidget);
+  });
+
+  testWidgets('a folded tool group shows the turn duration', (tester) async {
+    transcript([
+      {'id': 'u', 'kind': 'user-message', 'content': 'go', 'turn_id': 't'},
+      {
+        'id': 'x1',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'tool': {'kind': 'execute', 'content': <Object?>[]},
+      },
+      {
+        'id': 'x2',
+        'kind': 'tool-summary',
+        'tool_name': 'bash',
+        'tool_status': 'completed',
+        'turn_id': 't',
+        'turn_meta': {'duration_ms': 5000},
+        'tool': {'kind': 'execute', 'content': <Object?>[]},
+      },
+    ]);
+    await chat(tester, size: const Size(800, 1600));
+    expect(find.byType(ToolActivityGroup), findsOneWidget);
+    expect(find.textContaining('Worked 5s'), findsOneWidget);
+  });
+
+  SessionSummary titled(String title) =>
+      SessionSummary.fromJson({...testSession().json, 'title': title});
+  testWidgets('a title longer than one line wraps instead of being cut', (
+    tester,
+  ) async {
+    // The test font draws every character 16 wide, so this needs two lines in
+    // the room the header's actions leave but never three.
+    const title = 'Fix login bug now';
+    await chat(tester, size: const Size(393, 852), session: titled(title));
+    final text = find.text(title);
+    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, false);
+    expect(tester.getSize(text).height, greaterThan(40));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('a very long title stops at two lines', (tester) async {
+    final title = List.filled(12, 'Synthetic').join(' ');
+    await chat(tester, size: const Size(393, 852), session: titled(title));
+    final text = find.text(title);
+    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, true);
+    expect(tester.getSize(text).height, lessThan(60));
+  });
+  testWidgets(
+    'the header fits a narrow screen with large text and keeps its actions',
+    (tester) async {
+      await chat(
+        tester,
+        size: const Size(320, 568),
+        textScale: 1.8,
+        session: titled('Synthetic conversation'),
+      );
+      // A fixed-height header used to overflow by 19 pixels here.
+      expect(tester.takeException(), isNull);
+      for (final id in ['conversation-files', 'conversation-controls']) {
+        expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
+      }
+      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
     },
   );
 }

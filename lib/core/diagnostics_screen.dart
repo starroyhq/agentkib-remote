@@ -1,0 +1,409 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import 'strings.dart';
+import 'diagnostics.dart';
+import '../ui/account_rows.dart';
+import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
+import '../ui/group.dart';
+import '../ui/settings_row.dart';
+import '../ui/tokens.dart';
+
+enum DiagnosticShareOutcome { completed, cancelled, unconfirmed }
+
+typedef DiagnosticShare =
+    Future<DiagnosticShareOutcome> Function(String document, Rect origin);
+
+class DiagnosticsScreen extends ConsumerStatefulWidget {
+  const DiagnosticsScreen({super.key, this.share});
+  final DiagnosticShare? share;
+
+  @override
+  ConsumerState<DiagnosticsScreen> createState() => _DiagnosticsScreenState();
+}
+
+class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
+  bool _exporting = false;
+
+  Future<void> _export(AppDiagnostics log, BuildContext buttonContext) async {
+    if (_exporting) return;
+    final generation = log.generation;
+    final document = log.exportJson();
+    final renderBox = buttonContext.findRenderObject() as RenderBox?;
+    if (renderBox == null || !renderBox.hasSize) return;
+    final origin = renderBox.localToGlobal(Offset.zero) & renderBox.size;
+    bool current() => mounted && generation == log.generation;
+    setState(() => _exporting = true);
+    try {
+      final outcome =
+          await (widget.share?.call(document, origin) ??
+              _share(document, origin, current));
+      if (!mounted ||
+          generation != log.generation ||
+          outcome == DiagnosticShareOutcome.cancelled) {
+        return;
+      }
+      final s = context.strings;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            outcome == DiagnosticShareOutcome.completed
+                ? s.diagnosticExportDone
+                : s.diagnosticExportOpened,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted || generation != log.generation) return;
+      log.recordError(error, source: DiagnosticErrorSource.export);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.strings.diagnosticExportFailed)),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<DiagnosticShareOutcome> _share(
+    String document,
+    Rect origin,
+    bool Function() current,
+  ) async {
+    final directory = await (await getTemporaryDirectory()).createTemp(
+      'agentkib-diagnostics-',
+    );
+    try {
+      if (!current()) return DiagnosticShareOutcome.cancelled;
+      final file = File('${directory.path}/agentkib-diagnostics.json');
+      await file.writeAsString(document, flush: true);
+      if (!current()) return DiagnosticShareOutcome.cancelled;
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/json')],
+          sharePositionOrigin: origin,
+        ),
+      );
+      return switch (result.status) {
+        ShareResultStatus.success => DiagnosticShareOutcome.completed,
+        ShareResultStatus.dismissed => DiagnosticShareOutcome.cancelled,
+        ShareResultStatus.unavailable => DiagnosticShareOutcome.unconfirmed,
+      };
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final log = ref.watch(diagnosticsProvider), s = context.strings;
+    final build = log.buildInfo, colors = AppColors.of(context);
+    return Scaffold(
+      appBar: appNavigationBar(
+        context,
+        title: s.diagnostics,
+        subtitle: 'AgentKib ${build.appVersion}',
+      ),
+      bottomNavigationBar: ListenableBuilder(
+        listenable: log,
+        builder: (context, _) => SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(
+            AppSpace.gutter,
+            8,
+            AppSpace.gutter,
+            12,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: LiquidGlassButton(
+                  key: const Key('diagnostics-preview'),
+                  id: 'diagnostics-preview',
+                  label: s.previewDiagnostics,
+                  icon: Icons.data_object,
+                  sfSymbol: 'curlybraces',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => _DiagnosticsJson(log.exportJson()),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: LiquidGlassButton(
+                  key: const Key('diagnostics-clear'),
+                  id: 'diagnostics-clear',
+                  label: s.clearDiagnostics,
+                  icon: Icons.delete_sweep_outlined,
+                  sfSymbol: 'eraser',
+                  onPressed: _exporting || log.length == 0 ? null : log.clear,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: ListenableBuilder(
+        listenable: log,
+        builder: (context, _) {
+          final events = (log.snapshot()['events'] as List)
+              .cast<Map<String, dynamic>>();
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.gutter,
+              8,
+              AppSpace.gutter,
+              24,
+            ),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.shield_outlined,
+                      size: AppIconSize.small,
+                      color: colors.textSecondary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s.diagnosticHint,
+                        style: AppText.rowSubtitle.copyWith(
+                          height: 1.45,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              Builder(
+                builder: (buttonContext) => LiquidGlassButton(
+                  key: const Key('export-diagnostics'),
+                  prominent: true,
+                  label: s.exportDiagnostics,
+                  icon: Icons.ios_share,
+                  sfSymbol: 'square.and.arrow.up',
+                  loading: _exporting,
+                  onPressed: _exporting
+                      ? null
+                      : () => _export(log, buttonContext),
+                ),
+              ),
+              const SizedBox(height: AppSpace.section),
+              AppGroup(
+                header: s.buildInformation,
+                children: [
+                  SettingsRow(
+                    label: s.appVersion,
+                    value: '${build.appVersion} (${build.buildNumber})',
+                  ),
+                  SettingsRow(
+                    label: s.systemVersion,
+                    value:
+                        '${_systemName(build.system)} ${build.systemVersion}',
+                  ),
+                  // The export keeps the full commit.
+                  SettingsRow(
+                    label: s.appSha,
+                    value: build.appSha == 'unknown'
+                        ? build.appSha
+                        : build.appSha.substring(0, 7),
+                  ),
+                  _HashRow(label: s.componentSha, value: build.componentSha),
+                  SettingsRow(
+                    label: s.buildEnvironment,
+                    value: switch (build.environment) {
+                      DiagnosticEnvironment.development => s.development,
+                      DiagnosticEnvironment.production => s.production,
+                    },
+                  ),
+                  SettingsRow(
+                    label: s.buildMode,
+                    value: switch (build.mode) {
+                      DiagnosticBuildMode.debug => s.debug,
+                      DiagnosticBuildMode.profile => s.profile,
+                      DiagnosticBuildMode.release => s.diagnosticRelease,
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpace.section),
+              AppGroup(
+                key: const Key('diagnostics-events'),
+                header:
+                    '${s.recentEvents} · ${log.length}/${AppDiagnostics.capacity}',
+                separatorIndent: ActivityRow.textInset,
+                children: [
+                  if (events.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        s.noDiagnostics,
+                        style: AppText.rowSubtitle.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  for (final event in events.reversed) _event(event),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// One recorded event: its kind, the typed fields it carries, and the local
+  /// time. Errors and failed routes are marked red. Pseudonymous computer and
+  /// conversation ids stay in the export.
+  Widget _event(Map<String, dynamic> event) {
+    final s = context.strings;
+    final kind = event['kind'], state = event['state'];
+    return ActivityRow(
+      icon: switch (kind) {
+        'connection' => switch (state) {
+          'disconnected' ||
+          'unavailable' ||
+          'accessEnded' ||
+          'closed' => Icons.link_off,
+          'connecting' => Icons.sync,
+          _ => Icons.link,
+        },
+        'route' || 'routeFailure' => Icons.alt_route,
+        'receipt' => Icons.task_alt,
+        'error' => Icons.error_outline,
+        _ => Icons.web_asset,
+      },
+      title: switch (kind) {
+        'connection' || 'route' || 'routeFailure' => s.diagnosticConnection,
+        'receipt' => s.diagnosticReceipt,
+        'error' => s.diagnosticError,
+        _ => s.diagnosticLifecycle,
+      },
+      subtitle: [
+        state,
+        event['reason'],
+        event['route'],
+        event['stage'],
+        event['operation'],
+        event['outcome'],
+        event['source'],
+        event['category'],
+      ].whereType<String>().join(' · '),
+      time: _clock(event['at']),
+      warning: kind == 'error' || kind == 'routeFailure',
+    );
+  }
+
+  static String? _clock(Object? at) {
+    final time = at is String ? DateTime.tryParse(at)?.toLocal() : null;
+    if (time == null) return null;
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(time.hour)}:${two(time.minute)}:${two(time.second)}';
+  }
+
+  static String _systemName(DiagnosticSystem system) => switch (system) {
+    DiagnosticSystem.ios => 'iOS',
+    DiagnosticSystem.android => 'Android',
+    DiagnosticSystem.macos => 'macOS',
+    DiagnosticSystem.windows => 'Windows',
+    DiagnosticSystem.linux => 'Linux',
+    DiagnosticSystem.fuchsia => 'Fuchsia',
+    DiagnosticSystem.unknown => 'unknown',
+  };
+}
+
+/// A build value too long for the trailing edge, such as a SHA-256: the label
+/// with the value below it, selectable for copying.
+class _HashRow extends StatelessWidget {
+  const _HashRow({required this.label, required this.value});
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: AppText.rowTitle.copyWith(
+              fontWeight: FontWeight.w400,
+              color: colors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            value,
+            style: appMono.copyWith(
+              fontSize: 13,
+              height: 1.45,
+              color: colors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The export as it would be shared, for checking what leaves the device.
+class _DiagnosticsJson extends StatelessWidget {
+  const _DiagnosticsJson(this.document);
+  final String document;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Scaffold(
+      appBar: appNavigationBar(
+        context,
+        title: context.strings.previewDiagnostics,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.gutter,
+          8,
+          AppSpace.gutter,
+          36,
+        ),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+            ),
+            child: SelectableText(
+              document,
+              key: const Key('diagnostics-json'),
+              style: appMono.copyWith(
+                fontSize: 12,
+                height: 1.5,
+                color: colors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
