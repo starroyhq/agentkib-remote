@@ -753,6 +753,16 @@ class ArtifactEntry extends WireModel {
   DateTime? get modifiedAt => dateValue(json['modifiedAt']);
 }
 
+/// The computer's answer to [AgentKibClient.bindAccountSession].
+class AccountBinding extends WireModel {
+  AccountBinding.fromJson(super.value);
+  bool get bound => flag('bound');
+
+  /// Why the pairing was not bound, such as `computer_signed_out` or
+  /// `session_unknown` (another account).
+  String? get reason => optionalString('reason');
+}
+
 class ArtifactListing extends WireModel {
   ArtifactListing.fromJson(super.value);
   String get directoryId => string('directoryId');

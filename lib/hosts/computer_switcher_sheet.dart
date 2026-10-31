@@ -162,7 +162,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 ComputerRow(
                   name: saved.name,
                   tone: StatusTone.neutral,
-                  state: s.paired,
+                  state: saved.authorized ? s.paired : s.notPaired,
                   detail: saved.address,
                   onTap: () =>
                       choose(ConnectComputer(saved.address, name: saved.name)),

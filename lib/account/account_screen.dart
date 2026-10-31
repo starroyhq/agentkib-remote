@@ -557,7 +557,7 @@ class _ComputersSection extends StatelessWidget {
                 ComputerRow(
                   name: saved.name,
                   tone: StatusTone.neutral,
-                  state: s.paired,
+                  state: saved.authorized ? s.paired : s.notPaired,
                   detail: saved.address,
                   onTap: host.busy
                       ? null

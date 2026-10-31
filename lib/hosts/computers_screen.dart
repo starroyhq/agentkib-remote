@@ -324,7 +324,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.computer_outlined),
                   title: Text(saved.name),
-                  subtitle: Text(saved.address),
+                  subtitle: Text(
+                    saved.authorized
+                        ? saved.address
+                        : '${s.notPaired} · ${saved.address}',
+                  ),
                   trailing: const Icon(
                     Icons.chevron_right,
                     size: AppIconSize.small,

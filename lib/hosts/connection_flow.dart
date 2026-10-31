@@ -322,7 +322,9 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
         ),
       );
     }
-    // The computer removed this device: only a new scan pairs it again.
+    // The computer ended this device's pairing, or this phone did when its
+    // account login ended: the computer stays listed and pairs again with a
+    // new code. Scanning remains for a computer whose address changed.
     if (access?.status == 'ended') {
       return Padding(
         padding: const EdgeInsets.only(top: 48),
@@ -331,14 +333,31 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
           icon: Icons.remove_moderator_outlined,
           title: s.revokedComputerTitle,
           message: s.revokedComputerPair,
-          action: LiquidGlassButton(
-            key: const ValueKey('computer-revoked-scan'),
-            id: 'computer-revoked-scan',
-            prominent: true,
-            icon: Icons.qr_code_scanner,
-            sfSymbol: 'qrcode.viewfinder',
-            label: s.scanConnect,
-            onPressed: host.busy ? null : connectByScan,
+          action: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              LiquidGlassButton(
+                key: const ValueKey('computer-revoked-pair'),
+                id: 'computer-revoked-pair',
+                prominent: true,
+                icon: Icons.link,
+                sfSymbol: 'link',
+                label: s.pairAgain,
+                onPressed: host.busy
+                    ? null
+                    : () => connectTo(computer.address, name: computer.name),
+              ),
+              LiquidGlassButton(
+                key: const ValueKey('computer-revoked-scan'),
+                id: 'computer-revoked-scan',
+                icon: Icons.qr_code_scanner,
+                sfSymbol: 'qrcode.viewfinder',
+                label: s.scanConnect,
+                onPressed: host.busy ? null : connectByScan,
+              ),
+            ],
           ),
         ),
       );

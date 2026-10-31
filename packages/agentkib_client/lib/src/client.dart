@@ -758,6 +758,21 @@ class AgentKibClient {
     return access();
   }
 
+  /// Tells the computer which account login ([sessionId]) this phone is in,
+  /// so that the pairing ends with that login and is renewed while it lasts.
+  /// The computer binds only a live login of the account it is signed in to,
+  /// and otherwise answers `bound: false` with a reason. It ends a pairing
+  /// already bound to another login (401 `access_ended`): pairing again then
+  /// needs a new code. Computers from before this request answer 404.
+  Future<AccountBinding> bindAccountSession(String sessionId) async =>
+      AccountBinding.fromJson(
+        await _object(
+          'account-binding',
+          body: {'sessionId': sessionId},
+          mutation: false,
+        ),
+      );
+
   Future<void> logout() async {
     try {
       if (_access != null) await _request('logout', body: {});

@@ -39,7 +39,7 @@
   "opaque": "Reduce transparency",
   "reduceMotion": "Reduce motion",
   "logout": "Sign out",
-  "logoutHint": "Paired computers remain authorized. Signing out does not stop tasks running on your computers",
+  "logoutHint": "After you sign out, paired computers need a new access code. Tasks running on your computers keep running",
   "cancel": "Cancel",
   "confirm": "Confirm",
   "close": "Close",
@@ -958,8 +958,9 @@
   "cameraUnavailableHint": "Allow camera access in system settings, or enter the computer address manually",
   "hostChangedTitle": "Computer disconnected or changed",
   "hostChangedHint": "Return to the conversation list",
-  "revokedComputerTitle": "This device was removed on the computer",
-  "revokedComputerPair": "Scan again to pair",
+  "revokedComputerTitle": "This device's access to this computer has ended",
+  "revokedComputerPair": "Generate a new access code on the computer and pair again",
+  "pairAgain": "Pair again",
   "inboxUnreported": "This computer doesn't report which conversations need you, so only the {count} most recent are checked",
   "@inboxUnreported": {
     "placeholders": {
