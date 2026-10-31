@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/strings.dart';
 import 'agent_identity.dart';
 import 'app_theme.dart';
+import 'folder_mark.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -312,6 +313,14 @@ class WorkspaceGroupHeader extends StatelessWidget {
   /// Identifies the fold control, for tests and UI automation.
   final Key? toggleKey;
 
+  /// From the heading's leading edge to the folder mark.
+  static const double headingInset = 12;
+  static const double folderSize = 18;
+
+  /// The rounded highlight of the heading and of the rows below it, as on
+  /// the desktop directory.
+  static const double radius = 12;
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context), s = context.strings;
@@ -324,129 +333,173 @@ class WorkspaceGroupHeader extends StatelessWidget {
         : null;
     final semanticLabel = [name, ?countLabel, ?worktreeNote].join(', ');
     final foldable = onToggle != null;
-    final heading = Row(
-      children: [
-        if (foldable) ...[
-          Icon(
-            expanded ? Icons.expand_more : Icons.chevron_right,
-            size: AppIconSize.tiny,
-            color: colors.textTertiary,
-          ),
-          const SizedBox(width: 4),
-        ],
-        Icon(
-          foldable && expanded
-              ? Icons.folder_open_outlined
-              : Icons.folder_outlined,
-          size: AppIconSize.tiny,
-          color: colors.textSecondary,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Semantics(
-            header: true,
-            label: semanticLabel,
-            excludeSemantics: true,
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.groupTitle.copyWith(
-                      color: colors.textPrimary,
-                    ),
-                  ),
-                ),
-                if (total != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    '$total',
-                    style: AppText.groupTitle.copyWith(
-                      color: colors.textTertiary,
-                    ),
-                  ),
-                ],
-                if (worktreeNote != null) ...[
-                  const SizedBox(width: 8),
-                  Icon(
-                    Icons.account_tree_outlined,
-                    size: AppIconSize.tiny,
-                    color: colors.textTertiary,
-                  ),
-                  const SizedBox(width: 3),
-                  Flexible(
-                    child: Text(
-                      worktreeNote,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.meta.copyWith(color: colors.textTertiary),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-    return ConstrainedBox(
+    // Like the desktop directory: the folder opens and closes with the group
+    // and the name leads.
+    final heading = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(start: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: foldable
-                  // The whole heading folds the group; the files link stays
-                  // its own control.
-                  ? Semantics(
-                      container: true,
-                      button: true,
-                      expanded: expanded,
-                      child: InkWell(
-                        key: toggleKey,
-                        onTap: onToggle,
-                        borderRadius: BorderRadius.circular(AppRadius.sm),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: heading,
+        padding: const EdgeInsets.symmetric(
+          horizontal: headingInset,
+          vertical: 8,
+        ),
+        child: Semantics(
+          header: true,
+          label: semanticLabel,
+          excludeSemantics: true,
+          child: Row(
+            children: [
+              FolderMark(
+                open: foldable && expanded,
+                size: folderSize,
+                color: colors.textPrimary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.rowTitle.copyWith(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
                         ),
                       ),
-                    )
-                  : heading,
-            ),
-            if (onFiles != null)
-              Semantics(
-                label: s.files,
-                button: true,
-                excludeSemantics: true,
-                child: TextButton(
-                  key: filesKey,
-                  onPressed: onFiles,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+                    ),
+                    // Next to the name: at the far end it would read as part
+                    // of the files link.
+                    if (total != null) ...[
+                      const SizedBox(width: 8),
                       Text(
-                        s.filesShort,
-                        style: TextStyle(color: colors.textPrimary),
-                      ),
-                      const SizedBox(width: 3),
-                      Icon(
-                        Icons.chevron_right,
-                        size: AppIconSize.tiny,
-                        color: colors.textSecondary,
+                        '$total',
+                        style: AppText.rowTitle.copyWith(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w400,
+                          color: colors.textSecondary,
+                        ),
                       ),
                     ],
-                  ),
+                    if (worktreeNote != null) ...[
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.account_tree_outlined,
+                        size: AppIconSize.tiny,
+                        color: colors.textTertiary,
+                      ),
+                      const SizedBox(width: 3),
+                      Flexible(
+                        child: Text(
+                          worktreeNote,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.meta.copyWith(
+                            color: colors.textTertiary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-          ],
+            ],
+          ),
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        Expanded(
+          child: foldable
+              // The whole heading folds the group, with a rounded highlight
+              // as on the desktop; the files link stays its own control.
+              ? Semantics(
+                  container: true,
+                  button: true,
+                  expanded: expanded,
+                  child: InkWell(
+                    key: toggleKey,
+                    onTap: onToggle,
+                    borderRadius: BorderRadius.circular(radius),
+                    child: heading,
+                  ),
+                )
+              : heading,
+        ),
+        if (onFiles != null)
+          Semantics(
+            label: s.files,
+            button: true,
+            excludeSemantics: true,
+            child: TextButton(
+              key: filesKey,
+              onPressed: onFiles,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.filesShort,
+                    style: TextStyle(color: colors.textPrimary),
+                  ),
+                  const SizedBox(width: 3),
+                  Icon(
+                    Icons.chevron_right,
+                    size: AppIconSize.tiny,
+                    color: colors.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The conversations of one workspace, hung under its heading as in the
+/// desktop directory: indented behind a guide line that starts under the
+/// folder, as flat rows with a rounded highlight.
+class WorkspaceGroupBody extends StatelessWidget {
+  const WorkspaceGroupBody({super.key, required this.children});
+  final List<Widget> children;
+
+  /// From the group's leading edge to the guide line, under the folder.
+  static const double guideInset =
+      WorkspaceGroupHeader.headingInset + WorkspaceGroupHeader.folderSize / 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: guideInset),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: colors.separator)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 6, bottom: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final child in children)
+                // The row's own highlight takes the rounded shape.
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                    WorkspaceGroupHeader.radius,
+                  ),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: child,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

@@ -13,6 +13,7 @@ import '../inbox/inbox_controller.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/fold_transition.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
 import '../ui/session_row.dart';
@@ -412,13 +413,18 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ),
             ),
           for (final group in groups) ...[
+            // Keyed so that a group keeps its own fold animation when the
+            // groups change order.
             SliverToBoxAdapter(
+              key: ValueKey('catalog-heading:${group.id}'),
               child: Padding(
+                // The folder lines up with the page; the rounded highlight
+                // reaches into the margin.
                 padding: const EdgeInsets.fromLTRB(
-                  AppSpace.gutter,
-                  14,
+                  AppSpace.gutter - WorkspaceGroupHeader.headingInset,
+                  6,
                   AppSpace.gutter - 8,
-                  4,
+                  0,
                 ),
                 child: WorkspaceGroupHeader(
                   name: group.label,
@@ -443,14 +449,18 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 ),
               ),
             ),
-            if (unfolded(group))
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpace.gutter,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: AppGroup(
-                    separatorIndent: SessionRow.textInset,
+            SliverPadding(
+              key: ValueKey('catalog-body:${group.id}'),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.gutter - WorkspaceGroupHeader.headingInset,
+                0,
+                AppSpace.gutter - 8,
+                0,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: FoldTransition(
+                  open: unfolded(group),
+                  child: WorkspaceGroupBody(
                     children: [
                       for (final item in group.sessions)
                         SessionRow(
@@ -494,6 +504,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   ),
                 ),
               ),
+            ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
         ],
