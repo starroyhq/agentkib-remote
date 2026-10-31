@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 abstract interface class SecretStore {
   Future<String?> read(String key);
@@ -9,12 +12,84 @@ abstract interface class SecretStore {
 class PlatformSecretStore implements SecretStore {
   const PlatformSecretStore();
   static const _storage = FlutterSecureStorage(
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.first_unlock_this_device,
+    ),
   );
+
+  /// Names this installation, in the secure store and in a file of the app.
+  static const _installationKey = 'installation.v1';
+  static Future<void>? _installation;
+
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) async {
+    await _installed();
+    return _storage.read(key: key);
+  }
+
   @override
-  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+  Future<void> write(String key, String value) async {
+    await _installed();
+    await _storage.write(key: key, value: value);
+  }
+
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> delete(String key) async {
+    await _installed();
+    await _storage.delete(key: key);
+  }
+
+  /// Runs [_claimInstallation] once per process, before the first read or
+  /// write; a failed check runs again on the next use.
+  static Future<void> _installed() => _installation ??= () async {
+    try {
+      await _claimInstallation();
+    } catch (_) {
+      _installation = null;
+      rethrow;
+    }
+  }();
+
+  /// iOS keeps an app's keychain items after the app is deleted, so a
+  /// reinstalled app would come back signed in and paired with computers.
+  /// The app's own files are deleted with it. An installation ID in the
+  /// keychain without the same ID in the app's files therefore belongs to an
+  /// earlier installation, and the keychain is cleared before anything reads
+  /// it. Android deletes both with the app, so there is nothing to clear there.
+  ///
+  /// Earlier versions wrote no ID, and their data is kept on the first launch
+  /// after an update. An earlier version deleted before it was ever updated
+  /// cannot be told apart from an update, so its keychain is kept once.
+  static Future<void> _claimInstallation() async {
+    final marker = File(
+      '${(await getApplicationSupportDirectory()).path}/$_installationKey',
+    );
+    final local = await _readMarker(marker);
+    final stored = await _storage.read(key: _installationKey);
+    if (local != null && local == stored) return;
+    if (stored != null) await _storage.deleteAll();
+    // The file first: an interrupted claim then never looks like a reinstall
+    // on the next launch.
+    final id = local ?? const Uuid().v4();
+    if (local == null) await _writeMarker(marker, id);
+    await _storage.write(key: _installationKey, value: id);
+  }
+
+  static Future<String?> _readMarker(File marker) async {
+    try {
+      final value = (await marker.readAsString()).trim();
+      return Uuid.isValidUUID(fromString: value) ? value : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// Written to a temporary file and renamed, so the marker is either
+  /// complete or absent.
+  static Future<void> _writeMarker(File marker, String id) async {
+    await marker.parent.create(recursive: true);
+    final next = File('${marker.path}.tmp');
+    await next.writeAsString(id, flush: true);
+    await next.rename(marker.path);
+  }
 }
