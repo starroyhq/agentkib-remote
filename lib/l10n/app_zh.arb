@@ -728,5 +728,12 @@
   "sendWhileRunningQueue": "本轮结束后发送",
   "sendWhileRunningSteer": "插入当前轮次",
   "queuedByDefault": "已加入队列，本轮结束后发送。长按发送可改为插入当前轮次",
-  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列"
+  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列",
+  "showArchived": "查看已归档会话",
+  "showActive": "查看未归档会话",
+  "collapseAll": "全部收起",
+  "expandAll": "全部展开",
+  "fileOutsideWorkspace": "这个文件不在会话所在的工作区「{name}」里，电脑只提供工作区文件夹里的文件",
+  "openInBrowser": "在浏览器中打开",
+  "webPageUnavailable": "网页打不开"
 }

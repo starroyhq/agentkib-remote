@@ -167,7 +167,17 @@ Future<void> openFileReference(
   if (!context.mounted || !controller.valid) return;
   final found = entry;
   if (found == null) {
-    tell(s.fileNotFoundOnComputer);
+    // The computer does not say why; a path outside the workspace explains
+    // itself, since the computer shares only files inside it.
+    final workspace =
+        (controller.host.catalog?.workspaces ?? const <WorkspaceSummary>[])
+            .where((value) => value.id == session.workspaceId)
+            .firstOrNull;
+    tell(
+      workspace != null && referenceOutside(reference, workspace.path)
+          ? s.fileOutsideWorkspace(workspace.name)
+          : s.fileNotFoundOnComputer,
+    );
     return;
   }
   final title = session.title.trim();
@@ -182,6 +192,29 @@ Future<void> openFileReference(
       ),
     ),
   );
+}
+
+/// Whether [reference] is an absolute path outside [root], the workspace
+/// folder of the conversation. Such a file is never shared, whatever it is.
+/// Relative paths and an unknown root give false. Letter case is ignored, as
+/// on the macOS and Windows file systems.
+bool referenceOutside(String reference, String root) {
+  var path = reference;
+  if (path.toLowerCase().startsWith('file://')) {
+    path = _decoded(Uri.tryParse(path)?.path ?? path, Uri.decodeFull);
+    // `file:///C:/repo` names a Windows drive.
+    if (RegExp(r'^/[A-Za-z]:/').hasMatch(path)) path = path.substring(1);
+  }
+  path = _withoutLocation(path).replaceAll(r'\', '/').toLowerCase();
+  final base = root
+      .replaceAll(r'\', '/')
+      .replaceFirst(RegExp(r'/+$'), '')
+      .toLowerCase();
+  if (base.isEmpty ||
+      !(path.startsWith('/') || RegExp(r'^[a-z]:/').hasMatch(path))) {
+    return false;
+  }
+  return path != base && !path.startsWith('$base/');
 }
 
 /// Editor-style positions after a path: `:12`, `:12:3`, `:12-20`, `#L12`,

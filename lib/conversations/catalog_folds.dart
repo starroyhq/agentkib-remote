@@ -67,6 +67,23 @@ class CatalogFolds extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Folds or unfolds every group in [groups] at once, as for "collapse
+  /// all" and "expand all".
+  void setFoldedAll(String computer, Iterable<String> groups, bool folded) {
+    if (_disposed) return;
+    var changed = false;
+    for (final group in groups) {
+      final key = _key(computer, group);
+      if (folded == _folded.contains(key)) continue;
+      folded ? _add(key) : _folded.remove(key);
+      if (!_loaded) _early[key] = folded;
+      changed = true;
+    }
+    if (!changed) return;
+    if (_loaded) _save();
+    notifyListeners();
+  }
+
   void _add(String key) {
     _folded
       ..remove(key)

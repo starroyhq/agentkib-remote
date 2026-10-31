@@ -1141,5 +1141,19 @@
   "sendWhileRunningQueue": "Send when this turn ends",
   "sendWhileRunningSteer": "Insert into current turn",
   "queuedByDefault": "Queued for when this turn ends. Hold send to insert into the current turn instead",
-  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead"
+  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead",
+  "showArchived": "Show archived conversations",
+  "showActive": "Show conversations",
+  "collapseAll": "Collapse all",
+  "expandAll": "Expand all",
+  "fileOutsideWorkspace": "This file is outside the conversation's workspace, {name}. The computer only shares files inside the workspace folder",
+  "@fileOutsideWorkspace": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openInBrowser": "Open in browser",
+  "webPageUnavailable": "The page could not be opened"
 }

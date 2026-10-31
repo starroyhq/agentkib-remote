@@ -66,7 +66,7 @@ Widget _gallery() => Column(
     WorkspaceGroupHeader(
       name: 'synthetic-workspace-with-a-long-name',
       count: 12,
-      onFiles: () {},
+      onToggle: () {},
     ),
     AppGroup(
       separatorIndent: SessionRow.textInset,
@@ -213,11 +213,11 @@ void main() {
     });
   });
 
-  testWidgets('a workspace header links to files only when granted', (
+  testWidgets('a workspace header names its group and folds it', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
-    var opened = 0;
+    var toggled = 0;
     await pumpComponent(
       tester,
       Column(
@@ -226,14 +226,13 @@ void main() {
           WorkspaceGroupHeader(
             name: 'workspace',
             count: 4,
-            onFiles: () => opened++,
+            onToggle: () => toggled++,
           ),
         ],
       ),
     );
-    expect(find.text('Files'), findsOneWidget);
-    await tester.tap(find.text('Files'));
-    expect(opened, 1);
+    await tester.tap(find.text('workspace'));
+    expect(toggled, 1);
     expect(
       tester.getSemantics(find.text('synthetic')).label,
       'synthetic, 1 conversation',
@@ -248,7 +247,6 @@ void main() {
     );
     semantics.dispose();
   });
-
   testWidgets('a group separates its rows with inset hairlines', (
     tester,
   ) async {

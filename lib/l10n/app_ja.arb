@@ -728,5 +728,12 @@
   "sendWhileRunningQueue": "このターンの終了後に送信",
   "sendWhileRunningSteer": "現在のターンに挿入",
   "queuedByDefault": "キューに追加しました。このターンの終了後に送信します。送信を長押しすると現在のターンに挿入できます",
-  "steeredByDefault": "現在のターンに挿入しました。送信を長押しするとキューに追加できます"
+  "steeredByDefault": "現在のターンに挿入しました。送信を長押しするとキューに追加できます",
+  "showArchived": "アーカイブ済みの会話を表示",
+  "showActive": "会話を表示",
+  "collapseAll": "すべて折りたたむ",
+  "expandAll": "すべて展開",
+  "fileOutsideWorkspace": "このファイルは会話のワークスペース「{name}」の外にあります。コンピュータはワークスペースのフォルダ内のファイルだけを共有します",
+  "openInBrowser": "ブラウザで開く",
+  "webPageUnavailable": "ページを開けませんでした"
 }

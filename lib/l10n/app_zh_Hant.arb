@@ -728,5 +728,12 @@
   "sendWhileRunningQueue": "本輪結束後傳送",
   "sendWhileRunningSteer": "插入目前輪次",
   "queuedByDefault": "已加入佇列，本輪結束後傳送。長按傳送可改為插入目前輪次",
-  "steeredByDefault": "已插入目前輪次。長按傳送可改為加入佇列"
+  "steeredByDefault": "已插入目前輪次。長按傳送可改為加入佇列",
+  "showArchived": "查看已封存對話",
+  "showActive": "查看未封存對話",
+  "collapseAll": "全部收合",
+  "expandAll": "全部展開",
+  "fileOutsideWorkspace": "這個檔案不在對話所在的工作區「{name}」裡，電腦只提供工作區資料夾裡的檔案",
+  "openInBrowser": "在瀏覽器中開啟",
+  "webPageUnavailable": "網頁無法開啟"
 }

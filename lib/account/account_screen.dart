@@ -114,7 +114,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     }
     if (mounted && identity.valid) {
       setState(() {
-        _devices = account.devices();
+        _devices = accountComputers(account, host);
       });
     }
   }
@@ -131,7 +131,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         _accountId != account.profile?.id) {
       _accountGeneration = account.identityGeneration;
       _accountId = account.profile?.id;
-      _devices = account.profile == null ? null : account.devices();
+      _devices = account.profile == null
+          ? null
+          : accountComputers(account, host);
     }
     final profile = account.profile;
     final version = ref.watch(diagnosticsProvider).buildInfo.appVersion;
@@ -565,7 +567,7 @@ class _ComputersSection extends StatelessWidget {
                 ),
               for (final device in accountDevices)
                 ComputerRow(
-                  name: device.id,
+                  name: device.label,
                   icon: device.revoked
                       ? Icons.desktop_access_disabled_outlined
                       : Icons.laptop_mac_outlined,
@@ -619,6 +621,7 @@ class _ComputersSection extends StatelessWidget {
                       ? null
                       : () => onConnect(
                           device.connectionUri.toString(),
+                          name: device.name,
                           fromAccount: true,
                         ),
                 ),

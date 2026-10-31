@@ -69,6 +69,7 @@ class AccountDevice {
     required this.online,
     required this.revoked,
     this.lastSeenAt,
+    this.name,
   });
   factory AccountDevice.fromJson(Json value) => AccountDevice(
     id: value['deviceId'] as String,
@@ -76,10 +77,29 @@ class AccountDevice {
     online: value['online'] == true,
     revoked: value['revoked'] == true,
     lastSeenAt: value['lastSeenAt']?.toString(),
+    name: switch (value['name']) {
+      final String name when name.trim().isNotEmpty => name.trim(),
+      _ => null,
+    },
   );
   final String id, controlHost;
   final bool online, revoked;
   final String? lastSeenAt;
+
+  /// The computer's name in the account, which the computer reports itself;
+  /// null from account services before names, or before the computer told.
+  final String? name;
+
+  /// What to call the computer: its name, else its device ID.
+  String get label => name ?? id;
+
+  /// The names of [devices] by the address this phone connects to them at,
+  /// for the computers saved on this phone.
+  static Map<String, String> namesByAddress(Iterable<AccountDevice> devices) =>
+      {
+        for (final device in devices)
+          if (device.connectionUri case final uri?) uri.origin: ?device.name,
+      };
   Uri? get connectionUri =>
       !revoked &&
           RegExp(r'^[a-f0-9]{32}$').hasMatch(id) &&

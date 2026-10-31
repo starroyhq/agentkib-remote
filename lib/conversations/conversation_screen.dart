@@ -9,11 +9,11 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
+import '../ui/web_page_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -1580,14 +1580,12 @@ class SafeMarkdown extends StatelessWidget {
         onOpenFile!(reference);
         return;
       }
+      // Web pages open as the next page here; it offers the browser.
       final uri = Uri.tryParse(href ?? '');
-      if (uri != null &&
-          ['https', 'http'].contains(uri.scheme) &&
-          uri.host.isNotEmpty &&
-          uri.userInfo.isEmpty) {
-        await perform(
+      if (uri != null && WebPageScreen.opens(uri)) {
+        await Navigator.push<void>(
           context,
-          () => launchUrl(uri, mode: LaunchMode.externalApplication),
+          MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
         );
       }
     },

@@ -138,6 +138,7 @@ void main() {
         find.descendant(of: catalog, matching: find.byType(Card)),
         findsNothing,
       );
+      // Files open from the conversation, not from the list.
       expect(
         find.byWidgetPredicate(
           (widget) =>
@@ -146,7 +147,7 @@ void main() {
                 'catalog-files:',
               ),
         ),
-        findsWidgets,
+        findsNothing,
       );
       expect(find.text('Build a quieter mobile interface'), findsOneWidget);
       expect(find.text('Archived notes'), findsNothing);
@@ -172,12 +173,7 @@ void main() {
         });
       }
 
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const ValueKey('catalog-archive')),
-          matching: find.text('Archived'),
-        ),
-      );
+      await tester.tap(find.byKey(const ValueKey('catalog-archive')));
       await tester.pumpAndSettle();
       expect(find.text('Archived notes'), findsOneWidget);
       expect(find.text('Build a quieter mobile interface'), findsNothing);

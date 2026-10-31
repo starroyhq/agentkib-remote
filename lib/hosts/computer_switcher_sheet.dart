@@ -108,7 +108,9 @@ class _SwitcherSheet extends StatefulWidget {
 
 class _SwitcherSheetState extends State<_SwitcherSheet> {
   late final Future<List<AccountDevice>>? _devices =
-      widget.account.profile == null ? null : widget.account.devices();
+      widget.account.profile == null
+      ? null
+      : accountComputers(widget.account, widget.host);
 
   @override
   Widget build(BuildContext context) {
@@ -169,7 +171,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 ),
               for (final device in devices)
                 ComputerRow(
-                  name: device.id,
+                  name: device.label,
                   tone: device.revoked
                       ? StatusTone.neutral
                       : device.online
@@ -191,6 +193,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                       : () => choose(
                           ConnectComputer(
                             device.connectionUri.toString(),
+                            name: device.name,
                             fromAccount: true,
                           ),
                         ),

@@ -1,6 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/chrome.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/ui/agent_identity.dart';
 import 'package:agentkib_remote/ui/session_row.dart';
@@ -91,14 +92,17 @@ Future<void> _openAgents(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Switches between the conversations and the archived ones; [label] names
+/// the list to show and must differ from the one shown.
 Future<void> _segment(WidgetTester tester, String label) async {
-  await tester.tap(
-    find.descendant(
-      of: find.byKey(const ValueKey('catalog-archive')),
-      matching: find.text(label),
-    ),
+  final title = find.descendant(
+    of: find.byType(AppLargeTitle),
+    matching: find.text('Archived'),
   );
+  expect(title, label == 'Archived' ? findsNothing : findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('catalog-archive')));
   await tester.pumpAndSettle();
+  expect(title, label == 'Archived' ? findsOneWidget : findsNothing);
 }
 
 void main() {

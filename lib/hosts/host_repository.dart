@@ -9,6 +9,7 @@ import '../core/secret_store.dart';
 import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
 import '../core/network_monitor.dart';
+import '../account/account_repository.dart';
 import 'catalog_snapshot_store.dart';
 
 class SecureHostCredentials implements CredentialStore {
@@ -96,12 +97,13 @@ class SavedHost {
   /// and connecting to it asks for a new code.
   final bool authorized;
   SavedHost copyWith({
+    String? name,
     AccountLogin? login,
     bool clearLogin = false,
     bool? authorized,
   }) => SavedHost(
     address: address,
-    name: name,
+    name: name ?? this.name,
     login: clearLogin ? null : login ?? this.login,
     authorized: authorized ?? this.authorized,
   );
@@ -1132,6 +1134,36 @@ class HostRepository extends ChangeNotifier {
     if (login != null && !_disposed) await _applyLogin(login);
   }
 
+  /// The account's names for this phone's computers, by address (see
+  /// `AccountDevice.namesByAddress`). Saved computers and the current one
+  /// take them, so a computer reached through the account is called by its
+  /// name rather than its relay address.
+  void learnComputerNames(Map<String, String> names) {
+    if (_disposed || names.isEmpty) return;
+    String? renamed(SavedHost host) {
+      final name = names[host.address];
+      return name != null && name != host.name ? name : null;
+    }
+
+    final host = current;
+    if (!saved.any((entry) => renamed(entry) != null) &&
+        (host == null || renamed(host) == null)) {
+      return;
+    }
+    saved = [
+      for (final entry in saved)
+        if (renamed(entry) case final name?)
+          entry.copyWith(name: name)
+        else
+          entry,
+    ];
+    if (host != null) {
+      if (renamed(host) case final name?) current = host.copyWith(name: name);
+    }
+    unawaited(_saveIndex().catchError((Object _) {}));
+    _changed();
+  }
+
   /// Account-side revocation also applies to a saved computer not selected now.
   Future<void> clearComputerSnapshot(String address) async {
     final normalized = connection(address).baseUri.origin;
@@ -1226,6 +1258,16 @@ class HostRepository extends ChangeNotifier {
   }
 }
 
+/// The account's computers; the computers saved on this phone take their
+/// names (see [HostRepository.learnComputerNames]).
+Future<List<AccountDevice>> accountComputers(
+  AccountRepository account,
+  HostRepository host,
+) => account.devices().then((devices) {
+  host.learnComputerNames(AccountDevice.namesByAddress(devices));
+  return devices;
+});
+
 final hostProvider = ChangeNotifierProvider((ref) {
   final config = ref.watch(configProvider);
   final account = ref.watch(accountProvider.notifier);
@@ -1269,6 +1311,13 @@ final hostProvider = ChangeNotifierProvider((ref) {
     }
     adopted = account.identityGeneration;
     unawaited(repository.adoptLogin().catchError((Object _) {}));
+    // The account names the computers it links to this phone.
+    unawaited(
+      accountComputers(
+        account,
+        repository,
+      ).catchError((Object _) => const <AccountDevice>[]),
+    );
   }
 
   final endings = account.loginEndings.listen(

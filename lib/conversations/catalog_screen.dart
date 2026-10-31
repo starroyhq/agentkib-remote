@@ -103,16 +103,29 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 
-  Widget _header(HostRepository host) {
+  /// The page title with its actions. [withArchive] adds the switch between
+  /// the conversations and the archived ones, beside creating one; the title
+  /// then says which of the two the list shows.
+  Widget _header(HostRepository host, {bool withArchive = false}) {
     final s = context.strings;
+    final archived = withArchive && archive == 'archived';
     final canCreate =
         _canUseComputer(host) &&
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
         host.client?.supportsControl == true;
     return AppLargeTitle(
-      s.sessions,
+      archived ? s.archived : s.sessions,
       actions: [
+        if (withArchive)
+          LiquidGlassAction(
+            id: 'catalog-archive',
+            icon: archived ? Icons.archive : Icons.archive_outlined,
+            sfSymbol: archived ? 'archivebox.fill' : 'archivebox',
+            label: archived ? s.showActive : s.showArchived,
+            onPressed: () =>
+                setState(() => archive = archived ? 'active' : 'archived'),
+          ),
         if (canCreate)
           LiquidGlassAction(
             id: 'catalog-create',
@@ -286,7 +299,6 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     ];
     final groups = groupSessions(sessions, ws);
     final live = _canUseComputer(host);
-    final files = live && host.access?.device?.files == true;
     // Folded groups are remembered per computer; they start unfolded.
     final folds = ref.watch(catalogFoldsProvider);
     final computer = host.current?.address;
@@ -297,7 +309,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(child: _header(host)),
+          SliverToBoxAdapter(child: _header(host, withArchive: true)),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
@@ -337,62 +349,62 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 else if (live)
                   ConnectionRouteLabel(host: host),
                 const SizedBox(height: 12),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final segments = LiquidGlassSegmentedControl<String>(
-                      key: const ValueKey('catalog-archive'),
-                      segments: [
-                        LiquidGlassSegment(value: 'active', label: s.active),
-                        LiquidGlassSegment(
-                          value: 'archived',
-                          label: s.archived,
-                        ),
-                      ],
-                      selected: archive,
-                      onChanged: (value) => setState(() => archive = value),
+                Builder(
+                  builder: (context) {
+                    if (groups.isEmpty && agents.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    // Collapses every group while one is open, else expands
+                    // them all.
+                    final anyOpen = groups.any(unfolded);
+                    final foldAll = LiquidGlassButton(
+                      key: const ValueKey('catalog-fold-all'),
+                      id: 'catalog-fold-all',
+                      icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
+                      sfSymbol: anyOpen
+                          ? 'rectangle.compress.vertical'
+                          : 'rectangle.expand.vertical',
+                      label: anyOpen ? s.collapseAll : s.expandAll,
+                      onPressed: computer == null
+                          ? null
+                          : () => folds.setFoldedAll(computer, [
+                              for (final group in groups) group.id,
+                            ], anyOpen),
                     );
-                    if (agents.isEmpty) return segments;
-                    final menu = LiquidGlassMenuButton<String>(
-                      key: const ValueKey('catalog-agent'),
-                      label: agent.isEmpty ? s.allAgents : agentName(agent),
-                      icon: Icons.filter_list,
-                      sfSymbol: 'line.3.horizontal.decrease',
-                      semanticLabel: s.filterConversations,
-                      menuIndicator: true,
-                      onSelected: (value) => setState(() => agent = value),
-                      items: [
-                        for (final name in ['', ...agents])
-                          LiquidGlassMenuItem<String>(
-                            value: name,
-                            label: name.isEmpty ? s.allAgents : agentName(name),
-                            selected: agent == name,
-                          ),
-                      ],
-                    );
-                    // Side by side when both fit; on a narrow screen or with
-                    // large text the agent menu goes below the tabs.
-                    final roomy =
-                        constraints.maxWidth >= 330 &&
-                        MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-                    return roomy
-                        ? Row(
-                            children: [
-                              Expanded(child: segments),
-                              const SizedBox(width: 8),
-                              menu,
-                            ],
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              segments,
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: menu,
-                              ),
+                    final menu = agents.isEmpty
+                        ? null
+                        : LiquidGlassMenuButton<String>(
+                            key: const ValueKey('catalog-agent'),
+                            label: agent.isEmpty
+                                ? s.allAgents
+                                : agentName(agent),
+                            icon: Icons.filter_list,
+                            sfSymbol: 'line.3.horizontal.decrease',
+                            semanticLabel: s.filterConversations,
+                            menuIndicator: true,
+                            onSelected: (value) =>
+                                setState(() => agent = value),
+                            items: [
+                              for (final name in ['', ...agents])
+                                LiquidGlassMenuItem<String>(
+                                  value: name,
+                                  label: name.isEmpty
+                                      ? s.allAgents
+                                      : agentName(name),
+                                  selected: agent == name,
+                                ),
                             ],
                           );
+                    // On one line when both fit, the menu at the end; with large
+                    // text or on a narrow screen the menu moves below.
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: groups.isEmpty
+                          ? WrapAlignment.end
+                          : WrapAlignment.spaceBetween,
+                      children: [if (groups.isNotEmpty) foldAll, ?menu],
+                    );
                   },
                 ),
               ],
@@ -431,12 +443,6 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   count: group.sessions.length,
                   worktreeCount: group.worktrees.length,
                   isWorktreeGroup: group.worktree,
-                  filesKey: ValueKey('catalog-files:${group.id}'),
-                  onFiles: files
-                      ? () => context.push(
-                          '/workspace/${Uri.encodeComponent(group.workspace.id)}/files',
-                        )
-                      : null,
                   toggleKey: ValueKey('catalog-group:${group.id}'),
                   expanded: unfolded(group),
                   onToggle: computer == null

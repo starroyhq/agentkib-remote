@@ -272,16 +272,13 @@ class ContextUsageMeter extends StatelessWidget {
 }
 
 /// The heading of one workspace in a conversation list: a folder mark, the
-/// name, how many conversations it holds and, when the computer grants file
-/// access, a link to its files. With [onToggle], tapping the heading folds or
-/// unfolds the group.
+/// name and how many conversations it holds. With [onToggle], tapping the
+/// heading folds or unfolds the group.
 class WorkspaceGroupHeader extends StatelessWidget {
   const WorkspaceGroupHeader({
     super.key,
     required this.name,
     this.count,
-    this.onFiles,
-    this.filesKey,
     this.worktreeCount,
     this.isWorktreeGroup = false,
     this.expanded = true,
@@ -297,12 +294,6 @@ class WorkspaceGroupHeader extends StatelessWidget {
 
   /// The group itself is a linked git worktree with no known primary checkout.
   final bool isWorktreeGroup;
-
-  /// Opens the workspace's files. Leave null when files are not granted.
-  final VoidCallback? onFiles;
-
-  /// Identifies the files entry, for tests and UI automation.
-  final Key? filesKey;
 
   /// Whether the group's conversations are shown. Drawn only with [onToggle].
   final bool expanded;
@@ -333,8 +324,8 @@ class WorkspaceGroupHeader extends StatelessWidget {
         : null;
     final semanticLabel = [name, ?countLabel, ?worktreeNote].join(', ');
     final foldable = onToggle != null;
-    // Like the desktop directory: the folder opens and closes with the group
-    // and the name leads.
+    // Like the desktop directory: the folder opens and closes with the group,
+    // the name leads and the count ends the heading.
     final heading = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -369,19 +360,6 @@ class WorkspaceGroupHeader extends StatelessWidget {
                         ),
                       ),
                     ),
-                    // Next to the name: at the far end it would read as part
-                    // of the files link.
-                    if (total != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        '$total',
-                        style: AppText.rowTitle.copyWith(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                    ],
                     if (worktreeNote != null) ...[
                       const SizedBox(width: 8),
                       Icon(
@@ -404,61 +382,38 @@ class WorkspaceGroupHeader extends StatelessWidget {
                   ],
                 ),
               ),
+              // At the end, as on the desktop.
+              if (total != null) ...[
+                const SizedBox(width: 12),
+                Text(
+                  '$total',
+                  style: AppText.rowTitle.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
-    return Row(
-      children: [
-        Expanded(
-          child: foldable
-              // The whole heading folds the group, with a rounded highlight
-              // as on the desktop; the files link stays its own control.
-              ? Semantics(
-                  container: true,
-                  button: true,
-                  expanded: expanded,
-                  child: InkWell(
-                    key: toggleKey,
-                    onTap: onToggle,
-                    borderRadius: BorderRadius.circular(radius),
-                    child: heading,
-                  ),
-                )
-              : heading,
-        ),
-        if (onFiles != null)
-          Semantics(
-            label: s.files,
+    return foldable
+        // The whole heading folds the group, with a rounded highlight as on
+        // the desktop.
+        ? Semantics(
+            container: true,
             button: true,
-            excludeSemantics: true,
-            child: TextButton(
-              key: filesKey,
-              onPressed: onFiles,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    s.filesShort,
-                    style: TextStyle(color: colors.textPrimary),
-                  ),
-                  const SizedBox(width: 3),
-                  Icon(
-                    Icons.chevron_right,
-                    size: AppIconSize.tiny,
-                    color: colors.textSecondary,
-                  ),
-                ],
-              ),
+            expanded: expanded,
+            child: InkWell(
+              key: toggleKey,
+              onTap: onToggle,
+              borderRadius: BorderRadius.circular(radius),
+              child: heading,
             ),
-          ),
-      ],
-    );
+          )
+        : heading;
   }
 }
 

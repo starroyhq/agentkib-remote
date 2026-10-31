@@ -41,7 +41,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
     final account = ref.read(accountProvider);
     if (account.profile != null) {
       setState(() {
-        _devices = account.devices();
+        _devices = accountComputers(account, ref.read(hostProvider));
       });
     }
     if (ref.read(hostProvider).client != null) {
@@ -65,7 +65,9 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
         _accountId != account.profile?.id) {
       _accountGeneration = account.identityGeneration;
       _accountId = account.profile?.id;
-      _devices = account.profile == null ? null : account.devices();
+      _devices = account.profile == null
+          ? null
+          : accountComputers(account, host);
     }
     return Scaffold(
       appBar: appNavigationBar(
@@ -234,7 +236,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                   ).colorScheme.onSurfaceVariant,
                           ),
                           title: Text(
-                            device.id,
+                            device.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -256,6 +258,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                               ? null
                               : () => connectTo(
                                   device.connectionUri.toString(),
+                                  name: device.name,
                                   identity: identity,
                                 ),
                           trailing: device.revoked
