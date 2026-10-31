@@ -272,7 +272,8 @@ class ContextUsageMeter extends StatelessWidget {
 
 /// The heading of one workspace in a conversation list: a folder mark, the
 /// name, how many conversations it holds and, when the computer grants file
-/// access, a link to its files.
+/// access, a link to its files. With [onToggle], tapping the heading folds or
+/// unfolds the group.
 class WorkspaceGroupHeader extends StatelessWidget {
   const WorkspaceGroupHeader({
     super.key,
@@ -282,6 +283,9 @@ class WorkspaceGroupHeader extends StatelessWidget {
     this.filesKey,
     this.worktreeCount,
     this.isWorktreeGroup = false,
+    this.expanded = true,
+    this.onToggle,
+    this.toggleKey,
   });
   final String name;
   final int? count;
@@ -299,6 +303,15 @@ class WorkspaceGroupHeader extends StatelessWidget {
   /// Identifies the files entry, for tests and UI automation.
   final Key? filesKey;
 
+  /// Whether the group's conversations are shown. Drawn only with [onToggle].
+  final bool expanded;
+
+  /// Folds or unfolds the group. Leave null for a heading that cannot fold.
+  final VoidCallback? onToggle;
+
+  /// Identifies the fold control, for tests and UI automation.
+  final Key? toggleKey;
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context), s = context.strings;
@@ -309,71 +322,100 @@ class WorkspaceGroupHeader extends StatelessWidget {
         : (worktreeCount != null && worktreeCount! > 0)
         ? s.worktreeCount(worktreeCount!)
         : null;
-    final semanticLabel = [
-      name,
-      ?countLabel,
-      ?worktreeNote,
-    ].join(', ');
+    final semanticLabel = [name, ?countLabel, ?worktreeNote].join(', ');
+    final foldable = onToggle != null;
+    final heading = Row(
+      children: [
+        if (foldable) ...[
+          Icon(
+            expanded ? Icons.expand_more : Icons.chevron_right,
+            size: AppIconSize.tiny,
+            color: colors.textTertiary,
+          ),
+          const SizedBox(width: 4),
+        ],
+        Icon(
+          foldable && expanded
+              ? Icons.folder_open_outlined
+              : Icons.folder_outlined,
+          size: AppIconSize.tiny,
+          color: colors.textSecondary,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Semantics(
+            header: true,
+            label: semanticLabel,
+            excludeSemantics: true,
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.groupTitle.copyWith(
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+                if (total != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '$total',
+                    style: AppText.groupTitle.copyWith(
+                      color: colors.textTertiary,
+                    ),
+                  ),
+                ],
+                if (worktreeNote != null) ...[
+                  const SizedBox(width: 8),
+                  Icon(
+                    Icons.account_tree_outlined,
+                    size: AppIconSize.tiny,
+                    color: colors.textTertiary,
+                  ),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: Text(
+                      worktreeNote,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.meta.copyWith(color: colors.textTertiary),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
         padding: const EdgeInsetsDirectional.only(start: 4),
         child: Row(
           children: [
-            Icon(
-              Icons.folder_outlined,
-              size: AppIconSize.tiny,
-              color: colors.textSecondary,
-            ),
-            const SizedBox(width: 8),
             Expanded(
-              child: Semantics(
-                header: true,
-                label: semanticLabel,
-                excludeSemantics: true,
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.groupTitle.copyWith(
-                          color: colors.textPrimary,
+              child: foldable
+                  // The whole heading folds the group; the files link stays
+                  // its own control.
+                  ? Semantics(
+                      container: true,
+                      button: true,
+                      expanded: expanded,
+                      child: InkWell(
+                        key: toggleKey,
+                        onTap: onToggle,
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: heading,
                         ),
                       ),
-                    ),
-                    if (total != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        '$total',
-                        style: AppText.groupTitle.copyWith(
-                          color: colors.textTertiary,
-                        ),
-                      ),
-                    ],
-                    if (worktreeNote != null) ...[
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.account_tree_outlined,
-                        size: AppIconSize.tiny,
-                        color: colors.textTertiary,
-                      ),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                          worktreeNote,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.meta.copyWith(
-                            color: colors.textTertiary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+                    )
+                  : heading,
             ),
             if (onFiles != null)
               Semantics(

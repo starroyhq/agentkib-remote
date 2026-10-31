@@ -22,6 +22,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
 import '../ui/verify_card.dart';
+import 'catalog_folds.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
 import 'session_row_menu.dart';
 
@@ -285,6 +286,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final groups = groupSessions(sessions, ws);
     final live = _canUseComputer(host);
     final files = live && host.access?.device?.files == true;
+    // Folded groups are remembered per computer; they start unfolded.
+    final folds = ref.watch(catalogFoldsProvider);
+    final computer = host.current?.address;
+    bool unfolded(SessionGroup group) =>
+        computer == null || !folds.isFolded(computer, group.id);
     return RefreshIndicator(
       onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
@@ -425,57 +431,69 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                           '/workspace/${Uri.encodeComponent(group.workspace.id)}/files',
                         )
                       : null,
-                ),
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
-              sliver: SliverToBoxAdapter(
-                child: AppGroup(
-                  separatorIndent: SessionRow.textInset,
-                  children: [
-                    for (final item in group.sessions)
-                      SessionRow(
-                        key: ValueKey('session:${item.id}'),
-                        title: displaySessionTitle(
-                          item.title,
-                          s.untitledSession,
+                  toggleKey: ValueKey('catalog-group:${group.id}'),
+                  expanded: unfolded(group),
+                  onToggle: computer == null
+                      ? null
+                      : () => folds.setFolded(
+                          computer,
+                          group.id,
+                          unfolded(group),
                         ),
-                        agent: item.agent,
-                        // The catalog reports only whether a conversation
-                        // waits for the person, and only when the computer
-                        // observes it; the inbox adds what it read live.
-                        // Other states need the live state and are not
-                        // shown here.
-                        // 缓存目录的标记要等新读到的目录。
-                        status:
-                            live &&
-                                !host.catalogIsCached &&
-                                (item.pendingInteraction ||
-                                    waiting.contains(item.id)) &&
-                                !item.archived
-                            ? AppStatus.waiting
-                            : null,
-                        worktreeName: item.worktree?.name,
-                        worktreeDeleted: item.worktree?.status == 'deleted',
-                        worktreeLabel: item.worktree == null
-                            ? null
-                            : worktreeLabel(item.worktree!, s),
-                        meta: [
-                          if (item.gitBranch?.isNotEmpty == true)
-                            item.gitBranch!,
-                          displayTime(
-                            context,
-                            item.updatedAt?.toIso8601String(),
-                          ),
-                        ].join(' · '),
-                        trailing: SessionRowMenu(session: item, host: host),
-                        onTap: () => _open(item),
-                      ),
-                  ],
                 ),
               ),
             ),
+            if (unfolded(group))
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpace.gutter,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: AppGroup(
+                    separatorIndent: SessionRow.textInset,
+                    children: [
+                      for (final item in group.sessions)
+                        SessionRow(
+                          key: ValueKey('session:${item.id}'),
+                          title: displaySessionTitle(
+                            item.title,
+                            s.untitledSession,
+                          ),
+                          agent: item.agent,
+                          // The catalog reports only whether a conversation
+                          // waits for the person, and only when the computer
+                          // observes it; the inbox adds what it read live.
+                          // Other states need the live state and are not
+                          // shown here.
+                          // 缓存目录的标记要等新读到的目录。
+                          status:
+                              live &&
+                                  !host.catalogIsCached &&
+                                  (item.pendingInteraction ||
+                                      waiting.contains(item.id)) &&
+                                  !item.archived
+                              ? AppStatus.waiting
+                              : null,
+                          worktreeName: item.worktree?.name,
+                          worktreeDeleted: item.worktree?.status == 'deleted',
+                          worktreeLabel: item.worktree == null
+                              ? null
+                              : worktreeLabel(item.worktree!, s),
+                          meta: [
+                            if (item.gitBranch?.isNotEmpty == true)
+                              item.gitBranch!,
+                            displayTime(
+                              context,
+                              item.updatedAt?.toIso8601String(),
+                            ),
+                          ].join(' · '),
+                          trailing: SessionRowMenu(session: item, host: host),
+                          onTap: () => _open(item),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
         ],
