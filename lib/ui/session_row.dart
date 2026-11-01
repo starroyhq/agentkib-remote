@@ -284,9 +284,15 @@ class WorkspaceGroupHeader extends StatelessWidget {
     this.expanded = true,
     this.onToggle,
     this.toggleKey,
+    this.running = 0,
+    this.waiting = 0,
   });
   final String name;
   final int? count;
+
+  /// How many of the group's conversations run now, and how many wait for
+  /// the person. Shown beside the count, also while the group is folded.
+  final int running, waiting;
 
   /// How many distinct git worktrees this group's conversations ran in. Shown
   /// next to the count when above zero.
@@ -322,7 +328,15 @@ class WorkspaceGroupHeader extends StatelessWidget {
         : (worktreeCount != null && worktreeCount! > 0)
         ? s.worktreeCount(worktreeCount!)
         : null;
-    final semanticLabel = [name, ?countLabel, ?worktreeNote].join(', ');
+    final waitingLabel = waiting > 0 ? s.groupWaiting(waiting) : null;
+    final runningLabel = running > 0 ? s.groupRunning(running) : null;
+    final semanticLabel = [
+      name,
+      ?countLabel,
+      ?worktreeNote,
+      ?waitingLabel,
+      ?runningLabel,
+    ].join(', ');
     final foldable = onToggle != null;
     // Like the desktop directory: the folder opens and closes with the group,
     // the name leads and the count ends the heading.
@@ -345,40 +359,55 @@ class WorkspaceGroupHeader extends StatelessWidget {
                 color: colors.textPrimary,
               ),
               const SizedBox(width: 10),
+              // What runs and what waits follows the name, on the next line
+              // when there is no room, and stays in sight while the group is
+              // folded.
               Expanded(
-                child: Row(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.rowTitle.copyWith(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                    ),
-                    if (worktreeNote != null) ...[
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.account_tree_outlined,
-                        size: AppIconSize.tiny,
-                        color: colors.textTertiary,
-                      ),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                          worktreeNote,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.meta.copyWith(
-                            color: colors.textTertiary,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.rowTitle.copyWith(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                        if (worktreeNote != null) ...[
+                          const SizedBox(width: 8),
+                          Icon(
+                            Icons.account_tree_outlined,
+                            size: AppIconSize.tiny,
+                            color: colors.textTertiary,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              worktreeNote,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.meta.copyWith(
+                                color: colors.textTertiary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (waitingLabel != null)
+                      StatusTag(AppStatus.waiting, label: waitingLabel),
+                    if (runningLabel != null)
+                      StatusTag(AppStatus.running, label: runningLabel),
                   ],
                 ),
               ),

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../conversations/approval_choices.dart';
 import '../conversations/conversation_controller.dart';
+import '../conversations/session_activity.dart';
 import '../hosts/host_repository.dart';
 import '../ui/approval_card.dart' show ApprovalDecisionRole;
 
@@ -38,11 +39,12 @@ class InboxDone {
 /// 做出决定或回答后重读那一个会话，读失败的会话各自按退避再读；回到前台和下拉
 /// 刷新时重新加载。
 ///
-/// The catalog marks a waiting conversation only when the computer observes
-/// it live, and current computers leave the mark out altogether. Without it
-/// the inbox checks the newest readable conversations itself, within the
-/// same [limit]: a checked conversation counts and shows only once its live
-/// state holds an approval or a question.
+/// The catalog says a conversation waits by the status of its continuation,
+/// for the conversations AgentKib or a connected terminal runs, or by a mark
+/// that current computers leave out. For the rest the inbox checks the
+/// newest readable conversations itself, within the same [limit]: a checked
+/// conversation counts and shows only once its live state holds an approval
+/// or a question.
 class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   InboxController(this.host) {
     host.addListener(_sync);
@@ -179,14 +181,11 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     final visible = (host.catalog?.sessions ?? const <SessionSummary>[]).where(
       (v) => isSessionVisible(v) && !host.isSessionExcluded(v.id),
     );
-    final waiting = visible.where((v) => v.pendingInteraction).toList()
-      ..sort(newest);
+    bool reported(SessionSummary v) =>
+        v.reportsPendingInteraction || reportsWaiting(v);
+    final waiting = visible.where(reportsWaiting).toList()..sort(newest);
     final unreported =
-        visible
-            .where(
-              (v) => !v.reportsPendingInteraction && v.readable && !v.archived,
-            )
-            .toList()
+        visible.where((v) => !reported(v) && v.readable && !v.archived).toList()
           ..sort(newest);
     _waiting = waiting.length;
     _unreported = unreported.isNotEmpty;
@@ -196,7 +195,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       ..clear()
       ..addAll([
         for (final v in followed)
-          if (!v.reportsPendingInteraction) v.id,
+          if (!reported(v)) v.id,
       ]);
     // 电脑报告了变化：已关注的会话重读实时状态，新关注的照常加载。
     final changed = _changes != null && _changes != host.catalogChanges;

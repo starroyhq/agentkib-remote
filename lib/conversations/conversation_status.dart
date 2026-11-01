@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/status_strip.dart';
 import 'composer_strings.dart';
@@ -17,7 +18,9 @@ import 'conversation_controller.dart';
 /// Waiting for an approval or an answer is amber and opens [onOpenRequests];
 /// otherwise a tap shows the context usage report. Only states the computer
 /// reports are shown: the current step is the running tool call or context
-/// compaction, never a guess.
+/// compaction, never a guess. A conversation that another client holds, such
+/// as the Codex app, says so, with the turn it runs when the computer can
+/// tell; one in a connected terminal says that while it is idle.
 class ConversationStatusStrip extends StatefulWidget {
   const ConversationStatusStrip({
     super.key,
@@ -215,6 +218,14 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
     ],
   );
 
+  /// The reasons a client outside AgentKib holds a conversation.
+  static const _heldElsewhere = {
+    'codex-owner-busy',
+    'claude-owner-busy',
+    'claude-background-session-running',
+    'owner-opened-elsewhere',
+  };
+
   /// The tool call running now: its command or name, from the conversation
   /// itself.
   String? get _currentStep {
@@ -246,6 +257,13 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
         : _report(s, status);
     final usageTap = status == 'unavailable' ? null : _details;
     final availability = controller.composerAvailability;
+    final agent = agentName(controller.session.agent);
+    final elsewhere =
+        live != null &&
+        (live.executionLocation == 'external' ||
+            _heldElsewhere.contains(live.ownershipReason));
+    final terminalIdle =
+        live?.executionLocation == 'terminal' && live?.status == 'idle';
     // A lost connection is said first: the verify card already asks for the
     // check, and it cannot finish until the computer is reachable again.
     final lost =
@@ -305,6 +323,36 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
         null,
         true,
         null,
+      ),
+      // The Codex app or another client holds the conversation. Its turn
+      // shows as running when the computer can tell; otherwise the band says
+      // how to continue here.
+      _ when elsewhere && live.externalTurn?.running == true => (
+        StatusTone.running,
+        s.runningIn(agent),
+        null,
+        null,
+        null,
+      ),
+      _ when elsewhere => (
+        StatusTone.neutral,
+        s.inUseIn(agent),
+        s.quitToContinue(agent),
+        false,
+        null,
+      ),
+      // A connected terminal has the conversation; while it is idle the band
+      // says where it runs, as on the desktop.
+      ComposerAvailability.ready ||
+      ComposerAvailability.unavailable ||
+      ComposerAvailability.readOnlyProtocol ||
+      ComposerAvailability.readOnlyHost ||
+      ComposerAvailability.readOnlyPermission when terminalIdle => (
+        StatusTone.neutral,
+        s.terminalConnected,
+        context0,
+        false,
+        usageTap,
       ),
       ComposerAvailability.compacting => (
         StatusTone.running,

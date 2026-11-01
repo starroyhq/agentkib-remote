@@ -6,6 +6,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../conversations/session_activity.dart';
 import '../core/strings.dart';
 import '../history/history_controller.dart';
 import '../history/history_record_screen.dart';
@@ -16,7 +17,6 @@ import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/session_row.dart';
-import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 
 enum _Scope { titles, fullText }
@@ -377,6 +377,14 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
           WorkspaceSummary.fromJson({'id': id, 'name': id, 'path': ''}),
     ];
     final labels = sessionGroupLabels(allSessions, ws);
+    // Marked as in the conversation list. 缓存目录的标记要等新读到的目录。
+    final current = !widget.host.catalogIsStale && !widget.host.catalogIsCached;
+    final activities = {
+      for (final item in titles)
+        item.id: current
+            ? sessionActivity(item, waiting: widget.waiting)
+            : null,
+    };
     final sessions = titles.isEmpty
         ? null
         : [
@@ -389,16 +397,10 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                     key: ValueKey('search-session:${item.id}'),
                     title: displaySessionTitle(item.title, s.untitledSession),
                     agent: item.agent,
-                    // 缓存目录的标记要等新读到的目录。
-                    status:
-                        !widget.host.catalogIsStale &&
-                            !widget.host.catalogIsCached &&
-                            (item.pendingInteraction ||
-                                widget.waiting.contains(item.id)) &&
-                            !item.archived
-                        ? AppStatus.waiting
-                        : null,
+                    status: activities[item.id]?.status,
+                    statusLabel: activities[item.id]?.label(s),
                     meta: [
+                      ?activities[item.id]?.place(s, item),
                       labels[item.id] ??
                           workspaces[item.workspaceId] ??
                           item.workspaceId,

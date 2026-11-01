@@ -19,12 +19,12 @@ import '../ui/pickers.dart';
 import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
-import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
 import '../ui/verify_card.dart';
 import 'catalog_folds.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
+import 'session_activity.dart';
 import 'session_row_menu.dart';
 
 /// The conversations of the current computer: active or archived, by
@@ -299,6 +299,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     ];
     final groups = groupSessions(sessions, ws);
     final live = _canUseComputer(host);
+    // What each conversation is doing, as the computer reports it. A cached
+    // catalog's states wait for the catalog read next.
+    final activities = {
+      for (final item in sessions)
+        item.id: live && !host.catalogIsCached
+            ? sessionActivity(item, waiting: waiting)
+            : null,
+    };
     // Folded groups are remembered per computer; they start unfolded.
     final folds = ref.watch(catalogFoldsProvider);
     final computer = host.current?.address;
@@ -441,6 +449,16 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 child: WorkspaceGroupHeader(
                   name: group.label,
                   count: group.sessions.length,
+                  // Shown while the group is folded too.
+                  running: group.sessions
+                      .where((item) => activities[item.id]?.isRunning == true)
+                      .length,
+                  waiting: group.sessions
+                      .where(
+                        (item) =>
+                            activities[item.id] == SessionActivity.waiting,
+                      )
+                      .length,
                   worktreeCount: group.worktrees.length,
                   isWorktreeGroup: group.worktree,
                   toggleKey: ValueKey('catalog-group:${group.id}'),
@@ -476,26 +494,18 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                             s.untitledSession,
                           ),
                           agent: item.agent,
-                          // The catalog reports only whether a conversation
-                          // waits for the person, and only when the computer
-                          // observes it; the inbox adds what it read live.
-                          // Other states need the live state and are not
-                          // shown here.
-                          // 缓存目录的标记要等新读到的目录。
-                          status:
-                              live &&
-                                  !host.catalogIsCached &&
-                                  (item.pendingInteraction ||
-                                      waiting.contains(item.id)) &&
-                                  !item.archived
-                              ? AppStatus.waiting
-                              : null,
+                          // Needs you, running here, in a terminal or in
+                          // the Codex app: only what the computer reports,
+                          // with what the inbox read live.
+                          status: activities[item.id]?.status,
+                          statusLabel: activities[item.id]?.label(s),
                           worktreeName: item.worktree?.name,
                           worktreeDeleted: item.worktree?.status == 'deleted',
                           worktreeLabel: item.worktree == null
                               ? null
                               : worktreeLabel(item.worktree!, s),
                           meta: [
+                            ?activities[item.id]?.place(s, item),
                             if (item.gitBranch?.isNotEmpty == true)
                               item.gitBranch!,
                             displayTime(

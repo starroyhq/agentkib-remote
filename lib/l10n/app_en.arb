@@ -158,6 +158,66 @@
   "statusWaiting": "Needs you",
   "statusVerify": "Unverified",
   "statusIdle": "Idle",
+  "runningIn": "Running in {agent}",
+  "@runningIn": {
+    "description": "Status of a conversation whose turn runs in another app, such as Codex.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "inUseIn": "In use in {agent}",
+  "@inUseIn": {
+    "description": "Status of a conversation that another app, such as Codex, has open.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "quitToContinue": "Quit {agent} completely to continue here",
+  "@quitToContinue": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "terminalConnected": "Running in terminal · Connected",
+  "terminalBadge": "Terminal",
+  "inAgent": "In {agent}",
+  "@inAgent": {
+    "description": "Where a running turn runs, before a conversation's time, such as In Codex.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "inTerminal": "In terminal",
+  "groupRunning": "{n} running",
+  "@groupRunning": {
+    "description": "Running conversations, in one workspace heading.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "groupWaiting": "{n, plural, =1{1 needs you} other{{n} need you}}",
+  "@groupWaiting": {
+    "description": "Conversations waiting for the person, in one workspace heading.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "inProgress": "In progress",
+  "@inProgress": {
+    "description": "Inbox section listing the conversations that run now."
+  },
   "awaitingApproval": "Awaiting approval",
   "awaitingAnswer": "Awaiting answer",
   "awaitingPairing": "Awaiting approval",
