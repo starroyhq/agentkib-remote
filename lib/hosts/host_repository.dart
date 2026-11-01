@@ -964,8 +964,17 @@ class HostRepository extends ChangeNotifier {
   /// just now ([paired], or after one that had ended) belongs to no login
   /// until [_syncLogin] links it.
   Future<void> _remember({bool paired = false}) async {
-    final host = current, epoch = generation;
-    if (host == null) return;
+    final known = current, epoch = generation;
+    if (known == null) return;
+    // A computer known only by its address takes the name it reports. A name
+    // from the account, or one given before, stays.
+    final reported = reportedComputerName(access?.computerName);
+    final host =
+        reported != null &&
+            reported != known.name &&
+            known.name == Uri.tryParse(known.address)?.host
+        ? (current = known.copyWith(name: reported))
+        : known;
     final previous = saved
         .where((value) => value.address == host.address)
         .firstOrNull;
@@ -1256,6 +1265,25 @@ class HostRepository extends ChangeNotifier {
     _closeClient();
     super.dispose();
   }
+}
+
+/// [value] as a computer's name: whitespace collapsed, control characters
+/// removed and at most 64 characters, or null when nothing is left. Computers
+/// clean the name already; this keeps a stray value off the screen.
+String? reportedComputerName(String? value) {
+  if (value == null) return null;
+  final clean = value
+      .replaceAll(
+        RegExp(r'[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]'),
+        ' ',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (clean.isEmpty) return null;
+  final characters = clean.runes.toList();
+  return characters.length <= 64
+      ? clean
+      : String.fromCharCodes(characters.take(64)).trimRight();
 }
 
 /// The account's computers; the computers saved on this phone take their

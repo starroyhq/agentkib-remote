@@ -97,6 +97,14 @@ class Access extends WireModel {
   bool get experimentalEnabled => flag('experimentalEnabled');
   bool get historySearch => flag('historySearch');
   String? get historySearchScope => optionalString('historySearchScope');
+
+  /// The computer's name as its system settings show it. Computers send it
+  /// only to approved devices, and older computers not at all. A value that
+  /// is not text reads as absent rather than failing the access.
+  String? get computerName => switch (json['computerName']) {
+    final String name => name,
+    _ => null,
+  };
   DeviceAccess? get device => object('device', DeviceAccess.fromJson);
   PairingPending? get pending => object('pending', PairingPending.fromJson);
   DirectConnectionInfo? get directConnection =>
