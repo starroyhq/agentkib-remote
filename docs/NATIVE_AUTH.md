@@ -7,9 +7,9 @@
 
 | 接口 | 合同 |
 | --- | --- |
-| `GET /v1/auth/native/config?clientId=…` | `{nativePasswordAuth:true, signup:{enabled, requiresCode}}`，注册要求由后端现有政策派生 |
+| `GET /v1/auth/native/config?clientId=…` | `{nativePasswordAuth:true, signup:{enabled:true, requiresCode:false}}`；旧服务返回 `requiresCode:true` 时只提示服务需要更新 |
 | `POST /v1/auth/native/login` | `clientId, username, password, totp? / recoveryCode?`；成功为现有 `accessToken, refreshToken, expiresIn, account` |
-| `POST /v1/auth/native/signup` | `clientId, username, password, signupCode?`；201，令牌／账号加 `recoveryCodes` |
+| `POST /v1/auth/native/signup` | `clientId, username, password`；201，令牌／账号加 `recoveryCodes` |
 | `POST /v1/auth/native/reset` | `clientId, username, password, recoveryCode`；`{ok:true}`，完成后重新登录 |
 
 令牌刷新仍走 `/v1/auth/token`，存储键继续按 API origin 与 client ID 隔离，旧 mobile 刷新令牌无需迁移。原生入口拒绝 Origin、Cookie 和 Authorization；固定 client ID 不构成秘密，也不能由客户端选择会话权限。正式身份为 `agentkib-mobile-ios`／`agentkib-mobile-android`；开发身份加 `-dev`，仅测试后端显式启用时接受。
@@ -18,7 +18,7 @@
 
 ## 失败和敏感数据
 
-密码、邀请码、验证码和恢复码只存当前页面内存，退出或完成流程清理，不写诊断、日志或偏好设置。访问令牌留内存，刷新令牌进入系统安全存储，刷新结果不明时不重放旧令牌。
+密码、验证码和恢复码只存当前页面内存，退出或完成流程清理，不写诊断、日志或偏好设置。访问令牌留内存，刷新令牌进入系统安全存储，刷新结果不明时不重放旧令牌。
 
 登录、注册和重置不会自动重试。离页使未完成认证失效，迟到响应不能登录已退出的页面或覆盖其他账号。注册结果不明时账号可能已创建：使用刚设置的密码登录，再到安全设置显式重新生成恢复码，旧码会失效。重置结果不明时先尝试新密码登录，不重复提交一次性恢复码。
 
@@ -36,7 +36,7 @@ flutter test integration_test/native_auth_flow_test.dart --flavor dev \
   --dart-define-from-file=tool/beta/compile-only-defines.json -d <dedicated-device>
 ```
 
-账号集成使用真实后端路由、密码哈希、事务和临时内存数据库，测试原生注册→退出→登录→刷新→安全设置→恢复码重置→登录→退出。邀请码通过私有临时文件传递，停机删除。HTTPS smoke 同时验证原生密码登录与旧 Cookie／PKCE 兼容，保持严格 CA 与 hostname 校验。
+账号集成使用真实后端路由、密码哈希、事务和临时内存数据库，测试原生注册→退出→登录→刷新→安全设置→恢复码重置→登录→退出。默认不传注册策略配置即开放注册，新账号固定三台电脑配额；旧注册字段不能改变权限或配额。合成账号凭据通过私有临时文件传递，停机删除。HTTPS smoke 同时验证原生密码登录与旧 Cookie／PKCE 兼容，保持严格 CA 与 hostname 校验。
 
 完整 App 导航回归验证：从“我的”登录仍返回“我的”，注册恢复码不被账号身份变化导航抢先关闭；只有原身份失效／替换时才安全返回电脑页，迟到的旧导航不能覆盖新身份。独立审查发现的安全存储异常、HTTP 429 提示及入口导航问题均已补回归。
 
@@ -50,6 +50,6 @@ flutter test integration_test/native_auth_flow_test.dart --flavor dev \
 
 发布顺序为先部署后端移动会话适配及四个原生入口，再安装新版 App。此次后端修改仅保留本地，没有提交或部署。接口缺失时 App 显示账号服务需要更新，不跳转网页，也不将配置错误当成密码错误。
 
-正式构建使用 `prod` 与 `AGENTKIB_DEV=false`，默认 API 为 `https://api.agentkib.com`，不包含测试 CA。不需要账号网页的 `#/native` 入口即可完成新版登录。注册是否需要邀请码以部署后的服务端政策为准，本次没有修改注册政策。
+正式构建使用 `prod` 与 `AGENTKIB_DEV=false`，默认 API 为 `https://api.agentkib.com`，不包含测试 CA。不需要账号网页的 `#/native` 入口即可完成新版登录。账号注册固定开放，不需要邀请码；恢复码和电脑八位配对码保持各自用途。
 
 最终产物的 App 源码 SHA、组件版本及包归档 SHA-256、校验值、构建与设备验收记录随本地交付目录保存。当前组件使用 pub.dev `0.1.1`，构建元数据的 `AGENTKIB_GLASS_SHA` 记录其归档 SHA-256；旧产物身份以各自 manifest 为准。编译和签名成功不代表真实设备已安装或生产登录已验证。

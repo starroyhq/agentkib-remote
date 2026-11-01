@@ -50,10 +50,8 @@ bool? _signInResult;
 Future<AccountRepository> _mount(
   WidgetTester tester, {
   FutureOr<http.Response> Function(http.Request)? handler,
-  NativeAuthConfig policy = const NativeAuthConfig(
-    signupEnabled: true,
-    signupRequiresCode: true,
-  ),
+  NativeAuthConfig policy = const NativeAuthConfig(signupEnabled: true),
+  bool legacyRequiresCode = false,
   Object? configError,
   Locale locale = const Locale('en'),
   ThemeMode theme = ThemeMode.light,
@@ -68,7 +66,7 @@ Future<AccountRepository> _mount(
           'nativePasswordAuth': true,
           'signup': {
             'enabled': policy.signupEnabled,
-            'requiresCode': policy.signupRequiresCode,
+            'requiresCode': legacyRequiresCode,
           },
         });
       }
@@ -278,7 +276,6 @@ void main() {
       await _tap(tester, 'mode-signup');
       await _credentials(tester);
       await _enter(tester, 'confirm-password', 'different password');
-      await _enter(tester, 'signup-code', 'i' * 43);
       await _tap(tester, 'submit');
       expect(calls, 0);
       expect(
@@ -314,7 +311,6 @@ void main() {
     await _tap(tester, 'mode-signup');
     await _credentials(tester);
     await _enter(tester, 'confirm-password', _password);
-    await _enter(tester, 'signup-code', 'i' * 43);
     await _tap(tester, 'submit');
     expect(_key('recovery-codes'), findsOneWidget);
     expect(
@@ -344,7 +340,6 @@ void main() {
     await _tap(tester, 'mode-signup');
     await _credentials(tester);
     await _enter(tester, 'confirm-password', _password);
-    await _enter(tester, 'signup-code', 'i' * 43);
     await _tap(tester, 'submit');
     expect(calls, 1);
     final field = find.ancestor(
@@ -396,7 +391,6 @@ void main() {
     await _tap(tester, 'mode-signup');
     await _credentials(tester);
     await _enter(tester, 'confirm-password', _password);
-    await _enter(tester, 'signup-code', 'i' * 43);
     await _tap(tester, 'submit');
     expect(_key('recovery-codes'), findsOneWidget);
     await repository.logout();
@@ -429,11 +423,7 @@ void main() {
         await _tap(tester, 'mode-$mode');
         await _credentials(tester);
         await _enter(tester, 'confirm-password', _password);
-        await _enter(
-          tester,
-          mode == 'signup' ? 'signup-code' : 'recovery',
-          'r' * 43,
-        );
+        if (mode == 'reset') await _enter(tester, 'recovery', 'r' * 43);
         await _tap(tester, 'submit');
         expect(calls, 1);
         // The way back shows right below the result, not past the bottom.
@@ -504,15 +494,11 @@ void main() {
   });
 
   testWidgets(
-    'registration follows server policy without a fixed invitation requirement',
+    'registration accepts username and password without an invitation field',
     (tester) async {
       Map<String, Object?>? sent;
       await _mount(
         tester,
-        policy: const NativeAuthConfig(
-          signupEnabled: true,
-          signupRequiresCode: false,
-        ),
         handler: (request) {
           sent = Map<String, Object?>.from(jsonDecode(request.body) as Map);
           return _response({..._tokens(), 'recoveryCodes': _codes});
@@ -527,16 +513,32 @@ void main() {
     },
   );
 
+  testWidgets('legacy code-required service only shows an update notice', (
+    tester,
+  ) async {
+    var calls = 0;
+    await _mount(
+      tester,
+      legacyRequiresCode: true,
+      handler: (_) {
+        calls++;
+        return _response({});
+      },
+    );
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).serviceUpdate),
+      findsOneWidget,
+    );
+    expect(_key('signup-code'), findsNothing);
+    expect(_key('mode-signup'), findsNothing);
+    expect(_key('submit'), findsNothing);
+    expect(calls, 0);
+  });
+
   testWidgets('closed registration still permits login and password reset', (
     tester,
   ) async {
-    await _mount(
-      tester,
-      policy: const NativeAuthConfig(
-        signupEnabled: false,
-        signupRequiresCode: true,
-      ),
-    );
+    await _mount(tester, policy: const NativeAuthConfig(signupEnabled: false));
     expect(_key('mode-signup'), findsNothing);
     expect(_key('mode-reset'), findsOneWidget);
     expect(
@@ -622,7 +624,8 @@ void main() {
           tester.view.resetViewInsets();
           await tester.pumpAndSettle();
           await _tap(tester, 'mode-signup');
-          await tester.ensureVisible(_key('signup-code'));
+          await tester.ensureVisible(_key('confirm-password'));
+          expect(_key('signup-code'), findsNothing);
           expect(tester.takeException(), isNull);
           await _tap(tester, 'mode-login');
           await _tap(tester, 'mode-reset');

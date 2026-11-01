@@ -150,7 +150,7 @@ test('isolated HTTPS site, native password login, legacy PKCE, host pairing and 
   const nativeConfig = await api(`/v1/auth/native/config?clientId=${clientId}`);
   assert.equal(nativeConfig.status, 200);
   assert.deepEqual(JSON.parse(nativeConfig.text), {
-    nativePasswordAuth: true, signup: { enabled: true, requiresCode: true },
+    nativePasswordAuth: true, signup: { enabled: true, requiresCode: false },
   });
   const passwordLogin = await api('/v1/auth/native/login', {
     method: 'POST', headers: nativeHeaders,

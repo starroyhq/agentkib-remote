@@ -5,19 +5,19 @@
 
 ## 0.2.1 原生账号增量
 
-新增 `GET /v1/auth/native/config` 和 `POST /v1/auth/native/login|signup|reset`。准确契约、客户端行为与部署顺序见 [原生账号改造](NATIVE_AUTH.md)。注册能力与实际注册校验共用服务端政策，未更改邀请码要求。原生注册／恢复码登录直接在同一事务签发 mobile 会话，不创建网页会话；拒绝网页 Origin、Cookie 及混入的 Authorization。
+新增 `GET /v1/auth/native/config` 和 `POST /v1/auth/native/login|signup|reset`。准确契约、客户端行为与部署顺序见 [原生账号改造](NATIVE_AUTH.md)。当前注册固定开放，新账号默认三台电脑配额；不再保留注册邀请码。原生注册／恢复码登录直接在同一事务签发 mobile 会话，不创建网页会话；拒绝网页 Origin、Cookie 及混入的 Authorization。
 
 复用下述 mobile 身份、刷新和权限适配，不新增数据库迁移。现有反代 `/v1/auth/*` 路径覆盖新接口。后端账号测试 30 项通过；临时 PostgreSQL 与真实桌面服务检查 75 项中 73 通过、2 个可选网关／frp 检查跳过。证据见后端 `docs/acceptance/2026-10-10-native-password-accounts-local.md`。部署后仍需验证实体手机的原生表单、密码自动填充、安全存储与敏感操作重新认证。
 
 ## 保留的旧移动 PKCE 与共享身份适配
 
 - `POST /v1/auth/native/authorize`：浏览器 Cookie + Origin + 近期认证签发2分钟有效的单次code，绑定clientId、完整回调、state和S256 PKCE。
-- `/#/native`：四语言授权入口；账号网页负责登录、现有注册策略和密码恢复。
+- `/#/native`：四语言授权入口；账号网页负责登录、开放注册和密码恢复。
 - `POST /v1/auth/token`：沿用camelCase JSON。手机兑换/刷新要求注册的clientId；不把本服务假定为OIDC discovery或标准OAuth表单endpoint。
 - 正式clientId：`agentkib-mobile-ios`、`agentkib-mobile-android`，唯一回调 `com.agentkib.mobile://auth/callback`。
 - 开发clientId各加`-dev`，回调 `com.agentkib.mobile.dev://auth/callback`。只有独立环境同时开启 `RELAY_ACCOUNT_MOBILE_DEVELOPMENT=1` 与网页构建 `AGENTKIB_ACCOUNT_MOBILE_DEVELOPMENT=1` 才可使用，默认关闭。
 - 新增`mobile`登录会话与clientId。手机可管理账号和撤销电脑，但不能登记、认领电脑、获取设备证书或把账号登录当远控配对。
-- 使用既有JSONB record，不变更SQL schema版本、配额、支付或邀请码政策。旧桌面回环PKCE与无clientId的桌面刷新保持兼容。
+- 此处旧移动身份适配使用既有JSONB record，不变更SQL schema版本、配额或支付。旧桌面回环PKCE与无clientId的桌面刷新保持兼容。
 
 ## 本地改动范围
 

@@ -6,6 +6,7 @@ import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 class _MemorySecrets implements SecretStore {
   final values = <String, String>{};
@@ -17,9 +18,7 @@ class _MemorySecrets implements SecretStore {
   Future<void> delete(String key) async => values.remove(key);
 }
 
-Future<({Uri origin, Map credentials})> _backend([
-  String mode = 'invite',
-]) async {
+Future<({Uri origin, Map credentials})> _backend() async {
   final source = Platform.environment['AGENTKIB_BACKEND_SOURCE'];
   if (source == null || source.isEmpty) {
     fail(
@@ -29,7 +28,6 @@ Future<({Uri origin, Map credentials})> _backend([
   final process = await Process.start('node', [
     'tool/integration_account/start.mjs',
     source,
-    mode,
   ]);
   final output = StreamIterator(
     process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
@@ -58,9 +56,60 @@ Future<({Uri origin, Map credentials})> _backend([
 
 void main() {
   test(
-    'open signup and shared computer names against the real backend',
+    'obsolete signup fields cannot change quota or mobile permissions',
     () async {
-      final backend = await _backend('open');
+      final backend = await _backend();
+      final client = http.Client();
+      addTearDown(client.close);
+      final response = await client.post(
+        backend.origin.resolve('/v1/auth/native/signup'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'clientId': 'agentkib-remote-ios-dev',
+          'username': 'synthetic_legacy',
+          'password': 'Synthetic legacy field phrase 642!',
+          'signupCode': 'obsolete-field-is-not-a-credential',
+          'deviceLimit': 999,
+          'kind': 'desktop',
+        }),
+      );
+      expect(response.statusCode, 201);
+      final data = jsonDecode(response.body) as Map;
+      expect((data['account'] as Map)['deviceLimit'], 3);
+      final headers = {
+        'content-type': 'application/json',
+        'authorization': 'Bearer ${data['accessToken']}',
+      };
+      final sessions = await client.get(
+        backend.origin.resolve('/v1/account/sessions'),
+        headers: headers,
+      );
+      expect(sessions.statusCode, 200);
+      expect(
+        ((jsonDecode(sessions.body) as Map)['sessions'] as List).single['kind'],
+        'mobile',
+      );
+      final registration = await client.post(
+        backend.origin.resolve('/v1/account/devices'),
+        headers: headers,
+        body: jsonEncode({
+          'registrationId': 'synthetic_registration_123',
+          'credential': 'c' * 43,
+        }),
+      );
+      expect(registration.statusCode, 403);
+      expect(
+        (jsonDecode(registration.body) as Map)['error'],
+        'desktop_session_required',
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'default open signup and shared computer names against the real backend',
+    () async {
+      final backend = await _backend();
       final config = AppConfig(
         development: true,
         apiOrigin: backend.origin,
@@ -77,7 +126,7 @@ void main() {
       }
 
       final newcomer = repository();
-      expect((await newcomer.nativeAuthConfig()).signupRequiresCode, isFalse);
+      expect((await newcomer.nativeAuthConfig()).signupEnabled, isTrue);
       await newcomer.signup(
         username: 'synthetic_open',
         password: 'Synthetic open registration phrase 319!',
@@ -147,7 +196,7 @@ void main() {
     'native signup, login, rotation, security, recovery reset and logout against real backend',
     () async {
       final backend = await _backend();
-      final origin = backend.origin, credentials = backend.credentials;
+      final origin = backend.origin;
       final store = _MemorySecrets();
       final config = AppConfig(
         development: true,
@@ -159,11 +208,9 @@ void main() {
       addTearDown(first.dispose);
       final policy = await first.nativeAuthConfig();
       expect(policy.signupEnabled, true);
-      expect(policy.signupRequiresCode, true);
       final recoveryCodes = await first.signup(
         username: 'synthetic_mobile',
         password: 'Synthetic integration phrase 842!',
-        signupCode: credentials['signupCode'] as String,
       );
       expect(recoveryCodes.length, 10);
       expect(first.profile!.username, 'synthetic_mobile');

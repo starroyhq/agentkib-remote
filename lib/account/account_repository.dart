@@ -18,11 +18,8 @@ class AccountException implements Exception {
 }
 
 class NativeAuthConfig {
-  const NativeAuthConfig({
-    required this.signupEnabled,
-    required this.signupRequiresCode,
-  });
-  final bool signupEnabled, signupRequiresCode;
+  const NativeAuthConfig({required this.signupEnabled});
+  final bool signupEnabled;
 }
 
 class AccountProfile {
@@ -244,16 +241,14 @@ class AccountRepository extends ChangeNotifier {
       rethrow;
     }
     final signup = data['signup'];
+    // Registration is open; services that still require a code must update.
     if (data['nativePasswordAuth'] != true ||
         signup is! Map ||
         signup['enabled'] is! bool ||
-        signup['requiresCode'] is! bool) {
+        signup['requiresCode'] != false) {
       throw const AccountException('native_auth_unavailable');
     }
-    return NativeAuthConfig(
-      signupEnabled: signup['enabled'] as bool,
-      signupRequiresCode: signup['requiresCode'] as bool,
-    );
+    return NativeAuthConfig(signupEnabled: signup['enabled'] as bool);
   }
 
   Future<void> login({
@@ -286,7 +281,6 @@ class AccountRepository extends ChangeNotifier {
   Future<List<String>> signup({
     required String username,
     required String password,
-    String? signupCode,
   }) => _authenticate((generation) async {
     final data = await _nativeRequest(
       'POST',
@@ -295,8 +289,6 @@ class AccountRepository extends ChangeNotifier {
         'clientId': config.clientId,
         'username': username,
         'password': password,
-        if (signupCode != null && signupCode.isNotEmpty)
-          'signupCode': signupCode,
       },
     );
     // A successful registration may already exist even when the response is

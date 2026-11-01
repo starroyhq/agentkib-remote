@@ -59,7 +59,7 @@ class _Account extends AccountRepository {
 
   @override
   Future<NativeAuthConfig> nativeAuthConfig() async =>
-      const NativeAuthConfig(signupEnabled: true, signupRequiresCode: true);
+      const NativeAuthConfig(signupEnabled: true);
 
   @override
   Future<Json> mutate(
