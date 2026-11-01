@@ -1147,5 +1147,14 @@
   "sendWhileRunningQueue": "Send when this turn ends",
   "sendWhileRunningSteer": "Insert into current turn",
   "queuedByDefault": "Queued for when this turn ends. Hold send to insert into the current turn instead",
-  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead"
+  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead",
+  "computerNameHint": "Use 1–64 characters. This name is shared across your account; duplicates receive a number automatically.",
+  "computerRenamed": "Computer renamed to {name}",
+  "@computerRenamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

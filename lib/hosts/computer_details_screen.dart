@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
@@ -38,7 +39,7 @@ class ComputerDetailsScreen extends ConsumerWidget {
           children: [
             AppPageHeader(
               title: s.computerDetails,
-              detail: current?.name,
+              detail: current == null ? null : context.computerName(current),
               actions: (_) => [
                 if (current != null)
                   LiquidGlassAction(
@@ -98,6 +99,8 @@ class _Details extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
+    final account = AccountComputerNames.of(context);
+    final accountDevice = account?.computerAt(computer.address);
     final access = host.access, device = access?.device;
     final approved = access?.approved == true;
     final connection = computerConnection(host);
@@ -137,7 +140,7 @@ class _Details extends StatelessWidget {
                   Semantics(
                     header: true,
                     child: Text(
-                      computer.name,
+                      context.computerName(computer),
                       style: AppText.largeTitle.copyWith(
                         fontSize: 26,
                         color: colors.textPrimary,
@@ -186,6 +189,19 @@ class _Details extends StatelessWidget {
         AppGroup(
           header: s.connectionInfo,
           children: [
+            SettingsRow(
+              icon: Icons.computer,
+              label: s.computerName,
+              value: context.computerName(computer),
+              onTap:
+                  account != null &&
+                      accountDevice != null &&
+                      accountDevice.renamable &&
+                      !account.busy &&
+                      !account.uncertain
+                  ? () => renameAccountDevice(context, account, accountDevice)
+                  : null,
+            ),
             _InfoRow(
               label: s.address,
               value: computer.address,

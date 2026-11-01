@@ -726,5 +726,7 @@
   "sendWhileRunningQueue": "本轮结束后发送",
   "sendWhileRunningSteer": "插入当前轮次",
   "queuedByDefault": "已加入队列，本轮结束后发送。长按发送可改为插入当前轮次",
-  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列"
+  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列",
+  "computerNameHint": "请输入 1–64 个字符。名称会同步到账号内的设备；重名时自动添加序号。",
+  "computerRenamed": "电脑已重命名为 {name}"
 }

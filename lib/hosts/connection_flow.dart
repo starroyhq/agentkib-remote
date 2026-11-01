@@ -4,6 +4,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../account/computer_names.dart';
 import '../account/account_scope.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
@@ -123,7 +124,8 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
       }
       cancelConnectionFlow();
       // The toast sits on the root overlay, above the inbox it leads to.
-      final name = host.current?.name;
+      final computer = host.current;
+      final name = computer == null ? null : context.computerName(computer);
       if (name != null) {
         showAppToast(context, context.strings.connectedTo(name));
       }
@@ -270,7 +272,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
               children: [
                 ComputerRow(
                   key: const ValueKey('current-computer'),
-                  name: computer.name,
+                  name: context.computerName(computer),
                   tone: connection.tone,
                   state: connection.label(context),
                   detail: access?.device?.name,
@@ -297,7 +299,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
               const SizedBox(height: 12),
               Text(
                 host.connecting
-                    ? s.connectingComputer(computer.name)
+                    ? s.connectingComputer(context.computerName(computer))
                     : s.computerConnectionUnavailable,
                 style: AppText.rowSubtitle.copyWith(
                   color: colors.textSecondary,
@@ -353,7 +355,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
             children: [
               ComputerRow(
                 key: const ValueKey('pairing-computer'),
-                name: computer.name,
+                name: context.computerName(computer),
                 tone: pending ? StatusTone.waiting : StatusTone.neutral,
                 state: host.busy
                     ? s.connecting

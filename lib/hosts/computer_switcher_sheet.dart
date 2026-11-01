@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
+import '../account/computer_names.dart';
 import '../account/account_repository.dart';
 import '../account/account_strings.dart';
+import '../account/account_scope.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
@@ -71,7 +73,9 @@ class CurrentComputerSwitcher extends StatelessWidget {
       alignment: AlignmentDirectional.centerStart,
       child: ComputerSwitcher(
         key: const ValueKey('computer-switcher'),
-        name: current?.name ?? context.strings.noComputer,
+        name: current == null
+            ? context.strings.noComputer
+            : context.computerName(current),
         connection: current == null
             ? ComputerConnection.offline
             : computerConnection(host),
@@ -95,7 +99,10 @@ Future<ComputerChoice?> showComputerSwitcher(
 }) => showAppSheet<ComputerChoice>(
   context,
   title: context.strings.switchComputer,
-  builder: (_) => _SwitcherSheet(host: host, account: account),
+  builder: (_) => ListenableBuilder(
+    listenable: account,
+    builder: (_, _) => _SwitcherSheet(host: host, account: account),
+  ),
 );
 
 class _SwitcherSheet extends StatefulWidget {
@@ -108,6 +115,7 @@ class _SwitcherSheet extends StatefulWidget {
 }
 
 class _SwitcherSheetState extends State<_SwitcherSheet> {
+  late final _identity = AccountIdentity(widget.account);
   late final Future<List<AccountDevice>>? _devices =
       widget.account.profile == null ? null : widget.account.devices();
 
@@ -147,13 +155,18 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
           builder: (context, snapshot) {
             final known = {current?.address, ...others.map((v) => v.address)};
             final devices = [
-              for (final device in snapshot.data ?? const <AccountDevice>[])
+              for (final device
+                  in !_identity.valid
+                      ? const <AccountDevice>[]
+                      : widget.account.hasDeviceDirectory
+                      ? widget.account.cachedDevices
+                      : snapshot.data ?? const <AccountDevice>[])
                 if (!known.contains(device.connectionUri?.origin)) device,
             ];
             final rows = [
               if (current != null)
                 ComputerRow(
-                  name: current.name,
+                  name: context.computerName(current),
                   tone: computerConnection(host).tone,
                   state: computerConnection(host).label(context),
                   detail: s.current,
@@ -161,7 +174,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 ),
               for (final saved in others)
                 ComputerRow(
-                  name: saved.name,
+                  name: context.computerName(saved),
                   tone: StatusTone.neutral,
                   state: s.paired,
                   detail: saved.address,

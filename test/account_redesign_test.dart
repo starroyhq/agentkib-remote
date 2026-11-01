@@ -86,7 +86,7 @@ class _Account extends AccountRepository {
   }
 
   @override
-  Future<void> refresh() async {}
+  Future<void> refresh({bool includeDevices = false}) async {}
 
   @override
   Future<List<Json>> sessions() async => sessionList;

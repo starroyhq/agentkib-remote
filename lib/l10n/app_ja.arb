@@ -726,5 +726,7 @@
   "sendWhileRunningQueue": "このターンの終了後に送信",
   "sendWhileRunningSteer": "現在のターンに挿入",
   "queuedByDefault": "キューに追加しました。このターンの終了後に送信します。送信を長押しすると現在のターンに挿入できます",
-  "steeredByDefault": "現在のターンに挿入しました。送信を長押しするとキューに追加できます"
+  "steeredByDefault": "現在のターンに挿入しました。送信を長押しするとキューに追加できます",
+  "computerNameHint": "1～64 文字で入力してください。名前はアカウント内で共有され、同名の場合は番号が付きます。",
+  "computerRenamed": "コンピュータ名を {name} に変更しました"
 }

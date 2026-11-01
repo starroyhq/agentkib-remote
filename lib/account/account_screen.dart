@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'computer_names.dart';
+
 import '../core/diagnostics.dart';
 import '../core/providers.dart';
 import '../hosts/computer_details_screen.dart';
@@ -34,6 +36,8 @@ import 'auth_screen.dart';
 import 'factor_fields.dart';
 import 'recovery_codes_sheet.dart';
 import '../ui/tokens.dart';
+
+export 'computer_names.dart' show renameAccountDevice;
 
 /// Asks for the password and, when two-step verification is on, a second
 /// factor, then re-verifies the account before a sensitive change. Returns
@@ -68,36 +72,6 @@ Future<bool> verifyAccount(
   return verified && scope.valid;
 }
 
-/// Asks for a new name for an account computer and saves it. Returns
-/// whether the account service took a new name.
-Future<bool> renameAccountDevice(
-  BuildContext context,
-  AccountRepository repository,
-  AccountDevice device, {
-  AccountIdentity? identity,
-}) async {
-  final scope = identity ?? AccountIdentity(repository);
-  if (!scope.valid || !device.renamable) return false;
-  final s = context.strings;
-  final fields = await accountInputDialog(context, scope, s.renameComputer, [
-    InputField(
-      'name',
-      s.computerName,
-      required: true,
-      initial: device.name ?? '',
-      maxLength: AccountDevice.maxNameLength,
-    ),
-  ]);
-  if (fields == null || !context.mounted || !scope.valid) return false;
-  final name = fields['name']!.trim();
-  if (name == device.name) return false;
-  final renamed = await perform(
-    context,
-    () => repository.renameDevice(device.id, name),
-  );
-  return renamed != null && scope.valid;
-}
-
 /// The "Me" tab: the account, the computers this phone knows, account
 /// settings, preferences and support.
 class AccountScreen extends ConsumerStatefulWidget {
@@ -117,6 +91,21 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
 
   @override
   String get flowPath => AccountScreen.path;
+
+  Future<void> _refreshComputers() async {
+    final account = ref.read(accountProvider);
+    if (account.profile == null || account.busy) return;
+    final identity = AccountIdentity(account);
+    final refreshed = await perform(context, () async {
+      await account.refresh(includeDevices: true);
+      return true;
+    });
+    if (refreshed == true && mounted && identity.valid) {
+      setState(() {
+        _devices = Future.value(account.cachedDevices);
+      });
+    }
+  }
 
   /// Removes an account computer, after confirming and verifying the
   /// account. Disconnects when it is the current computer.
@@ -181,7 +170,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     }
     final profile = account.profile;
     final version = ref.watch(diagnosticsProvider).buildInfo.appVersion;
-    return ListView(
+    final content = ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
         AppSpace.gutter,
         0,
@@ -197,9 +187,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         if (account.error != null)
           ErrorNotice(
             account.error!,
-            retry: profile == null
-                ? null
-                : () => perform(context, account.refresh),
+            retry: profile == null ? null : _refreshComputers,
           ),
         if (preferences.error != null) ErrorNotice(preferences.error!),
         if (account.uncertain) ErrorNotice(s.uncertain),
@@ -207,6 +195,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         const SizedBox(height: AppSpace.section),
         _ComputersSection(
           host: host,
+          account: account,
           devices: identity.valid ? _devices : null,
           onConnectNew: host.busy ? null : connectByScan,
           onConnect: (address, {name, fromAccount = false}) => connectTo(
@@ -358,6 +347,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         ],
       ],
     );
+    return RefreshIndicator(onRefresh: _refreshComputers, child: content);
   }
 }
 
@@ -509,6 +499,7 @@ enum _DeviceAction { rename, revoke }
 class _ComputersSection extends StatelessWidget {
   const _ComputersSection({
     required this.host,
+    required this.account,
     required this.devices,
     required this.onConnectNew,
     required this.onConnect,
@@ -516,6 +507,7 @@ class _ComputersSection extends StatelessWidget {
     required this.onRename,
   });
   final HostRepository host;
+  final AccountRepository account;
   final Future<List<AccountDevice>>? devices;
   final VoidCallback? onConnectNew;
   final _Connect onConnect;
@@ -576,11 +568,15 @@ class _ComputersSection extends StatelessWidget {
           ],
         ),
         FutureBuilder<List<AccountDevice>>(
+          key: ValueKey((account.identityGeneration, account.profile?.id)),
           future: devices,
           builder: (context, snapshot) {
             final known = {current?.address, ...others.map((v) => v.address)};
             final accountDevices = [
-              for (final device in snapshot.data ?? const <AccountDevice>[])
+              for (final device
+                  in account.hasDeviceDirectory
+                      ? account.cachedDevices
+                      : snapshot.data ?? const <AccountDevice>[])
                 if (!known.contains(device.connectionUri?.origin)) device,
             ];
             final connection = computerConnection(host);
@@ -589,7 +585,7 @@ class _ComputersSection extends StatelessWidget {
               if (current != null)
                 ComputerRow(
                   key: const ValueKey('account-current-computer'),
-                  name: current.name,
+                  name: context.computerName(current),
                   tone: connection.tone,
                   state:
                       access != null &&
@@ -600,19 +596,33 @@ class _ComputersSection extends StatelessWidget {
                       : connection.label(context),
                   detail: s.current,
                   selected: true,
-                  trailing: Icon(
-                    Icons.chevron_right,
-                    size: AppIconSize.small,
-                    color: colors.textTertiary,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (account.computerAt(current.address)
+                          case final device?)
+                        RenameComputerButton(account: account, device: device),
+                      Icon(
+                        Icons.chevron_right,
+                        size: AppIconSize.small,
+                        color: colors.textTertiary,
+                      ),
+                    ],
                   ),
                   onTap: () => context.push(ComputerDetailsScreen.path),
                 ),
               for (final saved in others)
                 ComputerRow(
-                  name: saved.name,
+                  name: context.computerName(saved),
                   tone: StatusTone.neutral,
                   state: s.paired,
                   detail: saved.address,
+                  trailing: account.computerAt(saved.address) != null
+                      ? RenameComputerButton(
+                          account: account,
+                          device: account.computerAt(saved.address)!,
+                        )
+                      : null,
                   onTap: host.busy
                       ? null
                       : () => onConnect(saved.address, name: saved.name),

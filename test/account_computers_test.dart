@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/about_screen.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
@@ -12,6 +14,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
 
@@ -38,6 +42,8 @@ Future<({HostRepository host, _Client? client})> _mount(
   Access? access,
   double scale = 1,
   Size size = const Size(390, 844),
+  AccountRepository? accountRepository,
+  String address = 'https://synthetic.example.test',
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -56,10 +62,10 @@ Future<({HostRepository host, _Client? client})> _mount(
     },
   );
   if (connected) {
-    await host.connect('https://synthetic.example.test', name: 'Studio');
+    await host.connect(address, name: 'Studio');
   }
-  final account = _Account();
-  if (signedIn) {
+  final account = accountRepository ?? _Account();
+  if (signedIn && account.profile == null) {
     account.profile = const AccountProfile(
       id: 'synthetic',
       username: 'tester',
@@ -105,6 +111,144 @@ Future<void> _scrollTo(WidgetTester tester, Finder target, Type page) async {
 }
 
 void main() {
+  testWidgets('paired cloud computer can be renamed from Me and details', (
+    tester,
+  ) async {
+    const id = '0123456789abcdef0123456789abcdef';
+    const address = 'https://$id.control.remote.agentkib.com';
+    var cloudName = 'Cloud Studio', patches = 0;
+    var loseNextPatch = false;
+    final account = AccountRepository(
+      config: AppConfig.environment(),
+      store: MemorySecrets(),
+      client: MockClient((request) async {
+        final descriptor = {
+          'deviceId': id,
+          'controlHost': '$id.control.remote.agentkib.com',
+          'name': cloudName,
+          'online': true,
+        };
+        Object value;
+        if (request.url.path == '/v1/auth/native/login') {
+          value = {
+            'accessToken': 'a' * 43,
+            'refreshToken': 'r' * 43,
+            'expiresIn': 600,
+            'account': {
+              'id': 'synthetic',
+              'username': 'tester',
+              'deviceCount': 1,
+              'deviceLimit': 3,
+              'totpEnabled': false,
+            },
+          };
+        } else if (request.method == 'PATCH') {
+          patches++;
+          cloudName = '${(jsonDecode(request.body) as Map)['name']} (2)';
+          if (loseNextPatch) {
+            loseNextPatch = false;
+            throw http.ClientException('Synthetic lost rename response');
+          }
+          value = {...descriptor, 'name': cloudName};
+        } else if (request.url.path == '/v1/account') {
+          value = {
+            'id': 'synthetic',
+            'username': 'tester',
+            'deviceCount': 1,
+            'deviceLimit': 3,
+            'totpEnabled': false,
+          };
+        } else {
+          value = {
+            'devices': [descriptor],
+          };
+        }
+        return http.Response(
+          jsonEncode(value),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    await account.login(username: 'tester', password: 'Synthetic phrase 749!');
+    final mounted = await _mount(
+      tester,
+      accountRepository: account,
+      address: address,
+    );
+    expect(find.text('Cloud Studio'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('rename-computer-$id')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Work');
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Work (2)'), findsOneWidget);
+    expect(mounted.host.current!.name, 'Studio');
+    expect(mounted.host.saved.single.name, 'Studio');
+    loseNextPatch = true;
+    await tester.tap(find.byKey(const ValueKey('rename-computer-$id')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Unconfirmed');
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
+    expect(account.uncertain, isTrue);
+    await account.devices();
+    await tester.pumpAndSettle();
+    expect(find.text('Unconfirmed (2)'), findsOneWidget);
+    expect(account.uncertain, isTrue);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('rename-computer-$id')))
+          .onPressed,
+      isNull,
+    );
+    await tester.drag(find.byType(ListView).first, const Offset(0, 500));
+    await tester.pumpAndSettle();
+    expect(account.uncertain, isFalse);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('rename-computer-$id')))
+          .onPressed,
+      isNotNull,
+    );
+    expect(patches, 2);
+    loseNextPatch = true;
+    await tester.tap(find.byKey(const ValueKey('rename-computer-$id')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Read back');
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
+    expect(account.uncertain, isTrue);
+    await tester.tap(find.byKey(const ValueKey('error-refresh')).first);
+    await tester.pumpAndSettle();
+    expect(account.uncertain, isFalse);
+    expect(find.text('Read back (2)'), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('rename-computer-$id')))
+          .onPressed,
+      isNotNull,
+    );
+    expect(patches, 3);
+    await tester.tap(find.byKey(const ValueKey('account-current-computer')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Computer name'));
+    await tester.tap(find.text('Computer name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Desk');
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Desk (2)'), findsWidgets);
+    expect(patches, 4);
+    await account.forgetLocalLogin();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Account').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Desk (2)'), findsNothing);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Me groups the account, computers, preferences and support', (
     tester,
   ) async {

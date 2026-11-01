@@ -142,6 +142,17 @@ class AccountRepository extends ChangeNotifier {
   int _sessionGeneration = 0;
   int _operationTicket = 0;
   int? _authenticationGeneration;
+  List<AccountDevice> _devices = const [];
+  bool hasDeviceDirectory = false;
+  int _deviceRead = 0;
+  int _deviceMutation = 0;
+  List<AccountDevice> get cachedDevices => List.unmodifiable(_devices);
+
+  AccountDevice? computerAt(String address) => profile == null
+      ? null
+      : _devices
+            .where((device) => device.connectionUri?.origin == address)
+            .firstOrNull;
 
   /// Binds UI dialogs and private snapshots across even same-account relogins.
   int get identityGeneration => _generation;
@@ -414,7 +425,7 @@ class AccountRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> refresh() => _run(() async {
+  Future<void> refresh({bool includeDevices = false}) => _run(() async {
     final generation = _generation;
     final next = AccountProfile.fromJson(await _request('GET', '/v1/account'));
     _checkIdentity(generation);
@@ -422,14 +433,32 @@ class AccountRepository extends ChangeNotifier {
       await _clear();
       throw const AccountException('identity_changed');
     }
+    // Explicit computer refresh keeps edits blocked until both management
+    // reads finish, including after a PATCH whose response was lost.
+    if (includeDevices) {
+      await devices();
+      _checkIdentity(generation);
+    }
     profile = next;
     uncertain = false;
   });
 
-  Future<List<AccountDevice>> devices() async => (await _list(
-    '/v1/account/devices',
-    'devices',
-  )).map(AccountDevice.fromJson).toList();
+  Future<List<AccountDevice>> devices() async {
+    final generation = _generation;
+    final read = ++_deviceRead, mutation = _deviceMutation;
+    final result = (await _list(
+      '/v1/account/devices',
+      'devices',
+    )).map(AccountDevice.fromJson).toList();
+    _checkIdentity(generation);
+    // A directory read started before a rename must not restore the old label.
+    if (read == _deviceRead && mutation == _deviceMutation) {
+      _devices = result;
+      hasDeviceDirectory = true;
+      _changed();
+    }
+    return cachedDevices;
+  }
 
   /// Renames an account computer. The service cleans the name and may add
   /// " (2)" and so on; the result carries the final name.
@@ -437,13 +466,44 @@ class AccountRepository extends ChangeNotifier {
     if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
       throw ArgumentError('Invalid account device');
     }
-    final result = await mutate('/v1/account/devices/$id', {
-      'name': name,
-    }, 'PATCH');
-    if (result['deviceId'] != id) {
-      throw const AccountException('response_unknown');
-    }
-    return AccountDevice.fromJson(result);
+    if (uncertain) throw const AccountException('outcome_unconfirmed');
+    return _run(() async {
+      final generation = _generation;
+      ++_deviceMutation;
+      try {
+        final existing = _devices
+            .where((device) => device.id == id)
+            .firstOrNull;
+        final response = await _request(
+          'PATCH',
+          '/v1/account/devices/$id',
+          body: {'name': name},
+        );
+        if (response['deviceId'] != id ||
+            response['name'] is! String ||
+            response['controlHost'] is! String) {
+          throw const AccountException('response_unknown', uncertain: true);
+        }
+        final result = AccountDevice.fromJson({
+          'online': existing?.online ?? false,
+          'revoked': existing?.revoked ?? false,
+          'lastSeenAt': existing?.lastSeenAt,
+          ...response,
+        });
+        _checkIdentity(generation);
+        if (result.id != id || !result.renamable || result.name == null) {
+          throw const AccountException('response_unknown', uncertain: true);
+        }
+        _devices = [
+          for (final device in _devices) device.id == id ? result : device,
+          if (!_devices.any((device) => device.id == id)) result,
+        ];
+        return result;
+      } finally {
+        // Also invalidate reads started while the mutation was in flight.
+        if (generation == _generation) ++_deviceMutation;
+      }
+    });
   }
 
   Future<List<Json>> sessions() => _list('/v1/account/sessions', 'sessions');
@@ -734,6 +794,10 @@ class AccountRepository extends ChangeNotifier {
     _accessToken = null;
     _refreshToken = null;
     profile = null;
+    _devices = const [];
+    hasDeviceDirectory = false;
+    ++_deviceRead;
+    ++_deviceMutation;
     _expiresAt = DateTime.fromMillisecondsSinceEpoch(0);
     uncertain = false;
     error = null;
