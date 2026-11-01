@@ -204,6 +204,10 @@ class ConversationHistory {
   String? _historyCacheEpoch;
   int _generation = 0;
   String? nextCursor;
+
+  /// The page [nextCursor] came from. An older page goes right before it, so
+  /// pages read after [restartPaging] fill the space up to what is shown.
+  List<String> _cursorPage = const [];
   List<String> warnings = const [];
   List<ConversationItem> get items => _items;
   int get generation => _generation;
@@ -215,6 +219,7 @@ class ConversationHistory {
     _coverage = NativeHistoryCoverage();
     _historyCacheEpoch = null;
     nextCursor = null;
+    _cursorPage = const [];
     warnings = const [];
   }
 
@@ -285,11 +290,25 @@ class ConversationHistory {
         page.events,
         older: older,
         preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
+        beforeItemIds: older ? _cursorPage : const [],
       ),
       _coverage,
     );
-    if (older || empty || nextCursor == null) nextCursor = page.nextCursor;
+    if (older || empty || nextCursor == null) {
+      nextCursor = page.nextCursor;
+      _cursorPage = [for (final item in page.events) item.id];
+    }
     warnings = List.unmodifiable({...warnings, ...page.warnings});
+    return true;
+  }
+
+  /// Merges [latest], the newest page read just now, and pages on from its
+  /// cursor: the computer keeps a cursor only for a while, so the one from an
+  /// earlier read may be gone. Returns false when [generation] is stale.
+  bool restartPaging(ConversationEventPage latest, {required int generation}) {
+    if (!mergePage(latest, generation: generation)) return false;
+    nextCursor = latest.nextCursor;
+    _cursorPage = [for (final item in latest.events) item.id];
     return true;
   }
 }

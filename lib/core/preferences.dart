@@ -14,10 +14,11 @@ class Preferences extends ChangeNotifier {
   bool reduceTransparency = false;
   bool reduceMotion = false;
 
-  /// What the send button does while the agent is running: `queue` sends the
-  /// message when the turn ends, `steer` adds it to the running turn. A long
-  /// press offers both.
-  String sendWhileRunning = 'queue';
+  /// What the send button does while the agent is running: `steer`, the
+  /// default, adds the message to the running turn, so the agent takes it at
+  /// its next step; `queue` sends it when the turn ends. A long press offers
+  /// both.
+  String sendWhileRunning = 'steer';
   static const sendModes = ['queue', 'steer'];
   Future<void> initialize() async {
     final revision = _revision;
@@ -34,7 +35,7 @@ class Preferences extends ChangeNotifier {
       reduceTransparency = store.getBool('opaque') ?? false;
       reduceMotion = store.getBool('reduceMotion') ?? false;
       final mode = store.getString('sendWhileRunning');
-      sendWhileRunning = sendModes.contains(mode) ? mode! : 'queue';
+      sendWhileRunning = sendModes.contains(mode) ? mode! : 'steer';
       notifyListeners();
     } catch (e) {
       if (!_disposed && revision == _revision) {

@@ -226,7 +226,7 @@ void main() {
     },
   );
 
-  testWidgets('the strip names the running step from the conversation', (
+  testWidgets('a run here shows as the stop button rather than a band', (
     tester,
   ) async {
     await open(
@@ -242,8 +242,16 @@ void main() {
         'stopEnabled': true,
       }),
     );
-    expect(inStrip('Running'), findsOneWidget);
-    expect(inStrip('flutter build ios'), findsOneWidget);
+    expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    expect(
+      tester
+          .widget<LiquidGlassButton>(
+            find.byKey(const ValueKey('composer-stop')),
+          )
+          .onPressed,
+      isNotNull,
+    );
     expect(tester.takeException(), isNull);
   });
 
