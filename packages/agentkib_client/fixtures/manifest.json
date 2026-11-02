@@ -8,5 +8,19 @@
     "packages/runtime-protocol/src/history-search.ts"
   ],
   "webProtocolVersion": 2,
-  "content": "Synthetic contract examples; no production hosts, credentials or conversations."
+  "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
+  "additionalSources": [
+    {
+      "fixture": "mobile_p8.json",
+      "sourceCommit": "7fefbd151c743acc4f5964e2eb7908461df2618d",
+      "sourceFiles": [
+        "apps/desktop/electron/main/web/service.ts"
+      ],
+      "optionalRoutes": [
+        "account-binding",
+        "artifacts/resolve"
+      ],
+      "status": "desktop P8 worktree, not desktop main"
+    }
+  ]
 }

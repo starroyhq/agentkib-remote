@@ -1,0 +1,17 @@
+{
+  "source": {
+    "commit": "7fefbd151c743acc4f5964e2eb7908461df2618d",
+    "path": "apps/desktop/electron/main/web/service.ts",
+    "note": "Synthetic shapes from the desktop P8 worktree; these optional routes are not in desktop main yet"
+  },
+  "binding": {
+    "request": {"sessionId": "00000000-0000-4000-8000-000000000001"},
+    "confirmed": {"bound": true},
+    "pending": {"bound": false, "reason": "computer_signed_out"}
+  },
+  "resolve": {
+    "query": {"workspaceId": "w1", "sessionId": "s1", "reference": "src/中文 file.py:12"},
+    "found": {"artifact": {"id": "opaque-file", "name": "中文 file.py", "kind": "file", "mime": "text/plain", "size": 17, "revision": "r1", "previewKind": "text"}},
+    "missing": {"artifact": null}
+  }
+}

@@ -169,7 +169,7 @@ class AccountRepository extends ChangeNotifier {
   /// `false` when the app dropped it without knowing, such as a refresh whose
   /// answer was lost.
   Stream<bool> get loginEndings => _endings.stream;
-  final _endings = StreamController<bool>.broadcast();
+  final _endings = StreamController<bool>.broadcast(sync: true);
 
   /// The account's ID of this login, cached for one sign-in generation.
   (int, String)? _session;
@@ -843,8 +843,10 @@ class AccountRepository extends ChangeNotifier {
     _expiresAt = DateTime.fromMillisecondsSinceEpoch(0);
     uncertain = false;
     error = null;
-    _changed();
+    // Let pairing owners capture the retiring connection before UI listeners
+    // detach it. The event does not wait for remote cleanup or delay isolation.
     if (ended && !_disposed) _endings.add(definite);
+    _changed();
     await _deleteStoredLogin();
   }
 

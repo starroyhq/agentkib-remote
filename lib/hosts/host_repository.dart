@@ -137,6 +137,8 @@ class HostRepository extends ChangeNotifier {
   // A replacement client must not read/write the same credential key while
   // the previous pairing is still being removed.
   final _authorizationDrains = <String, Future<void>>{};
+  final _retiringClients = <AgentKibClient, Future<void>>{};
+  final _pairingEpochs = <String, int>{};
   final AppDiagnostics diagnostics;
   final CatalogSnapshotStore _snapshots;
   final Stream<void>? networkChanges;
@@ -326,10 +328,29 @@ class HostRepository extends ChangeNotifier {
     final previous = client;
     client = null;
     if (previous == null) return;
-    previous.close();
+    final retirement = _retiringClients[previous];
+    Future<void> closeRetired() async {
+      try {
+        await retirement;
+      } catch (_) {
+        // Cleanup failure must still close the detached transport.
+      } finally {
+        previous.close();
+        await previous.closeAndWait();
+      }
+    }
+
+    // A definite account ending already owns this client for its one logout.
+    // Detach it immediately; close only after that bounded request/cleanup so
+    // closing the HTTP pool cannot cancel logout before it is dispatched.
+    if (retirement == null) {
+      previous.close();
+    } else {
+      previous.setForeground(false);
+    }
     _clientDrain = Future.wait([
       ?_clientDrain,
-      previous.closeAndWait(),
+      if (retirement == null) previous.closeAndWait() else closeRetired(),
     ]).then((_) {});
   }
 
@@ -481,8 +502,11 @@ class HostRepository extends ChangeNotifier {
 
   /// Loading the saved computers; account events wait for it.
   Future<void>? _initialization;
+  bool _initializing = false;
+  List<SavedHost> _initialEntries = const [];
   Future<void> initialize() => _initialization = _initialize();
   Future<void> _initialize() async {
+    _initializing = true;
     final epoch = generation;
     final initialIndex = saved;
     restoringSelection = true;
@@ -490,6 +514,20 @@ class HostRepository extends ChangeNotifier {
     try {
       final value = await store.read('host.index.v1');
       if (_disposed) return;
+      final loaded = value == null
+          ? <SavedHost>[]
+          : (jsonDecode(value) as List<Object?>).map((item) {
+              final data = jsonObject(item);
+              return SavedHost(
+                address: data['address'] as String,
+                name: data['name'] as String,
+                login: AccountLogin.fromJson(data['login']),
+                authorized: data['authorized'] != false,
+              );
+            }).toList();
+      // An account ending still needs the disk pairings when a newer pairing
+      // now owns the visible index and selection.
+      _initialEntries = loaded;
       // Account invalidation cancels selection restoration, but must still
       // load the index so endLogin can remove every old pairing. A computer
       // selected or remembered meanwhile owns its newer index instead.
@@ -498,15 +536,7 @@ class HostRepository extends ChangeNotifier {
         return;
       }
       if (value != null) {
-        saved = (jsonDecode(value) as List<Object?>).map((item) {
-          final data = jsonObject(item);
-          return SavedHost(
-            address: data['address'] as String,
-            name: data['name'] as String,
-            login: AccountLogin.fromJson(data['login']),
-            authorized: data['authorized'] != false,
-          );
-        }).toList();
+        saved = loaded;
       }
       final last = await store.read('host.selection.v1');
       if (_disposed || epoch != generation) return;
@@ -525,6 +555,7 @@ class HostRepository extends ChangeNotifier {
         error = const FormatException('Invalid saved computers');
       }
     } finally {
+      _initializing = false;
       restoringSelection = false;
       _changed();
     }
@@ -1006,6 +1037,9 @@ class HostRepository extends ChangeNotifier {
     final previous = saved
         .where((value) => value.address == host.address)
         .firstOrNull;
+    if (paired || previous?.authorized == false) {
+      _pairingEpochs[host.address] = (_pairingEpochs[host.address] ?? 0) + 1;
+    }
     saved = [
       SavedHost(
         address: host.address,
@@ -1145,7 +1179,6 @@ class HostRepository extends ChangeNotifier {
     }
     final snapshot = _snapshotStorage(() => _snapshots.remove(entry.address));
     final index = _saveIndex();
-    _changed();
     late final Future<void> operation;
     operation = () async {
       try {
@@ -1167,9 +1200,15 @@ class HostRepository extends ChangeNotifier {
         if (identical(_authorizationDrains[entry.address], operation)) {
           _authorizationDrains.remove(entry.address);
         }
+        if (connection != null &&
+            identical(_retiringClients[connection], operation)) {
+          _retiringClients.remove(connection);
+        }
       }
     }();
     _authorizationDrains[entry.address] = operation;
+    if (connection != null) _retiringClients[connection] = operation;
+    _changed();
     return operation;
   }
 
@@ -1182,15 +1221,44 @@ class HostRepository extends ChangeNotifier {
     ++_loginEpoch;
     _boundLogins.clear();
     if (!definite || _disposed) return;
-    await _initialization;
+    final initializing = _initializing;
+    final pairings = Map<String, int>.of(_pairingEpochs);
     // Capture and retire all old pairings together. Waiting for one remote
     // logout before capturing the next would target a newly paired client.
-    await Future.wait(
+    // Start before the first await: the App detaches the current client as soon
+    // as this account boundary is published.
+    final immediate = Future.wait(
       saved
           .where((value) => value.authorized || value.login != null)
           .toList()
           .map(_endAuthorization),
     );
+    await Future.wait([
+      immediate,
+      () async {
+        await _initialization;
+        if (_disposed || !initializing) return;
+        // Startup may still have been loading computers when the login ended.
+        // Only those disk pairings belong to this ending. A pairing completed
+        // during the read has a newer epoch and survives, even signed out.
+        final remaining = <Future<void>>[];
+        for (final entry in _initialEntries) {
+          if ((_pairingEpochs[entry.address] ?? 0) !=
+              (pairings[entry.address] ?? 0)) {
+            continue;
+          }
+          final latest = saved
+              .where((value) => value.address == entry.address)
+              .firstOrNull;
+          if (latest == null) saved = [...saved, entry];
+          final target = latest ?? entry;
+          if (target.authorized || target.login != null) {
+            remaining.add(_endAuthorization(target));
+          }
+        }
+        await Future.wait(remaining);
+      }(),
+    ]);
   }
 
   /// This phone signed in, or restored its login. Pairings of another login

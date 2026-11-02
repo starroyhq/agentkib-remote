@@ -211,13 +211,71 @@ void main() {
       await _settle();
       login = null;
       await host.endLogin(definite: false);
-      await host.connect(_second);
-      await host.pair('12345678', 'phone');
+      final reconnect = host.connect(_second);
       reply.complete();
-      await adopting;
+      await Future.wait([adopting, reconnect]);
+      await host.pair('12345678', 'phone');
       await _settle();
       expect(
         host.saved.firstWhere((entry) => entry.address == _second).login,
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'startup account ending does not remove a pairing made while the index was loading',
+    () async {
+      final store = MemorySecrets(), read = Completer<String?>();
+      store.beforeRead = (key) async =>
+          key == 'host.index.v1' ? read.future : store.values[key];
+      final credentials = SecureHostCredentials(store);
+      await credentials.write(
+        HostRepository.connection(_second).storageKey,
+        HostCredentials(bearerToken: 'old-other-computer'),
+      );
+      final host = HostRepository(
+        store,
+        clientFactory: (connection, credentials, _) =>
+            _Client(connection, credentials),
+      );
+      addTearDown(host.dispose);
+      final initializing = host.initialize();
+      final ending = host.endLogin(definite: true);
+      await host.connect(_first);
+      await host.pair('12345678', 'phone');
+      read.complete(
+        jsonEncode([
+          const SavedHost(
+            address: _first,
+            name: 'Old',
+            login: _oldLogin,
+          ).toJson(),
+          const SavedHost(
+            address: _second,
+            name: 'Other',
+            login: _oldLogin,
+          ).toJson(),
+        ]),
+      );
+      await Future.wait([initializing, ending]);
+      expect(
+        host.saved.firstWhere((entry) => entry.address == _first).authorized,
+        isTrue,
+      );
+      expect(
+        host.saved.firstWhere((entry) => entry.address == _second).authorized,
+        isFalse,
+      );
+      expect(host.access?.approved, isTrue);
+      expect(
+        (await SecureHostCredentials(
+          store,
+        ).read(HostRepository.connection(_first).storageKey))?.bearerToken,
+        'new-pairing',
+      );
+      expect(
+        await credentials.read(HostRepository.connection(_second).storageKey),
         isNull,
       );
     },

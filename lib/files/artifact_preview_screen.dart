@@ -33,6 +33,7 @@ class ArtifactPreviewScreen extends StatefulWidget {
     this.detail,
     this.path,
     this.transport,
+    this.systemOpen,
   });
   final HostRepository host;
   final String workspaceId;
@@ -49,6 +50,10 @@ class ArtifactPreviewScreen extends StatefulWidget {
   /// Replaces the preview transport, for tests and screenshots only.
   @visibleForTesting
   final ArtifactTransport? transport;
+
+  /// Replaces only the platform viewer call, without changing file ownership.
+  @visibleForTesting
+  final Future<OpenResult> Function(String path)? systemOpen;
   @override
   State<ArtifactPreviewScreen> createState() => _ArtifactPreviewScreenState();
 }
@@ -103,28 +108,43 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     if (_exporting) return;
     setState(() => _exporting = true);
     String? path;
+    Directory? temporary;
     try {
       final bytes = await model.download();
       if (bytes == null || !mounted || !model.current) return;
       _discardOpened();
-      final directory = _opened = await (await getTemporaryDirectory())
-          .createTemp('agentkib-open-');
+      temporary = await (await getTemporaryDirectory()).createTemp(
+        'agentkib-open-',
+      );
+      if (!mounted || !model.current) return;
       final file = File(
-        '${directory.path}/${safeArtifactName(widget.entry.name)}',
+        '${temporary.path}/${safeArtifactName(widget.entry.name)}',
       );
       await file.writeAsBytes(bytes, flush: true);
-      if (mounted && model.current) path = file.path;
+      if (!mounted || !model.current) return;
+      // The operation owns the directory across awaits. Only a current page
+      // takes ownership; otherwise finally removes the abandoned private copy.
+      _opened = temporary;
+      temporary = null;
+      path = file.path;
     } catch (e) {
       if (mounted && model.current) model.fail(e);
     } finally {
+      if (temporary != null) {
+        try {
+          await temporary.delete(recursive: true);
+        } catch (_) {
+          // Match page disposal's best-effort cleanup if the OS removed it.
+        }
+      }
       if (mounted) setState(() => _exporting = false);
     }
-    if (path == null) return;
+    if (path == null || !mounted || !model.current) return;
     // iOS answers only when Quick Look closes, and not at all when no app can
     // take the file, so the buttons never wait on the answer.
     OpenResult? result;
     try {
-      result = await OpenFilex.open(path);
+      result = await (widget.systemOpen ?? OpenFilex.open)(path);
     } catch (_) {
       result = null;
     }
