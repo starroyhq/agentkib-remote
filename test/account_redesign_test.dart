@@ -6,6 +6,7 @@ import 'package:agentkib_remote/account/recovery_codes_sheet.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/account_rows.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
@@ -160,6 +161,24 @@ Future<void> _verify(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('activity time stays at the trailing edge with enough space', (
+    tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      const ActivityRow(
+        icon: Icons.login,
+        title: 'Signed in',
+        time: '12:59 PM',
+      ),
+    );
+    final title = tester.getRect(find.text('Signed in'));
+    final time = tester.getRect(find.text('12:59 PM'));
+    expect(tester.takeException(), isNull);
+    expect(time.left, greaterThan(title.right));
+    expect(time.center.dy, title.center.dy);
+  });
+
   testWidgets(
     'recovery codes ignore the barrier, dragging and back until confirmed',
     (tester) async {
@@ -498,6 +517,35 @@ void main() {
   });
 
   for (final locale in appLocales) {
+    testWidgets(
+      'activity time wraps below the title at 320 wide and 1.8x in ${locale.toLanguageTag()}',
+      (tester) async {
+        final s = lookupAppLocalizations(locale);
+        // Pin a wide 12-hour time rather than relying on the test host's
+        // timezone or preferred time format to exercise the trailing column.
+        const timestamp = '12:59:59 PM';
+        await pumpComponent(
+          tester,
+          ActivityRow(
+            icon: Icons.gpp_maybe_outlined,
+            title: s.eventRefreshReplay,
+            time: timestamp,
+            warning: true,
+          ),
+          locale: locale,
+          size: const Size(320, 640),
+          textScale: 1.8,
+        );
+        final title = tester.getRect(find.text(s.eventRefreshReplay));
+        final time = tester.getRect(find.text(timestamp));
+        expect(tester.takeException(), isNull);
+        expect(title.width, greaterThan(100));
+        expect(time.left, title.left);
+        expect(time.top, greaterThanOrEqualTo(title.bottom));
+        expect(time.right, lessThanOrEqualTo(300));
+      },
+    );
+
     testWidgets(
       'sign-in forms fit 320 wide at 1.8x in ${locale.toLanguageTag()}',
       (tester) async {

@@ -122,59 +122,80 @@ class ActivityRow extends StatelessWidget {
     return MergeSemantics(
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 12),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: warning ? colors.failed.soft : colors.surface2,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                icon,
-                size: AppIconSize.small,
-                color: warning ? colors.failed.main : colors.textPrimary,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: AppText.rowTitle.copyWith(
-                      fontSize: 16,
-                      fontWeight: warning ? FontWeight.w600 : FontWeight.w400,
-                      color: warning ? colors.failed.text : colors.textPrimary,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // A localized 12-hour time can consume the entire row at large
+            // text sizes. Stack it before it can squeeze out the event title.
+            final inlineTime =
+                constraints.maxWidth >= 300 &&
+                MediaQuery.textScalerOf(context).scale(13) <= 13 * 1.3;
+            final timestamp = time == null
+                ? null
+                : Text(
+                    time!,
+                    style: AppText.rowSubtitle.copyWith(
+                      color: colors.textTertiary,
                     ),
+                  );
+            return Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: warning ? colors.failed.soft : colors.surface2,
+                    shape: BoxShape.circle,
                   ),
-                  if (subtitle != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.rowSubtitle.copyWith(
-                          color: colors.textSecondary,
+                  child: Icon(
+                    icon,
+                    size: AppIconSize.small,
+                    color: warning ? colors.failed.main : colors.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: AppText.rowTitle.copyWith(
+                          fontSize: 16,
+                          fontWeight: warning
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: warning
+                              ? colors.failed.text
+                              : colors.textPrimary,
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-            if (time != null) ...[
-              const SizedBox(width: 12),
-              Text(
-                time!,
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textTertiary,
+                      if (subtitle != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.rowSubtitle.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      if (timestamp != null && !inlineTime)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: timestamp,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ],
+                if (timestamp != null && inlineTime) ...[
+                  const SizedBox(width: 12),
+                  timestamp,
+                ],
+              ],
+            );
+          },
         ),
       ),
     );
