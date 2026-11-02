@@ -750,5 +750,19 @@
   "expandAll": "全部展开",
   "fileOutsideWorkspace": "这个文件不在会话所在的工作区「{name}」里，电脑只提供工作区文件夹里的文件",
   "openInBrowser": "在浏览器中打开",
-  "webPageUnavailable": "网页打不开"
+  "webPageUnavailable": "网页打不开",
+  "subagents": "子代理",
+  "subagentsActive": "{count} 个活跃子代理",
+  "subagentsWaiting": "{count} 个待处理",
+  "subagentsStale": "状态待同步",
+  "subagentsStarting": "正在启动",
+  "subagentsAnswer": "等待回答",
+  "subagentsApproval": "等待审批",
+  "subagentsStopped": "已停止",
+  "subagentsUnknown": "状态未知",
+  "subagentsReadOnly": "只读查看当前对话的子代理活动",
+  "subagentsUnavailable": "暂时没有可验证的子对话记录",
+  "subagentsEmpty": "暂无消息",
+  "subagentsPartialHistory": "完整记录暂不可用，显示已收到的内容",
+  "subagentsHistoryWindow": "当前显示部分对话记录"
 }

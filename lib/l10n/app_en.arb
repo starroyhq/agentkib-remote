@@ -1235,5 +1235,33 @@
     }
   },
   "openInBrowser": "Open in browser",
-  "webPageUnavailable": "The page could not be opened"
+  "webPageUnavailable": "The page could not be opened",
+  "subagents": "Subagents",
+  "subagentsActive": "{count, plural, =1{1 active subagent} other{{count} active subagents}}",
+  "subagentsWaiting": "{count} need attention",
+  "subagentsStale": "Status awaiting sync",
+  "subagentsStarting": "Starting",
+  "subagentsAnswer": "Waiting for an answer",
+  "subagentsApproval": "Waiting for approval",
+  "subagentsStopped": "Stopped",
+  "subagentsUnknown": "Status unknown",
+  "subagentsReadOnly": "Read-only activity for this conversation",
+  "subagentsUnavailable": "No verified conversation record is available yet",
+  "subagentsEmpty": "No messages yet",
+  "@subagentsActive": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@subagentsWaiting": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsPartialHistory": "The complete record is not available yet; showing received content",
+  "subagentsHistoryWindow": "Showing part of the conversation record"
 }

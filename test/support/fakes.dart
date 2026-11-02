@@ -52,6 +52,10 @@ class FakeHostClient extends AgentKibClient {
   @override
   Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({'sessions': [testSession().json], 'workspaces': [{'id': 'workspace-test', 'name': 'Synthetic'}]});
   @override
+  Future<SubagentCatalog> subagents(String sessionId) async => SubagentCatalog.fromJson({'version': 1, 'sessionId': sessionId, 'agents': <Object?>[]});
+  @override
+  Future<SubagentEventPage> subagentEvents(String sessionId, String subagentId, {String? cursor}) async => SubagentEventPage.fromJson({'version': 1, 'sessionId': sessionId, 'subagentId': subagentId, 'events': <Object?>[], 'next_cursor': null});
+  @override
   Future<ConversationEventPage> events(String sessionId, {String? cursor}) async { eventReads++; return onEvents != null ? onEvents!(cursor) : page; }
   @override
   Future<LiveState> live(String sessionId) async { liveReads++; return state; }

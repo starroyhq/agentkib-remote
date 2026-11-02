@@ -45,6 +45,7 @@ import 'file_references.dart';
 import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
+import 'subagents.dart';
 export 'interaction_screen.dart';
 
 /// Opens a conversation created a moment ago together with the message the
@@ -729,6 +730,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     onSelected: _fill,
                     onEdit: () => showQuickReplyEditor(context),
                   ),
+                ),
+              if (const {'codex', 'claude-code'}.contains(widget.session.agent))
+                SubagentPanel(
+                  key: ValueKey('subagents:${widget.session.id}'),
+                  parent: controller,
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),

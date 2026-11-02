@@ -750,5 +750,19 @@
   "expandAll": "全部展開",
   "fileOutsideWorkspace": "這個檔案不在對話所在的工作區「{name}」裡，電腦只提供工作區資料夾裡的檔案",
   "openInBrowser": "在瀏覽器中開啟",
-  "webPageUnavailable": "網頁無法開啟"
+  "webPageUnavailable": "網頁無法開啟",
+  "subagents": "子代理",
+  "subagentsActive": "{count} 個活躍子代理",
+  "subagentsWaiting": "{count} 個待處理",
+  "subagentsStale": "狀態待同步",
+  "subagentsStarting": "正在啟動",
+  "subagentsAnswer": "等待回答",
+  "subagentsApproval": "等待審批",
+  "subagentsStopped": "已停止",
+  "subagentsUnknown": "狀態未知",
+  "subagentsReadOnly": "唯讀檢視目前對話的子代理活動",
+  "subagentsUnavailable": "暫時沒有可驗證的子對話記錄",
+  "subagentsEmpty": "暫無訊息",
+  "subagentsPartialHistory": "完整記錄暫不可用，顯示已收到的內容",
+  "subagentsHistoryWindow": "目前顯示部分對話記錄"
 }

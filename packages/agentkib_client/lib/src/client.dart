@@ -10,6 +10,7 @@ import 'conversation.dart';
 import 'models.dart';
 import 'sse.dart';
 import 'storage.dart';
+import 'subagents.dart';
 import 'direct_transport.dart';
 
 class CancellationToken {
@@ -1158,6 +1159,39 @@ class AgentKibClient {
 
   Future<ConversationCatalog> catalog() async =>
       ConversationCatalog.fromJson(await _object('catalog'));
+
+  Future<SubagentCatalog> subagents(String sessionId) async {
+    final value = SubagentCatalog.fromJson(
+      await _object('subagents', query: {'sessionId': sessionId}),
+    );
+    if (value.sessionId != sessionId) {
+      throw const ApiException('session_mismatch');
+    }
+    return value;
+  }
+
+  Future<SubagentEventPage> subagentEvents(
+    String sessionId,
+    String subagentId, {
+    String? cursor,
+  }) async {
+    final value = SubagentEventPage.fromJson(
+      await _object(
+        'subagent/events',
+        query: {
+          'sessionId': sessionId,
+          'subagentId': subagentId,
+          'limit': '50',
+          'cursor': ?cursor,
+        },
+      ),
+    );
+    if (value.sessionId != sessionId || value.subagentId != subagentId) {
+      throw const ApiException('session_mismatch');
+    }
+    return value;
+  }
+
   Future<ConversationEventPage> events(
     String sessionId, {
     String? cursor,

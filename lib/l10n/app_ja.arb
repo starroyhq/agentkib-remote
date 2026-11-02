@@ -750,5 +750,19 @@
   "expandAll": "すべて展開",
   "fileOutsideWorkspace": "このファイルは会話のワークスペース「{name}」の外にあります。コンピュータはワークスペースのフォルダ内のファイルだけを共有します",
   "openInBrowser": "ブラウザで開く",
-  "webPageUnavailable": "ページを開けませんでした"
+  "webPageUnavailable": "ページを開けませんでした",
+  "subagents": "サブエージェント",
+  "subagentsActive": "{count} 個のサブエージェントが稼働中",
+  "subagentsWaiting": "{count} 件の確認待ち",
+  "subagentsStale": "状態の同期待ち",
+  "subagentsStarting": "起動中",
+  "subagentsAnswer": "回答待ち",
+  "subagentsApproval": "承認待ち",
+  "subagentsStopped": "停止済み",
+  "subagentsUnknown": "状態不明",
+  "subagentsReadOnly": "この会話のサブエージェントを読み取り専用で表示",
+  "subagentsUnavailable": "確認できる子会話の記録がまだありません",
+  "subagentsEmpty": "メッセージはまだありません",
+  "subagentsPartialHistory": "完全な記録はまだ利用できないため、受信済みの内容を表示しています",
+  "subagentsHistoryWindow": "会話記録の一部を表示しています"
 }
