@@ -33,7 +33,12 @@
 
 复现账号检查时必须设置 `AGENTKIB_BACKEND_SOURCE` 为含 PR #4 电脑名／开放注册实现的后端 checkout；旧后端工作区默认邀请码策略会使测试夹具在启动时退出。未改动任何后端文件或策略配置。
 
-Release 构建使用干净整合提交重新生成的 prod metadata，结果随后补录。
+Release 构建使用干净提交 `d1c334f592485086201b41ac25a553041211ea8b` 重新生成的 prod metadata。之后仅补充本文构建记录，业务源码未变。
+
+- `flutter build ios --release --no-codesign --flavor prod --dart-define-from-file=build/metadata/prod-integration-20261102.json`：通过，产物 `build/ios/iphoneos/Runner.app`，未签名；核对应用标识 `ai.agentkib.remote`、版本 `1.0.0`、构建号 `2`、最低 iOS `16.0`。
+- `flutter build apk --release --flavor prod --dart-define-from-file=build/metadata/prod-integration-20261102.json`：通过，产物 `build/app/outputs/flutter-apk/app-prod-release.apk`；SHA-256 `97ac5dc2ffef0912f6fc3b8dc4fa79ea8e484a749b641fe4516fe74bc648c54e`。
+- 工具链 Flutter 3.41.9／Dart 3.11.5、Xcode 27.1（27A9275），组件 0.7.0 的归档 SHA-256 `f5181a87ba9528876e7eb03ffca0534dced6753d8bfcc7df57334b05d3970406`。
+- 上述产物保存在 `codex/integrate-main-20261102` 的整合工作区，不代表原工作区 `build/` 内的旧产物已更新。
 
 ## 兼容与尚未执行的验收
 
