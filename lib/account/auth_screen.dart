@@ -47,7 +47,6 @@ class _AccountAuthenticationScreenState
   final _confirmation = TextEditingController();
   final _totp = TextEditingController();
   final _recovery = TextEditingController();
-  final _invitation = TextEditingController();
   _AuthMode _mode = _AuthMode.signIn;
   SecondFactor _factor = SecondFactor.authenticator;
   NativeAuthConfig? _config;
@@ -109,7 +108,7 @@ class _AccountAuthenticationScreenState
   /// Empties every secret field; secret fields hide their text again once
   /// empty.
   void _clearSecrets() {
-    for (final c in [_password, _confirmation, _totp, _recovery, _invitation]) {
+    for (final c in [_password, _confirmation, _totp, _recovery]) {
       c.clear();
     }
   }
@@ -120,14 +119,7 @@ class _AccountAuthenticationScreenState
     // Cancel immediately, before the route's in-flight result can establish a
     // new identity. Completed sign-ins and the recovery-code screen are no-ops.
     unawaited(_repository.cancelAuthentication());
-    for (final c in [
-      _username,
-      _password,
-      _confirmation,
-      _totp,
-      _recovery,
-      _invitation,
-    ]) {
+    for (final c in [_username, _password, _confirmation, _totp, _recovery]) {
       c.clear();
       c.dispose();
     }
@@ -169,7 +161,6 @@ class _AccountAuthenticationScreenState
       'invalid_username' ||
       'username_unavailable' when mode == _AuthMode.signUp => 'username',
       'password_policy' when mode != _AuthMode.signIn => 'password',
-      'invalid_signup_code' when mode == _AuthMode.signUp => 'signup-code',
       'invalid_recovery_code' => 'recovery',
       _ => null,
     };
@@ -236,9 +227,6 @@ class _AccountAuthenticationScreenState
           final codes = await _repository.signup(
             username: _username.text.trim(),
             password: _password.text,
-            signupCode: _config!.signupRequiresCode
-                ? _invitation.text.trim()
-                : null,
           );
           if (!mounted || _closing) return;
           TextInput.finishAutofillContext();
@@ -521,19 +509,6 @@ class _AccountAuthenticationScreenState
                   _recovery.clear();
                   _fieldErrors = {..._fieldErrors}..remove('recovery');
                 }),
-              ),
-            if (_mode == _AuthMode.signUp && _config!.signupRequiresCode)
-              AppTextField(
-                fieldKey: const ValueKey('auth-signup-code'),
-                controller: _invitation,
-                label: s.invitation,
-                enabled: enabled,
-                maxLength: 256,
-                textInputAction: TextInputAction.done,
-                errorText: fieldError('signup-code'),
-                onChanged: (_) => _fieldChanged('signup-code'),
-                validator: (value) =>
-                    value?.trim().isNotEmpty == true ? null : s.fieldRequired,
               ),
             const SizedBox(height: 6),
             LiquidGlassButton(

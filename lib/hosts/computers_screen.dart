@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../account/computer_names.dart';
 import '../account/account_repository.dart';
 import '../account/account_screen.dart';
 import '../account/account_scope.dart';
@@ -223,7 +224,10 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                           label: Text(s.refresh),
                         ),
                       ],
-                      for (final device in snapshot.data!)
+                      for (final device
+                          in account.hasDeviceDirectory
+                              ? account.cachedDevices
+                              : snapshot.data!)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(
@@ -354,7 +358,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.computer_outlined),
-                  title: Text(saved.name),
+                  title: Text(context.computerName(saved)),
                   subtitle: Text(saved.address),
                   trailing: const Icon(
                     Icons.chevron_right,

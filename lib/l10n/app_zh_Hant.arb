@@ -357,14 +357,12 @@
   "authenticator": "驗證碼",
   "recovery": "復原碼",
   "totpError": "請輸入六位驗證碼",
-  "invitation": "註冊邀請碼",
   "resetHint": "使用尚未用過的復原碼設定新密碼。重設將登出所有登入工作階段並停用驗證器，之後請重新登入",
   "resetDone": "密碼已重設，請使用新密碼登入",
   "serviceUpdate": "帳號服務需要更新，才能在 App 內登入",
   "signupDisabled": "暫未開放註冊，已有帳號仍可登入",
   "credentialsError": "使用者名稱、密碼或驗證碼有誤",
   "usernameError": "使用者名稱無效或已被使用",
-  "invitationError": "邀請碼無效、已使用或已過期",
   "recoveryError": "復原碼無效或已使用",
   "rateError": "嘗試次數過多，請稍後再試",
   "requestError": "請求未能完成，請檢查網路後重試",
@@ -726,5 +724,7 @@
   "sendWhileRunningQueue": "本輪結束後傳送",
   "sendWhileRunningSteer": "插入目前輪次",
   "queuedByDefault": "已加入佇列，本輪結束後傳送。長按傳送可改為插入目前輪次",
-  "steeredByDefault": "已插入目前輪次。長按傳送可改為加入佇列"
+  "steeredByDefault": "已插入目前輪次。長按傳送可改為加入佇列",
+  "computerNameHint": "請輸入 1–64 個字元。名稱會同步到帳號內的裝置；重名時自動加上序號。",
+  "computerRenamed": "電腦已重新命名為 {name}"
 }

@@ -166,7 +166,6 @@ void main() {
       });
       final result = await repo.nativeAuthConfig();
       expect(result.signupEnabled, isTrue);
-      expect(result.signupRequiresCode, isFalse);
       expect(repo.profile, isNull);
     },
   );
@@ -180,6 +179,10 @@ void main() {
         response({'error': 'authentication_required'}, 401),
         response({'error': 'origin_denied'}, 403),
         response({'error': 'method_not_allowed'}, 405),
+        response({
+          'nativePasswordAuth': true,
+          'signup': {'enabled': true, 'requiresCode': true},
+        }),
         response({
           'nativePasswordAuth': false,
           'signup': {'enabled': true, 'requiresCode': true},
@@ -272,14 +275,12 @@ void main() {
           'clientId': config.clientId,
           'username': 'account_a',
           'password': 'synthetic password',
-          'signupCode': token('i'),
         });
         return response({...tokens(), 'recoveryCodes': recoveryCodes()}, 201);
       });
       final codes = await repo.signup(
         username: 'account_a',
         password: 'synthetic password',
-        signupCode: token('i'),
       );
       expect(codes, recoveryCodes());
       expect(requests, 1);
@@ -293,7 +294,7 @@ void main() {
   );
 
   test(
-    'signup omits unused invitation and rejects incomplete recovery response without installing tokens',
+    'signup rejects incomplete recovery response without installing tokens',
     () async {
       for (final codes in [
         null,

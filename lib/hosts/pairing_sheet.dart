@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
+import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
@@ -172,7 +173,7 @@ class _PairFormState extends State<_PairForm> {
       children: [
         AppSheetHeader(
           icon: Icons.laptop_mac_outlined,
-          title: s.connectTo(computer.name),
+          title: s.connectTo(context.computerName(computer)),
           children: [
             Text(
               computer.address,
@@ -319,7 +320,7 @@ class _WaitingApproval extends StatelessWidget {
               title: s.waitingApproval,
               children: [
                 Text(
-                  [computer.name, ?device].join(' · '),
+                  [context.computerName(computer), ?device].join(' · '),
                   style: AppText.rowSubtitle.copyWith(
                     color: colors.textSecondary,
                   ),

@@ -11,7 +11,6 @@ extension AuthText on AppLocalizations {
       'invalid_credentials' || 'invalid_factor' => credentialsError,
       'invalid_username' || 'username_unavailable' => usernameError,
       'password_policy' => passwordHint,
-      'invalid_signup_code' => invitationError,
       'invalid_recovery_code' => recoveryError,
       'signup_disabled' => signupDisabled,
       'rate_limited' || 'authentication_busy' => rateError,

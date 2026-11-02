@@ -13,6 +13,7 @@ import 'conversations/conversation_screen.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
 import 'account/account_repository.dart';
+import 'account/computer_names.dart';
 import 'core/strings.dart';
 import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
@@ -231,7 +232,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         /* HostRepository exposes the error. */
       }),
       if (account.profile != null && !account.busy)
-        account.refresh().catchError((Object _) {
+        account.refresh(includeDevices: true).catchError((Object _) {
           /* AccountRepository exposes the error. */
         }),
     ]);
@@ -263,6 +264,15 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       (previous, next) {
         if (previous == null || previous == next) {
           return;
+        }
+        if (next.$2 != null) {
+          unawaited(
+            ref.read(accountProvider).devices().then<void>((_) {}).catchError((
+              Object _,
+            ) {
+              // Directory failures remain retryable from the account page.
+            }),
+          );
         }
         // Restoring a saved account only populates the profile. Accepted
         // sign-in and explicit invalidation advance the session boundary;
@@ -324,7 +334,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
                 preferences.reduceMotion ||
                 MediaQuery.disableAnimationsOf(context),
           ),
-          child: child!,
+          child: AccountComputerNames(
+            account: ref.read(accountProvider),
+            child: child!,
+          ),
         ),
       ),
     );

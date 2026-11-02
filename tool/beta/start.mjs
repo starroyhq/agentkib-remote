@@ -126,8 +126,7 @@ try {
   broker.accountsService = accounts;
   const username = 'synthetic_mobile';
   const password = `Beta-${randomBytes(24).toString('base64url')}!`;
-  const { signupCode } = await accounts.signupCode();
-  await accounts.signup({ username, password, signupCode }, '192.0.2.1');
+  await accounts.signup({ username, password }, '192.0.2.1');
   api.on('request', createHandlers(broker, config, new Map(), { trustProxyHeader: false }).api);
 
   // Build the unchanged real four-language site inside this disposable run,

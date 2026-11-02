@@ -424,14 +424,12 @@
   "authenticator": "Authenticator",
   "recovery": "Recovery code",
   "totpError": "Enter a six-digit code",
-  "invitation": "Invitation code",
   "resetHint": "Use an unused recovery code to set a new password. This signs out all sessions and turns off the authenticator. Sign in again afterwards",
   "resetDone": "Password reset. Sign in with your new password",
   "serviceUpdate": "The account service needs an update to support sign-in in the app",
   "signupDisabled": "Registration is currently closed. You can still sign in to an existing account",
   "credentialsError": "Incorrect username, password or verification code",
   "usernameError": "This username is invalid or unavailable",
-  "invitationError": "The invitation code is invalid, used or expired",
   "recoveryError": "The recovery code is invalid or already used",
   "rateError": "Too many attempts. Please try again later",
   "requestError": "Unable to complete the request. Check your connection and try again",
@@ -1147,5 +1145,14 @@
   "sendWhileRunningQueue": "Send when this turn ends",
   "sendWhileRunningSteer": "Insert into current turn",
   "queuedByDefault": "Queued for when this turn ends. Hold send to insert into the current turn instead",
-  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead"
+  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead",
+  "computerNameHint": "Use 1–64 characters. This name is shared across your account; duplicates receive a number automatically.",
+  "computerRenamed": "Computer renamed to {name}",
+  "@computerRenamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

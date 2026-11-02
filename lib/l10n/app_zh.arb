@@ -357,14 +357,12 @@
   "authenticator": "验证码",
   "recovery": "恢复码",
   "totpError": "请输入六位验证码",
-  "invitation": "注册邀请码",
   "resetHint": "使用尚未用过的恢复码设置新密码。重置将退出所有登录会话并关闭验证器，之后请重新登录",
   "resetDone": "密码已重置，请使用新密码登录",
   "serviceUpdate": "账号服务需要更新，才能在 App 内登录",
   "signupDisabled": "暂未开放注册，已有账号仍可登录",
   "credentialsError": "用户名、密码或验证码有误",
   "usernameError": "用户名无效或已被使用",
-  "invitationError": "邀请码无效、已使用或已过期",
   "recoveryError": "恢复码无效或已使用",
   "rateError": "尝试次数过多，请稍后再试",
   "requestError": "请求未能完成，请检查网络后重试",
@@ -726,5 +724,7 @@
   "sendWhileRunningQueue": "本轮结束后发送",
   "sendWhileRunningSteer": "插入当前轮次",
   "queuedByDefault": "已加入队列，本轮结束后发送。长按发送可改为插入当前轮次",
-  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列"
+  "steeredByDefault": "已插入当前轮次。长按发送可改为加入队列",
+  "computerNameHint": "请输入 1–64 个字符。名称会同步到账号内的设备；重名时自动添加序号。",
+  "computerRenamed": "电脑已重命名为 {name}"
 }

@@ -653,9 +653,8 @@ final class RemotePageUITests: XCTestCase {
   }
 
   private func tap(_ label: String) {
-    // The localized back tooltip is an outer Other node; the native button
-    // keeps its public SF Symbol identifier in the captured iOS 26 hierarchy.
-    let item = label == "返回" ? app.buttons.matching(identifier: "chevron.left").firstMatch
+    // Use the App's public action identifier; SF Symbols only name the icon.
+    let item = label == "返回" ? app.buttons.matching(identifier: "page-back").firstMatch
       : app.buttons[label].firstMatch
     touch(item)
   }

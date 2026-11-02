@@ -104,6 +104,7 @@ class AppPageHeader extends StatelessWidget {
       child: Row(
         children: [
           LiquidGlassButton(
+            id: 'page-back',
             semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
             sfSymbol: 'chevron.left',
             icon: Icons.arrow_back_ios_new,

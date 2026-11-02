@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/providers.dart';
+import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
@@ -599,7 +600,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final title = widget.session.title.isEmpty
         ? s.sessions
         : widget.session.title;
-    final computer = controller.host.current?.name;
+    final current = controller.host.current;
+    final computer = current == null ? null : context.computerName(current);
     return Scaffold(
       body: SafeArea(
         child: Column(

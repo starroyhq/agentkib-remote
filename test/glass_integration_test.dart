@@ -166,10 +166,23 @@ void main() {
     expect(_composer(tester), same(editor));
     expect(editor.text, '未发送 👩🏽‍💻 draft');
     expect(client.sends, 0);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is LiquidGlassButton && widget.id == 'page-back',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CatalogScreen), findsOneWidget);
+    await tester.tap(find.text('Synthetic conversation'));
+    await tester.pumpAndSettle();
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(_composer(tester).text, '未发送 👩🏽‍💻 draft');
+    expect(client.sends, 0);
     await tester.tap(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
     expect(client.sends, 1);
-    expect(editor.text, isEmpty);
+    expect(_composer(tester).text, isEmpty);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

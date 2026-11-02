@@ -1,6 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
@@ -534,7 +535,9 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
               Text(
                 key: const ValueKey('diff-read-only'),
                 s.diffReadOnly(
-                  widget.host.current?.name ?? '',
+                  widget.host.current == null
+                      ? ''
+                      : context.computerName(widget.host.current!),
                   displayTime(context, loaded.toIso8601String()),
                 ),
                 style: note,

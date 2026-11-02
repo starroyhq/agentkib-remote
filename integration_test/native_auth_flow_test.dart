@@ -52,7 +52,7 @@ void main() {
           if (request.url.path.endsWith('/config')) {
             data = {
               'nativePasswordAuth': true,
-              'signup': {'enabled': true, 'requiresCode': true},
+              'signup': {'enabled': true, 'requiresCode': false},
             };
           } else if (request.url.path.endsWith('/signup')) {
             signupCount++;
@@ -128,7 +128,7 @@ void main() {
       await tester.pumpAndSettle();
       await enter(tester, 'password', 'Synthetic device input 823!');
       await enter(tester, 'confirm-password', 'Synthetic device input 823!');
-      await enter(tester, 'signup-code', 's' * 43);
+      expect(field('signup-code'), findsNothing);
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       await tester.ensureVisible(field('submit'));
@@ -144,6 +144,7 @@ void main() {
       final input = jsonDecode(signup.body) as Map;
       expect(input['username'], 'device_test');
       expect(input.containsKey('totp'), false);
+      expect(input.containsKey('signupCode'), false);
       expect(field('recovery-codes'), findsOneWidget);
       // The codes sheet covers the form, whose secrets are already wiped.
       expect(

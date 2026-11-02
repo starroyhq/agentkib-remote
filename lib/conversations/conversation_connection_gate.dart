@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/providers.dart';
+import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../hosts/computers_screen.dart';
 import '../hosts/host_repository.dart';
@@ -213,6 +214,9 @@ class _ConversationConnectionGateState
     final host = ref.watch(hostProvider);
     ref.watch(accountProvider.select((account) => account.identityGeneration));
     final s = context.strings;
+    final computerName =
+        AccountComputerNames.of(context)?.computerAt(_address ?? '')?.name ??
+        _computerName;
     final sameIdentity = !_retired && _sameIdentity;
     final authorization = sameIdentity && host.requiresAuthorization;
     if (sameIdentity &&
@@ -241,10 +245,10 @@ class _ConversationConnectionGateState
         : connecting && host.catalogIsCached
         ? s.loading
         : connecting
-        ? s.connectingComputer(_computerName)
-        : s.computerOffline(_computerName);
+        ? s.connectingComputer(computerName)
+        : s.computerOffline(computerName);
     return Scaffold(
-      appBar: appNavigationBar(context, title: _computerName),
+      appBar: appNavigationBar(context, title: computerName),
       body: EmptyState(
         icon: authorization ? Icons.key_outlined : Icons.computer,
         message: message,
