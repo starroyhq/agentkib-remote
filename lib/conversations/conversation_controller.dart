@@ -789,17 +789,50 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  /// Pages one "load earlier" may read: after a restart it pages back through
+  /// what is shown before it reaches older messages.
+  static const _olderPageBudget = 20;
+
+  /// Loads the messages before the oldest one shown. The computer keeps a
+  /// cursor only for a while and can drop it sooner (a restart, many newer
+  /// reads, history now read from another source); when reading by it fails,
+  /// this starts once more from the newest page and pages back until a page
+  /// brings messages that are not shown yet. When the newest page shares
+  /// nothing with what is shown, the conversation starts over from it.
   Future<void> more() async {
-    final cursor = nextCursor,
-        epoch = _loadEpoch,
-        pageEpoch = history.generation;
+    var cursor = nextCursor;
+    final epoch = _loadEpoch, pageEpoch = history.generation;
     if (!valid || _suspended || loadingMore || cursor == null) return;
     loadingMore = true;
     _changed();
     try {
-      final page = await client.events(session.id, cursor: cursor);
-      if (_current(epoch)) {
-        history.mergePage(page, older: true, generation: pageEpoch);
+      final shown = {for (final item in history.items) item.id};
+      var restarted = false;
+      for (var read = 0; cursor != null && read < _olderPageBudget; read++) {
+        final ConversationEventPage page;
+        try {
+          page = await client.events(session.id, cursor: cursor);
+        } catch (_) {
+          if (restarted || !_current(epoch)) rethrow;
+          restarted = true;
+          final latest = await client.events(session.id);
+          if (!_current(epoch) || history.generation != pageEpoch) return;
+          if (!latest.events.any((item) => shown.contains(item.id))) {
+            history.clear();
+            history.mergePage(latest);
+            return;
+          }
+          history.restartPaging(latest, generation: pageEpoch);
+          cursor = history.nextCursor;
+          _changed();
+          continue;
+        }
+        if (!_current(epoch) ||
+            !history.mergePage(page, older: true, generation: pageEpoch)) {
+          return;
+        }
+        if (page.events.any((item) => !shown.contains(item.id))) break;
+        cursor = page.nextCursor;
       }
     } catch (e) {
       if (_current(epoch)) error = e;

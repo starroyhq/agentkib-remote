@@ -5,6 +5,7 @@ import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -288,7 +289,7 @@ void main() {
   );
 
   testWidgets(
-    'status remains visible with a draft and distinguishes running, reconnecting and read-only',
+    'a run here shows as the stop button with a draft; the status says reconnecting and read-only runs',
     (tester) async {
       await _mount(tester, host);
       await _open(tester, client);
@@ -296,20 +297,24 @@ void main() {
       client.running();
       client.publish();
       await tester.pumpAndSettle();
+      // Nothing can be sent while it runs, so the one button stops the run.
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+      expect(find.byKey(const ValueKey('composer-send')), findsNothing);
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Running'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('conversation-status')).hitTestable(),
-        findsOneWidget,
+        tester
+            .widget<LiquidGlassButton>(
+              find.byKey(const ValueKey('composer-stop')),
+            )
+            .onPressed,
+        isNotNull,
       );
       expect(_composer(tester).controller!.text, 'Keep this draft');
       expect(_controller(tester).uploadProgress, isNull);
       client.publish(connected: false);
+      await tester.pumpAndSettle();
+      // A lost connection is said once it lasts a second.
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+      await tester.pump(ConversationStatusStrip.settleDelay);
       await tester.pumpAndSettle();
       expect(
         find.descendant(
@@ -490,6 +495,8 @@ void main() {
       await _open(tester, client, ready: false);
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(find.byType(ErrorNotice), findsOneWidget);
+      await tester.pump(ConversationStatusStrip.settleDelay);
+      await tester.pumpAndSettle();
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-status')),
@@ -516,13 +523,8 @@ void main() {
         reason:
             'Resume failure: ${_controller(tester).error}; suspended=${_controller(tester).suspended}, connected=${_controller(tester).connected}, eventReads=${client.eventReads}',
       );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Idle'),
-        ),
-        findsOneWidget,
-      );
+      // Idle again: no band.
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(client.sends, 0);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -591,7 +593,8 @@ void main() {
       expect(_menuRowEnabled(tester, 'composer-steer'), isFalse);
       expect(_menuRowEnabled(tester, 'composer-queue-add'), isTrue);
       expect(find.text('Sent when this turn ends'), findsOneWidget);
-      expect(find.byTooltip('Stop'), findsOneWidget);
+      // With a draft the button sends; the menu still stops the run.
+      expect(_menuRowEnabled(tester, 'composer-stop-turn'), isTrue);
       expect(client.actions, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -607,7 +610,7 @@ void main() {
         await _open(tester, client);
         await tester.enterText(find.byType(TextField), 'Original execution');
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('composer-send')));
+        await tester.longPress(find.byKey(const ValueKey('composer-send')));
         await tester.pumpAndSettle();
         expect(find.text('Insert into current turn'), findsOneWidget);
         if (change == 'turn') {
@@ -628,8 +631,15 @@ void main() {
           host.synchronizeAccess();
         }
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Insert into current turn'));
-        await tester.pumpAndSettle();
+        if (change == 'turn') {
+          await tester.tap(find.text('Insert into current turn'));
+          await tester.pumpAndSettle();
+        } else {
+          // Without the permission the draft cannot go now, so the button
+          // turns to stop and the menu anchored to send closes with it.
+          expect(find.text('Insert into current turn'), findsNothing);
+          expect(find.byKey(const ValueKey('composer-stop')), findsOneWidget);
+        }
         expect(client.actions, isEmpty);
         expect(_composer(tester).controller!.text, 'Original execution');
         expect(_controller(tester).hasUncertainSend, false);
@@ -659,7 +669,8 @@ void main() {
     expect(find.text('Add to queue'), findsOneWidget);
     expect(client.actions, isEmpty);
     expect(_composer(tester).controller!.text, 'Keep this draft');
-    expect(find.byKey(const ValueKey('composer-stop')), findsOneWidget);
+    expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
+    expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -704,15 +715,15 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('review.txt'), findsOneWidget);
-        if (operation == 'queue-add') {
-          // While the agent runs, a tap queues by default.
+        if (operation == 'steer') {
+          // While the agent runs, a tap inserts into the turn by default.
           await tester.tap(find.byKey(const ValueKey('composer-send')));
           await tester.pumpAndSettle();
         } else {
           // A long press offers the other way.
           await tester.longPress(find.byKey(const ValueKey('composer-send')));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Insert into current turn'));
+          await tester.tap(find.text('Add to queue'));
           await tester.pumpAndSettle();
         }
         expect(client.actions, hasLength(1));
@@ -755,7 +766,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'For the original turn');
       await tester.pumpAndSettle();
       client.pendingReferences = Completer<HistoryReferencesResult>();
-      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.longPress(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Insert into current turn'));
       await tester.pump(const Duration(milliseconds: 400));

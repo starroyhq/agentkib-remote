@@ -4,6 +4,7 @@ import '../core/strings.dart';
 import '../ui/popover_menu.dart';
 import 'advanced_screen.dart';
 import 'conversation_controls.dart';
+import 'conversation_status.dart';
 import 'queue_sheet.dart';
 
 enum _MenuAction {
@@ -14,18 +15,21 @@ enum _MenuAction {
   archive,
   fork,
   manage,
+  context,
   controls,
 }
 
 /// The conversation's "More" menu next to [anchorContext]: settings, goal
 /// and queue open sheets; rename asks for the name; archive, fork and taking
 /// over or releasing execution confirm first. Rows the computer has not
-/// granted are disabled with the reason. The last row opens the remaining
+/// granted are disabled with the reason. With [usage], a row shows the
+/// context usage and opens its report. The last row opens the remaining
 /// controls: verification, execution ownership and the host's capabilities.
 Future<void> showConversationMenu(
   BuildContext context, {
   required BuildContext anchorContext,
   required ConversationControls controls,
+  ContextUsageWatch? usage,
 }) async {
   final s = context.strings, c = controls.c;
   final readOnly = !controls.supported || !c.client.supportsControl;
@@ -42,6 +46,8 @@ Future<void> showConversationMenu(
   final manage = controls.managed ? 'release' : 'adopt';
   final pending = controls.queue == null ? null : controls.pendingQueue.length;
   final open = c.valid && !c.loading && !readOnly;
+  usage?.observe(c);
+  final percent = usage?.status(c) == 'ready' ? usage!.percent : null;
   final choice = await showPopoverMenu<_MenuAction>(
     context,
     anchorContext: anchorContext,
@@ -123,6 +129,15 @@ Future<void> showConversationMenu(
         ),
       ],
       [
+        if (usage != null)
+          PopoverMenuItem(
+            id: 'menu-context',
+            value: _MenuAction.context,
+            label: s.contextUsage,
+            icon: Icons.data_usage,
+            trailing: percent == null ? null : '${percent.round()}%',
+            enabled: c.valid,
+          ),
         PopoverMenuItem(
           id: 'menu-controls',
           value: _MenuAction.controls,
@@ -149,6 +164,8 @@ Future<void> showConversationMenu(
       await controls.run(context, 'fork');
     case _MenuAction.manage:
       await controls.manage(context);
+    case _MenuAction.context:
+      await showContextUsage(context, c, usage!);
     case _MenuAction.controls:
       await Navigator.push<void>(
         context,

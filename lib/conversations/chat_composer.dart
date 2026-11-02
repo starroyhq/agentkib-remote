@@ -24,8 +24,9 @@ class ComposerAttachment {
 
 /// The floating composer of a conversation: the attachments as cards, the
 /// message field (up to six lines, then it scrolls), and a row with the
-/// "+" menu, the model capsule, stop and send. The page decides what each
-/// button does; the composer reports the button so menus can anchor to it.
+/// "+" menu, the model capsule and one button at the end that sends or stops.
+/// The page decides what the buttons do; the composer reports the button so
+/// menus can anchor to it.
 class ChatComposer extends StatelessWidget {
   const ChatComposer({
     super.key,
@@ -41,6 +42,7 @@ class ChatComposer extends StatelessWidget {
     this.showStop = false,
     this.onSend,
     this.onSendLongPress,
+    this.busy = false,
   });
 
   final TextEditingController text;
@@ -59,8 +61,9 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback? onModel;
   final VoidCallback? onStop;
 
-  /// Shows the stop button even while it cannot be used, as a run can
-  /// start at any moment.
+  /// Shows stop in the place of send: the agent is running and there is
+  /// nothing to send. [onStop] null shows it disabled, for a run this device
+  /// cannot stop.
   final bool showStop;
 
   /// Sends, or, while the agent is running, sends the way the preferences
@@ -69,6 +72,10 @@ class ChatComposer extends StatelessWidget {
 
   /// Offers every way to send while the agent is running.
   final ValueChanged<BuildContext>? onSendLongPress;
+
+  /// A send or stop is under way: the button shows progress and cannot be
+  /// pressed until it ends.
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -152,7 +159,8 @@ class ChatComposer extends StatelessWidget {
                 ),
               ] else
                 const Spacer(),
-              if (showStop || onStop != null)
+              const SizedBox(width: 8),
+              if (showStop)
                 Tooltip(
                   message: s.stop,
                   child: LiquidGlassButton(
@@ -161,31 +169,33 @@ class ChatComposer extends StatelessWidget {
                     semanticLabel: s.stop,
                     sfSymbol: 'stop.fill',
                     icon: Icons.stop,
+                    loading: busy,
                     onPressed: onStop,
                   ),
-                ),
-              const SizedBox(width: 8),
-              Builder(
-                builder: (anchor) => Tooltip(
-                  message: s.send,
-                  // A long press on send is an action, so it never shows the tooltip.
-                  triggerMode: onSendLongPress == null
-                      ? null
-                      : TooltipTriggerMode.manual,
-                  child: LiquidGlassButton(
-                    key: const ValueKey('composer-send'),
-                    id: 'composer-send',
-                    semanticLabel: s.send,
-                    sfSymbol: 'arrow.up',
-                    prominent: onSend != null,
-                    icon: Icons.arrow_upward,
-                    onPressed: onSend == null ? null : () => onSend!(anchor),
-                    onLongPress: onSendLongPress == null
+                )
+              else
+                Builder(
+                  builder: (anchor) => Tooltip(
+                    message: s.send,
+                    // A long press on send is an action, so it never shows the tooltip.
+                    triggerMode: onSendLongPress == null
                         ? null
-                        : () => onSendLongPress!(anchor),
+                        : TooltipTriggerMode.manual,
+                    child: LiquidGlassButton(
+                      key: const ValueKey('composer-send'),
+                      id: 'composer-send',
+                      semanticLabel: s.send,
+                      sfSymbol: 'arrow.up',
+                      prominent: onSend != null || busy,
+                      loading: busy,
+                      icon: Icons.arrow_upward,
+                      onPressed: onSend == null ? null : () => onSend!(anchor),
+                      onLongPress: onSendLongPress == null
+                          ? null
+                          : () => onSendLongPress!(anchor),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
           if (!enabled && text.text.isNotEmpty)

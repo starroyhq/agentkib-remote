@@ -9,6 +9,7 @@ import '../core/secret_store.dart';
 import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
 import '../core/network_monitor.dart';
+import '../account/account_repository.dart';
 import 'catalog_snapshot_store.dart';
 
 class SecureHostCredentials implements CredentialStore {
@@ -53,10 +54,65 @@ class SecurePendingControls implements PendingControlStore {
   );
 }
 
+/// An account login of this phone: the account and the login's session as
+/// the account lists it.
+class AccountLogin {
+  const AccountLogin({required this.accountId, required this.sessionId});
+  final String accountId, sessionId;
+  static AccountLogin? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final account = value['accountId'], session = value['sessionId'];
+    return account is String &&
+            account.isNotEmpty &&
+            session is String &&
+            RegExp(r'^[a-f0-9-]{36}$').hasMatch(session)
+        ? AccountLogin(accountId: account, sessionId: session)
+        : null;
+  }
+
+  JsonMap toJson() => {'accountId': accountId, 'sessionId': sessionId};
+  @override
+  bool operator ==(Object other) =>
+      other is AccountLogin &&
+      other.accountId == accountId &&
+      other.sessionId == sessionId;
+  @override
+  int get hashCode => Object.hash(accountId, sessionId);
+}
+
 class SavedHost {
-  const SavedHost({required this.address, required this.name});
+  const SavedHost({
+    required this.address,
+    required this.name,
+    this.login,
+    this.authorized = true,
+  });
   final String address, name;
-  JsonMap toJson() => {'address': address, 'name': name};
+
+  /// The account login this phone was in when it paired with the computer or
+  /// first used it signed in. The pairing ends with that login.
+  final AccountLogin? login;
+
+  /// False once the pairing ended on this phone: the computer stays listed,
+  /// and connecting to it asks for a new code.
+  final bool authorized;
+  SavedHost copyWith({
+    String? name,
+    AccountLogin? login,
+    bool clearLogin = false,
+    bool? authorized,
+  }) => SavedHost(
+    address: address,
+    name: name ?? this.name,
+    login: clearLogin ? null : login ?? this.login,
+    authorized: authorized ?? this.authorized,
+  );
+  JsonMap toJson() => {
+    'address': address,
+    'name': name,
+    if (login != null) 'login': login!.toJson(),
+    if (!authorized) 'authorized': false,
+  };
 }
 
 class HostRepository extends ChangeNotifier {
@@ -64,10 +120,23 @@ class HostRepository extends ChangeNotifier {
     this.store, {
     this.clientFactory,
     this.networkChanges,
+    this.accountLogin,
     AppDiagnostics? diagnostics,
   }) : _snapshots = CatalogSnapshotStore(store),
        diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
+
+  /// The account login this phone is in, or null when signed out. Pairings
+  /// belong to it: see [adoptLogin] and [endLogin].
+  final Future<AccountLogin?> Function()? accountLogin;
+
+  /// `address|deviceId|sessionId` the computer was told about in this
+  /// process.
+  final _boundLogins = <String>{};
+  int _loginEpoch = 0;
+  // A replacement client must not read/write the same credential key while
+  // the previous pairing is still being removed.
+  final _authorizationDrains = <String, Future<void>>{};
   final AppDiagnostics diagnostics;
   final CatalogSnapshotStore _snapshots;
   final Stream<void>? networkChanges;
@@ -279,6 +348,7 @@ class HostRepository extends ChangeNotifier {
           hostKey: current!.address,
           state: DiagnosticConnectionState.accessEnded,
         );
+        if (access?.status == 'ended') _markEnded(current!.address);
       }
       _invalidateSnapshot();
       pending = [];
@@ -409,19 +479,32 @@ class HostRepository extends ChangeNotifier {
         );
   }
 
-  Future<void> initialize() async {
+  /// Loading the saved computers; account events wait for it.
+  Future<void>? _initialization;
+  Future<void> initialize() => _initialization = _initialize();
+  Future<void> _initialize() async {
     final epoch = generation;
+    final initialIndex = saved;
     restoringSelection = true;
     _changed();
     try {
       final value = await store.read('host.index.v1');
-      if (_disposed || epoch != generation) return;
+      if (_disposed) return;
+      // Account invalidation cancels selection restoration, but must still
+      // load the index so endLogin can remove every old pairing. A computer
+      // selected or remembered meanwhile owns its newer index instead.
+      if (!identical(saved, initialIndex) ||
+          epoch != generation && current != null) {
+        return;
+      }
       if (value != null) {
         saved = (jsonDecode(value) as List<Object?>).map((item) {
           final data = jsonObject(item);
           return SavedHost(
             address: data['address'] as String,
             name: data['name'] as String,
+            login: AccountLogin.fromJson(data['login']),
+            authorized: data['authorized'] != false,
           );
         }).toList();
       }
@@ -517,7 +600,12 @@ class HostRepository extends ChangeNotifier {
     busy = true;
     error = null;
     _changed();
-    if (saved.any((v) => v.address == current!.address)) {
+    final authorizationDrain = _authorizationDrains[connection.baseUri.origin];
+    if (authorizationDrain != null) {
+      await authorizationDrain;
+      if (_disposed || epoch != generation) return;
+    }
+    if (saved.any((v) => v.address == current!.address && v.authorized)) {
       unawaited(_saveSelection(current!.address).catchError((Object _) {}));
       await _restoreSnapshot(connection, epoch);
     }
@@ -525,6 +613,15 @@ class HostRepository extends ChangeNotifier {
     if (_disposed || epoch != generation) return;
     final credentials = SecureHostCredentials(store),
         requestStore = SecurePendingControls(store);
+    if (saved.any(
+      (entry) =>
+          entry.address == connection.baseUri.origin && !entry.authorized,
+    )) {
+      // An earlier failed secure-store deletion must not revive an ended
+      // pairing merely because its computer is selected again.
+      await credentials.write(connection.storageKey, null);
+      if (_disposed || epoch != generation) return;
+    }
     final next =
         clientFactory?.call(connection, credentials, requestStore) ??
         AgentKibClient(
@@ -616,6 +713,8 @@ class HostRepository extends ChangeNotifier {
   }
 
   Future<void> pair(String code, String deviceName) async {
+    final authorizationDrain = _authorizationDrains[current?.address];
+    if (authorizationDrain != null) await authorizationDrain;
     final connection = client;
     if (connection == null || busy) return;
     final epoch = generation;
@@ -627,7 +726,7 @@ class HostRepository extends ChangeNotifier {
       if (epoch != generation) return;
       access = result;
       if (result.approved) {
-        await _remember();
+        await _remember(paired: true);
         if (epoch == generation) await refresh();
       } else if (result.status == 'pending') {
         _pairTimer?.cancel();
@@ -889,15 +988,228 @@ class HostRepository extends ChangeNotifier {
     return work;
   }
 
-  Future<void> _remember() async {
-    final host = current, epoch = generation;
-    if (host == null) return;
-    saved = [host, ...saved.where((value) => value.address != host.address)];
+  /// Saves the current computer as approved. A pairing the computer approved
+  /// just now ([paired], or after one that had ended) belongs to no login
+  /// until [_syncLogin] links it.
+  Future<void> _remember({bool paired = false}) async {
+    final known = current, epoch = generation;
+    if (known == null) return;
+    // A computer known only by its address takes the name it reports. A name
+    // from the account, or one given before, stays.
+    final reported = reportedComputerName(access?.computerName);
+    final host =
+        reported != null &&
+            reported != known.name &&
+            known.name == Uri.tryParse(known.address)?.host
+        ? (current = known.copyWith(name: reported))
+        : known;
+    final previous = saved
+        .where((value) => value.address == host.address)
+        .firstOrNull;
+    saved = [
+      SavedHost(
+        address: host.address,
+        name: host.name,
+        login: paired || previous?.authorized == false ? null : previous?.login,
+      ),
+      ...saved.where((value) => value.address != host.address),
+    ];
     await _saveIndex();
     if (_disposed || epoch != generation || current?.address != host.address) {
       return;
     }
     await _saveSelection(host.address);
+    unawaited(_syncLogin(epoch).catchError((Object _) {}));
+  }
+
+  void _replaceSaved(SavedHost entry) {
+    saved = [
+      for (final value in saved)
+        if (value.address == entry.address) entry else value,
+    ];
+  }
+
+  /// The computer ended this phone's pairing. It stays listed; pairing again
+  /// needs a new code and belongs to no login until linked.
+  void _markEnded(String address) {
+    final entry = saved.where((value) => value.address == address).firstOrNull;
+    if (entry == null || (!entry.authorized && entry.login == null)) return;
+    _replaceSaved(entry.copyWith(clearLogin: true, authorized: false));
+    unawaited(_saveIndex().catchError((Object _) {}));
+  }
+
+  /// Pairings belong to this phone's account [login]: those of another login
+  /// end on this phone (the computers stay listed and ask for a new code),
+  /// and approved ones that belong to no login now belong to [login].
+  Future<void> _applyLogin(AccountLogin login, int loginEpoch) async {
+    var linked = false;
+    for (final entry in saved.toList()) {
+      if (_disposed || loginEpoch != _loginEpoch) return;
+      if (entry.login != null && entry.login != login) {
+        await _endAuthorization(entry);
+      } else if (entry.login == null && entry.authorized) {
+        final latest = saved
+            .where((value) => value.address == entry.address)
+            .firstOrNull;
+        // An ending that ran meanwhile wins: an ended pairing is not linked.
+        if (latest == null || !latest.authorized || latest.login != null) {
+          continue;
+        }
+        _replaceSaved(latest.copyWith(login: login));
+        linked = true;
+      }
+    }
+    if (linked) await _saveIndex();
+  }
+
+  /// Applies this phone's account login (see [_applyLogin]) after the
+  /// current computer approved it, and tells that computer once per login,
+  /// so that it ends the pairing with the login and renews it meanwhile.
+  Future<void> _syncLogin(int epoch) async {
+    final loginEpoch = _loginEpoch;
+    final reader = accountLogin, connection = client, host = current;
+    if (reader == null || connection == null || host == null) return;
+    final login = await reader();
+    if (login == null ||
+        _disposed ||
+        loginEpoch != _loginEpoch ||
+        epoch != generation ||
+        !identical(client, connection) ||
+        access?.approved != true) {
+      return;
+    }
+    await _applyLogin(login, loginEpoch);
+    if (_disposed ||
+        loginEpoch != _loginEpoch ||
+        epoch != generation ||
+        !identical(client, connection) ||
+        access?.approved != true ||
+        saved
+                .where((value) => value.address == host.address)
+                .firstOrNull
+                ?.login !=
+            login) {
+      return;
+    }
+    // Each pairing has its own device ID: pairing again is told again.
+    final key =
+        '${host.address}|${access?.device?.id ?? ''}|${login.sessionId}';
+    if (!_boundLogins.add(key)) return;
+    try {
+      final binding = await connection.bindAccountSession(login.sessionId);
+      // A computer that is signed out or cannot find this login may become
+      // able to bind it later. Only a confirmed binding (or legacy 404) sticks.
+      if (!binding.bound) _boundLogins.remove(key);
+    } on ApiException catch (error) {
+      // Computers from before binding answer 404: the link stays on the phone.
+      if (error.statusCode != 404) _boundLogins.remove(key);
+      if (error.code == 'access_ended' &&
+          !_disposed &&
+          identical(client, connection)) {
+        synchronizeAccess();
+      }
+    } catch (_) {
+      _boundLogins.remove(key);
+    }
+  }
+
+  /// Ends [entry]'s pairing on this phone and, for the current computer, on
+  /// the computer too. The computer stays listed and asks for a new code.
+  Future<void> _endAuthorization(SavedHost entry) {
+    final draining = _authorizationDrains[entry.address];
+    if (draining != null) return draining;
+    final latest = saved
+        .where((value) => value.address == entry.address)
+        .firstOrNull;
+    if (latest == null ||
+        latest.login != entry.login ||
+        latest.authorized != entry.authorized) {
+      return Future<void>.value();
+    }
+    final connection = current?.address == entry.address ? client : null;
+    // Retire metadata before any await. An old logout must never look up and
+    // invalidate the replacement pairing that now occupies the same address.
+    _replaceSaved(latest.copyWith(clearLogin: true, authorized: false));
+    _forgetCachedOptions(entry.address);
+    if (connection != null) {
+      ++generation;
+      _connectFlight = null;
+      _pairTimer?.cancel();
+      _catalogDebounce?.cancel();
+      unawaited(_catalogSubscription?.cancel());
+      _catalogSubscription = null;
+      access = Access.fromJson({'status': 'ended'});
+      _resetCatalog();
+      pending = [];
+      busy = false;
+    }
+    final snapshot = _snapshotStorage(() => _snapshots.remove(entry.address));
+    final index = _saveIndex();
+    _changed();
+    late final Future<void> operation;
+    operation = () async {
+      try {
+        if (connection != null) {
+          try {
+            await connection.logout();
+          } catch (_) {
+            // Local deletion remains mandatory when the computer is away.
+          }
+        }
+        await SecureHostCredentials(
+          store,
+        ).write(HostRepository.connection(entry.address).storageKey, null);
+        await Future.wait([snapshot, index]);
+        if (!_disposed && connection != null && identical(client, connection)) {
+          synchronizeAccess();
+        }
+      } finally {
+        if (identical(_authorizationDrains[entry.address], operation)) {
+          _authorizationDrains.remove(entry.address);
+        }
+      }
+    }();
+    _authorizationDrains[entry.address] = operation;
+    return operation;
+  }
+
+  /// This phone's account login ended. When it definitely ended, every
+  /// pairing ends on this phone, including one whose link to the login could
+  /// not be read yet; the computers stay listed and ask for a new code. An
+  /// unknown ending changes nothing here: the next sign-in is a new login,
+  /// and pairings of the old one end then.
+  Future<void> endLogin({required bool definite}) async {
+    ++_loginEpoch;
+    _boundLogins.clear();
+    if (!definite || _disposed) return;
+    await _initialization;
+    // Capture and retire all old pairings together. Waiting for one remote
+    // logout before capturing the next would target a newly paired client.
+    await Future.wait(
+      saved
+          .where((value) => value.authorized || value.login != null)
+          .toList()
+          .map(_endAuthorization),
+    );
+  }
+
+  /// This phone signed in, or restored its login. Pairings of another login
+  /// end; pairings made while signed out now belong to this login.
+  Future<void> adoptLogin() async {
+    final loginEpoch = ++_loginEpoch;
+    _boundLogins.clear();
+    final reader = accountLogin;
+    if (reader == null || _disposed) return;
+    await _initialization;
+    if (_disposed || loginEpoch != _loginEpoch) return;
+    if (current != null && access?.approved == true) {
+      await _syncLogin(generation);
+      return;
+    }
+    final login = await reader();
+    if (login != null && !_disposed && loginEpoch == _loginEpoch) {
+      await _applyLogin(login, loginEpoch);
+    }
   }
 
   /// Account-side revocation also applies to a saved computer not selected now.
@@ -994,11 +1306,39 @@ class HostRepository extends ChangeNotifier {
   }
 }
 
+/// [value] as a computer's name: whitespace collapsed, control characters
+/// removed and at most 64 characters, or null when nothing is left. Computers
+/// clean the name already; this keeps a stray value off the screen.
+String? reportedComputerName(String? value) {
+  if (value == null) return null;
+  final clean = value
+      .replaceAll(
+        RegExp(r'[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]'),
+        ' ',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (clean.isEmpty) return null;
+  final characters = clean.runes.toList();
+  return characters.length <= 64
+      ? clean
+      : String.fromCharCodes(characters.take(64)).trimRight();
+}
+
 final hostProvider = ChangeNotifierProvider((ref) {
   final config = ref.watch(configProvider);
+  final account = ref.watch(accountProvider.notifier);
   final repository = HostRepository(
     ref.watch(secretStoreProvider),
     diagnostics: ref.read(diagnosticsProvider),
+    accountLogin: () async {
+      final id = account.profile?.id;
+      if (id == null) return null;
+      final session = await account.currentSessionId();
+      return session == null || account.profile?.id != id
+          ? null
+          : AccountLogin(accountId: id, sessionId: session);
+    },
     networkChanges:
         !kIsWeb &&
             {
@@ -1019,5 +1359,31 @@ final hostProvider = ChangeNotifierProvider((ref) {
     ),
   );
   unawaited(repository.initialize());
+  // Pairings follow this phone's account login: a sign-in adopts them, the
+  // end of the login ends them (the computers stay listed).
+  int? adopted;
+  void accountChanged() {
+    if (account.profile == null || adopted == account.identityGeneration) {
+      return;
+    }
+    adopted = account.identityGeneration;
+    unawaited(repository.adoptLogin().catchError((Object _) {}));
+    // The account names the computers it links to this phone.
+    unawaited(
+      account.devices().catchError((Object _) => const <AccountDevice>[]),
+    );
+  }
+
+  final endings = account.loginEndings.listen(
+    (definite) => unawaited(
+      repository.endLogin(definite: definite).catchError((Object _) {}),
+    ),
+  );
+  account.addListener(accountChanged);
+  accountChanged();
+  ref.onDispose(() {
+    account.removeListener(accountChanged);
+    unawaited(endings.cancel());
+  });
   return repository;
 });

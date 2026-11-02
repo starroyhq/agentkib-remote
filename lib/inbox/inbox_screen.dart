@@ -16,6 +16,7 @@ import '../ui/group.dart';
 import '../ui/tokens.dart';
 import 'inbox_controller.dart';
 import 'inbox_items.dart';
+import 'inbox_running.dart';
 
 /// The first tab: what needs the person on the current computer. Without a
 /// computer it explains how to connect one; while connecting it shows the
@@ -109,6 +110,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                   color: AppColors.of(context).textSecondary,
                 ),
               ),
+            // What runs now, after what needs the person.
+            InboxRunning(inbox: inbox),
             if (!inbox.hasItems)
               inbox.loading
                   ? const Padding(
@@ -116,7 +119,10 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                       child: Center(child: CircularProgressIndicator()),
                     )
                   : Padding(
-                      padding: const EdgeInsets.only(top: 48),
+                      // Closer under the conversations in progress.
+                      padding: EdgeInsets.only(
+                        top: InboxRunning.sessions(inbox).isEmpty ? 48 : 24,
+                      ),
                       child: EmptyState(
                         key: const ValueKey('inbox-all-clear'),
                         icon: Icons.check_circle_outline,

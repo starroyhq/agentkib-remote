@@ -13,16 +13,18 @@ import '../inbox/inbox_controller.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/fold_transition.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
 import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
-import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
 import '../ui/verify_card.dart';
+import 'catalog_folds.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
+import 'session_activity.dart';
 import 'session_row_menu.dart';
 
 /// The conversations of the current computer: active or archived, by
@@ -101,16 +103,29 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 
-  Widget _header(HostRepository host) {
+  /// The page title with its actions. [withArchive] adds the switch between
+  /// the conversations and the archived ones, beside creating one; the title
+  /// then says which of the two the list shows.
+  Widget _header(HostRepository host, {bool withArchive = false}) {
     final s = context.strings;
+    final archived = withArchive && archive == 'archived';
     final canCreate =
         _canUseComputer(host) &&
         host.access?.experimentalEnabled == true &&
         host.access?.device?.manage == true &&
         host.client?.supportsControl == true;
     return AppLargeTitle(
-      s.sessions,
+      archived ? s.archived : s.sessions,
       actions: [
+        if (withArchive)
+          LiquidGlassAction(
+            id: 'catalog-archive',
+            icon: archived ? Icons.archive : Icons.archive_outlined,
+            sfSymbol: archived ? 'archivebox.fill' : 'archivebox',
+            label: archived ? s.showActive : s.showArchived,
+            onPressed: () =>
+                setState(() => archive = archived ? 'active' : 'archived'),
+          ),
         if (canCreate)
           LiquidGlassAction(
             id: 'catalog-create',
@@ -284,13 +299,25 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     ];
     final groups = groupSessions(sessions, ws);
     final live = _canUseComputer(host);
-    final files = live && host.access?.device?.files == true;
+    // What each conversation is doing, as the computer reports it. A cached
+    // catalog's states wait for the catalog read next.
+    final activities = {
+      for (final item in sessions)
+        item.id: live && !host.catalogIsCached
+            ? sessionActivity(item, waiting: waiting)
+            : null,
+    };
+    // Folded groups are remembered per computer; they start unfolded.
+    final folds = ref.watch(catalogFoldsProvider);
+    final computer = host.current?.address;
+    bool unfolded(SessionGroup group) =>
+        computer == null || !folds.isFolded(computer, group.id);
     return RefreshIndicator(
       onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(child: _header(host)),
+          SliverToBoxAdapter(child: _header(host, withArchive: true)),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
@@ -330,62 +357,62 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 else if (live)
                   ConnectionRouteLabel(host: host),
                 const SizedBox(height: 12),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final segments = LiquidGlassSegmentedControl<String>(
-                      key: const ValueKey('catalog-archive'),
-                      segments: [
-                        LiquidGlassSegment(value: 'active', label: s.active),
-                        LiquidGlassSegment(
-                          value: 'archived',
-                          label: s.archived,
-                        ),
-                      ],
-                      selected: archive,
-                      onChanged: (value) => setState(() => archive = value),
+                Builder(
+                  builder: (context) {
+                    if (groups.isEmpty && agents.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    // Collapses every group while one is open, else expands
+                    // them all.
+                    final anyOpen = groups.any(unfolded);
+                    final foldAll = LiquidGlassButton(
+                      key: const ValueKey('catalog-fold-all'),
+                      id: 'catalog-fold-all',
+                      icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
+                      sfSymbol: anyOpen
+                          ? 'rectangle.compress.vertical'
+                          : 'rectangle.expand.vertical',
+                      label: anyOpen ? s.collapseAll : s.expandAll,
+                      onPressed: computer == null
+                          ? null
+                          : () => folds.setFoldedAll(computer, [
+                              for (final group in groups) group.id,
+                            ], anyOpen),
                     );
-                    if (agents.isEmpty) return segments;
-                    final menu = LiquidGlassMenuButton<String>(
-                      key: const ValueKey('catalog-agent'),
-                      label: agent.isEmpty ? s.allAgents : agentName(agent),
-                      icon: Icons.filter_list,
-                      sfSymbol: 'line.3.horizontal.decrease',
-                      semanticLabel: s.filterConversations,
-                      menuIndicator: true,
-                      onSelected: (value) => setState(() => agent = value),
-                      items: [
-                        for (final name in ['', ...agents])
-                          LiquidGlassMenuItem<String>(
-                            value: name,
-                            label: name.isEmpty ? s.allAgents : agentName(name),
-                            selected: agent == name,
-                          ),
-                      ],
-                    );
-                    // Side by side when both fit; on a narrow screen or with
-                    // large text the agent menu goes below the tabs.
-                    final roomy =
-                        constraints.maxWidth >= 330 &&
-                        MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-                    return roomy
-                        ? Row(
-                            children: [
-                              Expanded(child: segments),
-                              const SizedBox(width: 8),
-                              menu,
-                            ],
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              segments,
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: menu,
-                              ),
+                    final menu = agents.isEmpty
+                        ? null
+                        : LiquidGlassMenuButton<String>(
+                            key: const ValueKey('catalog-agent'),
+                            label: agent.isEmpty
+                                ? s.allAgents
+                                : agentName(agent),
+                            icon: Icons.filter_list,
+                            sfSymbol: 'line.3.horizontal.decrease',
+                            semanticLabel: s.filterConversations,
+                            menuIndicator: true,
+                            onSelected: (value) =>
+                                setState(() => agent = value),
+                            items: [
+                              for (final name in ['', ...agents])
+                                LiquidGlassMenuItem<String>(
+                                  value: name,
+                                  label: name.isEmpty
+                                      ? s.allAgents
+                                      : agentName(name),
+                                  selected: agent == name,
+                                ),
                             ],
                           );
+                    // On one line when both fit, the menu at the end; with large
+                    // text or on a narrow screen the menu moves below.
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: groups.isEmpty
+                          ? WrapAlignment.end
+                          : WrapAlignment.spaceBetween,
+                      children: [if (groups.isNotEmpty) foldAll, ?menu],
+                    );
                   },
                 ),
               ],
@@ -406,73 +433,91 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ),
             ),
           for (final group in groups) ...[
+            // Keyed so that a group keeps its own fold animation when the
+            // groups change order.
             SliverToBoxAdapter(
+              key: ValueKey('catalog-heading:${group.id}'),
               child: Padding(
+                // The folder lines up with the page; the rounded highlight
+                // reaches into the margin.
                 padding: const EdgeInsets.fromLTRB(
-                  AppSpace.gutter,
-                  14,
+                  AppSpace.gutter - WorkspaceGroupHeader.headingInset,
+                  6,
                   AppSpace.gutter - 8,
-                  4,
+                  0,
                 ),
                 child: WorkspaceGroupHeader(
                   name: group.label,
                   count: group.sessions.length,
+                  // Shown while the group is folded too.
+                  running: group.sessions
+                      .where((item) => activities[item.id]?.isRunning == true)
+                      .length,
+                  waiting: group.sessions
+                      .where(
+                        (item) =>
+                            activities[item.id] == SessionActivity.waiting,
+                      )
+                      .length,
                   worktreeCount: group.worktrees.length,
                   isWorktreeGroup: group.worktree,
-                  filesKey: ValueKey('catalog-files:${group.id}'),
-                  onFiles: files
-                      ? () => context.push(
-                          '/workspace/${Uri.encodeComponent(group.workspace.id)}/files',
-                        )
-                      : null,
+                  toggleKey: ValueKey('catalog-group:${group.id}'),
+                  expanded: unfolded(group),
+                  onToggle: computer == null
+                      ? null
+                      : () => folds.setFolded(
+                          computer,
+                          group.id,
+                          unfolded(group),
+                        ),
                 ),
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
+              key: ValueKey('catalog-body:${group.id}'),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.gutter - WorkspaceGroupHeader.headingInset,
+                0,
+                AppSpace.gutter - 8,
+                0,
+              ),
               sliver: SliverToBoxAdapter(
-                child: AppGroup(
-                  separatorIndent: SessionRow.textInset,
-                  children: [
-                    for (final item in group.sessions)
-                      SessionRow(
-                        key: ValueKey('session:${item.id}'),
-                        title: displaySessionTitle(
-                          item.title,
-                          s.untitledSession,
-                        ),
-                        agent: item.agent,
-                        // The catalog reports only whether a conversation
-                        // waits for the person, and only when the computer
-                        // observes it; the inbox adds what it read live.
-                        // Other states need the live state and are not
-                        // shown here.
-                        // 缓存目录的标记要等新读到的目录。
-                        status:
-                            live &&
-                                !host.catalogIsCached &&
-                                (item.pendingInteraction ||
-                                    waiting.contains(item.id)) &&
-                                !item.archived
-                            ? AppStatus.waiting
-                            : null,
-                        worktreeName: item.worktree?.name,
-                        worktreeDeleted: item.worktree?.status == 'deleted',
-                        worktreeLabel: item.worktree == null
-                            ? null
-                            : worktreeLabel(item.worktree!, s),
-                        meta: [
-                          if (item.gitBranch?.isNotEmpty == true)
-                            item.gitBranch!,
-                          displayTime(
-                            context,
-                            item.updatedAt?.toIso8601String(),
+                child: FoldTransition(
+                  open: unfolded(group),
+                  child: WorkspaceGroupBody(
+                    children: [
+                      for (final item in group.sessions)
+                        SessionRow(
+                          key: ValueKey('session:${item.id}'),
+                          title: displaySessionTitle(
+                            item.title,
+                            s.untitledSession,
                           ),
-                        ].join(' · '),
-                        trailing: SessionRowMenu(session: item, host: host),
-                        onTap: () => _open(item),
-                      ),
-                  ],
+                          agent: item.agent,
+                          // Needs you, running here, in a terminal or in
+                          // the Codex app: only what the computer reports,
+                          // with what the inbox read live.
+                          status: activities[item.id]?.status,
+                          statusLabel: activities[item.id]?.label(s),
+                          worktreeName: item.worktree?.name,
+                          worktreeDeleted: item.worktree?.status == 'deleted',
+                          worktreeLabel: item.worktree == null
+                              ? null
+                              : worktreeLabel(item.worktree!, s),
+                          meta: [
+                            ?activities[item.id]?.place(s, item),
+                            if (item.gitBranch?.isNotEmpty == true)
+                              item.gitBranch!,
+                            displayTime(
+                              context,
+                              item.updatedAt?.toIso8601String(),
+                            ),
+                          ].join(' · '),
+                          trailing: SessionRowMenu(session: item, host: host),
+                          onTap: () => _open(item),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

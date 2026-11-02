@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Replaces open_filex's paths, which also cover external storage and the
+     device root. The app only hands other apps copies it wrote to its cache. -->
+<paths>
+    <cache-path
+        name="cache-path"
+        path="." />
+</paths>

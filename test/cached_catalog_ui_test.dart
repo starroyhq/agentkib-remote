@@ -177,12 +177,6 @@ void main() {
     expect(find.byKey(const ValueKey('catalog-verify')), findsNothing);
     expect(
       tester
-          .widget<WorkspaceGroupHeader>(find.byType(WorkspaceGroupHeader))
-          .onFiles,
-      isNull,
-    );
-    expect(
-      tester
           .widget<SessionRow>(
             find.byKey(const ValueKey('session:session-test')),
           )

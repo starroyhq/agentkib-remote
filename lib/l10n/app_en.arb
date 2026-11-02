@@ -39,7 +39,7 @@
   "opaque": "Reduce transparency",
   "reduceMotion": "Reduce motion",
   "logout": "Sign out",
-  "logoutHint": "Paired computers remain authorized. Signing out does not stop tasks running on your computers",
+  "logoutHint": "After you sign out, paired computers need a new access code. Tasks running on your computers keep running",
   "cancel": "Cancel",
   "confirm": "Confirm",
   "close": "Close",
@@ -471,7 +471,7 @@
   "more": "Load more",
   "previewExpired": "Preview expired. Refresh to reopen",
   "fileChanged": "File changed. Return and reload the list",
-  "previewLimited": "Preview unavailable. Save or share this file to open it",
+  "previewLimited": "The app can't show this file. Open, save or share it instead",
   "previewHostUpdate": "Update AgentKib on this computer to preview this document",
   "saveFile": "Save file",
   "shareFile": "Share file",
@@ -963,8 +963,8 @@
   "cameraUnavailableHint": "Allow camera access in system settings, or enter the computer address manually",
   "hostChangedTitle": "Computer disconnected or changed",
   "hostChangedHint": "Return to the conversation list",
-  "revokedComputerTitle": "This device was removed on the computer",
-  "revokedComputerPair": "Scan again to pair",
+  "revokedComputerTitle": "This device's access to this computer has ended",
+  "revokedComputerPair": "Generate a new access code on the computer and pair again",
   "inboxUnreported": "This computer doesn't report which conversations need you, so only the {count} most recent are checked",
   "@inboxUnreported": {
     "placeholders": {
@@ -1154,5 +1154,86 @@
         "type": "String"
       }
     }
-  }
+  },
+  "runningIn": "Running in {agent}",
+  "@runningIn": {
+    "description": "Status of a conversation whose turn runs in another app, such as Codex.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "inUseIn": "In use in {agent}",
+  "@inUseIn": {
+    "description": "Status of a conversation that another app, such as Codex, has open.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "quitToContinue": "Quit {agent} completely to continue here",
+  "@quitToContinue": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "terminalConnected": "Running in terminal · Connected",
+  "terminalBadge": "Terminal",
+  "inAgent": "In {agent}",
+  "@inAgent": {
+    "description": "Where a running turn runs, before a conversation's time, such as In Codex.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "inTerminal": "In terminal",
+  "groupRunning": "{n} running",
+  "@groupRunning": {
+    "description": "Running conversations, in one workspace heading.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "groupWaiting": "{n, plural, =1{1 needs you} other{{n} need you}}",
+  "@groupWaiting": {
+    "description": "Conversations waiting for the person, in one workspace heading.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "inProgress": "In progress",
+  "@inProgress": {
+    "description": "Inbox section listing the conversations that run now."
+  },
+  "openFile": "Open file",
+  "textTooLarge": "Text over 1 MiB isn't shown in the app. Open, save or share the file instead",
+  "cannotOpenFile": "No app on this phone could open this file",
+  "fileNotFoundOnComputer": "This file isn't on the computer, or it can't be previewed from this device",
+  "filesNotAllowed": "This computer doesn't let this device read its files",
+  "fileLinksHostUpdate": "Update AgentKib on the computer to open files from replies",
+  "pairAgain": "Pair again",
+  "showArchived": "Show archived conversations",
+  "showActive": "Show conversations",
+  "collapseAll": "Collapse all",
+  "expandAll": "Expand all",
+  "fileOutsideWorkspace": "This file is outside the conversation's workspace, {name}. The computer only shares files inside the workspace folder",
+  "@fileOutsideWorkspace": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openInBrowser": "Open in browser",
+  "webPageUnavailable": "The page could not be opened"
 }

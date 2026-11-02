@@ -9,12 +9,12 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../core/providers.dart';
 import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
+import '../ui/web_page_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -41,6 +41,7 @@ import 'conversation_status.dart';
 import 'quick_replies.dart';
 import 'request_prompts.dart';
 import 'conversation_state_store.dart';
+import 'file_references.dart';
 import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
@@ -104,6 +105,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   /// Folded tool runs the person opened, by the first call's ID.
   final _expandedTools = <String>{};
+
+  /// The context usage the status band and the "More" menu show.
+  final _usage = ContextUsageWatch();
+
+  /// The person pressed stop, or send, and the request is under way. Other
+  /// requests, such as an approval, leave the button without progress.
+  bool _stopping = false, _sending = false;
 
   /// Whether a turn was seen running on this page, and whether one then
   /// finished here. The turn summary is shown only for a turn the person
@@ -644,12 +652,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           context,
                           anchorContext: anchor,
                           controls: controls,
+                          usage: _usage,
                         ),
                 ),
               ],
             ),
             ConversationStatusStrip(
               controller: controller,
+              usage: _usage,
               onOpenRequests: _openRequests,
             ),
             if (!controller.valid)
@@ -855,6 +865,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// one row.
   Widget _messages(BuildContext context) {
     final s = context.strings;
+    final files = controller.host.access?.device?.files == true;
     // 隐藏被包装的工具项（其内部原生项会替代它显示）。
     final visible = [
       for (final item in controller.items)
@@ -921,7 +932,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ? const SizedBox.shrink()
                     : Padding(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: SafeMarkdown(controller.visibleStreamText),
+                        child: SafeMarkdown(
+                          controller.visibleStreamText,
+                          onOpenFile: files
+                              ? (reference) => openFileReference(
+                                  context,
+                                  controller,
+                                  reference,
+                                )
+                              : null,
+                        ),
                       );
               }
               final block = blocks[index - 1];
@@ -1090,6 +1110,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
         (controller.canSend || alternatives.any(controller.canSubmitDraft));
+    // One button sends or stops. With something to send it sends, also while
+    // the agent runs; with nothing to send it stops a run, disabled when this
+    // device cannot stop it (the Codex app runs it, say); otherwise it is send,
+    // disabled. A send or stop under way shows progress on its own button.
+    final live = controller.live;
+    final running =
+        live != null &&
+        (live.status != 'idle' ||
+            live.activity == 'compacting' ||
+            live.cancelling ||
+            live.externalTurn?.running == true);
+    final stopBusy = controller.acting && _stopping || live?.cancelling == true;
+    final sendBusy = controller.acting && _sending && !stopBusy;
+    final showStop =
+        !sendBusy &&
+        (stopBusy ||
+            !sendable && (controller.canStop || running && !_hasDraftContent));
     final composerWidget = ChatComposer(
       text: composer,
       hint: s.composerHint,
@@ -1130,12 +1167,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       onModel: controller.valid && !controller.loading
           ? () => controls.openSettings(context)
           : null,
-      showStop: controller.client.supportsControl,
-      onStop: controller.canStop
-          ? () => perform(context, () => controller.run(controller.client.stop))
+      showStop: showStop,
+      onStop: controller.canStop ? _stop : null,
+      onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
+      onSendLongPress: sendable
+          ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
           : null,
-      onSend: sendable ? _sendPressed : null,
-      onSendLongPress: sendable ? _sendLongPressed : null,
+      busy: showStop ? stopBusy : sendBusy,
     );
 
     // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
@@ -1225,7 +1263,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     return _sendOptions(anchor);
   }
 
-  /// A long press on send while the agent is running offers both ways.
+  /// Marks a press of send until [work] ends, so the send button shows
+  /// progress while its request is under way.
+  Future<void> _sendingWhile(Future<void> work) async {
+    setState(() => _sending = true);
+    try {
+      await work;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// Stops the run. The button shows progress until the request ends.
+  Future<void> _stop() async {
+    setState(() => _stopping = true);
+    try {
+      await perform(context, () => controller.run(controller.client.stop));
+    } finally {
+      if (mounted) setState(() => _stopping = false);
+    }
+  }
+
+  /// A long press on send while the agent is running offers both ways, and
+  /// stopping the run while the draft waits.
   Future<void> _sendLongPressed(BuildContext anchor) async {
     if (controller.canSend) return _sendPressed(anchor);
     return _sendOptions(anchor);
@@ -1238,7 +1298,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _hasDraftContent;
 
   /// Offers to insert the message into the current turn or to queue it for
-  /// after the turn.
+  /// after the turn, or to stop the turn and keep the draft.
   Future<void> _sendOptions(BuildContext anchor) async {
     final s = context.strings;
     final features = controller.capabilities?.features ?? const {};
@@ -1280,10 +1340,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               enabled: ready('queue-add'),
             ),
         ],
+        if (controller.canStop)
+          [
+            PopoverMenuItem(
+              id: 'composer-stop-turn',
+              value: 'stop',
+              label: s.stop,
+              icon: Icons.stop,
+            ),
+          ],
       ],
     );
     if (op == null) {
       _draftMenuSnapshot = null;
+      return;
+    }
+    if (op == 'stop') {
+      _draftMenuSnapshot = null;
+      if (controller.canStop) await _stop();
       return;
     }
     await _submitAlternative(op);
@@ -1550,21 +1624,33 @@ class _TranscriptBlock {
 }
 
 class SafeMarkdown extends StatelessWidget {
-  const SafeMarkdown(this.text, {super.key});
+  const SafeMarkdown(this.text, {super.key, this.onOpenFile});
   final String text;
+
+  /// Opens a file the text refers to, by a Markdown link to a local path or
+  /// a path in a code span. Without it, file references stay plain text.
+  final ValueChanged<String>? onOpenFile;
+  static final _fileSyntaxes = [FileCodeSyntax()];
   @override
   Widget build(BuildContext context) => MarkdownBody(
+    // The text is parsed again only when it changes; a new key parses it
+    // again when file links come or go.
+    key: ValueKey(onOpenFile != null),
     data: text,
     selectable: true,
+    inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
     onTapLink: (_, href, _) async {
+      final reference = onOpenFile == null ? null : fileReference(href);
+      if (reference != null) {
+        onOpenFile!(reference);
+        return;
+      }
+      // Web pages open as the next page here; it offers the browser.
       final uri = Uri.tryParse(href ?? '');
-      if (uri != null &&
-          ['https', 'http'].contains(uri.scheme) &&
-          uri.host.isNotEmpty &&
-          uri.userInfo.isEmpty) {
-        await perform(
+      if (uri != null && WebPageScreen.opens(uri)) {
+        await Navigator.push<void>(
           context,
-          () => launchUrl(uri, mode: LaunchMode.externalApplication),
+          MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
         );
       }
     },
@@ -1593,6 +1679,7 @@ class MessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final user = item.kind == 'user-message';
     final colors = Theme.of(context).colorScheme;
+    final conversation = controller;
     if (item.toolName != null || item.kind.contains('tool')) {
       // 新 host 的结构化详情用 ToolDetailRow 渲染；旧 host 沿用折叠行。
       if (item.tool != null) {
@@ -1673,6 +1760,17 @@ class MessageCard extends StatelessWidget {
                     item.content.length > 40000
                         ? String.fromCharCodes(item.content.runes.take(40000))
                         : item.content,
+                    // Only a device that may read the computer's files gets
+                    // file links; the open flow checks the grant again.
+                    onOpenFile:
+                        conversation == null ||
+                            conversation.host.access?.device?.files != true
+                        ? null
+                        : (reference) => openFileReference(
+                            context,
+                            conversation,
+                            reference,
+                          ),
                   ),
                   if (item.content.length > 40000)
                     TextButton(

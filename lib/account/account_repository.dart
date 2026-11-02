@@ -101,6 +101,11 @@ class AccountDevice {
 
   /// Whether the account service can rename this computer.
   final bool renamable;
+
+  /// Compatibility label for consumers without a localization context. UI
+  /// surfaces use accountDeviceName so unnamed computers stay localized.
+  String get label => name ?? id;
+
   Uri? get connectionUri =>
       !revoked &&
           RegExp(r'^[a-f0-9]{32}$').hasMatch(id) &&
@@ -157,6 +162,17 @@ class AccountRepository extends ChangeNotifier {
   /// A failed/canceled credential attempt is not an account identity change.
   /// Restoring or rotating the same saved login also retains this boundary.
   int get sessionGeneration => _sessionGeneration;
+
+  /// One event each time this phone's login ends: `true` when it definitely
+  /// ended (signed out here, or the account service rejected it: revoked,
+  /// expired, password changed, recovery code used, account deleted),
+  /// `false` when the app dropped it without knowing, such as a refresh whose
+  /// answer was lost.
+  Stream<bool> get loginEndings => _endings.stream;
+  final _endings = StreamController<bool>.broadcast();
+
+  /// The account's ID of this login, cached for one sign-in generation.
+  (int, String)? _session;
   bool _disposed = false;
   String get _storageKey =>
       'account.v1.${sha256.convert(utf8.encode('${config.apiOrigin}|${config.clientId}'))}';
@@ -422,7 +438,7 @@ class AccountRepository extends ChangeNotifier {
     final next = AccountProfile.fromJson(await _request('GET', '/v1/account'));
     _checkIdentity(generation);
     if (profile != null && profile!.id != next.id) {
-      await _clear();
+      await _clear(definite: true);
       throw const AccountException('identity_changed');
     }
     // Explicit computer refresh keeps edits blocked until both management
@@ -500,6 +516,23 @@ class AccountRepository extends ChangeNotifier {
 
   Future<List<Json>> sessions() => _list('/v1/account/sessions', 'sessions');
   Future<List<Json>> events() => _list('/v1/account/events', 'events');
+
+  /// This login as the account lists it (stable across token refreshes), or
+  /// null when signed out or the account does not mark one as current.
+  Future<String?> currentSessionId() async {
+    final generation = _generation;
+    if (profile == null) return null;
+    if (_session case (final cached, final id) when cached == generation) {
+      return id;
+    }
+    final rows = await sessions();
+    _checkIdentity(generation);
+    final id = rows.where((row) => row['current'] == true).firstOrNull?['id'];
+    if (id is! String || !RegExp(r'^[a-f0-9-]{36}$').hasMatch(id)) return null;
+    _session = (generation, id);
+    return id;
+  }
+
   Future<List<Json>> _list(String path, String key) async {
     final response = await _request('GET', path);
     final list = response[key];
@@ -529,7 +562,8 @@ class AccountRepository extends ChangeNotifier {
       throw const AccountException('response_unknown', uncertain: true);
     }
     if (result['loginRequired'] == true) {
-      await _clear();
+      // A recovery code ended every login of the account, this one included.
+      await _clear(definite: true);
       return false;
     }
     return true;
@@ -556,10 +590,13 @@ class AccountRepository extends ChangeNotifier {
         await _request('POST', '/v1/auth/logout', body: {});
       }
     } finally {
-      if (generation == _generation) await _clear();
+      // Signing out here ends the login even when the service did not answer.
+      if (generation == _generation) await _clear(definite: true);
     }
   });
-  Future<void> forgetLocalLogin() => _clear();
+
+  /// After the account itself was deleted.
+  Future<void> forgetLocalLogin() => _clear(definite: true);
 
   Future<T> _run<T>(Future<T> Function() action) async {
     if (_disposed) throw const AccountException('identity_changed');
@@ -632,9 +669,17 @@ class AccountRepository extends ChangeNotifier {
         authenticated: false,
       );
       await _acceptTokens(data, generation);
-    } catch (_) {
+    } catch (error) {
       _checkIdentity(generation);
-      await _clear();
+      // The service refused this login (revoked, expired, replaced). A lost
+      // answer, or a page that is not the service's (a captive portal),
+      // leaves it unknown.
+      await _clear(
+        definite:
+            error is AccountException &&
+            !error.uncertain &&
+            [400, 401, 403].contains(error.status),
+      );
       rethrow;
     }
   }
@@ -745,7 +790,7 @@ class AccountRepository extends ChangeNotifier {
     if (authenticated &&
         response.statusCode == 401 &&
         sentToken == _accessToken) {
-      await _clear();
+      await _clear(definite: true);
       throw const AccountException('authentication_required', status: 401);
     }
     Json data;
@@ -780,7 +825,11 @@ class AccountRepository extends ChangeNotifier {
     return Map<String, Object?>.from(value);
   }
 
-  Future<void> _clear() async {
+  /// Drops this login. [definite] says the login certainly ended, for
+  /// [loginEndings]; a login that never completed reports nothing.
+  Future<void> _clear({bool definite = false}) async {
+    final ended =
+        _accessToken != null || _refreshToken != null || profile != null;
     ++_generation;
     ++_sessionGeneration;
     _accessToken = null;
@@ -790,10 +839,12 @@ class AccountRepository extends ChangeNotifier {
     hasDeviceDirectory = false;
     ++_deviceRead;
     ++_deviceMutation;
+    _session = null;
     _expiresAt = DateTime.fromMillisecondsSinceEpoch(0);
     uncertain = false;
     error = null;
     _changed();
+    if (ended && !_disposed) _endings.add(definite);
     await _deleteStoredLogin();
   }
 
@@ -819,6 +870,7 @@ class AccountRepository extends ChangeNotifier {
     _disposed = true;
     ++_generation;
     _client.close();
+    unawaited(_endings.close());
     super.dispose();
   }
 }

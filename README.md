@@ -1,6 +1,6 @@
 # AgentKib
 
-AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。账号授权与每台电脑的配对授权相互独立；不登录账号也可手动输入地址或扫码配对。
+AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。账号凭据与电脑配对凭据分开存储；不登录账号也可手动输入地址或扫码配对。登录期间使用的配对归入这次账号登录，确定退出后结束配对并保留电脑记录。
 
 手机桌面与 App 内显示名称统一为 **AgentKib**；远程客户端的 Dart 包名为 `agentkib_remote`，正式应用标识为 `ai.agentkib.remote`，开发版为 `ai.agentkib.remote.dev`。电脑端继续使用现有名称 AgentKib 和标识 `ai.agentkib`。完整映射与安装影响见 [远程客户端身份](docs/REMOTE_IDENTITY.md)。
 
@@ -10,7 +10,7 @@ AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib
 
 固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。
 
-玻璃组件通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.5.2`，实际版本与归档 SHA-256 由提交的 `pubspec.lock` 固定，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要组件 Git 仓库、相邻目录或跨仓库访问凭据。构建身份中的 `AGENTKIB_GLASS_SHA` / 诊断导出的 `componentSha` 记录包归档 SHA-256。
+玻璃组件通过 pub.dev 引用 `flutter_adaptive_liquid_glass: ^0.7.0`，实际版本与归档 SHA-256 由提交的 `pubspec.lock` 固定，公开组件统一使用 `LiquidGlass` 前缀。正常构建不需要组件 Git 仓库、相邻目录或跨仓库访问凭据。构建身份中的 `AGENTKIB_GLASS_SHA` / 诊断导出的 `componentSha` 记录包归档 SHA-256。
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -64,8 +64,9 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
-当前源码为 `0.3.0+10`，接入公开组件 `0.5.2`（归档 SHA-256 `634da2c5…a8a24edbe4`）：`0.5.0` 起用于标签栏末尾的搜索按钮，`0.5.1` 起预览底部的保存与分享同时显示图标与文字，`0.5.2` 起原生按钮的符号与替代绘制图标同大、弹层上弹出确认框时弹层底不再消失、原生分段控件撑满宽度，替代绘制的滑块和开关圆钮在深色下为白色。`0.4.0` 带来的弹层按内容定高、按钮行主次分明、会话头部随内容增高，验证与依赖身份见 [0.4.0 接入记录](docs/GLASS_0_4_0_ADOPTION.md)。此前接入的组件 `0.3.0`（含已知色盘限制）见 [0.3.0 接入记录](docs/GLASS_0_3_0_ADOPTION.md)。iPhone 上已安装的 `0.3.0+10` 仍带组件 `0.3.0`，没有重新构建安装，状态见 [本地交付](docs/DELIVERY.md)。
+当前源码为 `1.0.0+2`，使用公开组件 `0.7.0`，版本与包归档 SHA-256 由 `pubspec.lock` 固定。本轮整合 PR #4 的云端电脑名／开放注册，以及 P8 的会话目录折叠、运行状态、文件链接、输入区和账号配对生命周期；差异、验证与平台限制见 [整合记录](docs/INTEGRATION_2026_11_02.md)。此前 `1.0.0 (1)` 上传与设备安装记录只代表当时的源码，本轮未上传或安装新包。
 
+旧版组件的兼容记录保留在 [0.4.0 接入](docs/GLASS_0_4_0_ADOPTION.md)、[0.3.0 接入](docs/GLASS_0_3_0_ADOPTION.md) 和 [本地交付](docs/DELIVERY.md)。
 此前 `0.3.0+9` 补齐与 Web 一致的 Agent 来源图标及名称，覆盖目录、筛选、会话页头和历史搜索，开发签名 iPhone Release 已原地安装并启动。此前 `0.3.0+8` 的子代理过滤及访问隔离修复继续保留；各版本产物见 [本地交付](docs/DELIVERY.md)。此前 `0.3.0+7` 的文案规范见 [界面基准](docs/UI_DIRECTION.md)，`0.3.0+6` 的路由修复见 [标签切换修复](docs/TAB_NAVIGATION_FIX.md)。旧组件 `0.2.1` 的完整回归见 [组件补丁接入](docs/GLASS_0_2_1_ADOPTION.md)。此前 `0.2.0` 的页面迁移见 [历史玻璃升级记录](docs/GLASS_0_2_ADOPTION.md)。原 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
 
 ## 验证

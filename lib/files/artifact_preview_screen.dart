@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
@@ -56,6 +57,10 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     with WidgetsBindingObserver {
   late final ArtifactPreviewController model;
   bool _exporting = false;
+
+  /// The copy the phone's viewer opened last, kept until this page closes:
+  /// on Android the other app reads it after the open call returns.
+  Directory? _opened;
   @override
   void initState() {
     super.initState();
@@ -72,6 +77,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _discardOpened();
     model.dispose();
     super.dispose();
   }
@@ -79,6 +85,57 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     unawaited(model.setForeground(state == AppLifecycleState.resumed));
+  }
+
+  void _discardOpened() {
+    final directory = _opened;
+    _opened = null;
+    if (directory != null) {
+      unawaited(
+        directory.delete(recursive: true).then((_) {}, onError: (_) {}),
+      );
+    }
+  }
+
+  /// Opens the file in the phone's viewer: Quick Look on iOS, another app
+  /// on Android. HTML stays in the isolated preview and never comes here.
+  Future<void> _open() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    String? path;
+    try {
+      final bytes = await model.download();
+      if (bytes == null || !mounted || !model.current) return;
+      _discardOpened();
+      final directory = _opened = await (await getTemporaryDirectory())
+          .createTemp('agentkib-open-');
+      final file = File(
+        '${directory.path}/${safeArtifactName(widget.entry.name)}',
+      );
+      await file.writeAsBytes(bytes, flush: true);
+      if (mounted && model.current) path = file.path;
+    } catch (e) {
+      if (mounted && model.current) model.fail(e);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+    if (path == null) return;
+    // iOS answers only when Quick Look closes, and not at all when no app can
+    // take the file, so the buttons never wait on the answer.
+    OpenResult? result;
+    try {
+      result = await OpenFilex.open(path);
+    } catch (_) {
+      result = null;
+    }
+    if (mounted && result?.type != ResultType.done) {
+      showAppToast(
+        context,
+        context.strings.cannotOpenFile,
+        icon: Icons.error_outline,
+        success: false,
+      );
+    }
   }
 
   Future<void> _export(bool share) async {
@@ -131,8 +188,10 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     ].join(' · ');
   }
 
-  /// A file that has a ticket but no inline preview, such as a PDF.
+  /// A file that has a ticket but no inline preview, such as a PDF, or text
+  /// too large to show.
   bool get _limited {
+    if (model.textTooLarge) return true;
     final ticket = model.ticket;
     return model.text == null &&
         ticket != null &&
@@ -140,6 +199,12 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         !(model.bytes != null &&
             const ['image', 'video', 'audio'].contains(ticket.kind));
   }
+
+  /// Files the phone's viewer shows better than this page: those without an
+  /// inline preview, and tables, which this page shows as plain text.
+  bool get _opensInViewer =>
+      _limited ||
+      RegExp(r'\.(csv|tsv)$', caseSensitive: false).hasMatch(widget.entry.name);
 
   /// The card for a preview that cannot be shown, or null to show it.
   Widget? _stateCard(BuildContext context, String code, bool busy) {
@@ -224,12 +289,14 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         shareLabel: s.shareFile,
         onSave: busy ? null : () => _export(false),
         onShare: busy ? null : () => _export(true),
+        openLabel: _opensInViewer ? s.openFile : null,
+        onOpen: busy ? null : _open,
       );
       final ready =
           state == null &&
           model.error == null &&
           !model.busy &&
-          (model.text != null || model.ticket != null);
+          (model.text != null || model.ticket != null || model.textTooLarge);
       return Scaffold(
         appBar: appNavigationBar(
           context,
@@ -267,7 +334,9 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                                 icon: Icons.description_outlined,
                                 name: widget.entry.name,
                                 detail: _typeDetail(),
-                                message: s.previewLimited,
+                                message: model.textTooLarge
+                                    ? s.textTooLarge
+                                    : s.previewLimited,
                                 action: actions,
                               )
                             : _preview(context)),

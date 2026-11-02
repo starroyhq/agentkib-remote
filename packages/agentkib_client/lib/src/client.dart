@@ -758,6 +758,21 @@ class AgentKibClient {
     return access();
   }
 
+  /// Tells the computer which account login ([sessionId]) this phone is in,
+  /// so that the pairing ends with that login and is renewed while it lasts.
+  /// The computer binds only a live login of the account it is signed in to,
+  /// and otherwise answers `bound: false` with a reason. It ends a pairing
+  /// already bound to another login (401 `access_ended`): pairing again then
+  /// needs a new code. Computers from before this request answer 404.
+  Future<AccountBinding> bindAccountSession(String sessionId) async =>
+      AccountBinding.fromJson(
+        await _object(
+          'account-binding',
+          body: {'sessionId': sessionId},
+          mutation: false,
+        ),
+      );
+
   Future<void> logout() async {
     try {
       if (_access != null) await _request('logout', body: {});
@@ -2030,6 +2045,31 @@ class AgentKibClient {
       },
     ),
   );
+
+  /// The file a conversation's reply refers to, such as `src/app.py:12` or
+  /// `/Users/me/app/report.pdf`, as the computer finds it: relative paths
+  /// from the conversation's folder, then the workspace's. Null when the
+  /// computer has no file there that it lets this device read. Computers
+  /// from before this request answer 404 `not_found`.
+  Future<ArtifactEntry?> resolveArtifact(
+    String workspaceId,
+    String sessionId,
+    String reference,
+  ) async {
+    final value = await _object(
+      'artifacts/resolve',
+      query: {
+        'workspaceId': workspaceId,
+        'sessionId': sessionId,
+        'reference': reference,
+      },
+    );
+    final artifact = value['artifact'];
+    return artifact == null
+        ? null
+        : ArtifactEntry.fromJson(jsonObject(artifact));
+  }
+
   Future<String> fileText(
     String workspaceId,
     String artifactId,

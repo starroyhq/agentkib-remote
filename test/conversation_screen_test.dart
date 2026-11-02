@@ -5,6 +5,7 @@ import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
+import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -13,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'support/sheet_actions.dart';
-import 'package:agentkib_remote/l10n/app_localizations.dart';
 
 /// Lets a dialog and data settle while a status mark keeps turning.
 Future<void> settle(WidgetTester tester) async {
@@ -414,15 +414,29 @@ void main() {
       final c = ConversationController(host, testSession());
       await c.initialize();
       client.ready();
+      // An idle conversation shows no band; the report opens from the menu.
+      final usage = ContextUsageWatch();
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: Scaffold(body: ConversationStatusStrip(controller: c)),
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: c,
+              builder: (context, _) {
+                usage.observe(c);
+                return TextButton(
+                  key: const ValueKey('usage-open'),
+                  onPressed: () => showContextUsage(context, c, usage),
+                  child: Text(usage.summary(context.strings, c) ?? ''),
+                );
+              },
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
       expect(find.text('Context 50%'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('conversation-status')));
+      await tester.tap(find.byKey(const ValueKey('usage-open')));
       await settle(tester);
       expect(find.text('50 / 100 (50%)'), findsOneWidget);
       client.updates.add(
@@ -499,8 +513,14 @@ void main() {
         },
       });
       await chat(tester);
-      await tester.tap(find.byKey(const ValueKey('conversation-status')));
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
+      expect(find.text('20%'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('menu-context')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-context')));
+      await tester.pumpAndSettle();
+      expect(find.text('20 / 100 (20%)'), findsOneWidget);
       client.identity = Access.fromJson({'status': 'ended'});
       host.synchronizeAccess();
       await tester.pumpAndSettle();
@@ -641,7 +661,10 @@ void main() {
     await chat(tester, size: const Size(800, 1600));
     final row = find.byType(ToolDetailRow);
     expect(row, findsOneWidget);
-    expect(find.descendant(of: row, matching: find.text('Run')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('Run')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: row, matching: find.text('bash')),
       findsOneWidget,
@@ -654,10 +677,7 @@ void main() {
       find.descendant(of: row, matching: find.text('Exit code 1')),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: row, matching: find.text('2s')),
-      findsOneWidget,
-    );
+    expect(find.descendant(of: row, matching: find.text('2s')), findsOneWidget);
     // 失败的行会自动展开，输出一目了然。
     expect(
       find.descendant(of: row, matching: find.byType(ToolDetailBody)),
@@ -692,7 +712,10 @@ void main() {
     ]);
     await chat(tester, size: const Size(800, 1600));
     final row = find.byType(ToolDetailRow);
-    expect(find.descendant(of: row, matching: find.text('Edit')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('Edit')),
+      findsOneWidget,
+    );
     expect(find.descendant(of: row, matching: find.text('+2')), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('-1')), findsOneWidget);
     // 未失败，因此在点击前保持折叠。
@@ -722,7 +745,10 @@ void main() {
     ]);
     await chat(tester, size: const Size(800, 1600));
     final row = find.byType(ToolDetailRow);
-    expect(find.descendant(of: row, matching: find.text('Read')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('Read')),
+      findsOneWidget,
+    );
     expect(find.byIcon(Icons.expand_more), findsNothing);
     expect(find.byIcon(Icons.expand_less), findsNothing);
   });

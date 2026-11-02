@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/strings.dart';
 import 'agent_identity.dart';
 import 'app_theme.dart';
+import 'folder_mark.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -271,20 +272,27 @@ class ContextUsageMeter extends StatelessWidget {
 }
 
 /// The heading of one workspace in a conversation list: a folder mark, the
-/// name, how many conversations it holds and, when the computer grants file
-/// access, a link to its files.
+/// name and how many conversations it holds. With [onToggle], tapping the
+/// heading folds or unfolds the group.
 class WorkspaceGroupHeader extends StatelessWidget {
   const WorkspaceGroupHeader({
     super.key,
     required this.name,
     this.count,
-    this.onFiles,
-    this.filesKey,
     this.worktreeCount,
     this.isWorktreeGroup = false,
+    this.expanded = true,
+    this.onToggle,
+    this.toggleKey,
+    this.running = 0,
+    this.waiting = 0,
   });
   final String name;
   final int? count;
+
+  /// How many of the group's conversations run now, and how many wait for
+  /// the person. Shown beside the count, also while the group is folded.
+  final int running, waiting;
 
   /// How many distinct git worktrees this group's conversations ran in. Shown
   /// next to the count when above zero.
@@ -293,11 +301,22 @@ class WorkspaceGroupHeader extends StatelessWidget {
   /// The group itself is a linked git worktree with no known primary checkout.
   final bool isWorktreeGroup;
 
-  /// Opens the workspace's files. Leave null when files are not granted.
-  final VoidCallback? onFiles;
+  /// Whether the group's conversations are shown. Drawn only with [onToggle].
+  final bool expanded;
 
-  /// Identifies the files entry, for tests and UI automation.
-  final Key? filesKey;
+  /// Folds or unfolds the group. Leave null for a heading that cannot fold.
+  final VoidCallback? onToggle;
+
+  /// Identifies the fold control, for tests and UI automation.
+  final Key? toggleKey;
+
+  /// From the heading's leading edge to the folder mark.
+  static const double headingInset = 12;
+  static const double folderSize = 18;
+
+  /// The rounded highlight of the heading and of the rows below it, as on
+  /// the desktop directory.
+  static const double radius = 12;
 
   @override
   Widget build(BuildContext context) {
@@ -309,102 +328,162 @@ class WorkspaceGroupHeader extends StatelessWidget {
         : (worktreeCount != null && worktreeCount! > 0)
         ? s.worktreeCount(worktreeCount!)
         : null;
+    final waitingLabel = waiting > 0 ? s.groupWaiting(waiting) : null;
+    final runningLabel = running > 0 ? s.groupRunning(running) : null;
     final semanticLabel = [
       name,
       ?countLabel,
       ?worktreeNote,
+      ?waitingLabel,
+      ?runningLabel,
     ].join(', ');
-    return ConstrainedBox(
+    final foldable = onToggle != null;
+    // Like the desktop directory: the folder opens and closes with the group,
+    // the name leads and the count ends the heading.
+    final heading = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(start: 4),
-        child: Row(
-          children: [
-            Icon(
-              Icons.folder_outlined,
-              size: AppIconSize.tiny,
-              color: colors.textSecondary,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Semantics(
-                header: true,
-                label: semanticLabel,
-                excludeSemantics: true,
-                child: Row(
+        padding: const EdgeInsets.symmetric(
+          horizontal: headingInset,
+          vertical: 8,
+        ),
+        child: Semantics(
+          header: true,
+          label: semanticLabel,
+          excludeSemantics: true,
+          child: Row(
+            children: [
+              FolderMark(
+                open: foldable && expanded,
+                size: folderSize,
+                color: colors.textPrimary,
+              ),
+              const SizedBox(width: 10),
+              // What runs and what waits follows the name, on the next line
+              // when there is no room, and stays in sight while the group is
+              // folded.
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.groupTitle.copyWith(
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                    ),
-                    if (total != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        '$total',
-                        style: AppText.groupTitle.copyWith(
-                          color: colors.textTertiary,
-                        ),
-                      ),
-                    ],
-                    if (worktreeNote != null) ...[
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.account_tree_outlined,
-                        size: AppIconSize.tiny,
-                        color: colors.textTertiary,
-                      ),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                          worktreeNote,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.meta.copyWith(
-                            color: colors.textTertiary,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.rowTitle.copyWith(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                        if (worktreeNote != null) ...[
+                          const SizedBox(width: 8),
+                          Icon(
+                            Icons.account_tree_outlined,
+                            size: AppIconSize.tiny,
+                            color: colors.textTertiary,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              worktreeNote,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.meta.copyWith(
+                                color: colors.textTertiary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (waitingLabel != null)
+                      StatusTag(AppStatus.waiting, label: waitingLabel),
+                    if (runningLabel != null)
+                      StatusTag(AppStatus.running, label: runningLabel),
                   ],
                 ),
               ),
-            ),
-            if (onFiles != null)
-              Semantics(
-                label: s.files,
-                button: true,
-                excludeSemantics: true,
-                child: TextButton(
-                  key: filesKey,
-                  onPressed: onFiles,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        s.filesShort,
-                        style: TextStyle(color: colors.textPrimary),
-                      ),
-                      const SizedBox(width: 3),
-                      Icon(
-                        Icons.chevron_right,
-                        size: AppIconSize.tiny,
-                        color: colors.textSecondary,
-                      ),
-                    ],
+              // At the end, as on the desktop.
+              if (total != null) ...[
+                const SizedBox(width: 12),
+                Text(
+                  '$total',
+                  style: AppText.rowTitle.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    color: colors.textSecondary,
                   ),
                 ),
-              ),
-          ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    return foldable
+        // The whole heading folds the group, with a rounded highlight as on
+        // the desktop.
+        ? Semantics(
+            container: true,
+            button: true,
+            expanded: expanded,
+            child: InkWell(
+              key: toggleKey,
+              onTap: onToggle,
+              borderRadius: BorderRadius.circular(radius),
+              child: heading,
+            ),
+          )
+        : heading;
+  }
+}
+
+/// The conversations of one workspace, hung under its heading as in the
+/// desktop directory: indented behind a guide line that starts under the
+/// folder, as flat rows with a rounded highlight.
+class WorkspaceGroupBody extends StatelessWidget {
+  const WorkspaceGroupBody({super.key, required this.children});
+  final List<Widget> children;
+
+  /// From the group's leading edge to the guide line, under the folder.
+  static const double guideInset =
+      WorkspaceGroupHeader.headingInset + WorkspaceGroupHeader.folderSize / 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: guideInset),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: colors.separator)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 6, bottom: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final child in children)
+                // The row's own highlight takes the rounded shape.
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                    WorkspaceGroupHeader.radius,
+                  ),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: child,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

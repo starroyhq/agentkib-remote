@@ -100,7 +100,7 @@ Future<ComputerChoice?> showComputerSwitcher(
   context,
   title: context.strings.switchComputer,
   builder: (_) => ListenableBuilder(
-    listenable: account,
+    listenable: Listenable.merge([account, host]),
     builder: (_, _) => _SwitcherSheet(host: host, account: account),
   ),
 );
@@ -176,7 +176,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 ComputerRow(
                   name: context.computerName(saved),
                   tone: StatusTone.neutral,
-                  state: s.paired,
+                  state: saved.authorized ? s.paired : s.notPaired,
                   detail: saved.address,
                   onTap: () =>
                       choose(ConnectComputer(saved.address, name: saved.name)),

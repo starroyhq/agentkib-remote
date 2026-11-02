@@ -97,6 +97,14 @@ class Access extends WireModel {
   bool get experimentalEnabled => flag('experimentalEnabled');
   bool get historySearch => flag('historySearch');
   String? get historySearchScope => optionalString('historySearchScope');
+
+  /// The computer's name as its system settings show it. Computers send it
+  /// only to approved devices, and older computers not at all. A value that
+  /// is not text reads as absent rather than failing the access.
+  String? get computerName => switch (json['computerName']) {
+    final String name => name,
+    _ => null,
+  };
   DeviceAccess? get device => object('device', DeviceAccess.fromJson);
   PairingPending? get pending => object('pending', PairingPending.fromJson);
   DirectConnectionInfo? get directConnection =>
@@ -218,6 +226,16 @@ class SessionSummary extends WireModel {
   /// only for conversations the computer observes live, and current
   /// computers leave it out entirely; absent means unknown, not false.
   bool get reportsPendingInteraction => json['pendingInteraction'] is bool;
+
+  /// Where the conversation runs and what it is doing, for Codex and Claude
+  /// Code conversations the computer can continue. Absent when unknown.
+  SessionContinuation? get continuation =>
+      object('continuation', SessionContinuation.fromJson);
+
+  /// A turn that the Codex app or CLI runs now, outside AgentKib. Computers
+  /// before it leave it out.
+  ExternalTurn? get externalTurn =>
+      object('externalTurn', ExternalTurn.fromJson);
   int? get messageCount => optionalInt('message_count');
   String? get origin => optionalString('origin');
   String? get gitBranch => optionalString('git_branch');
@@ -229,8 +247,28 @@ class SessionSummary extends WireModel {
   DateTime? get updatedAt => dateValue(json['updated_at']);
 
   /// 会话运行所在的链接 git 工作树；旧 host 不带该字段时返回 null。
-  CatalogWorktree? get worktree =>
-      object('worktree', CatalogWorktree.fromJson);
+  CatalogWorktree? get worktree => object('worktree', CatalogWorktree.fromJson);
+}
+
+/// The catalog's view of a conversation's execution: its status, such as
+/// `running`, `awaiting-approval`, `waiting-input` or `idle`, and where it
+/// runs (`agentkib`, `terminal` or `external`). For display only; controls
+/// follow the conversation's live state.
+class SessionContinuation extends WireModel {
+  SessionContinuation.fromJson(super.value);
+  String get status => string('status');
+  String? get executionLocation => optionalString('executionLocation');
+  String? get ownershipReason => optionalString('ownershipReason');
+  String? get reason => optionalString('reason');
+}
+
+/// A turn that a client outside AgentKib, such as the Codex app or CLI, runs
+/// now. For display only: it grants and blocks nothing.
+class ExternalTurn extends WireModel {
+  ExternalTurn.fromJson(super.value);
+  String get status => string('status');
+  bool get running => status == 'running';
+  DateTime? get startedAt => dateValue(json['startedAt']);
 }
 
 class WorkspaceSummary extends WireModel {
@@ -240,8 +278,7 @@ class WorkspaceSummary extends WireModel {
   String get path => string('path');
 
   /// 工作区的 git 检出；旧 host 不带该字段时返回 null。
-  CatalogCheckout? get checkout =>
-      object('checkout', CatalogCheckout.fromJson);
+  CatalogCheckout? get checkout => object('checkout', CatalogCheckout.fromJson);
 }
 
 class ConversationCatalog extends WireModel {
@@ -480,6 +517,16 @@ class LiveState extends WireModel {
   String? get model => optionalString('model');
   String? get cliVersion => optionalString('cliVersion');
   String? get activity => optionalString('activity');
+
+  /// Where the conversation runs: `agentkib`, `terminal`, or `external` when
+  /// another client holds it, with the reason in [ownershipReason].
+  String? get executionLocation => optionalString('executionLocation');
+  String? get ownershipReason => optionalString('ownershipReason');
+
+  /// The turn that the client holding the conversation runs now, when the
+  /// computer can tell. Null while that client is idle or unknown.
+  ExternalTurn? get externalTurn =>
+      object('externalTurn', ExternalTurn.fromJson);
   String get streamText => string('streamText');
   bool get streamTextTruncated => flag('streamTextTruncated');
   List<Approval> get approvals =>
@@ -751,6 +798,16 @@ class ArtifactEntry extends WireModel {
   String get revision => string('revision');
   String get previewKind => string('previewKind', 'download');
   DateTime? get modifiedAt => dateValue(json['modifiedAt']);
+}
+
+/// The computer's answer to [AgentKibClient.bindAccountSession].
+class AccountBinding extends WireModel {
+  AccountBinding.fromJson(super.value);
+  bool get bound => flag('bound');
+
+  /// Why the pairing was not bound, such as `computer_signed_out` or
+  /// `session_unknown` (another account).
+  String? get reason => optionalString('reason');
 }
 
 class ArtifactListing extends WireModel {

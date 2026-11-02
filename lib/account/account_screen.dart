@@ -615,7 +615,7 @@ class _ComputersSection extends StatelessWidget {
                 ComputerRow(
                   name: context.computerName(saved),
                   tone: StatusTone.neutral,
-                  state: s.paired,
+                  state: saved.authorized ? s.paired : s.notPaired,
                   detail: saved.address,
                   trailing: account.computerAt(saved.address) != null
                       ? RenameComputerButton(

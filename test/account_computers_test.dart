@@ -20,9 +20,11 @@ import 'package:http/testing.dart';
 import 'support/fakes.dart';
 
 class _Account extends AccountRepository {
-  _Account() : super(config: AppConfig.environment(), store: MemorySecrets());
+  _Account([this.computers = const []])
+    : super(config: AppConfig.environment(), store: MemorySecrets());
+  final List<AccountDevice> computers;
   @override
-  Future<List<AccountDevice>> devices() async => [];
+  Future<List<AccountDevice>> devices() async => computers;
 }
 
 class _Client extends FakeHostClient {
@@ -111,6 +113,34 @@ Future<void> _scrollTo(WidgetTester tester, Finder target, Type page) async {
 }
 
 void main() {
+  testWidgets('connecting from Me keeps the cloud name out of local storage', (
+    tester,
+  ) async {
+    const id = '0123456789abcdef0123456789abcdef';
+    const domain = '$id.control.remote.agentkib.com';
+    final account = _Account([
+      AccountDevice.fromJson({
+        'deviceId': id,
+        'controlHost': domain,
+        'name': 'Account Studio',
+        'online': true,
+      }),
+    ]);
+    final mounted = await _mount(
+      tester,
+      connected: false,
+      accountRepository: account,
+    );
+    await tester.tap(find.text('Account Studio'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(mounted.host.current!.address, 'https://$domain');
+    expect(mounted.host.current!.name, domain);
+    expect(mounted.host.saved.single.name, domain);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('paired cloud computer can be renamed from Me and details', (
     tester,
   ) async {

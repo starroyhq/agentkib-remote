@@ -1310,4 +1310,165 @@ void main() {
       );
     },
   );
+
+  test(
+    'account session lookup survives token rotation and clears with cloud names at logout',
+    () async {
+      const first = '11111111-1111-4111-8111-111111111111';
+      const second = '22222222-2222-4222-8222-222222222222';
+      final deviceId = 'a' * 32;
+      var logins = 0, sessions = 0, rotations = 0;
+      final repo = repository(MemorySecretStore(), (request) {
+        if (isLogin(request)) {
+          ++logins;
+          // A short-lived token forces the normal serialized rotation path
+          // on the next authenticated request without waiting on wall time.
+          return response(tokens(expires: 1));
+        }
+        if (request.url.path == '/v1/auth/token') {
+          ++rotations;
+          return response(tokens(expires: 1));
+        }
+        if (request.url.path == '/v1/account/sessions') {
+          ++sessions;
+          return response({
+            'sessions': [
+              {'id': logins == 1 ? first : second, 'current': true},
+            ],
+          });
+        }
+        if (request.url.path == '/v1/account/devices') {
+          return response({
+            'devices': [
+              {
+                'deviceId': deviceId,
+                'controlHost': '$deviceId.control.remote.agentkib.com',
+                'name': 'Cloud studio',
+              },
+            ],
+          });
+        }
+        if (request.url.path == '/v1/auth/logout') {
+          return response({'ok': true});
+        }
+        throw StateError('Unexpected synthetic account request');
+      });
+      final endings = <bool>[];
+      final subscription = repo.loginEndings.listen(endings.add);
+      addTearDown(subscription.cancel);
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      expect(await repo.currentSessionId(), first);
+      await repo.devices();
+      expect(rotations, 2);
+      expect(await repo.currentSessionId(), first);
+      expect(sessions, 1);
+      expect(repo.hasDeviceDirectory, isTrue);
+      expect(repo.cachedDevices.single.name, 'Cloud studio');
+
+      await repo.logout();
+      await Future<void>.delayed(Duration.zero);
+      expect(endings, [true]);
+      expect(repo.cachedDevices, isEmpty);
+      expect(repo.hasDeviceDirectory, isFalse);
+      expect(await repo.currentSessionId(), isNull);
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      expect(await repo.currentSessionId(), second);
+      expect(sessions, 2);
+    },
+  );
+
+  test(
+    'a late session lookup cannot migrate to a new login of the same account',
+    () async {
+      final lateSession = Completer<http.Response>();
+      var reads = 0;
+      final repo = repository(MemorySecretStore(), (request) {
+        if (isLogin(request)) return response(tokens());
+        if (request.url.path == '/v1/account/sessions') {
+          return ++reads == 1
+              ? lateSession.future
+              : response({
+                  'sessions': [
+                    {
+                      'id': '22222222-2222-4222-8222-222222222222',
+                      'current': true,
+                    },
+                  ],
+                });
+        }
+        throw StateError('Unexpected synthetic account request');
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      final oldRead = repo.currentSessionId();
+      final rejected = expectLater(
+        oldRead,
+        throwsA(failure('identity_changed')),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await repo.forgetLocalLogin();
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      lateSession.complete(
+        response({
+          'sessions': [
+            {'id': '11111111-1111-4111-8111-111111111111', 'current': true},
+          ],
+        }),
+      );
+      await rejected;
+      expect(
+        await repo.currentSessionId(),
+        '22222222-2222-4222-8222-222222222222',
+      );
+      expect(reads, 2);
+    },
+  );
+
+  for (final rejectedRefresh in [false, true]) {
+    test(
+      'login end distinguishes a lost refresh from rejection (rejected=$rejectedRefresh)',
+      () async {
+        final repo = repository(MemorySecretStore(), (request) {
+          if (isLogin(request)) return response(tokens(expires: 1));
+          if (request.url.path == '/v1/auth/token') {
+            if (rejectedRefresh) {
+              return response({'error': 'authentication_required'}, 401);
+            }
+            throw http.ClientException('Synthetic refresh response lost');
+          }
+          throw StateError('A failed refresh must not dispatch account reads');
+        });
+        final endings = <bool>[];
+        final subscription = repo.loginEndings.listen(endings.add);
+        addTearDown(subscription.cancel);
+        await repo.login(username: 'account_a', password: 'synthetic password');
+        await expectLater(repo.refresh(), throwsA(isA<AccountException>()));
+        await Future<void>.delayed(Duration.zero);
+        expect(repo.profile, isNull);
+        expect(endings, [rejectedRefresh]);
+        expect(await repo.currentSessionId(), isNull);
+        expect(repo.cachedDevices, isEmpty);
+      },
+    );
+  }
+
+  test(
+    'a refused authenticated read ends the active login exactly once',
+    () async {
+      final repo = repository(MemorySecretStore(), (request) {
+        if (isLogin(request)) return response(tokens());
+        return response({'error': 'authentication_required'}, 401);
+      });
+      final endings = <bool>[];
+      final subscription = repo.loginEndings.listen(endings.add);
+      addTearDown(subscription.cancel);
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(repo.refresh(), throwsA(isA<AccountException>()));
+      await Future<void>.delayed(Duration.zero);
+      expect(endings, [true]);
+      expect(repo.profile, isNull);
+      await repo.forgetLocalLogin();
+      await Future<void>.delayed(Duration.zero);
+      expect(endings, [true]);
+    },
+  );
 }

@@ -185,7 +185,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a computer that removed this device asks for a new scan', (
+  testWidgets('a computer that ended access offers pairing again', (
     tester,
   ) async {
     final host = await _mount(tester);
@@ -196,9 +196,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('computer-revoked')), findsOneWidget);
     expect(
-      find.text('This device was removed on the computer'),
+      find.text('This device\'s access to this computer has ended'),
       findsOneWidget,
     );
+    expect(find.byKey(const ValueKey('computer-revoked-pair')), findsOneWidget);
     expect(find.byKey(const ValueKey('computer-revoked-scan')), findsOneWidget);
     expect(find.text('All caught up'), findsNothing);
     expect(

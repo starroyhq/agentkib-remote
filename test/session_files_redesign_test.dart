@@ -187,7 +187,7 @@ void main() {
     expect(workspaceFilePath('  ', ['main.dart']), 'main.dart');
   });
 
-  testWidgets('a file without an inline preview offers save and share', (
+  testWidgets('a file without an inline preview offers open, save and share', (
     tester,
   ) async {
     await _preview(
@@ -198,7 +198,11 @@ void main() {
     expect(find.byKey(const ValueKey('preview-limited')), findsOneWidget);
     expect(find.text(_en.previewLimited), findsOneWidget);
     expect(find.text('PDF · 4.0 KiB'), findsOneWidget);
-    expect(_toolbarIds(tester), ['preview-save', 'preview-share']);
+    expect(_toolbarIds(tester), [
+      'preview-open',
+      'preview-save',
+      'preview-share',
+    ]);
   });
 
   testWidgets('folders show their path and the parent folder', (tester) async {
