@@ -22,7 +22,9 @@ class InboxRunning extends StatelessWidget {
     InboxController inbox,
   ) {
     final host = inbox.host, catalog = host.catalog;
-    if (catalog == null || host.catalogIsCached || host.catalogIsStale) {
+    if (catalog == null ||
+        (host.catalogIsCached || host.catalogIsStale) &&
+            !host.canDisplayConnectedContent) {
       return const [];
     }
     final waiting = inbox.waitingSessionIds;

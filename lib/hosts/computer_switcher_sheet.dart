@@ -41,9 +41,14 @@ final class ScanComputer extends ComputerChoice {
 /// The current computer's state as the switcher capsule reports it.
 /// 在可用目录（包括电脑已批准的缓存目录）背后刷新时仍是在线。
 ComputerConnection computerConnection(HostRepository host) {
-  if (host.connecting) return ComputerConnection.connecting;
   if (host.access?.status == 'ended') return ComputerConnection.revoked;
   if (host.requiresAuthorization) return ComputerConnection.pairing;
+  if (host.canDisplayConnectedContent) {
+    if (host.connectionIsOffline) return ComputerConnection.offline;
+    if (host.showConnectionRecovery) return ComputerConnection.connecting;
+    return ComputerConnection.online;
+  }
+  if (host.connecting) return ComputerConnection.connecting;
   if (host.catalogIsStale) return ComputerConnection.offline;
   final access = host.access;
   if (host.client != null && access?.approved == true) {

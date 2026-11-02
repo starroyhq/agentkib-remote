@@ -68,6 +68,11 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   final _done = <Object, InboxDone>{};
   final _doneTimers = <Object, Timer>{};
   int? _generation;
+  String? _bootId, _deviceId;
+  bool _catalogPaused = false;
+
+  /// 暂停过的会话要完成整次初始化，不能在能力读取失败后仅重读 live 就恢复控制。
+  final _resumePending = <String>{};
 
   /// 上次处理过的 [HostRepository.catalogChanges]。
   int? _changes;
@@ -134,7 +139,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// A followed conversation is still loading its live state.
   /// 目录还是缓存副本时也算加载中：哪些事项在等人要等新读到的目录。
   bool get loading =>
-      host.catalogIsCached ||
+      host.catalogIsCached && !host.canDisplayConnectedContent ||
       _sessions.values.any((c) => c.live == null && c.error == null);
 
   /// Decisions accepted in the last few seconds, keyed by their request.
@@ -159,18 +164,37 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       }) +
       overflow;
 
+  bool get _catalogCurrent =>
+      host.access?.approved == true &&
+      !host.catalogIsStale &&
+      !host.catalogIsCached &&
+      host.client != null;
+
   void _sync() {
     if (_disposed) return;
     // 缓存目录不带实时标记，不据它关注任何会话：在等人的事项来自替换它的新目录。
-    final current =
-        host.access?.approved == true &&
-        !host.catalogIsStale &&
-        !host.catalogIsCached;
-    if (_generation != host.generation || !current) {
+    final current = _catalogCurrent;
+    if (_generation != host.generation ||
+        _bootId != host.access?.bootId ||
+        _deviceId != host.access?.device?.id ||
+        !current && !host.canDisplayConnectedContent) {
       _generation = host.generation;
+      _bootId = host.access?.bootId;
+      _deviceId = host.access?.device?.id;
       _clear();
     }
-    if (!current || host.client == null) {
+    if (!current) {
+      if (host.canDisplayConnectedContent) {
+        // 同一身份短暂读失败或恢复线路时，旧内容仍可看，但不再代表可操作的现状。
+        // 保留这一轮的冷却，恢复后也不绕过两轮至少五秒的限制。
+        _catalogPaused = true;
+        _resumePending.addAll(_sessions.keys);
+        _rereadPending = false;
+        _stopRetries();
+        for (final controller in _sessions.values) {
+          if (!controller.suspended) controller.suspend();
+        }
+      }
       _notify();
       return;
     }
@@ -225,13 +249,13 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _sessions
       ..clear()
       ..addAll(next);
-    if (changed) _reread();
+    if (changed || _catalogPaused) _reread();
     _notify();
   }
 
   /// 电脑报告了变化：重读所有关注的会话，两轮至少隔 [rereadInterval]。
   void _reread() {
-    if (_disposed || !_foreground) return;
+    if (_disposed || !_foreground || !_catalogCurrent) return;
     if (_rereadCooldown != null) {
       _rereadPending = true;
       return;
@@ -242,7 +266,12 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// 重读重试已经到期的会话，同样守两轮之间的间隔：还在间隔内时它们留在
   /// [_retryDue] 里，间隔结束时一起重读。
   void _retry() {
-    if (_disposed || !_foreground || _rereadCooldown != null) return;
+    if (_disposed ||
+        !_foreground ||
+        !_catalogCurrent ||
+        _rereadCooldown != null) {
+      return;
+    }
     final due = [for (final id in _retryDue) ?_sessions[id]];
     if (due.isNotEmpty) _round(due);
   }
@@ -250,6 +279,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// 开始一轮重读，之后 [rereadInterval] 内不开下一轮；一轮全量重读也包括了
   /// 重试已经到期的会话。
   void _round(List<ConversationController> controllers) {
+    _catalogPaused = false;
     _rereadPending = false;
     _retryDue.clear();
     _rereadCooldown = Timer(rereadInterval, () {
@@ -267,7 +297,13 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// 实时状态。核对只查回执，绝不重发；核对失败时待确认项保留到下一轮。
   Future<void> _read(List<ConversationController> controllers) async {
     final client = host.client, generation = host.generation;
-    if (client == null) return;
+    if (client == null || !_catalogCurrent) return;
+    // lifecycle resume 已拥有这一轮初始化；在等回执前先排除它，避免慢读取返回时
+    // resume 已完成、又把同一会话初始化一次。普通加载仍交给 refreshLive 合并补读。
+    bool available(ConversationController c) =>
+        !c.resuming && !(c.loading && _resumePending.contains(c.session.id));
+    final ready = controllers.where(available).toList();
+    if (ready.isEmpty) return;
     try {
       if ((await client.pendingControls()).isNotEmpty) {
         await client.reconcilePending();
@@ -277,9 +313,21 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
       // 不妨碍读实时状态。
     }
-    if (_disposed || !_foreground || generation != host.generation) return;
-    for (final controller in controllers) {
-      if (controller.valid) _track(controller, controller.refreshLive());
+    if (_disposed ||
+        !_foreground ||
+        !_catalogCurrent ||
+        generation != host.generation) {
+      return;
+    }
+    for (final controller in ready) {
+      if (controller.valid && available(controller)) {
+        _track(
+          controller,
+          controller.suspended || _resumePending.contains(controller.session.id)
+              ? controller.initialize(preserveLive: true)
+              : controller.refreshLive(),
+        );
+      }
     }
   }
 
@@ -295,7 +343,9 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     final id = controller.session.id;
     if (_disposed ||
         !_foreground ||
+        !_catalogCurrent ||
         !controller.valid ||
+        controller.suspended ||
         !identical(_sessions[id], controller)) {
       return;
     }
@@ -319,6 +369,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// [id] 读成功了或不再关注：不再重试，次数归零。
   void _forget(String id) {
+    _resumePending.remove(id);
     _failed.remove(id)?.timer?.cancel();
     _retryDue.remove(id);
   }
@@ -339,6 +390,8 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _clear() {
+    _catalogPaused = false;
+    _resumePending.clear();
     for (final controller in _sessions.values) {
       controller
         ..removeListener(_notify)
@@ -370,13 +423,16 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       _foreground = false;
       // 回到前台时每个会话都会重新加载，不必补这期间的重读。
       _stopRereads();
+      _resumePending.addAll(_sessions.keys);
       for (final controller in _sessions.values) {
         controller.suspend();
       }
     } else if (state == AppLifecycleState.resumed && !_foreground) {
       _foreground = true;
       for (final controller in _sessions.values.toList()) {
-        if (controller.valid) _track(controller, controller.resume());
+        if (controller.valid) {
+          _track(controller, controller.resume(preserveLive: true));
+        }
       }
     }
   }

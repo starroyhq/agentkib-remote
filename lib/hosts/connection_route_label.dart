@@ -15,7 +15,7 @@ class ConnectionRouteLabel extends StatelessWidget {
     }
     final s = context.strings;
     return Text(
-      switch (host.routeState) {
+      switch (host.displayedRouteState) {
         ConnectionRouteState.lan => s.routeLan,
         ConnectionRouteState.public => s.routePublic,
         ConnectionRouteState.recovering => s.routeRecovering,

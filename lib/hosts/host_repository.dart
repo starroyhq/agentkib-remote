@@ -179,6 +179,115 @@ class HostRepository extends ChangeNotifier {
   bool restoringSelection = false;
   DateTime? catalogFetchedAt;
   bool _catalogStale = false, _catalogCached = false;
+  bool _hasVerifiedCatalog = false;
+  int _connectionFailures = 0;
+  bool _refreshVisible = false, _showRecovery = false;
+  Timer? _recoveryIndicator;
+  Timer? _backgroundRetry;
+  int _backgroundRetries = 0;
+  ConnectionRouteState _stableRoute = ConnectionRouteState.public;
+
+  /// Background read failures are diagnostic information, not page errors.
+  Object? refreshError;
+
+  /// Presentation only: never use the last verified contents to grant actions.
+  /// A cold disk snapshot, a different boot/device or ended access cannot pass.
+  bool get canDisplayConnectedContent =>
+      _hasVerifiedCatalog &&
+      client != null &&
+      catalog != null &&
+      access?.approved == true &&
+      _snapshotBootId == access?.bootId &&
+      _snapshotDeviceId == access?.device?.id;
+
+  bool get connectionIsOffline =>
+      !canDisplayConnectedContent || _connectionFailures >= 2;
+  bool get showConnectionRecovery =>
+      _showRecovery && routeState == ConnectionRouteState.recovering;
+  ConnectionRouteState get displayedRouteState =>
+      canDisplayConnectedContent &&
+          routeState == ConnectionRouteState.recovering &&
+          !showConnectionRecovery
+      ? _stableRoute
+      : routeState;
+
+  void _updateRoutePresentation(ConnectionRouteState route) {
+    if (route != ConnectionRouteState.recovering) {
+      _connectionFailures = 0;
+      _stableRoute = route;
+      _recoveryIndicator?.cancel();
+      _recoveryIndicator = null;
+      _showRecovery = false;
+    } else if (_foreground && canDisplayConnectedContent && !_showRecovery) {
+      _recoveryIndicator ??= Timer(const Duration(seconds: 1), () {
+        _recoveryIndicator = null;
+        if (!_disposed &&
+            _foreground &&
+            routeState == ConnectionRouteState.recovering &&
+            canDisplayConnectedContent) {
+          _showRecovery = true;
+          _changed();
+        }
+      });
+    }
+  }
+
+  void _refreshFailed(Object failure, {required bool accessConfirmed}) {
+    // Routed recovery reports its terminal result separately. Counting this
+    // waiting read too would turn one failed recovery into two failures.
+    if (!accessConfirmed &&
+        routeState != ConnectionRouteState.recovering &&
+        (failure is TimeoutException ||
+            failure is ApiException &&
+                (const {
+                      'connection_failed',
+                      'network_unknown',
+                    }.contains(failure.code) ||
+                    const {502, 503, 504}.contains(failure.statusCode)))) {
+      ++_connectionFailures;
+    }
+    diagnostics.recordError(
+      failure,
+      source: DiagnosticErrorSource.host,
+      hostKey: current?.address,
+    );
+  }
+
+  void _stopBackgroundRetry() {
+    _backgroundRetry?.cancel();
+    _backgroundRetry = null;
+    _backgroundRetries = 0;
+  }
+
+  void _retryBackgroundRead() {
+    if (_disposed ||
+        !_foreground ||
+        !canDisplayConnectedContent ||
+        _backgroundRetry != null) {
+      return;
+    }
+    final epoch = generation, foregroundEpoch = _foregroundEpoch;
+    final exponent = _backgroundRetries < 3 ? _backgroundRetries : 3;
+    _backgroundRetries++;
+    // Read-only retry; controls with unknown outcomes are never dispatched here.
+    _backgroundRetry = Timer(Duration(seconds: 5 * (1 << exponent)), () {
+      _backgroundRetry = null;
+      if (_disposed ||
+          !_foreground ||
+          epoch != generation ||
+          foregroundEpoch != _foregroundEpoch ||
+          !canDisplayConnectedContent ||
+          routeState == ConnectionRouteState.recovering) {
+        return;
+      }
+      unawaited(
+        refresh(background: true).catchError((Object _) {
+          // The next bounded retry is scheduled by the failed read itself.
+        }),
+      );
+    });
+  }
+
   bool _snapshotInvalidated = false;
   String? _snapshotBootId, _snapshotDeviceId;
   bool get requiresAuthorization => access != null && !access!.approved;
@@ -294,7 +403,7 @@ class HostRepository extends ChangeNotifier {
         if (_foreground && identical(client, observed)) {
           unawaited(
             (observed.accessState == null && !busy
-                    ? refresh()
+                    ? refresh(background: true)
                     : observed.networkChanged())
                 .catchError((Object error) {
                   if (!_disposed && identical(client, observed)) {
@@ -385,6 +494,12 @@ class HostRepository extends ChangeNotifier {
     _foreground = value;
     client?.setForeground(value);
     if (!value) {
+      _stopBackgroundRetry();
+      if (_refreshVisible) busy = false;
+      _refreshVisible = false;
+      _recoveryIndicator?.cancel();
+      _recoveryIndicator = null;
+      _showRecovery = false;
       _refreshFlight = null;
       _refreshGeneration = null;
       unawaited(_networkSubscription?.cancel());
@@ -402,7 +517,7 @@ class HostRepository extends ChangeNotifier {
 
   Future<void> resume() {
     setForeground(true);
-    return refresh();
+    return refresh(background: true);
   }
 
   void _watchPairing() {
@@ -476,9 +591,9 @@ class HostRepository extends ChangeNotifier {
                   ++_catalogChanges;
                   _changed();
                   try {
-                    await refresh();
+                    await refresh(background: true);
                   } catch (_) {
-                    /* surfaced in repository.error */
+                    /* Retained contents stay visible; failure is diagnostic. */
                   }
                 },
               );
@@ -487,7 +602,9 @@ class HostRepository extends ChangeNotifier {
           onError: (Object e) {
             if (epoch == generation) {
               _catalogStale = true;
-              error = e;
+              refreshError = e;
+              _refreshFailed(e, accessConfirmed: false);
+              _retryBackgroundRead();
               _changed();
             }
           },
@@ -665,6 +782,7 @@ class HostRepository extends ChangeNotifier {
     ConnectionRouteState? lastRoute;
     _routeSubscription = next.routeChanges.listen((route) {
       if (_disposed || epoch != generation || !identical(client, next)) return;
+      _updateRoutePresentation(route);
       if (route == ConnectionRouteState.recovering) _catalogStale = true;
       final recovered =
           lastRoute == ConnectionRouteState.recovering &&
@@ -680,7 +798,7 @@ class HostRepository extends ChangeNotifier {
       synchronizeAccess();
       if (recovered && _foreground && access?.approved == true) {
         unawaited(
-          refresh().catchError((Object _) {
+          refresh(background: true).catchError((Object _) {
             /* A later verified route retries safe reads; errors stay visible. */
           }),
         );
@@ -692,6 +810,19 @@ class HostRepository extends ChangeNotifier {
         hostKey: connection.baseUri.origin,
         failure: failure,
       );
+      // Ignore individual transports/candidates; only a completed, failed
+      // recovery round establishes that no verified route was available.
+      if (_foreground &&
+          routeState == ConnectionRouteState.recovering &&
+          failure.stage == ConnectionRouteFailureStage.recovery &&
+          const {
+            ConnectionRouteFailureCategory.network,
+            ConnectionRouteFailureCategory.timeout,
+            ConnectionRouteFailureCategory.tls,
+          }.contains(failure.category)) {
+        ++_connectionFailures;
+        _changed();
+      }
     });
     _watchNetwork();
     access = null;
@@ -703,6 +834,7 @@ class HostRepository extends ChangeNotifier {
       final result = await next.connect();
       if (epoch != generation) return;
       access = result;
+      if (result.approved) _connectionFailures = 0;
       diagnostics.recordConnection(
         hostKey: connection.baseUri.origin,
         state: result.approved
@@ -793,7 +925,7 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> refresh() {
+  Future<void> refresh({bool background = false}) {
     final connection = client;
     if (_disposed || !_foreground || connection == null) {
       return Future<void>.value();
@@ -801,9 +933,20 @@ class HostRepository extends ChangeNotifier {
     if (_connectFlight != null) return _connectFlight!;
     final epoch = generation;
     if (_refreshGeneration == epoch && _refreshFlight != null) {
+      // A user refresh joining an automatic read still owns visible feedback.
+      if (!background && !_refreshVisible) {
+        _refreshVisible = true;
+        busy = true;
+        _changed();
+      }
       return _refreshFlight!;
     }
-    final operation = _refresh(connection, epoch, _foregroundEpoch);
+    final operation = _refresh(
+      connection,
+      epoch,
+      _foregroundEpoch,
+      background: background,
+    );
     _refreshGeneration = epoch;
     _refreshFlight = operation;
     return operation.whenComplete(() {
@@ -817,22 +960,30 @@ class HostRepository extends ChangeNotifier {
   Future<void> _refresh(
     AgentKibClient connection,
     int epoch,
-    int foregroundEpoch,
-  ) async {
+    int foregroundEpoch, {
+    required bool background,
+  }) async {
     bool current() =>
         !_disposed &&
         _foreground &&
         epoch == generation &&
         foregroundEpoch == _foregroundEpoch;
     // Approval polling must stay cancellable even if its access read hangs.
-    // Other reads expose recovery progress without discarding the directory.
-    if (access?.status != 'pending') busy = true;
+    // Explicit reads expose progress; automatic reads retain the current view.
+    _backgroundRetry?.cancel();
+    _backgroundRetry = null;
+    _refreshVisible = !background || !canDisplayConnectedContent;
+    if (access?.status != 'pending' && _refreshVisible) busy = true;
+    refreshError = null;
     error = null;
     _changed();
+    var accessConfirmed = false;
     try {
       final identity = await connection.accessWhenAvailable();
       if (!current()) return;
       access = identity;
+      accessConfirmed = true;
+      _connectionFailures = 0;
       if (!identity.approved) {
         _invalidateSnapshot();
         pending = [];
@@ -851,17 +1002,27 @@ class HostRepository extends ChangeNotifier {
         }
         if (current()) _watchCatalog();
       }
-      if (current()) error = null;
+      if (current()) {
+        error = null;
+        _stopBackgroundRetry();
+      }
     } catch (e) {
       if (current()) {
         _catalogStale = true;
-        error = e;
+        _refreshFailed(e, accessConfirmed: accessConfirmed);
+        if (_refreshVisible) {
+          error = e;
+        } else {
+          refreshError = e;
+          _retryBackgroundRead();
+        }
         synchronizeAccess();
       }
       rethrow;
     } finally {
       if (current()) {
         busy = false;
+        _refreshVisible = false;
         _changed();
       }
     }
@@ -898,6 +1059,13 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _resetCatalog() {
+    _stopBackgroundRetry();
+    _hasVerifiedCatalog = false;
+    _connectionFailures = 0;
+    refreshError = null;
+    _recoveryIndicator?.cancel();
+    _recoveryIndicator = null;
+    _showRecovery = false;
     catalog = null;
     catalogFetchedAt = null;
     _catalogStale = _catalogCached = false;
@@ -937,6 +1105,7 @@ class HostRepository extends ChangeNotifier {
     final address = current!.address;
     final fetchedAt = DateTime.now().toUtc();
     catalog = next;
+    _hasVerifiedCatalog = true;
     catalogFetchedAt = fetchedAt;
     _catalogStale = _catalogCached = false;
     _snapshotInvalidated = false;
@@ -1365,6 +1534,8 @@ class HostRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopBackgroundRetry();
+    _recoveryIndicator?.cancel();
     ++generation;
     _pairTimer?.cancel();
     _catalogDebounce?.cancel();

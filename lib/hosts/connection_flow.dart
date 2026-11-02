@@ -262,6 +262,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
         access?.approved == true &&
         !host.catalogIsStale &&
         host.routeState != ConnectionRouteState.recovering;
+    final displayConnected = host.canDisplayConnectedContent || connected;
     if (!host.requiresAuthorization) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -290,7 +291,7 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                 ),
               ],
             ),
-            if (connected)
+            if (displayConnected)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
                 child: ConnectionRouteLabel(host: host),

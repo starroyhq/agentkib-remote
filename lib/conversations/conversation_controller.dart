@@ -181,6 +181,7 @@ class ConversationController extends ChangeNotifier {
       resolvingReferences = false;
   bool _disposed = false, _ended = false, _suspended = false;
   bool _resumeRequested = false, _resumeRetryPending = false;
+  bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
   int _resumeEpoch = 0;
   int _routeRecovery;
@@ -200,6 +201,7 @@ class ConversationController extends ChangeNotifier {
   bool get hasUncertainSend => _uncertainSend != null;
   String get draftText => _draftText;
   bool get suspended => _suspended;
+  bool get resuming => _resumeFlight != null;
   bool get hasDraft =>
       _draftText.isNotEmpty ||
       attachments.isNotEmpty ||
@@ -295,17 +297,18 @@ class ConversationController extends ChangeNotifier {
 
   /// Kept separate from suspension: an off-page draft must never reopen SSE,
   /// while a visible page awaiting network recovery should resume itself.
-  Future<void> resume() {
+  Future<void> resume({bool preserveLive = false}) {
     if (!valid) return Future<void>.value();
     if (_resumeFlight != null) return _resumeFlight!;
     _resumeRequested = true;
+    _resumePreserveLive = preserveLive;
     final epoch = ++_resumeEpoch;
     bool current() => valid && epoch == _resumeEpoch && host.isForeground;
     final operation = () async {
       try {
         await host.resume();
         if (!current()) return;
-        await initialize();
+        await initialize(preserveLive: preserveLive);
         if (current() && error == null) _resumeRequested = false;
       } catch (e) {
         if (current()) reportResumeFailure(e);
@@ -321,7 +324,7 @@ class ConversationController extends ChangeNotifier {
           current() &&
           _resumeRequested &&
           client.routeState != ConnectionRouteState.recovering) {
-        unawaited(resume());
+        unawaited(resume(preserveLive: preserveLive));
       }
     });
   }
@@ -442,13 +445,14 @@ class ConversationController extends ChangeNotifier {
       if (_resumeFlight != null) {
         _resumeRetryPending = true;
       } else {
-        unawaited(resume());
+        unawaited(resume(preserveLive: _resumePreserveLive));
       }
     }
     _changed();
   }
 
-  Future<void> initialize() async {
+  /// 收件箱恢复同一身份的临时断线时可以保留旧卡片；重读完成前仍不可操作。
+  Future<void> initialize({bool preserveLive = false}) async {
     if (!valid) {
       _end();
       _changed();
@@ -465,9 +469,11 @@ class ConversationController extends ChangeNotifier {
     loading = true;
     error = null;
     connected = false;
-    live = null;
-    capabilities = null;
-    streamText = '';
+    if (!preserveLive) {
+      live = null;
+      capabilities = null;
+      streamText = '';
+    }
     _changed();
     final previous = _subscription;
     _subscription = null;

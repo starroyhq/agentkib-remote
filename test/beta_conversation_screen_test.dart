@@ -220,7 +220,10 @@ Future<void> _settleHostRefresh(WidgetTester tester) async {
       await Future<void>.delayed(Duration.zero);
     });
     await tester.pumpAndSettle();
-    if (!host.busy) return;
+    // Quiet host reads no longer advertise busy. Wait for the conversation's
+    // real resume/initialization to finish before publishing its SSE ready.
+    final controller = _controller(tester);
+    if (!host.busy && !controller.resuming && !controller.loading) return;
   }
   fail('Host refresh did not complete before publishing conversation updates');
 }

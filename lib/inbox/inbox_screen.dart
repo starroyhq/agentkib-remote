@@ -56,11 +56,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         s = context.strings;
     navigateWhenApproved(host);
     final connected =
+        host.canDisplayConnectedContent ||
         host.client != null &&
-        host.access?.approved == true &&
-        host.hasCatalogSnapshot &&
-        !host.catalogIsStale &&
-        host.routeState != ConnectionRouteState.recovering;
+            host.access?.approved == true &&
+            host.hasCatalogSnapshot &&
+            !host.catalogIsStale &&
+            host.routeState != ConnectionRouteState.recovering;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(

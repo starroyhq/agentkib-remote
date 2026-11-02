@@ -110,8 +110,52 @@ class _InboxClient extends FakeHostClient {
   };
   final calls = <_Call>[];
   final pendingEntries = <PendingControl>[];
-  Completer<void>? liveGate;
-  Object? approveFailure, liveFailure;
+  Completer<void>? liveGate, capabilitiesGate;
+  Object? approveFailure, liveFailure, catalogFailure, capabilitiesFailure;
+  int capabilitiesReads = 0;
+  Future<void> Function()? beforePendingRead;
+
+  /// 模拟真实 HTTPS 线路的前后台事件；其它用例沿用 FakeHostClient 的线路。
+  bool simulateRouteLifecycle = false;
+  bool _foreground = true;
+  ConnectionRouteState _route = ConnectionRouteState.public;
+  final _routeEvents = StreamController<ConnectionRouteState>.broadcast(
+    sync: true,
+  );
+  Completer<void>? _routeRecovery;
+
+  @override
+  ConnectionRouteState get routeState =>
+      simulateRouteLifecycle ? _route : super.routeState;
+
+  @override
+  Stream<ConnectionRouteState> get routeChanges =>
+      simulateRouteLifecycle ? _routeEvents.stream : super.routeChanges;
+
+  @override
+  void setForeground(bool value) {
+    if (!simulateRouteLifecycle) return super.setForeground(value);
+    if (_foreground == value) return;
+    _foreground = value;
+    if (!value) {
+      _routeRecovery = Completer<void>();
+      _route = ConnectionRouteState.recovering;
+      _routeEvents.add(_route);
+    }
+  }
+
+  void recoverRoute() {
+    _route = ConnectionRouteState.public;
+    _routeEvents.add(_route);
+    _routeRecovery?.complete();
+    _routeRecovery = null;
+  }
+
+  @override
+  Future<Access> accessWhenAvailable() async {
+    await _routeRecovery?.future;
+    return super.accessWhenAvailable();
+  }
 
   /// The catalog's mark for the two default rows.
   bool? mark = true;
@@ -123,17 +167,20 @@ class _InboxClient extends FakeHostClient {
       lives[id] ?? LiveState.fromJson({...idleLive().json, 'sessionId': id});
 
   @override
-  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
-    'sessions':
-        sessions ??
-        [
-          _session('approve-session', 'Rebuild iOS', pending: mark),
-          _session('question-session', 'Navigation style', pending: mark),
-        ],
-    'workspaces': [
-      {'id': 'workspace-test', 'name': 'Synthetic'},
-    ],
-  });
+  Future<ConversationCatalog> catalog() async {
+    if (catalogFailure case final failure?) throw failure;
+    return ConversationCatalog.fromJson({
+      'sessions':
+          sessions ??
+          [
+            _session('approve-session', 'Rebuild iOS', pending: mark),
+            _session('question-session', 'Navigation style', pending: mark),
+          ],
+      'workspaces': [
+        {'id': 'workspace-test', 'name': 'Synthetic'},
+      ],
+    });
+  }
 
   final sessionLiveReads = <String, int>{};
 
@@ -157,7 +204,21 @@ class _InboxClient extends FakeHostClient {
   }
 
   @override
-  Future<List<PendingControl>> pendingControls() async => pendingEntries;
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    ++capabilitiesReads;
+    await capabilitiesGate?.future;
+    if (capabilitiesFailure case final failure?) throw failure;
+    return super.sessionCapabilities(sessionId, agent: agent);
+  }
+
+  @override
+  Future<List<PendingControl>> pendingControls() async {
+    await beforePendingRead?.call();
+    return pendingEntries;
+  }
 
   @override
   Future<List<PendingControl>> reconcilePending() async {
@@ -182,6 +243,7 @@ class _InboxClient extends FakeHostClient {
   @override
   void close() {
     unawaited(catalogEvents.close());
+    unawaited(_routeEvents.close());
     super.close();
   }
 
@@ -480,6 +542,201 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'a failed background refresh retains cards and suspends controls until '
+    'the same controllers finish a fresh read',
+    (tester) async {
+      final (host, client) = await _mount(tester);
+      final inbox = _inbox(tester);
+      final controllers = inbox.sessions;
+      final approvalController = controllers.firstWhere(
+        (c) => c.session.id == 'approve-session',
+      );
+      final questionController = controllers.firstWhere(
+        (c) => c.session.id == 'question-session',
+      );
+      approvalController.updateDraft('Keep the synthetic draft');
+      // 先开启一轮的冷却；读失败和恢复都不应绕过这五秒。
+      client.catalogEvent('catalog-invalidated');
+      await _afterChange(tester);
+      final previousLive = approvalController.live;
+      final approval = previousLive!.approvals.single;
+      final question = questionController.live!.questions.single;
+      final before = Map.of(client.sessionLiveReads);
+      client.catalogFailure = const ApiException('connection_closed');
+      await expectLater(
+        host.refresh(background: true),
+        throwsA(isA<ApiException>()),
+      );
+      await tester.pump();
+
+      expect(host.canDisplayConnectedContent, isTrue);
+      expect(host.catalogIsStale, isTrue);
+      expect(inbox.sessions, orderedEquals(controllers));
+      expect(approvalController.live, same(previousLive));
+      expect(inbox.count, 2);
+      expect(inbox.waitingSessionIds, {'approve-session', 'question-session'});
+      expect(find.text('flutter build ios'), findsOneWidget);
+      expect(find.text('Which navigation style?'), findsOneWidget);
+      expect(controllers.every((c) => c.suspended && !c.canControl), isTrue);
+      await expectLater(
+        inbox.approve(
+          approvalController,
+          approval,
+          ApprovalChoices.of(approval, extended: true).once!,
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.code, 'code', 'approval_changed')
+              .having((e) => e.controlOutcome, 'outcome', 'not-dispatched'),
+        ),
+      );
+      await expectLater(
+        inbox.answer(questionController, question, {
+          'style': ['Native tabs'],
+        }),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.code, 'code', 'question_changed')
+              .having((e) => e.controlOutcome, 'outcome', 'not-dispatched'),
+        ),
+      );
+      expect(client.calls, isEmpty);
+
+      client
+        ..catalogFailure = null
+        ..liveGate = Completer<void>()
+        ..capabilitiesGate = Completer<void>();
+      client.lives['approve-session'] = LiveState.fromJson({
+        ...previousLive.json,
+        'revision': 4,
+      });
+      await host.refresh(background: true);
+      await tester.pump();
+      expect(inbox.sessions, orderedEquals(controllers));
+      expect(client.sessionLiveReads, before);
+      await tester.pump(InboxController.rereadInterval);
+      expect(approvalController.loading, isTrue);
+      expect(approvalController.live, same(previousLive));
+      expect(find.text('flutter build ios'), findsOneWidget);
+      expect(approvalController.canControl, isFalse);
+
+      client.liveGate!.complete();
+      await tester.pump();
+      expect(approvalController.live!.revision, 4);
+      expect(approvalController.canControl, isFalse);
+      client.capabilitiesGate!.complete();
+      await tester.pumpAndSettle();
+      expect(inbox.sessions, orderedEquals(controllers));
+      expect(controllers.every((c) => !c.suspended && c.canControl), isTrue);
+      expect(approvalController.draftText, 'Keep the synthetic draft');
+      for (final controller in controllers) {
+        expect(
+          client.sessionLiveReads[controller.session.id],
+          before[controller.session.id]! + 1,
+        );
+      }
+      expect(client.calls, isEmpty);
+      expect(client.sessionStreams, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a failed capability read during recovery must finish before controls resume',
+    (tester) async {
+      final (host, client) = await _mount(
+        tester,
+        setup: (client) =>
+            client.sessions = [_session('approve-session', 'Rebuild iOS')],
+      );
+      final inbox = _inbox(tester);
+      final controllers = inbox.sessions;
+      final capabilitiesBefore = client.capabilitiesReads;
+      client.catalogFailure = const ApiException('connection_closed');
+      await expectLater(
+        host.refresh(background: true),
+        throwsA(isA<ApiException>()),
+      );
+      client
+        ..catalogFailure = null
+        ..capabilitiesFailure = const ApiException('connection_closed');
+      await host.refresh(background: true);
+      await tester.pumpAndSettle();
+      expect(inbox.sessions, orderedEquals(controllers));
+      expect(controllers.every((c) => c.live != null && !c.canControl), isTrue);
+      expect(client.capabilitiesReads, capabilitiesBefore + 1);
+      expect(find.text('flutter build ios'), findsOneWidget);
+
+      client.capabilitiesFailure = null;
+      await tester.pump(InboxController.rereadInterval);
+      await tester.pumpAndSettle();
+      expect(client.capabilitiesReads, capabilitiesBefore + 2);
+      expect(controllers.every((c) => c.canControl), isTrue);
+      expect(client.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final change in ['boot', 'device', 'revoked', 'computer']) {
+    testWidgets(
+      '$change invalidation immediately clears retained requests and decisions',
+      (tester) async {
+        final (host, client) = await _mount(tester);
+        final inbox = _inbox(tester);
+        final controllers = inbox.sessions;
+        final approvalController = controllers.firstWhere(
+          (c) => c.session.id == 'approve-session',
+        );
+        final approval = approvalController.live!.approvals.single;
+        await inbox.approve(
+          approvalController,
+          approval,
+          ApprovalChoices.of(approval, extended: true).once!,
+        );
+        await tester.pumpAndSettle();
+        final done = inbox.done.keys.single;
+        client.catalogFailure = const ApiException('connection_closed');
+        await expectLater(
+          host.refresh(background: true),
+          throwsA(isA<ApiException>()),
+        );
+        await tester.pump();
+        expect(inbox.sessions, orderedEquals(controllers));
+        expect(inbox.done, contains(done));
+        expect(find.text('Allowed · Received by the computer'), findsOneWidget);
+        expect(find.text('Which navigation style?'), findsOneWidget);
+
+        if (change == 'computer') {
+          host.disconnect();
+        } else {
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            if (change == 'boot') 'bootId': 'another-synthetic-boot',
+            if (change == 'device')
+              'device': {
+                ...client.identity!.device!.json,
+                'id': 'another-phone',
+              },
+            if (change == 'revoked') 'status': 'ended',
+          });
+          host.synchronizeAccess();
+        }
+        // 不必等计时器或下一轮目录读取；失效身份不能借旧内容恢复权限。
+        expect(inbox.sessions, isEmpty);
+        expect(inbox.done, isEmpty);
+        expect(inbox.count, 0);
+        expect(controllers.every((c) => !c.valid && c.live == null), isTrue);
+        await approvalController.initialize(preserveLive: true);
+        expect(approvalController.live, isNull);
+        await tester.pumpAndSettle();
+        expect(find.text('Which navigation style?'), findsNothing);
+        expect(client.calls, hasLength(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('hiding the app stops the inbox; coming back reads it again', (
     tester,
   ) async {
@@ -502,6 +759,101 @@ void main() {
     expect(find.text('Which navigation style?'), findsOneWidget);
     expect(_badge('2'), findsOneWidget);
     expect(host.pending, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('foreground recovery keeps cards until fresh reads complete', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(tester);
+    final inbox = _inbox(tester);
+    final controllers = inbox.sessions;
+    final previousLive = controllers.map((c) => c.live).toList();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    client
+      ..liveGate = Completer<void>()
+      ..capabilitiesGate = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    expect(inbox.sessions, orderedEquals(controllers));
+    for (var i = 0; i < controllers.length; i++) {
+      expect(controllers[i].live, same(previousLive[i]));
+      expect(controllers[i].loading, isTrue);
+      expect(controllers[i].canControl, isFalse);
+    }
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(find.text('Which navigation style?'), findsOneWidget);
+    client.liveGate!.complete();
+    await tester.pump();
+    expect(controllers.every((c) => !c.canControl), isTrue);
+    // 恢复中的能力读取若失败，重试也必须完整读完，不能只靠 live 放开控制。
+    client.capabilitiesFailure = const ApiException('connection_closed');
+    client.capabilitiesGate!.complete();
+    await tester.pumpAndSettle();
+    expect(controllers.every((c) => !c.canControl), isTrue);
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(find.text('Which navigation style?'), findsOneWidget);
+    client.capabilitiesFailure = null;
+    await tester.pump(InboxController.rereadInterval * 2);
+    await tester.pumpAndSettle();
+    // 各会话按自己的失败时间排队，第二个可能在下一轮才重试。
+    await tester.pump(InboxController.rereadInterval);
+    await tester.pumpAndSettle();
+    expect(inbox.sessions, orderedEquals(controllers));
+    expect(controllers.every((c) => c.canControl), isTrue);
+    expect(client.calls, isEmpty);
+    expect(client.sessionStreams, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('route and lifecycle recovery share one conversation reload', (
+    tester,
+  ) async {
+    final (host, client) = await _mount(
+      tester,
+      setup: (client) => client.simulateRouteLifecycle = true,
+    );
+    final inbox = _inbox(tester);
+    final controllers = inbox.sessions;
+    final before = Map.of(client.sessionLiveReads);
+    final slowPending = Completer<void>();
+    var pendingReads = 0;
+    client.beforePendingRead = () async {
+      // 第一遍是 Host 刷新目录后的记录读取，第二遍是 Inbox 的恢复轮次。
+      // 后者若慢于 lifecycle resume，会在 resume 已完成后再次初始化同一会话。
+      if (++pendingReads == 2) await slowPending.future;
+    };
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(host.routeState, ConnectionRouteState.recovering);
+    expect(controllers.every((c) => c.suspended), isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    client.recoverRoute();
+    await tester.pump();
+    // 让 lifecycle resume 先完成，再释放 Inbox 的慢读取，覆盖 await 两侧的竞态。
+    expect(controllers.every((c) => c.canControl), isTrue);
+    slowPending.complete();
+    await tester.pumpAndSettle();
+
+    expect(inbox.sessions, orderedEquals(controllers));
+    for (final controller in controllers) {
+      expect(
+        client.sessionLiveReads[controller.session.id],
+        before[controller.session.id]! + 1,
+      );
+    }
+    expect(pendingReads, 1);
+    expect(find.text('flutter build ios'), findsOneWidget);
+    expect(find.text('Which navigation style?'), findsOneWidget);
+    expect(client.calls, isEmpty);
+    expect(client.sessionStreams, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

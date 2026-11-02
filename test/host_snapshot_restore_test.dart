@@ -203,7 +203,8 @@ void main() {
     expect(host.busy, true);
     expect(host.access?.approved, true);
     expect(host.catalogIsStale, true);
-    expect(computerConnection(host), ComputerConnection.connecting);
+    // Loading feedback belongs to this manual read, not to computer health.
+    expect(computerConnection(host), ComputerConnection.online);
     confirmed.complete(approvedAccess());
     // 同一 boot 和设备获批：留下的行重新可用、电脑在线，新目录还在读。
     await _until(() => host.catalogIsCached);
@@ -272,9 +273,10 @@ void main() {
       addTearDown(host.dispose);
       await host.connect(_first);
       client.updates.addError(const ApiException('stream_recovery_failed'));
-      await _until(() => host.error != null);
+      await _until(() => host.refreshError != null);
       expect(host.catalogIsStale, true);
-      expect(computerConnection(host), ComputerConnection.offline);
+      expect(host.error, isNull);
+      expect(computerConnection(host), ComputerConnection.online);
       final confirmed = Completer<Access>();
       final result = Completer<ConversationCatalog>();
       client
