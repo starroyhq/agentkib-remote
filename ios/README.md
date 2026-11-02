@@ -31,3 +31,19 @@ Build metadata requires a clean checkout and no `pubspec_overrides.yaml`. The co
 For local validation, create a dedicated simulator instead of using another project's active device. With Flutter 3.41.9 and Xcode 27, a generic `flutter build ios --simulator` can misread the combined `arm64 x86_64` architecture list. The device-targeted commands above build only the selected simulator architecture; add `--debug --no-resident` for a one-time launch. The generic simulator build procedure is recorded in [Historical beta record](../docs/MOBILE_BETA.md). No global toolchain or cached Flutter source patch is required.
 
 Physical-device acceptance remains necessary for camera/photo selection, LAN permission denial/recovery, Keychain persistence and native account forms and recovery. Simulator compilation alone does not validate those flows.
+
+## Archive debug symbols
+
+Device archives run **Collect Native Asset Symbols** after Flutter embeds its frameworks. Flutter 3.41.9 does not collect native-asset dSYMs, including the transitive `objective_c` library. This phase generates them while the build hook's object files still exist, then places them in Xcode's dSYM output directory for inclusion in the archive. It does not change signed application binaries, dependencies or the global Flutter installation.
+
+Before distributing an archive, verify its main executable and embedded frameworks:
+
+```sh
+dart tool/ios_archive_symbols.dart verify --archive '/path/to/AgentKib.xcarchive'
+```
+
+Native dSYMs must match every architecture and UUID, contain debug information and line tables, and pass DWARF verification. Flutter's AOT `App.framework.dSYM` can instead contain a symbol table without native DWARF sections; that format is checked separately. A missing or invalid native dSYM fails the archive phase rather than silently producing incomplete symbols.
+
+To add already generated symbols to an existing archive, pass `--symbols-dir '/path/to/symbols'` to `verify`. Only matching, valid symbols are copied; existing mismatched bundles are not overwritten. Keep the archive and its symbols together. Regenerating a library with a different UUID cannot repair an older build, and `dsymutil` needs the original matching object files. Never substitute an empty dSYM or rewrite a UUID to suppress an upload warning.
+
+Changes to a local archive do not upload symbols to App Store Connect. Distribution and any upload remain separate actions.

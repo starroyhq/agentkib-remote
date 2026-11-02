@@ -272,6 +272,7 @@
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 				E64B73D40EED8FE35CEA5C31 /* [CP] Embed Pods Frameworks */,
+				A6F2BC1E8D5A409B8B08A371 /* Collect Native Asset Symbols */,
 			);
 			buildRules = (
 			);
@@ -375,6 +376,24 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		A6F2BC1E8D5A409B8B08A371 /* Collect Native Asset Symbols */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/collect_native_asset_symbols.sh",
+				"$(SRCROOT)/../tool/ios_archive_symbols.dart",
+			);
+			name = "Collect Native Asset Symbols";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/collect_native_asset_symbols.sh\"";
+			showEnvVarsInLog = 0;
+		};
 		1607329DD9E6159CD151D84A /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
