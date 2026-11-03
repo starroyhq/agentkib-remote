@@ -35,6 +35,11 @@ extension AppValueText on AppLocalizations {
       'outcome_unconfirmed' => outcomeUnconfirmed,
       'request_in_progress' => requestInProgress,
       'invalid_name' => invalidComputerName,
+      'account_login_required' ||
+      'account_binding_required' => officialAccountRequired,
+      'account_mismatch' || 'device_unavailable' => accountMismatch,
+      'account_service_update_required' => accountServiceUpdate,
+      'relay_quota_exhausted' => relayUsageExhausted,
       _ => requestFailed,
     };
   }

@@ -234,7 +234,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
                     child: Text(
-                      s.pairedQuota(profile.deviceCount, profile.deviceLimit),
+                      '${s.computers} · ${profile.deviceCount}',
                       style: AppText.meta.copyWith(color: colors.textSecondary),
                     ),
                   ),

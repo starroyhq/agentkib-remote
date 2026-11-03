@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../account/computer_names.dart';
 import '../account/account_scope.dart';
+import '../account/auth_screen.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
@@ -140,6 +141,10 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     if (!mounted || host.current == null || !host.requiresAuthorization) {
       return;
     }
+    if (host.access?.accountLogin case final login? when !login.bound) {
+      await retryCurrentComputer(host);
+      if (!mounted || host.access?.accountLogin?.bound != true) return;
+    }
     final generation = host.generation;
     await showPairingSheet(
       context,
@@ -173,12 +178,17 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
     if (!mounted || identity != null && !identity.valid) return;
     cancelConnectionFlow();
     final repository = ref.read(hostProvider);
-    final epoch = repository.generation;
     final connection = await perform(
       context,
       () async => HostRepository.connection(address),
     );
     if (connection == null || !mounted) return;
+    if (HostRepository.isOfficialRelay(connection.baseUri) &&
+        ref.read(accountProvider).profile == null) {
+      await openAccountAuthentication(context);
+      if (!mounted || ref.read(accountProvider).profile == null) return;
+    }
+    final epoch = repository.generation;
     if (!await confirmAction(
           context,
           context.strings.connect,
@@ -240,8 +250,19 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
   /// Connection failures are represented by the page, so a retry does not
   /// also show an error dialog on top of the connection state.
   Future<void> retryCurrentComputer(HostRepository host) async {
+    final selected = host.current;
+    if (selected == null) return;
     try {
-      await host.ensureConnected();
+      if (HostRepository.isOfficialRelay(Uri.parse(selected.address)) &&
+          ref.read(accountProvider).profile == null) {
+        await openAccountAuthentication(context);
+        if (!mounted || ref.read(accountProvider).profile == null) return;
+      }
+      if (host.client == null || host.current?.address != selected.address) {
+        await host.connect(selected.address, name: selected.name);
+      } else {
+        await host.ensureConnected();
+      }
     } catch (_) {
       // The repository keeps the selected computer and exposes its error.
     }
@@ -263,6 +284,41 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
         !host.catalogIsStale &&
         host.routeState != ConnectionRouteState.recovering;
     final displayConnected = host.canDisplayConnectedContent || connected;
+    final account = ref.read(accountProvider);
+    final relayExhausted =
+        host.routeState != ConnectionRouteState.lan &&
+        account.relayUsageError == null &&
+        account.relayUsage?.exhausted == true &&
+        account.computerAt(computer.address) != null;
+    final needsLogin =
+        access?.accountLogin?.bound == false ||
+        host.error is ApiException &&
+            const {
+              'account_login_required',
+              'account_mismatch',
+              'account_binding_required',
+            }.contains((host.error as ApiException).code);
+    if (needsLogin) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: EmptyState(
+          key: const ValueKey('computer-account-login'),
+          icon: Icons.account_circle_outlined,
+          title: s.officialAccountRequired,
+          message:
+              host.error is ApiException &&
+                  (host.error as ApiException).code == 'account_mismatch'
+              ? s.accountMismatch
+              : s.officialAccountHint,
+          action: LiquidGlassButton(
+            label: ref.read(accountProvider).profile == null
+                ? s.login
+                : s.retryConnection,
+            onPressed: host.busy ? null : () => retryCurrentComputer(host),
+          ),
+        ),
+      );
+    }
     if (!host.requiresAuthorization) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -301,6 +357,8 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
               Text(
                 host.connecting
                     ? s.connectingComputer(context.computerName(computer))
+                    : relayExhausted
+                    ? s.relayUsageExhausted
                     : s.computerConnectionUnavailable,
                 style: AppText.rowSubtitle.copyWith(
                   color: colors.textSecondary,

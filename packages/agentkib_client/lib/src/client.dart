@@ -108,6 +108,7 @@ class AgentKibClient {
   final Set<http.Client> _publicPreviews = {};
   DirectConnectionHttpClientFactory? _directFactory;
   DirectConnectionInfo? _directInfo;
+  bool _usingSavedDirectHint = false;
   final _routeChanges = StreamController<ConnectionRouteState>.broadcast();
   final _routeFailures = StreamController<ConnectionRouteFailure>.broadcast();
   ConnectionRouteState _routeState = ConnectionRouteState.public;
@@ -469,6 +470,7 @@ class AgentKibClient {
     if (_routed == null || _closed) return;
     DirectConnectionInfo? next;
     if (access.approved) {
+      _usingSavedDirectHint = false;
       try {
         next = access.directConnection;
         if (next?.controlOrigin != connection.baseUri) next = null;
@@ -476,6 +478,10 @@ class AgentKibClient {
         // An unknown/invalid optional capability must not break old hosts.
         next = null;
       }
+    } else if (_usingSavedDirectHint && access.status != 'ended') {
+      // A freshly verified LAN endpoint can require cloud login or pairing.
+      // Retain its locator for that bootstrap, never its previous permissions.
+      next = _directInfo;
     }
     final previous = _directInfo;
     if (previous?.previewOrigin != next?.previewOrigin ||
@@ -484,7 +490,7 @@ class AgentKibClient {
       _cancelProbes();
     }
     _directInfo = next;
-    _routed!.previewOrigin = next?.previewOrigin;
+    _routed!.previewOrigin = access.approved ? next?.previewOrigin : null;
     final current = _routed!.candidate;
     if (current != null &&
         (next == null ||
@@ -609,7 +615,12 @@ class AgentKibClient {
     return operation;
   }
 
-  Future<Access> _probeAccess(http.Client probe) async {
+  Future<Access> _probeAccess(http.Client probe) async =>
+      (await _readAccessProbe(probe)).access;
+
+  Future<({Access access, http.StreamedResponse response})> _readAccessProbe(
+    http.Client probe,
+  ) async {
     final abort = CancellationToken();
     try {
       final uri = connection.endpoint('access');
@@ -633,7 +644,10 @@ class AgentKibClient {
           }
           bytes.addAll(chunk);
         }
-        return Access.fromJson(jsonObject(jsonDecode(utf8.decode(bytes))));
+        return (
+          access: Access.fromJson(jsonObject(jsonDecode(utf8.decode(bytes)))),
+          response: response,
+        );
       })().timeout(directProbeTimeout);
     } finally {
       abort.cancel();
@@ -660,7 +674,126 @@ class AgentKibClient {
 
   Future<Access> connect() async {
     if (connection.isLan) await info();
+    if (_routed != null) {
+      await _restore();
+      final hint = _credentials.directHint;
+      final hasCookie = _credentials.cookies.any(
+        (cookie) => cookie.matches(connection.endpoint('access'), _now()),
+      );
+      if (hint != null &&
+          hasCookie &&
+          hint.info.controlOrigin == connection.baseUri &&
+          hint.info.candidates.isNotEmpty) {
+        return _connectWithSavedDirectHint(hint);
+      }
+    }
     return access();
+  }
+
+  Future<Access> _connectWithSavedDirectHint(DirectConnectionHint hint) {
+    final result = Completer<Access>();
+    final generation = _identityGeneration, epoch = _routeEpoch;
+    var pending = 2;
+    Object? failure;
+    void failed(Object error) {
+      failure ??= error;
+      if (--pending == 0 && !result.isCompleted) {
+        result.completeError(failure!);
+      }
+    }
+
+    bool current() =>
+        !_closed &&
+        _foreground &&
+        generation == _identityGeneration &&
+        epoch == _routeEpoch &&
+        !result.isCompleted;
+    unawaited(
+      access().then((value) {
+        if (!result.isCompleted) result.complete(value);
+      }, onError: (Object error) => failed(error)),
+    );
+    unawaited(() async {
+      Object lastFailure = const ApiException('direct_probe_failed');
+      var index = 0;
+      var selected = false;
+      Future<void> worker() async {
+        while (current() && !selected && index < hint.info.candidates.length) {
+          final candidate = hint.info.candidates[index++];
+          http.Client? probe;
+          var transferred = false;
+          var selectedHere = false;
+          try {
+            probe = _directFactory!(candidate, false);
+            _probes.add(probe);
+            final received = await _readAccessProbe(probe);
+            final next = received.access;
+            if (!current() || selected) break;
+            if (!{
+              'unpaired',
+              'pending',
+              'approved',
+              'ended',
+            }.contains(next.status)) {
+              throw const ApiException('invalid_response');
+            }
+            if (next.approved && next.device?.id != hint.deviceId) {
+              throw const ApiException('direct_identity_mismatch');
+            }
+            if (next.approved) {
+              final currentInfo = next.directConnection;
+              if (currentInfo?.controlOrigin != connection.baseUri ||
+                  !currentInfo!.candidates.any(
+                    (value) => value.key == candidate.key,
+                  )) {
+                throw const ApiException('direct_probe_failed');
+              }
+            }
+            selected = true;
+            selectedHere = true;
+            await _receiveCookies(
+              received.response,
+              connection.endpoint('access'),
+            );
+            if (!current()) break;
+            if (next.status == 'ended') {
+              await _applyAccess(next);
+              if (!result.isCompleted) result.complete(next);
+              return;
+            }
+            // TLS has verified the original host and /access verified this
+            // pairing anew. Fence the older public read before publishing LAN.
+            _directInfo = hint.info;
+            _usingSavedDirectHint = true;
+            ++_accessReads;
+            _accessFlight = null;
+            ++_routeEpoch;
+            _routed!.select(candidate, preparedClient: probe);
+            transferred = true;
+            await _applyAccess(next);
+            if (!_closed && generation == _identityGeneration) {
+              _publishRoute(ConnectionRouteState.lan);
+              if (!result.isCompleted) result.complete(next);
+            }
+            return;
+          } catch (error) {
+            if (selectedHere) selected = false;
+            lastFailure = error;
+          } finally {
+            if (probe != null) {
+              _probes.remove(probe);
+              if (!transferred) probe.close();
+            }
+          }
+        }
+      }
+
+      // Match normal direct discovery's two-probe bound. A set of stale VPN
+      // candidates must not serialize sixteen individual connection timeouts.
+      await Future.wait([worker(), worker()]);
+      failed(lastFailure);
+    }());
+    return result.future;
   }
 
   Future<HostInfo> info() async {
@@ -734,6 +867,34 @@ class AgentKibClient {
     _access = next;
     if (next.status == 'ended') await _endAccess();
     _configureDirect(next);
+    if (next.approved &&
+        _directInfo != null &&
+        next.device?.id.isNotEmpty == true &&
+        _credentials.cookies.any(
+          (cookie) => cookie.matches(connection.endpoint('access'), _now()),
+        )) {
+      final hint = DirectConnectionHint(
+        info: _directInfo!,
+        deviceId: next.device!.id,
+      );
+      if (!sameJson(_credentials.directHint?.toJson(), hint.toJson())) {
+        _credentials = HostCredentials(
+          bearerToken: _credentials.bearerToken,
+          cookies: _credentials.cookies,
+          directHint: hint,
+        );
+        await _saveCredentials();
+      }
+    } else if (_routed != null &&
+        next.approved &&
+        _directInfo == null &&
+        _credentials.directHint != null) {
+      _credentials = HostCredentials(
+        bearerToken: _credentials.bearerToken,
+        cookies: _credentials.cookies,
+      );
+      await _saveCredentials();
+    }
     return next;
   }
 
@@ -759,20 +920,57 @@ class AgentKibClient {
     return access();
   }
 
-  /// Tells the computer which account login ([sessionId]) this phone is in,
-  /// so that the pairing ends with that login and is renewed while it lasts.
-  /// The computer binds only a live login of the account it is signed in to,
-  /// and otherwise answers `bound: false` with a reason. It ends a pairing
-  /// already bound to another login (401 `access_ended`): pairing again then
-  /// needs a new code. Computers from before this request answer 404.
-  Future<AccountBinding> bindAccountSession(String sessionId) async =>
-      AccountBinding.fromJson(
-        await _object(
-          'account-binding',
-          body: {'sessionId': sessionId},
-          mutation: false,
-        ),
+  /// Redeems a target-bound, short-lived PKCE proof. A cloud token or a
+  /// claimed session ID is never accepted as proof of this phone's login.
+  Future<AccountBinding> bindAccountProof({
+    required String code,
+    required String codeVerifier,
+    required String hostChallenge,
+    required String redemptionId,
+  }) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(code) ||
+        !RegExp(r'^[A-Za-z0-9._~-]{43,128}$').hasMatch(codeVerifier) ||
+        !RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(hostChallenge) ||
+        !RegExp(r'^[A-Za-z0-9_-]{16,128}$').hasMatch(redemptionId)) {
+      throw const ApiException(
+        'invalid_login_proof_request',
+        controlOutcome: 'not-dispatched',
       );
+    }
+    return AccountBinding.fromJson(
+      await _object(
+        'account-binding',
+        body: {
+          'code': code,
+          'codeVerifier': codeVerifier,
+          'hostChallenge': hostChallenge,
+          'redemptionId': redemptionId,
+        },
+        mutation: false,
+      ),
+    );
+  }
+
+  /// Compatibility for independent hosts only. Official relay computers
+  /// require an owner- and challenge-bound proof, never a claimed session ID.
+  Future<AccountBinding> bindAccountSession(String sessionId) async {
+    if (_access?.accountLogin != null ||
+        RegExp(
+          r'^[a-f0-9]{32}\.control\.remote\.agentkib\.com$',
+        ).hasMatch(connection.baseUri.host)) {
+      throw const ApiException(
+        'account_binding_required',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    return AccountBinding.fromJson(
+      await _object(
+        'account-binding',
+        body: {'sessionId': sessionId},
+        mutation: false,
+      ),
+    );
+  }
 
   Future<void> logout() async {
     try {
@@ -792,6 +990,7 @@ class AgentKibClient {
     _directTimer = null;
     _cancelNetworkEvent();
     _directInfo = null;
+    _usingSavedDirectHint = false;
     _routed?.previewOrigin = null;
     if (_routed != null) {
       _routeEpoch++;
@@ -815,6 +1014,35 @@ class AgentKibClient {
     }
     await _writeCredentials(null);
     _publishRoute(ConnectionRouteState.public);
+  }
+
+  void _requireAccountLogin() {
+    if (_closed || _access?.approved != true) return;
+    // Cloud verification is separate from pairing revocation. Fence every old
+    // read and stream projection, retaining only the pairing and LAN locator
+    // needed to verify a fresh proof with this same host.
+    _identityGeneration++;
+    _accessVersion++;
+    _accessReads++;
+    _accessFlight = null;
+    _cancelProbes();
+    _live.clear();
+    _livePublications.clear();
+    _liveReadsIssued.clear();
+    _liveReadsApplied.clear();
+    _access = Access.fromJson({
+      ..._access!.json,
+      'status': 'unpaired',
+      'device': null,
+      'csrfToken': '',
+      if (_access!.json['accountLogin'] case final Map login)
+        'accountLogin': {...login, 'bound': false},
+    });
+    for (final watcher in _watchers.toList()) {
+      watcher.state = ConversationState(sessionId: watcher.sessionId);
+      watcher.emit(const HostEvent(type: 'access-changed'), connected: false);
+      watcher.connectionToken?.cancel();
+    }
   }
 
   Future<void> _saveCredentials() => _writeCredentials(_credentials);
@@ -899,7 +1127,10 @@ class AgentKibClient {
         ),
       );
     }
-    _credentials = HostCredentials(cookies: values);
+    _credentials = HostCredentials(
+      cookies: values,
+      directHint: _credentials.directHint,
+    );
     await _saveCredentials();
   }
 
@@ -1121,15 +1352,14 @@ class AgentKibClient {
     if (accessRead != null && accessRead != _accessReads) {
       throw const ApiException('stale_response');
     }
-    // Even an HTML proxy response must revoke the current access on 401.
-    if (response.statusCode == 401 && _access?.approved == true) {
-      await _endAccess();
-    }
     Object? value;
     if (bytes.isNotEmpty) {
       try {
         value = jsonDecode(utf8.decode(bytes));
       } on FormatException {
+        if (response.statusCode == 401 && _access?.approved == true) {
+          await _endAccess();
+        }
         throw ApiException(
           'invalid_response',
           statusCode: response.statusCode,
@@ -1142,6 +1372,15 @@ class AgentKibClient {
       final data = value is Map ? jsonObject(value) : const <String, Object?>{};
       final candidate = data['code'] ?? data['error'];
       final outcome = data['controlOutcome'];
+      if (response.statusCode == 401 && _access?.approved == true) {
+        if (candidate == 'account_login_required') {
+          _requireAccountLogin();
+        } else {
+          // Unknown/HTML proxy 401 responses retain their fail-closed
+          // semantics; only the explicit bootstrap error preserves pairing.
+          await _endAccess();
+        }
+      }
       throw ApiException(
         candidate is String ? candidate : 'request_failed',
         statusCode: response.statusCode,
@@ -2275,6 +2514,7 @@ class AgentKibClient {
               ..headers.addAll(_headers(uri));
         request.headers['Accept'] = 'text/event-stream';
         final routeEpoch = _routeEpoch;
+        final generation = _identityGeneration;
         final response = await _http
             .send(request)
             .timeout(
@@ -2296,7 +2536,22 @@ class AgentKibClient {
           await response.stream.listen(null).cancel();
           continue;
         }
-        if (response.statusCode == 401 || response.statusCode == 403) {
+        if (response.statusCode == 401) {
+          final code = await _refusalCode(response);
+          if (watcher.stopped ||
+              _closed ||
+              token.isCancelled ||
+              generation != _identityGeneration) {
+            continue;
+          }
+          if (code == 'account_login_required') {
+            _requireAccountLogin();
+            continue;
+          }
+          await _endAccess();
+          return;
+        }
+        if (response.statusCode == 403) {
           await response.stream.listen(null).cancel();
           await _endAccess();
           return;

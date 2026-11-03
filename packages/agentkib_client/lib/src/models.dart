@@ -93,7 +93,10 @@ class Access extends WireModel {
   String get csrfToken => string('csrfToken');
   int? get protocolVersion => optionalInt('protocolVersion');
   String? get pairingMode => optionalString('pairingMode');
-  bool get approved => status == 'approved';
+  bool get approved =>
+      status == 'approved' && (accountLogin == null || accountLogin!.bound);
+  AccountLoginChallenge? get accountLogin =>
+      object('accountLogin', AccountLoginChallenge.fromJson);
   bool get experimentalEnabled => flag('experimentalEnabled');
   bool get historySearch => flag('historySearch');
   String? get historySearchScope => optionalString('historySearchScope');
@@ -109,6 +112,34 @@ class Access extends WireModel {
   PairingPending? get pending => object('pending', PairingPending.fromJson);
   DirectConnectionInfo? get directConnection =>
       object('directConnection', DirectConnectionInfo.fromJson);
+}
+
+/// The computer's challenge for proving a cloud login. It grants no pairing
+/// permissions and never carries an access or refresh token.
+class AccountLoginChallenge {
+  AccountLoginChallenge.fromJson(JsonMap value) {
+    final id = value['deviceId'], challenge = value['challenge'];
+    final account = value['accountId'];
+    if (value['required'] != true ||
+        value['proofVersion'] != 1 ||
+        value['bound'] is! bool ||
+        id is! String ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(id) ||
+        challenge is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(challenge) ||
+        account != null &&
+            (account is! String || account.isEmpty || account.length > 128)) {
+      throw const FormatException('Invalid account login challenge');
+    }
+    deviceId = id;
+    hostChallenge = challenge;
+    bound = value['bound'] as bool;
+    accountId = account as String?;
+  }
+
+  late final String deviceId, hostChallenge;
+  late final String? accountId;
+  late final bool bound;
 }
 
 class DirectConnectionInfo {
@@ -133,6 +164,20 @@ class DirectConnectionInfo {
   }
   late final Uri controlOrigin, previewOrigin;
   late final List<DirectConnectionCandidate> candidates;
+
+  JsonMap toJson() => {
+    'version': 1,
+    'controlOrigin': controlOrigin.origin,
+    'previewOrigin': previewOrigin.origin,
+    'candidates': [
+      for (final candidate in candidates)
+        {
+          'address': candidate.address,
+          'controlPort': candidate.controlPort,
+          'previewPort': candidate.previewPort,
+        },
+    ],
+  };
 
   static Uri _origin(Object? value) {
     if (value is! String) throw const FormatException('Invalid direct origin');
@@ -800,7 +845,7 @@ class ArtifactEntry extends WireModel {
   DateTime? get modifiedAt => dateValue(json['modifiedAt']);
 }
 
-/// The computer's answer to [AgentKibClient.bindAccountSession].
+/// The computer's answer to a short-lived cloud login proof.
 class AccountBinding extends WireModel {
   AccountBinding.fromJson(super.value);
   bool get bound => flag('bound');

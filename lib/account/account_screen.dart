@@ -30,6 +30,7 @@ import '../ui/account_rows.dart';
 import '../ui/form_fields.dart';
 import 'about_screen.dart';
 import 'account_repository.dart';
+import 'relay_usage_panel.dart';
 import 'account_scope.dart';
 import 'account_strings.dart';
 import 'auth_screen.dart';
@@ -167,6 +168,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
       _accountGeneration = account.identityGeneration;
       _accountId = account.profile?.id;
       _devices = account.profile == null ? null : account.devices();
+      if (account.profile != null) {
+        final generation = account.identityGeneration;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && generation == account.identityGeneration) {
+            account.refreshRelayUsage().catchError((Object _) => null);
+          }
+        });
+      }
     }
     final profile = account.profile;
     final version = ref.watch(diagnosticsProvider).buildInfo.appVersion;
@@ -211,6 +220,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
               : (device) => _rename(device, identity),
         ),
         if (profile != null) ...[
+          RelayUsagePanel(account: account),
           const SizedBox(height: AppSpace.section),
           AppGroup(
             header: s.accountGroup,
@@ -469,7 +479,7 @@ class _ProfileHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '${profile.deviceCount} / ${profile.deviceLimit}',
+                  '${profile.deviceCount}',
                   style: AppText.sectionTitle.copyWith(
                     color: colors.textPrimary,
                   ),

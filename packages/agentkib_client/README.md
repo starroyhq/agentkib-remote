@@ -31,6 +31,10 @@ HTTPS 直接读取 `/access`，使用独立、严格限制主机与路径的 coo
 
 公网 HTTPS 连接可显式设置 `enableDirectConnections: true`，根据已批准 `/access` 返回的 `directConnection` 自动探测局域网 HTTPS。逻辑 origin、凭证和 `storageKey` 始终不变，TCP 连接候选私有 IPv4，TLS 仍验证逻辑域名。每条物理线路有独立连接池；主动切换让旧有限请求排空，SSE 从最后已应用 cursor 重连，匹配 ready 前控制继续受阻。旧主机没有此可选字段时保持公网。
 
+已批准的候选可作为可选 `HostCredentials.directHint` 随凭据保存，不保存授权/权限/CSRF。冷启动同时读取公网和保存的私网候选，必须以原 TLS 身份、host-only Cookie 和新 access 重新确认同一配对。无有效 Cookie 时不探测缓存候选，过期/无效候选不能授权。新进程、跨 boot 或权限变化仍以新响应为准；凭据删除同步删除提示。无 discovery 服务，主机地址/端口变化仍需重新获取候选。
+
+官方账号主机的 `Access.accountLogin` 包含目标设备、随机主机挑战、proofVersion 与 bound 状态。`bindAccountProof(code,codeVerifier,hostChallenge,redemptionId)` 仅发送一次性证明，不发送云 token；证明由调用方经账号服务原生 Bearer 获取。证明不是远控配对授权；`approved` 还要求账号绑定有效。旧 `bindAccountSession` 仅供独立旧主机的可选生命周期同步，对官方域名或声明 accountLogin 的主机直接拒绝且不派发请求。`401 account_login_required` 暂停权限但保留配对凭据，以便补齐登录；普通 401 仍撤销访问。业务 POST 仍不重放。
+
 App 将系统网络事件传给 `networkChanged()`（内置 250ms 防抖），将前后台状态传给 `setForeground(bool)`。前台每 30 秒重新读取授权，候选最多并发 2 个、3 秒超时、失败冷却 30 秒；网络变化先验证当前线路，健康线路不会重启 SSE 或中断在途 POST。`routeChanges` 也在权限快照更新时通知，即使线路值未变化，调用方应读取 `accessState` 同步权限。`routeState` 为 `public`、`lan` 或 `recovering`，具体会话控制还需等待其 SSE ready。
 
 前台恢复先调用 `setForeground(true)`，再用 `accessWhenAvailable()` 等待首先验证成功的线路；LAN 已通过授权验证时不会等待失效公网请求超时。此方法不返回未经重新验证的缓存授权，后台和关闭会终止等待。调用方需要保留可见会话的恢复意图，在离线后收到线路恢复通知时重试安全读取；离页必须取消该意图，不可自动重放控制。
