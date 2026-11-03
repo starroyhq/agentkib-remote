@@ -64,7 +64,7 @@ dependency_overrides:
 
 本机构建产物、运行条件和交付边界见 [交付说明](docs/DELIVERY.md)。
 
-当前源码为 `1.0.0+2`，使用公开组件 `0.7.0`，版本与包归档 SHA-256 由 `pubspec.lock` 固定。本轮整合 PR #4 的云端电脑名／开放注册，以及 P8 的会话目录折叠、运行状态、文件链接、输入区和账号配对生命周期；差异、验证与平台限制见 [整合记录](docs/INTEGRATION_2026_11_02.md)。此前 `1.0.0 (1)` 上传与设备安装记录只代表当时的源码，本轮未上传或安装新包。
+当前源码为 `1.0.0+3`，使用公开组件 `0.7.0`，版本与包归档 SHA-256 由 `pubspec.lock` 固定。已包含云端电脑名／开放注册、P8、月中继用量与同账号登录，以及跨端待查看阅读同步。此前整合的差异、验证与平台限制见 [整合记录](docs/INTEGRATION_2026_11_02.md)；历史上传与设备安装记录仅代表当时的源码。
 
 旧版组件的兼容记录保留在 [0.4.0 接入](docs/GLASS_0_4_0_ADOPTION.md)、[0.3.0 接入](docs/GLASS_0_3_0_ADOPTION.md) 和 [本地交付](docs/DELIVERY.md)。
 此前 `0.3.0+9` 补齐与 Web 一致的 Agent 来源图标及名称，覆盖目录、筛选、会话页头和历史搜索，开发签名 iPhone Release 已原地安装并启动。此前 `0.3.0+8` 的子代理过滤及访问隔离修复继续保留；各版本产物见 [本地交付](docs/DELIVERY.md)。此前 `0.3.0+7` 的文案规范见 [界面基准](docs/UI_DIRECTION.md)，`0.3.0+6` 的路由修复见 [标签切换修复](docs/TAB_NAVIGATION_FIX.md)。旧组件 `0.2.1` 的完整回归见 [组件补丁接入](docs/GLASS_0_2_1_ADOPTION.md)。此前 `0.2.0` 的页面迁移见 [历史玻璃升级记录](docs/GLASS_0_2_ADOPTION.md)。原 `0.2.1+3` 的原生账号见 [原生账号改造](docs/NATIVE_AUTH.md)；原 `0.2.0` 的草稿恢复、连接诊断及可复现构建见 [历史内测记录](docs/MOBILE_BETA.md)。隔离账号与 HTTPS 服务见 [本地联调](docs/BETA_LOCAL.md)。验收包使用 `tool/build_metadata.dart` 写入提交身份，dev 必须显式指定测试账号地址。
