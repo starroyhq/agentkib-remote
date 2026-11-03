@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../core/config.dart';
 import '../core/secret_store.dart';
+import 'relay_usage.dart';
+
+export 'relay_usage.dart';
 
 typedef Json = Map<String, Object?>;
 
@@ -148,6 +152,11 @@ class AccountRepository extends ChangeNotifier {
   bool hasDeviceDirectory = false;
   int _deviceRead = 0;
   int _deviceMutation = 0;
+  RelayUsage? relayUsage;
+  String? relayUsageError;
+  bool relayUsageLoading = false;
+  bool relayUsageSupported = true;
+  int _usageRead = 0;
   List<AccountDevice> get cachedDevices => List.unmodifiable(_devices);
 
   AccountDevice? computerAt(String address) => profile == null
@@ -446,6 +455,13 @@ class AccountRepository extends ChangeNotifier {
     if (includeDevices) {
       await devices();
       _checkIdentity(generation);
+      // Usage has its own error state. An unavailable meter must neither
+      // invent a balance nor prevent reading the account and its computers.
+      try {
+        await refreshRelayUsage();
+      } on AccountException {
+        _checkIdentity(generation);
+      }
     }
     profile = next;
     uncertain = false;
@@ -466,6 +482,85 @@ class AccountRepository extends ChangeNotifier {
       _changed();
     }
     return cachedDevices;
+  }
+
+  Future<RelayUsage?> refreshRelayUsage() async {
+    final generation = _generation, read = ++_usageRead;
+    relayUsageLoading = true;
+    relayUsageError = null;
+    _changed();
+    try {
+      final data = await _request('GET', '/v1/account/relay-usage');
+      _checkIdentity(generation);
+      RelayUsage value;
+      try {
+        value = RelayUsage.fromJson(data);
+      } on FormatException {
+        throw const AccountException('invalid_response');
+      }
+      if (read == _usageRead) {
+        relayUsage = value;
+        relayUsageSupported = true;
+      }
+      return read == _usageRead ? value : relayUsage;
+    } on AccountException catch (failure) {
+      _checkIdentity(generation);
+      if (read == _usageRead) {
+        if ([404, 405, 501].contains(failure.status)) {
+          relayUsageSupported = false;
+          relayUsage = null;
+          return null;
+        }
+        relayUsageError = failure.code;
+      }
+      rethrow;
+    } finally {
+      if (!_disposed && generation == _generation && read == _usageRead) {
+        relayUsageLoading = false;
+        _changed();
+      }
+    }
+  }
+
+  Future<DeviceLoginProof> deviceLoginProof({
+    required String deviceId,
+    required String hostChallenge,
+  }) async {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(deviceId) ||
+        !RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(hostChallenge)) {
+      throw const AccountException('invalid_login_challenge');
+    }
+    final generation = _generation;
+    if (profile == null) {
+      throw const AccountException('account_login_required');
+    }
+    String randomToken(int length) => base64Url
+        .encode(List<int>.generate(length, (_) => Random.secure().nextInt(256)))
+        .replaceAll('=', '');
+    final verifier = randomToken(32);
+    final challenge = base64Url
+        .encode(sha256.convert(utf8.encode(verifier)).bytes)
+        .replaceAll('=', '');
+    final data = await _request(
+      'POST',
+      '/v1/account/devices/$deviceId/login-proof',
+      body: {'codeChallenge': challenge, 'hostChallenge': hostChallenge},
+    );
+    _checkIdentity(generation);
+    final code = data['code'], expiresAt = data['expiresAt'];
+    if (!_validToken(code) ||
+        expiresAt is! int ||
+        expiresAt <= 0 ||
+        expiresAt > 8640000000000000) {
+      throw const AccountException('invalid_response');
+    }
+    return DeviceLoginProof(
+      code: code as String,
+      codeVerifier: verifier,
+      hostChallenge: hostChallenge,
+      redemptionId: randomToken(32),
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(expiresAt, isUtc: true),
+    );
   }
 
   /// Renames an account computer. The service cleans the name and may add
@@ -837,6 +932,11 @@ class AccountRepository extends ChangeNotifier {
     profile = null;
     _devices = const [];
     hasDeviceDirectory = false;
+    ++_usageRead;
+    relayUsage = null;
+    relayUsageError = null;
+    relayUsageLoading = false;
+    relayUsageSupported = true;
     ++_deviceRead;
     ++_deviceMutation;
     _session = null;

@@ -1,6 +1,6 @@
 # AgentKib
 
-AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。账号凭据与电脑配对凭据分开存储；不登录账号也可手动输入地址或扫码配对。登录期间使用的配对归入这次账号登录，确定退出后结束配对并保留电脑记录。
+AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib 电脑，查看与控制 Agent 会话。官方中继要求电脑和手机登录同一账号，并保留八位码及电脑批准；独立局域网连接不增加账号依赖。账号凭据与电脑配对凭据分开存储，登录确定退出后结束配对并保留电脑记录。月流量及安全登录契约见[官方中继用量与登录](docs/RELAY_USAGE.md)。
 
 手机桌面与 App 内显示名称统一为 **AgentKib**；远程客户端的 Dart 包名为 `agentkib_remote`，正式应用标识为 `ai.agentkib.remote`，开发版为 `ai.agentkib.remote.dev`。电脑端继续使用现有名称 AgentKib 和标识 `ai.agentkib`。完整映射与安装影响见 [远程客户端身份](docs/REMOTE_IDENTITY.md)。
 
@@ -82,7 +82,7 @@ flutter build apk --debug --flavor dev \
 跨仓库真实服务联调（不触发模型，要求相邻仓库依赖已安装）：
 
 ```sh
-AGENTKIB_BACKEND_SOURCE=/absolute/path/to/agentkib-backend flutter test tool/integration_account/account_service_test.dart
+AGENTKIB_BACKEND_SOURCE=/absolute/path/to/agentkib-backend AGENTKIB_DESKTOP_SOURCE=/absolute/path/to/agentkib flutter test tool/integration_account/account_service_test.dart
 (cd packages/agentkib_client && AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/real_service_test.dart)
 ```
 

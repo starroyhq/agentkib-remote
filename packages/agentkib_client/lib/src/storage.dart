@@ -10,21 +10,58 @@ class HostCredentials {
   HostCredentials({
     this.bearerToken = '',
     List<StoredCookie> cookies = const [],
+    this.directHint,
   }) : cookies = List.unmodifiable(cookies);
   factory HostCredentials.fromJson(JsonMap json) => HostCredentials(
     bearerToken: json['bearerToken'] as String? ?? '',
     cookies: (json['cookies'] as List? ?? const [])
         .map((v) => StoredCookie.fromJson(jsonObject(v)))
         .toList(),
+    directHint: DirectConnectionHint.parse(json['directHint']),
   );
   final String bearerToken;
   final List<StoredCookie> cookies;
+  final DirectConnectionHint? directHint;
   JsonMap toJson() => {
     'bearerToken': bearerToken,
     'cookies': cookies.map((v) => v.toJson()).toList(),
+    if (directHint != null) 'directHint': directHint!.toJson(),
   };
   @override
   String toString() => 'HostCredentials(<redacted>)';
+}
+
+/// A previously authenticated locator, never a saved grant or permission.
+/// The next process must revalidate TLS and obtain a fresh /access response.
+class DirectConnectionHint {
+  const DirectConnectionHint({required this.info, required this.deviceId});
+  final DirectConnectionInfo info;
+  final String deviceId;
+
+  static DirectConnectionHint? parse(Object? value) {
+    try {
+      final data = jsonObject(value);
+      final device = data['deviceId'];
+      if (data['version'] != 1 ||
+          device is! String ||
+          device.isEmpty ||
+          device.length > 256) {
+        return null;
+      }
+      return DirectConnectionHint(
+        info: DirectConnectionInfo.fromJson(jsonObject(data['connection'])),
+        deviceId: device,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  JsonMap toJson() => {
+    'version': 1,
+    'deviceId': deviceId,
+    'connection': info.toJson(),
+  };
 }
 
 class StoredCookie {

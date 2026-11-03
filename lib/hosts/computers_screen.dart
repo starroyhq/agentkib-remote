@@ -205,7 +205,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${s.computers} · ${account.profile?.deviceCount ?? 0}/${account.profile?.deviceLimit ?? 0}',
+                        '${s.computers} · ${account.profile?.deviceCount ?? 0}',
                         style: Theme.of(context).textTheme.labelLarge?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),

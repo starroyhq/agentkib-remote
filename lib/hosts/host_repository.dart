@@ -121,6 +121,9 @@ class HostRepository extends ChangeNotifier {
     this.clientFactory,
     this.networkChanges,
     this.accountLogin,
+    this.accountId,
+    this.accountProof,
+    this.requireOfficialAccount = false,
     AppDiagnostics? diagnostics,
   }) : _snapshots = CatalogSnapshotStore(store),
        diagnostics = diagnostics ?? appDiagnostics;
@@ -129,9 +132,18 @@ class HostRepository extends ChangeNotifier {
   /// The account login this phone is in, or null when signed out. Pairings
   /// belong to it: see [adoptLogin] and [endLogin].
   final Future<AccountLogin?> Function()? accountLogin;
+  final String? Function()? accountId;
+  final Future<DeviceLoginProof> Function(AccountLoginChallenge)? accountProof;
+  final bool requireOfficialAccount;
 
-  /// `address|deviceId|sessionId` the computer was told about in this
-  /// process.
+  static bool isOfficialRelay(Uri origin) =>
+      origin.scheme == 'https' &&
+      origin.port == 443 &&
+      RegExp(
+        r'^[a-f0-9]{32}\.control\.remote\.agentkib\.com$',
+      ).hasMatch(origin.host);
+
+  final _bindingFlights = <String, Future<Access>>{};
   final _boundLogins = <String>{};
   int _loginEpoch = 0;
   // A replacement client must not read/write the same credential key while
@@ -831,7 +843,9 @@ class HostRepository extends ChangeNotifier {
     busy = true;
     _changed();
     try {
-      final result = await next.connect();
+      final initial = await next.connect();
+      if (epoch != generation || !identical(client, next)) return;
+      final result = await _completeAccountLogin(next, initial, epoch);
       if (epoch != generation) return;
       access = result;
       if (result.approved) _connectionFailures = 0;
@@ -885,7 +899,9 @@ class HostRepository extends ChangeNotifier {
     error = null;
     _changed();
     try {
-      final result = await connection.pair(code: code, deviceName: deviceName);
+      final initial = await connection.pair(code: code, deviceName: deviceName);
+      if (epoch != generation || !identical(client, connection)) return;
+      final result = await _completeAccountLogin(connection, initial, epoch);
       if (epoch != generation) return;
       access = result;
       if (result.approved) {
@@ -979,7 +995,9 @@ class HostRepository extends ChangeNotifier {
     _changed();
     var accessConfirmed = false;
     try {
-      final identity = await connection.accessWhenAvailable();
+      final initial = await connection.accessWhenAvailable();
+      if (!current()) return;
+      final identity = await _completeAccountLogin(connection, initial, epoch);
       if (!current()) return;
       access = identity;
       accessConfirmed = true;
@@ -1294,25 +1312,102 @@ class HostRepository extends ChangeNotifier {
             login) {
       return;
     }
-    // Each pairing has its own device ID: pairing again is told again.
+    // A local association is for lifecycle cleanup only. Cloud identity is
+    // proven separately with PKCE; never send a bare session ID to a host.
+    if (access?.accountLogin != null ||
+        isOfficialRelay(connection.connection.baseUri)) {
+      return;
+    }
+    // Keep independent hosts' existing optional lifecycle integration.
     final key =
         '${host.address}|${access?.device?.id ?? ''}|${login.sessionId}';
     if (!_boundLogins.add(key)) return;
     try {
       final binding = await connection.bindAccountSession(login.sessionId);
-      // A computer that is signed out or cannot find this login may become
-      // able to bind it later. Only a confirmed binding (or legacy 404) sticks.
       if (!binding.bound) _boundLogins.remove(key);
-    } on ApiException catch (error) {
-      // Computers from before binding answer 404: the link stays on the phone.
-      if (error.statusCode != 404) _boundLogins.remove(key);
-      if (error.code == 'access_ended' &&
+    } on ApiException catch (failure) {
+      if (failure.statusCode != 404) _boundLogins.remove(key);
+      if (failure.code == 'access_ended' &&
           !_disposed &&
           identical(client, connection)) {
         synchronizeAccess();
       }
     } catch (_) {
       _boundLogins.remove(key);
+    }
+  }
+
+  Future<Access> _completeAccountLogin(
+    AgentKibClient connection,
+    Access initial,
+    int epoch,
+  ) async {
+    if (_disposed || epoch != generation || !identical(client, connection)) {
+      throw const ApiException('identity_changed');
+    }
+    final challenge = initial.accountLogin;
+    if (challenge == null) {
+      if (requireOfficialAccount &&
+          isOfficialRelay(connection.connection.baseUri)) {
+        throw const ApiException('account_service_update_required');
+      }
+      return initial;
+    }
+    if (!isOfficialRelay(connection.connection.baseUri) ||
+        connection.connection.baseUri.host !=
+            '${challenge.deviceId}.control.remote.agentkib.com') {
+      throw const ApiException('invalid_login_challenge');
+    }
+    final loginEpoch = _loginEpoch;
+    final owner = accountId?.call();
+    if (owner == null) throw const ApiException('account_login_required');
+    if (challenge.bound) {
+      if (challenge.accountId != null && challenge.accountId != owner) {
+        throw const ApiException('account_mismatch');
+      }
+      return initial;
+    }
+    final issuer = accountProof;
+    if (issuer == null) throw const ApiException('account_login_required');
+    final key =
+        '${connection.connection.baseUri.origin}|${challenge.hostChallenge}|$loginEpoch';
+    final existing = _bindingFlights[key];
+    if (existing != null) return existing;
+    bool current() =>
+        !_disposed &&
+        epoch == generation &&
+        loginEpoch == _loginEpoch &&
+        identical(client, connection) &&
+        accountId?.call() == owner;
+    final operation = () async {
+      final proof = await issuer(challenge);
+      if (!current()) throw const ApiException('identity_changed');
+      final binding = await connection.bindAccountProof(
+        code: proof.code,
+        codeVerifier: proof.codeVerifier,
+        hostChallenge: proof.hostChallenge,
+        redemptionId: proof.redemptionId,
+      );
+      if (!current()) throw const ApiException('identity_changed');
+      if (!binding.bound) {
+        throw ApiException(binding.reason ?? 'account_binding_required');
+      }
+      final next = await connection.access();
+      if (!current()) throw const ApiException('identity_changed');
+      if (next.accountLogin?.bound != true ||
+          next.accountLogin?.accountId != null &&
+              next.accountLogin!.accountId != owner) {
+        throw const ApiException('account_binding_required');
+      }
+      return next;
+    }();
+    _bindingFlights[key] = operation;
+    try {
+      return await operation;
+    } finally {
+      if (identical(_bindingFlights[key], operation)) {
+        _bindingFlights.remove(key);
+      }
     }
   }
 
@@ -1388,6 +1483,7 @@ class HostRepository extends ChangeNotifier {
   /// and pairings of the old one end then.
   Future<void> endLogin({required bool definite}) async {
     ++_loginEpoch;
+    _bindingFlights.clear();
     _boundLogins.clear();
     if (!definite || _disposed) return;
     final initializing = _initializing;
@@ -1434,6 +1530,7 @@ class HostRepository extends ChangeNotifier {
   /// end; pairings made while signed out now belong to this login.
   Future<void> adoptLogin() async {
     final loginEpoch = ++_loginEpoch;
+    _bindingFlights.clear();
     _boundLogins.clear();
     final reader = accountLogin;
     if (reader == null || _disposed) return;
@@ -1441,6 +1538,10 @@ class HostRepository extends ChangeNotifier {
     if (_disposed || loginEpoch != _loginEpoch) return;
     if (current != null && access?.approved == true) {
       await _syncLogin(generation);
+      return;
+    }
+    if (client != null && current != null && accountId?.call() != null) {
+      await refresh(background: true);
       return;
     }
     final login = await reader();
@@ -1570,6 +1671,12 @@ final hostProvider = ChangeNotifierProvider((ref) {
   final repository = HostRepository(
     ref.watch(secretStoreProvider),
     diagnostics: ref.read(diagnosticsProvider),
+    requireOfficialAccount: true,
+    accountId: () => account.profile?.id,
+    accountProof: (challenge) => account.deviceLoginProof(
+      deviceId: challenge.deviceId,
+      hostChallenge: challenge.hostChallenge,
+    ),
     accountLogin: () async {
       final id = account.profile?.id;
       if (id == null) return null;

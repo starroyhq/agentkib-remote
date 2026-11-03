@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/secret_store.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
@@ -18,16 +20,28 @@ class _MemorySecrets implements SecretStore {
   Future<void> delete(String key) async => values.remove(key);
 }
 
-Future<({Uri origin, Map credentials})> _backend() async {
+Future<({Uri origin, Map credentials})> _backend({
+  int monthlyLimitGB = 100,
+  bool withDesktopHost = false,
+}) async {
   final source = Platform.environment['AGENTKIB_BACKEND_SOURCE'];
   if (source == null || source.isEmpty) {
     fail(
       'Set AGENTKIB_BACKEND_SOURCE to the existing backend checkout with its remote adaptation.',
     );
   }
+  if (withDesktopHost &&
+      (Platform.environment['AGENTKIB_DESKTOP_SOURCE'] == null ||
+          Platform.environment['AGENTKIB_DESKTOP_SOURCE']!.isEmpty)) {
+    fail(
+      'Set AGENTKIB_DESKTOP_SOURCE for the required real desktop account handshake.',
+    );
+  }
   final process = await Process.start('node', [
     'tool/integration_account/start.mjs',
     source,
+    '$monthlyLimitGB',
+    if (withDesktopHost) 'host',
   ]);
   final output = StreamIterator(
     process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
@@ -46,7 +60,12 @@ Future<({Uri origin, Map credentials})> _backend() async {
   });
   expect(await output.moveNext().timeout(const Duration(seconds: 30)), true);
   final ready = jsonDecode(output.current) as Map;
-  expect(ready['event'], 'ready');
+  expect(
+    ready['event'],
+    'ready',
+    reason:
+        'The required real backend/desktop fixture must start with installed source dependencies.',
+  );
   final origin = Uri.parse(ready['origin'] as String);
   final credentials =
       jsonDecode(await File(ready['credentials'] as String).readAsString())
@@ -54,7 +73,253 @@ Future<({Uri origin, Map credentials})> _backend() async {
   return (origin: origin, credentials: credentials);
 }
 
+/// Isolated HTTP fixture only. The protocol retains its original HTTPS URL,
+/// Host, Origin and Cookie scope; only TCP goes to the local real host service.
+/// This does not stand in for the separate inner-TLS/frps integration check.
+class _FixtureHostTransport extends http.BaseClient {
+  _FixtureHostTransport(this.origin, this.port);
+  final Uri origin;
+  final int port;
+  final _client = http.Client();
+  final paths = <String>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    expect(request.url.origin, origin.origin);
+    expect(
+      request.headers['authorization'],
+      isNull,
+      reason: 'Cloud tokens never go to the host',
+    );
+    paths.add(request.url.path);
+    final target = Uri(
+      scheme: 'http',
+      host: '127.0.0.1',
+      port: port,
+      path: request.url.path,
+      query: request.url.hasQuery ? request.url.query : null,
+    );
+    final forwarded = http.Request(request.method, target)
+      ..followRedirects = false
+      ..headers.addAll(request.headers)
+      ..headers['host'] = request.url.authority
+      ..bodyBytes = await request.finalize().toBytes();
+    final response = await _client.send(forwarded);
+    return http.StreamedResponse(
+      response.stream,
+      response.statusCode,
+      headers: response.headers,
+      request: request,
+      contentLength: response.contentLength,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  @override
+  void close() => _client.close();
+}
+
 void main() {
+  test(
+    'Dart pairs through the real host with real same-account cloud proof',
+    () async {
+      final backend = await _backend(withDesktopHost: true);
+      final account = AccountRepository(
+        config: AppConfig(
+          development: true,
+          apiOrigin: backend.origin,
+          accountOrigin: Uri.parse('https://account.example.test'),
+          clientId: 'agentkib-remote-ios-dev',
+        ),
+        store: _MemorySecrets(),
+      );
+      addTearDown(account.dispose);
+      final owner = backend.credentials['owner'] as Map;
+      await account.login(
+        username: owner['username'] as String,
+        password: owner['password'] as String,
+      );
+      final descriptor = backend.credentials['host'] as Map;
+      final origin = Uri.parse(descriptor['controlOrigin'] as String);
+      final transport = _FixtureHostTransport(
+        origin,
+        descriptor['port'] as int,
+      );
+      late AgentKibClient connection;
+      final host = HostRepository(
+        _MemorySecrets(),
+        requireOfficialAccount: true,
+        accountId: () => account.profile?.id,
+        accountProof: (challenge) => account.deviceLoginProof(
+          deviceId: challenge.deviceId,
+          hostChallenge: challenge.hostChallenge,
+        ),
+        accountLogin: () async {
+          final id = account.profile?.id,
+              session = await account.currentSessionId();
+          return id == null || session == null
+              ? null
+              : AccountLogin(accountId: id, sessionId: session);
+        },
+        clientFactory: (hostConnection, credentials, pending) =>
+            connection = AgentKibClient(
+              connection: hostConnection,
+              credentialStore: credentials,
+              pendingStore: pending,
+              httpClient: transport,
+            ),
+      );
+      addTearDown(host.dispose);
+      Future<void>? ending;
+      final subscription = account.loginEndings.listen((definite) {
+        ending = host.endLogin(definite: definite);
+      });
+      addTearDown(subscription.cancel);
+      await host.connect(origin.origin);
+      expect(host.access!.accountLogin!.bound, isTrue);
+      expect(
+        host.access!.approved,
+        isFalse,
+        reason: 'Cloud login cannot grant remote pairing',
+      );
+      expect(host.saved, isEmpty);
+      expect(transport.paths, contains('/api/web/v1/account-binding'));
+      final code = descriptor['code'] as String;
+      expect(RegExp(r'^\d{8}$').hasMatch(code), isTrue);
+      final wrong = '${code.startsWith('0') ? '1' : '0'}${code.substring(1)}';
+      await expectLater(
+        host.pair(wrong, 'Synthetic remote phone'),
+        throwsA(isA<ApiException>()),
+      );
+      await host.pair(code, 'Synthetic remote phone');
+      expect(host.access!.approved, isTrue);
+      expect(host.access!.accountLogin!.bound, isTrue);
+      expect(host.catalog, isNotNull);
+      expect(host.saved.single.authorized, isTrue);
+      final pending = await connection.pendingControls();
+      expect(pending, isEmpty);
+      await account.logout();
+      await ending;
+      expect(host.saved.single.authorized, isFalse);
+      expect(connection.accessState!.approved, isFalse);
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'monthly allowance and target-bound mobile proof against the real backend',
+    () async {
+      final backend = await _backend();
+      final account = AccountRepository(
+        config: AppConfig(
+          development: true,
+          apiOrigin: backend.origin,
+          accountOrigin: Uri.parse('https://account.example.test'),
+          clientId: 'agentkib-remote-ios-dev',
+        ),
+        store: _MemorySecrets(),
+      );
+      addTearDown(account.dispose);
+      final owner = backend.credentials['owner'] as Map;
+      await account.login(
+        username: owner['username'] as String,
+        password: owner['password'] as String,
+      );
+      final usage = await account.refreshRelayUsage();
+      expect(usage!.limitBytes, 100000000000);
+      expect(usage.usedBytes, 0);
+      final devices = backend.credentials['devices'] as List;
+      final computer = devices.first as Map;
+      final proof = await account.deviceLoginProof(
+        deviceId: computer['deviceId'] as String,
+        hostChallenge: 'h' * 43,
+      );
+      final httpClient = http.Client();
+      addTearDown(httpClient.close);
+      final headers = {
+        'content-type': 'application/json',
+        'authorization': 'Bearer ${computer['credential']}',
+      };
+      final body = {
+        'deviceId': computer['deviceId'],
+        'code': proof.code,
+        'codeVerifier': proof.codeVerifier,
+        'hostChallenge': proof.hostChallenge,
+        'redemptionId': proof.redemptionId,
+      };
+      Future<http.Response> redeem(Map<String, Object?> value) =>
+          httpClient.post(
+            backend.origin.resolve('/v1/device/login-proof/redeem'),
+            headers: headers,
+            body: jsonEncode(value),
+          );
+      expect(
+        (await redeem({
+          ...body,
+          'codeVerifier': 'wrong-${'x' * 43}',
+        })).statusCode,
+        400,
+      );
+      final response = await redeem(body);
+      expect(response.statusCode, 200);
+      final binding = (jsonDecode(response.body) as Map)['binding'] as Map;
+      expect(binding['accountId'], account.profile!.id);
+      expect(binding['sessionId'], await account.currentSessionId());
+      final retry = await redeem(body);
+      expect(retry.statusCode, 200);
+      expect((jsonDecode(retry.body) as Map)['binding'], binding);
+      expect(
+        (await redeem({
+          ...body,
+          'redemptionId': 'another-redemption-${'x' * 32}',
+        })).statusCode,
+        400,
+      );
+      final id = binding['id'];
+      await account.logout();
+      expect(account.relayUsage, isNull);
+      final verified = await httpClient.post(
+        backend.origin.resolve('/v1/device/login-bindings/verify'),
+        headers: headers,
+        body: jsonEncode({
+          'deviceId': computer['deviceId'],
+          'bindingIds': [id],
+        }),
+      );
+      expect(verified.statusCode, 200);
+      expect(
+        ((jsonDecode(verified.body) as Map)['bindings'] as List)
+            .single['active'],
+        isFalse,
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'changed global relay allowance reaches native clients without an App constant',
+    () async {
+      final backend = await _backend(monthlyLimitGB: 5);
+      final account = AccountRepository(
+        config: AppConfig(
+          development: true,
+          apiOrigin: backend.origin,
+          accountOrigin: Uri.parse('https://account.example.test'),
+          clientId: 'agentkib-remote-ios-dev',
+        ),
+        store: _MemorySecrets(),
+      );
+      addTearDown(account.dispose);
+      final owner = backend.credentials['owner'] as Map;
+      await account.login(
+        username: owner['username'] as String,
+        password: owner['password'] as String,
+      );
+      expect((await account.refreshRelayUsage())!.limitBytes, 5000000000);
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
   test(
     'obsolete signup fields cannot change quota or mobile permissions',
     () async {

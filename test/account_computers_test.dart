@@ -285,7 +285,8 @@ void main() {
     await _mount(tester);
     expect(find.text('tester'), findsOneWidget);
     expect(find.text('AgentKib account · Signed in'), findsOneWidget);
-    expect(find.text('1 / 5'), findsOneWidget);
+    expect(find.text('1 / 5'), findsNothing);
+    expect(find.text('1'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);
     expect(find.text('Online · Current'), findsOneWidget);
     expect(find.text('Two-step verification on'), findsOneWidget);

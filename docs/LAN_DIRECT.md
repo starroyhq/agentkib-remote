@@ -5,7 +5,7 @@
 ## 启用与兼容
 
 - 桌面和 Remote 都需要包含本轮改动。仅升级 App 时，旧桌面未返回 `directConnection`，App 继续公网连接。
-- IPv4 候选只来自已批准的 `/api/web/v1/access`，仅在当前连接内存保留，不扫描网段、不使用 mDNS。账号令牌不会交给主机或预览服务。
+- IPv4 候选只来自已批准的 `/api/web/v1/access`，可作为无授权能力的提示随配对凭据保存在安全存储。App 冷启动须重新验证原 HTTPS 身份及新 access，不能恢复旧权限；不扫描网段、不使用 mDNS。账号令牌不会交给主机或预览服务。官方中继的云登录与额度边界见 [官方中继用量与登录](RELAY_USAGE.md)。
 - 桌面每 5 秒更新实际私有 IPv4 listener，保留原域名 Host/SNI 和 TLS 证书。每个地址的 control、preview 使用独立随机端口；防火墙拒绝或地址绑定失败时保留公网。
 - LAN 仍受原云端授权租约限制。电脑无法续租、被撤销、休眠或关闭远程访问后，直连也关闭；不能作为长期离线授权。
 - iOS 保留系统局域网权限提示；拒绝后保持公网。Android 当前 target SDK 36 只新增网络状态监听权限，不添加 SDK 37 的 `ACCESS_LOCAL_NETWORK`，依据 [Android 官方说明](https://developer.android.com/privacy-and-security/local-network-permission)。
