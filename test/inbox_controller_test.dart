@@ -377,8 +377,49 @@ void main() {
     expect(find.text('Which navigation style?'), findsOneWidget);
     expect(_badge('2'), findsOneWidget);
     expect(find.text('All caught up'), findsNothing);
+    expect(_inbox(tester).statusUnconfirmed, isFalse);
+    expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'running conversations do not imply pending requests or a global empty state',
+    (tester) async {
+      final (_, client) = await _mount(
+        tester,
+        setup: (client) => client.sessions = [
+          for (var index = 0; index < 4; index++)
+            {
+              ..._session('running-$index', 'Running $index', pending: false),
+              'continuation': {
+                'status': 'running',
+                'executionLocation': 'agentkib',
+              },
+            },
+        ],
+      );
+      final inbox = _inbox(tester);
+      expect(inbox.hasItems, isFalse);
+      expect(inbox.count, 0);
+      expect(inbox.statusUnconfirmed, isFalse);
+      expect(client.sessionLiveReads, isEmpty);
+      expect(find.byKey(const ValueKey('inbox-running')), findsOneWidget);
+      for (var index = 0; index < 4; index++) {
+        expect(
+          find.byKey(ValueKey('inbox-running:running-$index')),
+          findsOneWidget,
+        );
+      }
+      expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+      expect(find.text('No items need your attention'), findsOneWidget);
+      expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('inbox-check-unconfirmed')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('allow once sends only the one-time decision, then leaves', (
     tester,
@@ -538,7 +579,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('flutter build ios'), findsNothing);
     expect(find.text('Which navigation style?'), findsNothing);
-    expect(find.text('All caught up'), findsOneWidget);
+    expect(find.text('All caught up'), findsNothing);
+    expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -749,6 +792,7 @@ void main() {
       tester.element(find.byType(AgentKibApp)),
     ).read(inboxProvider);
     expect(inbox.sessions.every((c) => !c.connected), isTrue);
+    expect(inbox.statusUnconfirmed, isTrue);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
@@ -759,6 +803,7 @@ void main() {
     expect(find.text('Which navigation style?'), findsOneWidget);
     expect(_badge('2'), findsOneWidget);
     expect(host.pending, isEmpty);
+    expect(inbox.statusUnconfirmed, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -780,6 +825,7 @@ void main() {
     await tester.pump();
 
     expect(inbox.sessions, orderedEquals(controllers));
+    expect(inbox.statusUnconfirmed, isTrue);
     for (var i = 0; i < controllers.length; i++) {
       expect(controllers[i].live, same(previousLive[i]));
       expect(controllers[i].loading, isTrue);
@@ -805,6 +851,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(inbox.sessions, orderedEquals(controllers));
     expect(controllers.every((c) => c.canControl), isTrue);
+    expect(inbox.statusUnconfirmed, isFalse);
     expect(client.calls, isEmpty);
     expect(client.sessionStreams, isEmpty);
     expect(tester.takeException(), isNull);
@@ -1321,35 +1368,301 @@ void main() {
           );
         },
       );
-      expect(find.text('All caught up'), findsOneWidget);
+      expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+      expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inbox-unreported')), findsOneWidget);
+      expect(
+        find.text('No pending items found in the checked conversations'),
+        findsOneWidget,
+      );
       expect(
         find.text(
-          "This computer doesn't report which conversations need you, "
-          'so only the 6 most recent are checked',
+          'This computer does not report all pending items. '
+          'Up to 6 conversations can be checked at a time',
         ),
         findsOneWidget,
       );
+      expect(_inbox(tester).statusUnconfirmed, isFalse);
       expect(_badge('1'), findsNothing);
       expect(_badge('2'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a failed check is not shown as waiting', (tester) async {
-      await _mount(
-        tester,
-        setup: (client) {
-          client.mark = null;
-          client.liveFailure = const ApiException('timeout');
+    testWidgets(
+      'a failed check is neither waiting nor a successful empty state',
+      (tester) async {
+        final (_, client) = await _mount(
+          tester,
+          setup: (client) {
+            client.mark = null;
+            client.liveFailure = const ApiException('timeout');
+          },
+        );
+        expect(
+          find.textContaining('Needs you', findRichText: true),
+          findsNothing,
+        );
+        final inbox = _inbox(tester);
+        expect(inbox.hasItems, isFalse);
+        expect(inbox.count, 0);
+        expect(inbox.loading, isFalse);
+        expect(inbox.statusUnconfirmed, isTrue);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Pending status could not be confirmed'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
+        expect(_badge('1'), findsNothing);
+
+        client.liveFailure = null;
+        client.lives.clear();
+        await tester.tap(find.byKey(const ValueKey('inbox-refresh')));
+        await tester.pumpAndSettle();
+        expect(inbox.statusUnconfirmed, isFalse);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        expect(client.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'one failed check keeps an empty result unconfirmed until its retry succeeds',
+      (tester) async {
+        final (_, client) = await _mount(
+          tester,
+          setup: (client) {
+            client.mark = null;
+            client.lives.clear();
+            client.failLive['approve-session'] = 1;
+          },
+        );
+        final inbox = _inbox(tester);
+        expect(
+          inbox.sessions.where((controller) => controller.error != null),
+          hasLength(1),
+        );
+        expect(inbox.hasItems, isFalse);
+        expect(inbox.count, 0);
+        expect(inbox.statusUnconfirmed, isTrue);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        await tester.pump(InboxController.rereadInterval);
+        await tester.pumpAndSettle();
+        expect(inbox.statusUnconfirmed, isFalse);
+        expect(inbox.hasItems, isFalse);
+        expect(inbox.count, 0);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+        expect(find.byKey(const ValueKey('inbox-unreported')), findsOneWidget);
+        expect(client.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a failed fallback never hides a real question or counts as another request',
+      (tester) async {
+        await _mount(
+          tester,
+          setup: (client) {
+            client.mark = null;
+            client.failLive['approve-session'] = 1;
+          },
+        );
+        final inbox = _inbox(tester);
+        expect(inbox.statusUnconfirmed, isTrue);
+        expect(inbox.hasItems, isTrue);
+        expect(inbox.count, 1);
+        expect(find.text('Which navigation style?'), findsOneWidget);
+        expect(_badge('1'), findsOneWidget);
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'retained empty live state is unconfirmed while the catalog is stale and reloads on recovery',
+      (tester) async {
+        final (host, client) = await _mount(
+          tester,
+          setup: (client) {
+            client.mark = null;
+            client.lives.clear();
+          },
+        );
+        final inbox = _inbox(tester);
+        final controllers = inbox.sessions;
+        expect(inbox.statusUnconfirmed, isFalse);
+        client.catalogFailure = const ApiException('connection_closed');
+        await expectLater(
+          host.refresh(background: true),
+          throwsA(isA<ApiException>()),
+        );
+        await tester.pumpAndSettle();
+        expect(host.canDisplayConnectedContent, isTrue);
+        expect(host.catalogIsStale, isTrue);
+        expect(inbox.statusUnconfirmed, isTrue);
+        expect(controllers.every((controller) => controller.suspended), isTrue);
+        expect(inbox.hasItems, isFalse);
+        expect(inbox.count, 0);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+
+        client.catalogFailure = null;
+        client.liveGate = Completer<void>();
+        await host.refresh(background: true);
+        await tester.pump();
+        expect(host.catalogIsStale, isFalse);
+        expect(inbox.sessions, orderedEquals(controllers));
+        expect(inbox.loading, isTrue);
+        expect(inbox.statusUnconfirmed, isTrue);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        client.liveGate!.complete();
+        await tester.pumpAndSettle();
+        expect(inbox.loading, isFalse);
+        expect(inbox.statusUnconfirmed, isFalse);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+        expect(find.byKey(const ValueKey('inbox-unreported')), findsOneWidget);
+        expect(client.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'metadata-only conversations with no report cannot establish an empty status',
+      (tester) async {
+        final (host, client) = await _mount(
+          tester,
+          setup: (client) {
+            client.sessions = [
+              _session(
+                'metadata',
+                'Metadata only',
+                pending: null,
+                availability: 'metadata-only',
+              ),
+            ];
+          },
+        );
+        final inbox = _inbox(tester);
+        expect(client.sessionLiveReads, isEmpty);
+        expect(inbox.sessions, isEmpty);
+        expect(inbox.unreported, isTrue);
+        expect(inbox.statusUnconfirmed, isTrue);
+        expect(inbox.loading, isFalse);
+        expect(inbox.hasItems, isFalse);
+        expect(inbox.count, 0);
+        expect(
+          find.byKey(const ValueKey('inbox-check-unconfirmed')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('inbox-unreported')), findsOneWidget);
+        expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        expect(
+          find.textContaining('Needs you', findRichText: true),
+          findsNothing,
+        );
+
+        // An explicit report is authoritative without attempting an unreadable
+        // conversation, and retires the previous unknown-coverage flag.
+        client.sessions = [
+          _session(
+            'metadata',
+            'Metadata only',
+            pending: false,
+            availability: 'metadata-only',
+          ),
+        ];
+        await host.refresh();
+        await tester.pumpAndSettle();
+        expect(inbox.statusUnconfirmed, isFalse);
+        expect(inbox.unreported, isFalse);
+        expect(client.sessionLiveReads, isEmpty);
+        expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('review-unsupported')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final withRequest in [false, true]) {
+      testWidgets(
+        'unreadable unknown metadata remains unconfirmed beside ${withRequest ? 'a real approval' : 'a successful readable check'}',
+        (tester) async {
+          final (_, client) = await _mount(
+            tester,
+            setup: (client) {
+              client.sessions = [
+                if (withRequest) _session('approve-session', 'Rebuild iOS'),
+                _session('readable', 'Readable conversation', pending: null),
+                _session(
+                  'metadata',
+                  'Metadata only',
+                  pending: null,
+                  availability: 'metadata-only',
+                ),
+              ];
+            },
+          );
+          final inbox = _inbox(tester);
+          expect(client.sessionLiveReads.keys.toSet(), {
+            'readable',
+            if (withRequest) 'approve-session',
+          });
+          expect(inbox.unreported, isTrue);
+          expect(inbox.statusUnconfirmed, isTrue);
+          expect(inbox.loading, isFalse);
+          expect(inbox.hasItems, withRequest);
+          expect(inbox.count, withRequest ? 1 : 0);
+          expect(
+            find.byKey(const ValueKey('inbox-check-unconfirmed')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('inbox-unreported')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
+          expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+          expect(
+            find.text('flutter build ios'),
+            withRequest ? findsOneWidget : findsNothing,
+          );
+          expect(_badge('1'), withRequest ? findsOneWidget : findsNothing);
+          expect(client.calls, isEmpty);
+          expect(tester.takeException(), isNull);
         },
       );
-      expect(
-        find.textContaining('Needs you', findRichText: true),
-        findsNothing,
-      );
-      expect(find.text('All caught up'), findsOneWidget);
-      expect(_badge('1'), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+    }
 
     testWidgets('only the newest readable conversations are checked', (
       tester,
@@ -1395,11 +1708,10 @@ void main() {
       setup: (client) => client.mark = false,
     );
     expect(client.sessionLiveReads, isEmpty);
-    expect(find.text('All caught up'), findsOneWidget);
-    expect(
-      find.text('Approvals and questions from this computer will appear here'),
-      findsOneWidget,
-    );
+    expect(find.text('All caught up'), findsNothing);
+    expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+    expect(find.text('No items need your attention'), findsOneWidget);
     expect(find.byKey(const ValueKey('inbox-unreported')), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -1444,5 +1756,46 @@ void main() {
       expect(find.text(deny), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    for (final failed in [false, true]) {
+      testWidgets(
+        'inbox ${failed ? 'unconfirmed' : 'limited'} status fits 320 wide at 1.8x in $locale',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 640);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await _mount(
+            tester,
+            locale: locale,
+            setup: (client) {
+              client.mark = null;
+              client.lives.clear();
+              if (failed) client.liveFailure = const ApiException('timeout');
+            },
+          );
+          final summary = find.byKey(
+            ValueKey(failed ? 'inbox-check-unconfirmed' : 'inbox-status'),
+          );
+          expect(summary, findsOneWidget);
+          await tester.ensureVisible(summary);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('inbox-unreported')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('inbox-refresh')),
+            failed ? findsOneWidget : findsNothing,
+          );
+          expect(_inbox(tester).statusUnconfirmed, failed);
+          expect(_inbox(tester).count, 0);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   }
 }

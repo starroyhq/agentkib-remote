@@ -244,39 +244,55 @@ void main() {
     _expectQuiet(tester);
   });
 
-  testWidgets('empty inbox stays clear while recovering catalog is loading', (
-    tester,
-  ) async {
-    final empty = ConversationCatalog.fromJson({'sessions': []});
-    final (:host, :client) = await _connected(tester, catalog: empty);
-    final allClear = find.byKey(const ValueKey('inbox-all-clear'));
-    expect(allClear, findsOneWidget);
-    final position = tester.getTopLeft(allClear);
-    final accessGate = client.accessGate = Completer<Access>();
-    final failedRefresh = host
-        .refresh(background: true)
-        .catchError((Object _) {});
-    accessGate.completeError(const ApiException('network_unknown'));
-    await failedRefresh;
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(allClear), position);
-    _expectQuiet(tester);
+  testWidgets(
+    'empty inbox waits for fresh confirmation after a failed refresh',
+    (tester) async {
+      final empty = ConversationCatalog.fromJson({'sessions': []});
+      final (:host, :client) = await _connected(tester, catalog: empty);
+      final allClear = find.byKey(const ValueKey('inbox-all-clear'));
+      expect(allClear, findsNothing);
+      expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+      final accessGate = client.accessGate = Completer<Access>();
+      final failedRefresh = host
+          .refresh(background: true)
+          .catchError((Object _) {});
+      accessGate.completeError(const ApiException('network_unknown'));
+      await failedRefresh;
+      await tester.pumpAndSettle();
+      expect(allClear, findsNothing);
+      expect(
+        find.byKey(const ValueKey('inbox-check-unconfirmed')),
+        findsOneWidget,
+      );
+      _expectQuiet(tester);
 
-    client.accessGate = null;
-    final catalogGate = client.catalogGate = Completer<ConversationCatalog>();
-    final recovery = host.refresh(background: true);
-    await tester.pump();
-    // Access has recovered, but the replacement catalog has not arrived.
-    expect(host.catalogIsCached, isTrue);
-    expect(tester.getTopLeft(allClear), position);
-    _expectQuiet(tester);
+      client.accessGate = null;
+      final catalogGate = client.catalogGate = Completer<ConversationCatalog>();
+      final recovery = host.refresh(background: true);
+      await tester.pump();
+      // Access has recovered, but the replacement catalog has not arrived.
+      expect(host.catalogIsCached, isTrue);
+      expect(allClear, findsNothing);
+      expect(
+        find.byKey(const ValueKey('inbox-check-unconfirmed')),
+        findsOneWidget,
+      );
+      _expectQuiet(tester);
 
-    catalogGate.complete(empty);
-    await recovery;
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(allClear), position);
-    _expectQuiet(tester);
-  });
+      catalogGate.complete(empty);
+      await recovery;
+      await tester.pumpAndSettle();
+      expect(allClear, findsNothing);
+      expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('inbox-check-unconfirmed')),
+        findsNothing,
+      );
+      _expectQuiet(tester);
+    },
+  );
 
   testWidgets('background refresh does not move or interrupt computers page', (
     tester,

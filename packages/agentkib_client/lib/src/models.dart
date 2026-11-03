@@ -1,4 +1,5 @@
 import 'dart:convert' show utf8;
+import 'read_state.dart';
 
 import 'session_catalog.dart';
 import 'slash_commands.dart';
@@ -87,6 +88,7 @@ class HostInfo extends WireModel {
 }
 
 class Access extends WireModel {
+  int? get readStateVersion => optionalInt('readStateVersion');
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
   String get bootId => string('bootId');
@@ -211,6 +213,8 @@ DateTime? dateValue(Object? value) => value is int
     : null;
 
 class SessionSummary extends WireModel {
+  ConversationReadState? get readState =>
+      object('readState', ConversationReadState.fromJson);
   SessionSummary.fromJson(super.value);
   String get id => string('id');
   String get workspaceId => string('workspace_id');

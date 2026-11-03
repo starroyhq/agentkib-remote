@@ -91,6 +91,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// Followed conversations the computer did not report on.
   final _checking = <String>{};
   bool _unreported = false;
+  bool _uncheckable = false;
   bool _foreground = true;
   bool _disposed = false;
 
@@ -101,7 +102,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   int get overflow => _waiting > limit ? _waiting - limit : 0;
 
   /// The computer did not report whether some conversations wait for you, so
-  /// only the newest of them are checked.
+  /// only their newest readable conversations can be checked.
   bool get unreported => _unreported;
 
   /// Whether [controller] follows a conversation only to check it.
@@ -140,7 +141,20 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// 目录还是缓存副本时也算加载中：哪些事项在等人要等新读到的目录。
   bool get loading =>
       host.catalogIsCached && !host.canDisplayConnectedContent ||
-      _sessions.values.any((c) => c.live == null && c.error == null);
+      _sessions.values.any(
+        (c) => c.loading || c.live == null && c.error == null,
+      );
+
+  /// An empty request list is not a successful check while the catalog or any
+  /// followed conversation is unavailable, suspended, or awaiting a fresh read.
+  /// Unreadable conversations without a pending report remain unknown too.
+  /// This does not turn an unreadable conversation into a pending approval.
+  bool get statusUnconfirmed =>
+      !_catalogCurrent ||
+      _catalogPaused ||
+      !_foreground ||
+      _uncheckable ||
+      _sessions.values.any((c) => c.error != null || c.suspended || c.loading);
 
   /// Decisions accepted in the last few seconds, keyed by their request.
   Map<Object, InboxDone> get done => Map.unmodifiable(_done);
@@ -208,12 +222,17 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     bool reported(SessionSummary v) =>
         v.reportsPendingInteraction || reportsWaiting(v);
     final waiting = visible.where(reportsWaiting).toList()..sort(newest);
-    final unreported =
-        visible.where((v) => !reported(v) && v.readable && !v.archived).toList()
-          ..sort(newest);
+    final unreported = visible
+        .where((v) => !reported(v) && !v.archived)
+        .toList();
+    final checkable = unreported.where((v) => v.readable).toList()
+      ..sort(newest);
     _waiting = waiting.length;
     _unreported = unreported.isNotEmpty;
-    final followed = [...waiting, ...unreported].take(limit);
+    // Metadata without a pending report is unknown even though it cannot be
+    // read live. It must not make the inbox look like a successful empty check.
+    _uncheckable = unreported.any((v) => !v.readable);
+    final followed = [...waiting, ...checkable].take(limit);
     final keep = {for (final v in followed) v.id: v};
     _checking
       ..clear()
@@ -407,6 +426,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _waiting = 0;
     _checking.clear();
     _unreported = false;
+    _uncheckable = false;
   }
 
   void _notify() {

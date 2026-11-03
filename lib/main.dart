@@ -10,6 +10,7 @@ import 'account/account_screen.dart';
 import 'conversations/catalog_screen.dart';
 import 'conversations/conversation_connection_gate.dart';
 import 'conversations/conversation_screen.dart';
+import 'conversations/read_state_repository.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
 import 'account/account_repository.dart';
@@ -109,6 +110,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
             key: ValueKey('${state.pageKey.value}:$id'),
             sessionId: id,
             initialSession: _routeSession(state),
+            reviewState:
+                launch is ConversationReviewLaunch && launch.session.id == id
+                ? launch.readState
+                : null,
             firstMessage:
                 launch is ConversationLaunch && launch.session.id == id
                 ? launch.firstMessage
@@ -185,7 +190,11 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         .where((session) => session.id == id)
         .firstOrNull;
     final extra = state.extra;
-    final routed = extra is ConversationLaunch ? extra.session : extra;
+    final routed = extra is ConversationLaunch
+        ? extra.session
+        : extra is ConversationReviewLaunch
+        ? extra.session
+        : extra;
     return latest ??
         (routed is SessionSummary && routed.id == id ? routed : null);
   }

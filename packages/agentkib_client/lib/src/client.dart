@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
+import 'read_state.dart';
 import 'sse.dart';
 import 'storage.dart';
 import 'subagents.dart';
@@ -1159,6 +1160,35 @@ class AgentKibClient {
 
   Future<ConversationCatalog> catalog() async =>
       ConversationCatalog.fromJson(await _object('catalog'));
+
+  Future<ConversationReadState> readState(String sessionId) async =>
+      ConversationReadState.fromJson(
+        jsonObject(
+          (await _object(
+            'read-state',
+            query: {'sessionId': sessionId},
+          ))['readState'],
+        ),
+      );
+
+  /// Reading receipts never enter the business pending-control store. Conflict
+  /// or response loss permits only GET recovery, never an automatic POST retry.
+  Future<ConversationReadState> acknowledgeReadState(
+    String sessionId, {
+    required String expectedVersion,
+    required String? seenResultId,
+  }) async => ConversationReadState.fromJson(
+    jsonObject(
+      (await _object(
+        'read-state',
+        body: {
+          'sessionId': sessionId,
+          'expectedVersion': expectedVersion,
+          'seenResultId': seenResultId,
+        },
+      ))['readState'],
+    ),
+  );
 
   Future<SubagentCatalog> subagents(String sessionId) async {
     final value = SubagentCatalog.fromJson(

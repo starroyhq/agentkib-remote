@@ -59,3 +59,6 @@ dart test
 ```
 
 可选移动接口的合成合同保存在 `fixtures/mobile_p8.json`，来源桌面 P8 提交见 manifest。`mobile_p8_contract_test` 使用真实 HTTP 客户端验证账号绑定 POST／CSRF／404／401，以及文件解析 GET 的 Unicode 查询、空结果与权限拒绝。它不代表当前桌面 main 已支持这些接口。
+# Reading receipts
+
+`SessionSummary.readState`, `readState(sessionId)` and `acknowledgeReadState(...)` expose the host's native/fallback reading projection. A reading ACK is independent of business pending controls. Compare opaque versions for equality only. After a conflict or unknown response, read back with GET and never automatically repeat POST. See `docs/READ_STATE.md` in the application repository for visibility and isolated native acceptance requirements.

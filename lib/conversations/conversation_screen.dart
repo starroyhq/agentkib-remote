@@ -46,6 +46,8 @@ import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'subagents.dart';
+import 'read_state_repository.dart';
+import '../inbox/inbox_review.dart' show resultLabel;
 export 'interaction_screen.dart';
 
 /// Opens a conversation created a moment ago together with the message the
@@ -61,12 +63,14 @@ class ConversationScreen extends ConsumerStatefulWidget {
     super.key,
     required this.session,
     this.firstMessage,
+    this.reviewState,
   });
   final SessionSummary session;
 
   /// Sent once, as soon as the new conversation can send, unless the person
   /// edits it first. It stays in the composer as the draft otherwise.
   final String? firstMessage;
+  final ConversationReadState? reviewState;
   @override
   ConsumerState<ConversationScreen> createState() => _ConversationScreenState();
 }
@@ -76,6 +80,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   late final ConversationController controller;
   late final ConversationControls controls;
   late final ConversationStateStore stateStore;
+  late final ReadStateRepository _reading;
+  late final VoidCallback _releaseReading;
+  bool _readScheduled = false, _readForeground = true, _reviewLocated = false;
+  int _reviewSeeks = 0;
+  bool _preparingReading = false;
+  String? _readingProofVersion;
+  String? _failedReadingVersion;
+  final _readingProofItems = <String, JsonMap>{};
+  final _attemptedReadingResults = <String>{};
+  final _readingMarkerKey = GlobalKey();
+  ConversationReadState? _reviewTarget;
+  final _resultKeys = <String, GlobalKey>{};
   final composer = TextEditingController();
   late final ScrollController scroll;
   final _viewport = GlobalKey();
@@ -124,6 +140,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     WidgetsBinding.instance.addObserver(this);
     stateStore = ref.read(conversationStateProvider);
     controller = stateStore.acquire(widget.session);
+    _reviewTarget = widget.reviewState;
+    if (widget.reviewState != null) controller.readingPosition.reset();
+    _reading = ref.read(readStateProvider);
+    _reading.addListener(_readChanged);
+    _releaseReading = _reading.observe(widget.session.id);
     controls = ConversationControls(controller);
     scroll = ScrollController(
       initialScrollOffset: controller.readingPosition.followLatest
@@ -146,6 +167,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       if (scroll.hasClients && !_adjustingScroll && !_restoring) {
         _nearBottom = scroll.position.extentAfter < 100;
         _scheduleCapture();
+        _scheduleReadCheck();
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -159,6 +181,206 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         ),
       );
       if (first.isNotEmpty) _sendFirstMessage(first);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleReadCheck();
+  }
+
+  void _readChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _scheduleReadCheck();
+  }
+
+  ConversationItem? _resultItem(ConversationReadState reading) {
+    final result = reading.latestResult;
+    if (result == null) return null;
+    bool reply(ConversationItem item) =>
+        item.kind == 'agent-message' && item.messagePhase != 'analysis';
+    if (result.itemId != null) {
+      return controller.items
+          .where((item) => item.id == result.itemId && reply(item))
+          .firstOrNull;
+    }
+    if (result.turnId != null) {
+      return controller.items
+          .where((item) => item.turnId == result.turnId && reply(item))
+          .lastOrNull;
+    }
+    return null;
+  }
+
+  bool _needsTerminalMarker(ConversationReadState state) {
+    if (state.emptyThreadUnread) return true;
+    final result = state.latestResult;
+    if (result == null || _resultItem(state) != null) return false;
+    return result.itemId == null ||
+        controller.items.any(
+          (item) =>
+              item.id == result.itemId &&
+              (item.kind != 'agent-message' || item.messagePhase == 'analysis'),
+        );
+  }
+
+  bool _itemVisible(ConversationItem item) {
+    return _renderVisible(
+      _resultKeys[item.id]?.currentContext?.findRenderObject(),
+    );
+  }
+
+  bool _renderVisible(RenderObject? render) {
+    final viewport = _viewport.currentContext?.findRenderObject();
+    if (render is! RenderBox ||
+        viewport is! RenderBox ||
+        !render.attached ||
+        !render.hasSize ||
+        !viewport.hasSize) {
+      return false;
+    }
+    final top = render.localToGlobal(Offset.zero).dy;
+    final start = viewport.localToGlobal(Offset.zero).dy;
+    return render.size.height > 0 &&
+        top < start + viewport.size.height &&
+        top + render.size.height > start;
+  }
+
+  Future<void> _prepareReadingSnapshot() async {
+    if (_preparingReading) return;
+    _preparingReading = true;
+    try {
+      final first = await _reading.refresh(widget.session.id, force: true);
+      if (!mounted ||
+          !controller.valid ||
+          first?.current != true ||
+          first?.unread != true ||
+          !_readForeground ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      _failedReadingVersion = first!.version;
+      final page = await controller.readLatestForReceipt();
+      if (page == null || !mounted || !controller.valid) return;
+      final last = await _reading.refresh(widget.session.id, force: true);
+      if (!mounted ||
+          !controller.valid ||
+          last?.current != true ||
+          first.version != last!.version ||
+          !_readForeground ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      // The visible history was loaded between two identical authoritative
+      // snapshots. Cached item IDs and a live connection alone cannot ACK.
+      _readingProofVersion = last.version;
+      _failedReadingVersion = null;
+      _readingProofItems
+        ..clear()
+        ..addEntries(page.events.map((item) => MapEntry(item.id, item.json)));
+    } catch (_) {
+      // Reading failed: retain unread and wait for an explicit refresh/entry.
+    } finally {
+      _preparingReading = false;
+      if (mounted && _readingProofVersion != null) {
+        setState(() {});
+        _scheduleReadCheck();
+      }
+    }
+  }
+
+  void _scheduleReadCheck() {
+    if (_readScheduled) return;
+    _readScheduled = true;
+    WidgetsBinding.instance.ensureVisualUpdate();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _readScheduled = false;
+      if (!mounted ||
+          !_readForeground ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          !_reading.current ||
+          !controller.valid ||
+          controller.suspended ||
+          controller.loading ||
+          controller.error != null ||
+          !controller.connected ||
+          !scroll.hasClients) {
+        return;
+      }
+      final reading = _reading.state(widget.session.id);
+      if (reading == null || !reading.current || !reading.unread) return;
+      final resultKey = reading.latestResult?.id ?? 'threadStart';
+      if (_attemptedReadingResults.contains(resultKey)) return;
+      if (_readingProofVersion != reading.version) {
+        if (_failedReadingVersion == reading.version) return;
+        unawaited(_prepareReadingSnapshot());
+        return;
+      }
+      // A review entry locates the selected result. Ordinary entry keeps its
+      // saved anchor and can acknowledge only what is actually on screen.
+      final target = _reviewTarget;
+      if (!_reviewLocated && target != null && _reviewSeeks < 8) {
+        final item = _resultItem(target);
+        if (item == null &&
+            _needsTerminalMarker(target) &&
+            !_renderVisible(
+              _readingMarkerKey.currentContext?.findRenderObject(),
+            )) {
+          _reviewSeeks++;
+          _bottom(animated: false);
+          _scheduleReadCheck();
+          return;
+        }
+        if (item != null && !_itemVisible(item)) {
+          _reviewSeeks++;
+          _restoring = false;
+          _nearBottom = false;
+          final targetContext = _resultKeys[item.id]?.currentContext;
+          if (targetContext != null) {
+            unawaited(
+              Scrollable.ensureVisible(
+                targetContext,
+                alignment: .5,
+                duration: Duration.zero,
+              ),
+            );
+          } else {
+            final index = controller.items.indexOf(item);
+            final fraction = controller.items.length < 2
+                ? 1.0
+                : index / (controller.items.length - 1);
+            scroll.jumpTo(
+              (scroll.position.maxScrollExtent * fraction).clamp(
+                0.0,
+                scroll.position.maxScrollExtent,
+              ),
+            );
+          }
+          _scheduleReadCheck();
+          return;
+        }
+        _reviewLocated = item != null || target.emptyThreadUnread;
+      }
+      final latest = _resultItem(reading);
+      final visibleEmpty =
+          reading.emptyThreadUnread &&
+          controller.items.isEmpty &&
+          controller.nextCursor == null &&
+          controller.visibleStreamText.isEmpty &&
+          controller.live?.status == 'idle';
+      final visibleTerminalMarker =
+          _needsTerminalMarker(reading) &&
+          _renderVisible(_readingMarkerKey.currentContext?.findRenderObject());
+      if (visibleEmpty ||
+          latest != null &&
+              sameJson(_readingProofItems[latest.id], latest.json) &&
+              _itemVisible(latest) ||
+          visibleTerminalMarker) {
+        _attemptedReadingResults.add(resultKey);
+        unawaited(_reading.acknowledge(widget.session.id, reading));
+      }
     });
   }
 
@@ -264,6 +486,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   void _changed() {
     if (!mounted) return;
+    final reading = _reading.state(widget.session.id);
+    final result = reading == null ? null : _resultItem(reading);
+    if (_readingProofVersion != null &&
+        result != null &&
+        !sameJson(_readingProofItems[result.id], result.json)) {
+      _readingProofVersion = _failedReadingVersion = null;
+    }
+    _scheduleReadCheck();
     _trackTurn();
     if (!_nearBottom) _captureReading();
     if (!controller.valid) composer.clear();
@@ -320,20 +550,49 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _adjustingScroll = false;
       }
       setState(() => _hasNewMessages = false);
+      _scheduleReadCheck();
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _readForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       controller.suspend();
     }
-    if (state == AppLifecycleState.resumed) unawaited(_resume());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        _resume()
+            .then((_) => _reading.refresh(widget.session.id))
+            .whenComplete(_scheduleReadCheck),
+      );
+    }
   }
 
-  Future<void> _resume() => controller.resume();
+  Future<void> _resume() async {
+    await controller.resume();
+    if (!mounted || !controller.valid) return;
+    // Lifecycle recovery refreshes the display without repeating a receipt
+    // whose outcome was unknown. A new route or explicit view grants retry.
+    _readingProofVersion = null;
+    _failedReadingVersion = null;
+    await _reading.refresh(widget.session.id, force: true);
+    _scheduleReadCheck();
+  }
+
+  Future<void> _viewUnreadResult() async {
+    _reading.allowVisibleRetry(widget.session.id);
+    _attemptedReadingResults.clear();
+    _readingProofVersion = _failedReadingVersion = null;
+    _reviewLocated = false;
+    _reviewSeeks = 0;
+    _reviewTarget = await _reading.refresh(widget.session.id, force: true);
+    if (!mounted || !controller.valid) return;
+    _restoring = false;
+    _scheduleReadCheck();
+  }
 
   Future<void> _more() async {
     final offset = scroll.hasClients ? scroll.offset : 0.0;
@@ -588,6 +847,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   void dispose() {
+    _reading.removeListener(_readChanged);
+    _releaseReading();
     if (_firstMessageListener != null) {
       controller.removeListener(_firstMessageListener!);
     }
@@ -663,6 +924,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               usage: _usage,
               onOpenRequests: _openRequests,
             ),
+            if (_reading.state(widget.session.id)?.unread == true)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  key: const ValueKey('reading-view-result'),
+                  onPressed: _reading.current ? _viewUnreadResult : null,
+                  icon: const Icon(Icons.mark_chat_unread_outlined, size: 16),
+                  label: Text(s.reviewViewResult),
+                ),
+              ),
             if (!controller.valid)
               const Expanded(child: HostChangedState())
             else ...[
@@ -916,12 +1187,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             itemBuilder: (context, index) {
               if (index == blocks.length + 2) {
                 final card = _endCard(context);
-                return card == null
-                    ? const SizedBox.shrink()
-                    : Padding(
+                final reading = _reading.state(widget.session.id);
+                final marker =
+                    reading?.unread == true && _needsTerminalMarker(reading!);
+                return Column(
+                  children: [
+                    if (marker)
+                      Padding(
+                        key: _readingMarkerKey,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          resultLabel(s, reading),
+                          key: const ValueKey('reading-result-marker'),
+                        ),
+                      ),
+                    if (card != null)
+                      Padding(
                         padding: const EdgeInsets.only(top: 8, bottom: 4),
                         child: card,
-                      );
+                      ),
+                  ],
+                );
               }
               if (index == 0) {
                 return controller.nextCursor == null
@@ -959,6 +1245,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               }
               final row = block.items, first = row.first;
               final key = _messageKeys.putIfAbsent(first.id, GlobalKey.new);
+              for (final item in row) {
+                _resultKeys[item.id] = key;
+              }
               if (row.length == 1) {
                 return MessageCard(
                   key: key,

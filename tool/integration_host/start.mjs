@@ -1,14 +1,16 @@
 // Test-only harness: actual WebAccessService + ConversationHub, isolated state,
-// ephemeral loopback TLS, and a synthetic runtime that never launches a model.
+// ephemeral loopback TLS. Native receipt mode uses a real isolated runtime
+// and native Codex against an offline Responses fixture, never user sessions.
 import { createRequire } from 'node:module';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { createServer as httpServer, request as httpRequest } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
 
 const source = resolve(process.argv[2] ?? '');
 // Optional private configuration is only used by the interactive beta harness.
@@ -19,17 +21,23 @@ const require = createRequire(join(source, 'apps/desktop/package.json'));
 const { createJiti } = require(join(source, 'node_modules/.pnpm/node_modules/jiti'));
 const jiti = createJiti(import.meta.url, { fsCache: false });
 const { WebAccessService, createWebControlState } = await jiti.import(join(source, 'apps/desktop/electron/main/web/service.ts'));
+const { RuntimeRequestError } = await jiti.import(join(source, 'apps/desktop/electron/main/runtime-host.ts'));
 const { ConversationHub } = await jiti.import(join(source, 'apps/desktop/electron/main/conversation-hub.ts'));
 const directTest = process.env.AGENTKIB_TEST_DIRECT === '1';
+const readStateTest = process.env.AGENTKIB_TEST_READ_STATE === '1';
+let realBackend, nativeFixture;
 const dir = await mkdtemp(join(tmpdir(), 'agentkib-flutter-integration-'));
-const workspace = join(dir, 'workspace');
+let workspace = join(dir, 'workspace');
 await mkdir(workspace);
 await writeFile(join(workspace, 'preview.html'), '<!doctype html><link rel="stylesheet" href="style.css"><p>LAN fixture</p><script src="app.js"></script>');
 await writeFile(join(workspace, 'style.css'), 'p { color: rgb(0, 128, 0) }');
 await writeFile(join(workspace, 'app.js'), 'document.body.dataset.ready = "yes";');
 // Also remove a fixture whose certificate/listener initialization fails before
 // the normal async shutdown hooks have been installed.
-process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+process.once('exit', () => {
+  rmSync(dir, { recursive: true, force: true });
+  if (nativeFixture?.directory) rmSync(nativeFixture.directory, { recursive: true, force: true });
+});
 const key = fixtureConfig.tlsKey ?? join(dir, 'tls-key.pem');
 const certificate = fixtureConfig.tlsCertificate ?? join(dir, 'tls-cert.pem');
 if (!fixtureConfig.tlsKey || !fixtureConfig.tlsCertificate) {
@@ -74,7 +82,85 @@ await new Promise((ok, reject) => {
   tls.listen(fixtureConfig.port ?? 0, fixtureConfig.bindHost ?? '127.0.0.1', ok);
 });
 const origin = `https://${fixtureConfig.publicHost ?? (directTest ? 'localhost' : '127.0.0.1')}:${tls.address().port}`;
-const sessionId = 'integration-session', workspaceId = 'integration-workspace';
+let sessionId = 'integration-session';
+const workspaceId = 'integration-workspace';
+let runtimeSerial = 0;
+async function backendRequest(method, params) {
+  const response = await realBackend.handleAsync({ jsonrpc: '2.0', id: ++runtimeSerial, method, params });
+  if (response.error) throw new RuntimeRequestError(response.error);
+  return response.result;
+}
+if (readStateTest) {
+  // Actual Codex app-server writes only to a new synthetic home and talks to
+  // the local offline Responses fixture. No real conversation or account data.
+  const { verifyReadState } = await import(pathToFileURL(join(source, 'apps/desktop/scripts/verify-codex-read-state.mjs')));
+  nativeFixture = await verifyReadState(process.env.AGENTKIB_TEST_CODEX ?? 'codex', { keep: true });
+  workspace = join(nativeFixture.directory, 'workspace');
+  const { BackendStore } = await jiti.import(join(source, 'packages/backend/src/store.ts'));
+  const { TypeScriptBackend } = await jiti.import(join(source, 'packages/backend/src/index.ts'));
+  const { createIsolatedWorkerEnvironment } = require(join(source, 'apps/desktop/scripts/backend-worker-smoke-environment.cjs'));
+  const dataDir = join(dir, 'runtime');
+  const store = new BackendStore(join(dataDir, 'agentkib.db'));
+  store.sql.run('INSERT INTO workspaces(id,canonical_path,name,status,last_discovered_at) VALUES(?,?,?,?,?)', workspaceId, workspace, 'Synthetic native receipt workspace', 'healthy', new Date().toISOString());
+  store.sessions.sync(workspaceId, 'codex', [{ native_ref: nativeFixture.threadId, agent: 'codex', title: 'Synthetic native result', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), message_count: 2, archived: false, sidechain: false, availability: 'readable', origin: 'interactive' }]);
+  sessionId = store.sessions.id('codex', nativeFixture.threadId);
+  store.close();
+  // The runtime's CLI resolver must observe the same binary as the native
+  // acceptance, including an explicitly selected side-by-side test version.
+  const nativeBin = join(dir, 'native-bin');
+  await mkdir(nativeBin);
+  const nativeCommand = process.env.AGENTKIB_TEST_CODEX ?? 'codex';
+  const nativeExecutable = nativeCommand.startsWith('/') ? nativeCommand
+    : execFileSync('which', [nativeCommand], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+  await symlink(nativeExecutable, join(nativeBin, 'codex'));
+  const environment = { ...createIsolatedWorkerEnvironment(join(dir, 'isolation'), {
+    PATH: `${nativeBin}${delimiter}${process.env.PATH ?? ''}`,
+  }), CODEX_HOME: join(nativeFixture.directory, 'codex'), AGENTKIB_SYNTHETIC_KEY: 'offline-fixture-not-a-credential' };
+  const mcpReservation = httpServer();
+  await new Promise(ok => mcpReservation.listen(0, '127.0.0.1', ok));
+  const mcpPort = mcpReservation.address().port;
+  await new Promise(ok => mcpReservation.close(ok));
+  await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({
+    session_index_enabled: true,
+    mcp_network: { port: mcpPort, lan_enabled: false, lan_risk_accepted: false },
+  }));
+  realBackend = new TypeScriptBackend(environment);
+  await backendRequest('backend.initialize', { dataDir });
+}
+async function nativeReadOperation(type) {
+  const { SharedRpcClient } = await import(pathToFileURL(join(source, 'apps/desktop/scripts/verify-codex-shared-server.mjs')));
+  const child = spawn(process.env.AGENTKIB_TEST_CODEX ?? 'codex', ['app-server', '--stdio'], {
+    cwd: workspace,
+    env: { PATH: process.env.PATH, HOME: nativeFixture.directory,
+      CODEX_HOME: join(nativeFixture.directory, 'codex'),
+      AGENTKIB_SYNTHETIC_KEY: 'offline-fixture-not-a-credential' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const peer = new SharedRpcClient(frame => child.stdin.write(frame + '\n'), () => child.kill('SIGTERM'));
+  child.stderr.resume();
+  let pending = '';
+  child.stdout.on('data', chunk => {
+    pending += chunk;
+    let end;
+    while ((end = pending.indexOf('\n')) >= 0) {
+      const line = pending.slice(0, end); pending = pending.slice(end + 1);
+      if (line) peer.receive(Buffer.from(line));
+    }
+  });
+  child.on('error', error => peer.fail(error));
+  try {
+    await peer.initialize('agentkib_flutter_native_reader');
+    const state = (await peer.request('thread/read', { threadId: nativeFixture.threadId, includeTurns: false })).readState;
+    await peer.request('thread/readState/update', { threadId: nativeFixture.threadId,
+      expectedRevision: state.revision, operation: { type } });
+  } finally {
+    peer.close();
+    if (child.exitCode === null) await new Promise(ok => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); ok(); }, 2000);
+      child.once('close', () => { clearTimeout(timer); ok(); });
+    });
+  }
+}
 let revision = 4, seq = 0, subscriptions = 0, sendCount = 0;
 const active = new Set(), receipts = new Map();
 const history = [{ id: 'integration-history', kind: 'user-message', turn_id: 'integration-turn',
@@ -87,6 +173,7 @@ const event = (subscriptionId, type, payload) => ({ protocolVersion: 2,
   seq, cursor: `integration:${seq}`, type, payload });
 let hub;
 const runtimeRequest = async (params) => {
+  if (readStateTest) return backendRequest('web.request', params);
   switch (params.operation) {
     case 'catalog': return { sessions: [{ id: sessionId, workspace_id: workspaceId, agent: 'codex',
       title: 'Synthetic integration session', availability: 'readable', archived: false,
@@ -133,12 +220,14 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return; stopping = true;
   await service.shutdown();
+  await realBackend?.close();
   for (const server of routeServers) {
     for (const socket of routeSockets.get(server)) socket.destroy();
     server.closeAllConnections();
   }
   await Promise.all([...routeServers].map(server => new Promise(ok => server.close(ok))));
   await rm(dir, { recursive: true, force: true });
+  if (nativeFixture?.directory) await rm(nativeFixture.directory, { recursive: true, force: true });
 }
 process.once('SIGTERM', () => void shutdown().finally(() => process.exit(0)));
 process.once('SIGINT', () => void shutdown().finally(() => process.exit(0)));
@@ -170,10 +259,11 @@ if (directTest) {
   Object.defineProperty(relay, 'directConnection', { get: () => directConnection });
   service.relay = relay;
 }
-const status = await service.request({ operation: 'generate-code', access: 'full' });
+const status = await service.request({ operation: 'generate-code', access: readStateTest ? 'read' : 'full' });
 // This stdout pipe is consumed in memory by the Dart test; never print it to a log.
 process.stdout.write(`${JSON.stringify({ event: 'ready', origin,
-  certificate: fixtureConfig.tlsCaCertificate ?? certificate, code: status.code.value })}\n`);
+  certificate: fixtureConfig.tlsCaCertificate ?? certificate, code: status.code.value,
+  ...(readStateTest ? { sessionId } : {}) })}\n`);
 const lines = createInterface({ input: process.stdin });
 let commands = Promise.resolve();
 lines.on('line', (line) => {
@@ -182,10 +272,15 @@ lines.on('line', (line) => {
     let pairingRequest;
     try {
       const command = JSON.parse(line);
+      if (readStateTest && ['native-read', 'native-unread'].includes(command.operation)) {
+        await nativeReadOperation(command.operation === 'native-read' ? 'read' : 'unread');
+        process.stdout.write(`${JSON.stringify({ event: command.operation })}\n`);
+        return;
+      }
       if (command.operation === 'pair') {
         if (typeof command.requestId !== 'string' || !/^[a-f0-9]{24}$/.test(command.requestId)) throw new Error('Invalid fixture request');
         pairingRequest = command.requestId;
-        const next = await service.request({ operation: 'generate-code', access: 'full' });
+        const next = await service.request({ operation: 'generate-code', access: readStateTest ? 'read' : 'full' });
         if (typeof next.code?.value !== 'string' || !/^\d{8}$/.test(next.code.value)) throw new Error('Invalid pairing code');
         // Consumed only by the beta parent's private pipe, never a terminal.
         process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, code: next.code.value })}\n`);

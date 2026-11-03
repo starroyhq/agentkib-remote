@@ -7,6 +7,121 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'real TLS host + TypeScript runtime + isolated native Codex share reading state across clients and processes',
+    () async {
+      final source = Platform.environment['AGENTKIB_SOURCE'];
+      if (source == null || source.isEmpty) {
+        fail(
+          'AGENTKIB_SOURCE and native Codex are required; this acceptance cannot be skipped',
+        );
+      }
+      final process = await Process.start(
+        'node',
+        [File('../../tool/integration_host/start.mjs').absolute.path, source],
+        environment: {'AGENTKIB_TEST_READ_STATE': '1'},
+      );
+      final output = StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      final errors = StringBuffer();
+      final stderr = process.stderr
+          .transform(utf8.decoder)
+          .listen(errors.write);
+      addTearDown(() async {
+        await process.stdin.close();
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 10));
+        } on TimeoutException {
+          process.kill();
+        }
+        await output.cancel();
+        await stderr.cancel();
+      });
+      expect(
+        await output.moveNext().timeout(const Duration(seconds: 120)),
+        isTrue,
+        reason:
+            'Native fixture must start without real accounts or conversations: $errors',
+      );
+      final config = jsonObject(jsonDecode(output.current));
+      expect(config['event'], 'ready');
+      final tls = SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificates(config['certificate'] as String);
+      AgentKibClient peer() => AgentKibClient(
+        connection: HostConnection.https(Uri.parse(config['origin'] as String)),
+        httpClient: IOClient(HttpClient(context: tls)),
+      );
+      final first = peer(), second = peer();
+      addTearDown(first.closeAndWait);
+      addTearDown(second.closeAndWait);
+      await first.connect();
+      expect(
+        (await first.pair(
+          code: config['code'] as String,
+          deviceName: 'Synthetic read-state A',
+        )).approved,
+        isTrue,
+      );
+      final id = config['sessionId'] as String;
+      final original = await first.readState(id);
+      expect(original.source, 'codex-native');
+      expect(original.current, isTrue);
+      expect(original.unread, isTrue);
+      expect(original.latestResult, isNotNull);
+      final read = await first.acknowledgeReadState(
+        id,
+        expectedVersion: original.version!,
+        seenResultId: original.latestResult!.id,
+      );
+      expect(read.status, 'read');
+      expect(await first.pendingControls(), isEmpty);
+      Future<JsonMap> command(JsonMap input) async {
+        process.stdin.writeln(jsonEncode(input));
+        expect(
+          await output.moveNext().timeout(const Duration(seconds: 30)),
+          isTrue,
+        );
+        final reply = jsonObject(jsonDecode(output.current));
+        expect(reply['event'], input['operation']);
+        return reply;
+      }
+
+      final pairing = await command({
+        'operation': 'pair',
+        'requestId': 'a' * 24,
+      });
+      await second.connect();
+      await second.pair(
+        code: pairing['code'] as String,
+        deviceName: 'Synthetic read-state B',
+      );
+      expect((await second.readState(id)).status, 'read');
+      await command({'operation': 'native-unread'});
+      final unread = await second.readState(id);
+      expect(unread.unread, isTrue);
+      expect(unread.firstUnread?['type'], 'threadStart');
+      await expectLater(
+        first.acknowledgeReadState(
+          id,
+          expectedVersion: original.version!,
+          seenResultId: original.latestResult!.id,
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.code,
+            'code',
+            'read_state_conflict',
+          ),
+        ),
+      );
+      await command({'operation': 'native-read'});
+      expect((await second.readState(id)).status, 'read');
+      expect(await second.pendingControls(), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
     'real isolated WebAccessService: TLS pair, cookies, history, SSE, control receipt and revoke',
     () async {
       final source = Platform.environment['AGENTKIB_SOURCE'];

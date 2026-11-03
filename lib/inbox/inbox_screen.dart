@@ -17,6 +17,8 @@ import '../ui/tokens.dart';
 import 'inbox_controller.dart';
 import 'inbox_items.dart';
 import 'inbox_running.dart';
+import 'inbox_review.dart';
+import '../conversations/read_state_repository.dart';
 
 /// The first tab: what needs the person on the current computer. Without a
 /// computer it explains how to connect one; while connecting it shows the
@@ -53,6 +55,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
     final host = ref.watch(hostProvider),
         account = ref.watch(accountProvider),
         inbox = ref.watch(inboxProvider),
+        reading = ref.watch(readStateProvider),
         s = context.strings;
     navigateWhenApproved(host);
     final connected =
@@ -103,48 +106,112 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             currentComputerSection(host)
           else if (connected) ...[
             InboxItems(inbox: inbox),
-            if (inbox.hasItems && inbox.unreported)
-              Text(
-                s.inboxUnreported(InboxController.limit),
-                key: const ValueKey('inbox-unreported'),
-                style: AppText.rowSubtitle.copyWith(
-                  color: AppColors.of(context).textSecondary,
-                ),
-              ),
+            InboxReview(
+              repository: reading,
+              running: {
+                for (final row in InboxRunning.sessions(inbox)) row.$1.id,
+              },
+            ),
             // What runs now, after what needs the person.
-            InboxRunning(inbox: inbox),
-            if (!inbox.hasItems)
-              inbox.loading
-                  ? const Padding(
-                      padding: EdgeInsets.only(top: 64),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  : Padding(
-                      // Closer under the conversations in progress.
-                      padding: EdgeInsets.only(
-                        top: InboxRunning.sessions(inbox).isEmpty ? 48 : 24,
-                      ),
-                      child: EmptyState(
-                        key: const ValueKey('inbox-all-clear'),
-                        icon: Icons.check_circle_outline,
-                        title: s.allClear,
-                        // Without the computer's report, "all clear" covers
-                        // only the conversations that were checked.
-                        message: inbox.unreported
-                            ? s.inboxUnreported(InboxController.limit)
-                            : s.allClearHint,
-                        action: LiquidGlassButton(
-                          key: const ValueKey('inbox-refresh'),
-                          id: 'inbox-refresh',
-                          icon: Icons.refresh,
-                          sfSymbol: 'arrow.clockwise',
-                          label: s.refresh,
-                          onPressed: host.busy ? null : _refresh,
-                        ),
-                      ),
-                    ),
+            InboxRunning(inbox: inbox, reading: reading),
+            _InboxSummary(
+              inbox: inbox,
+              hasRunning:
+                  InboxRunning.sessions(inbox).isNotEmpty ||
+                  reading.unreadSessions.isNotEmpty ||
+                  reading.hasUnconfirmed || reading.hasUnsupported,
+              busy: host.busy,
+              onRefresh: _refresh,
+            ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _InboxSummary extends StatelessWidget {
+  const _InboxSummary({
+    required this.inbox,
+    required this.hasRunning,
+    required this.busy,
+    required this.onRefresh,
+  });
+  final InboxController inbox;
+  final bool hasRunning, busy;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final style = AppText.rowSubtitle.copyWith(
+      color: AppColors.of(context).textSecondary,
+      height: 1.45,
+    );
+    Widget scope() => Text(
+      s.inboxUnreported(InboxController.limit),
+      key: const ValueKey('inbox-unreported'),
+      style: style,
+    );
+    Widget refresh() => LiquidGlassButton(
+      key: const ValueKey('inbox-refresh'),
+      id: 'inbox-refresh',
+      icon: Icons.refresh,
+      sfSymbol: 'arrow.clockwise',
+      label: s.refresh,
+      onPressed: busy ? null : onRefresh,
+    );
+    if (!inbox.hasItems && inbox.loading) {
+      return Padding(
+        padding: EdgeInsets.only(top: hasRunning ? 24 : 64),
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    final unconfirmed = inbox.statusUnconfirmed;
+    if (inbox.hasItems && !unconfirmed) {
+      return inbox.unreported
+          ? Padding(padding: const EdgeInsets.only(top: 12), child: scope())
+          : const SizedBox.shrink();
+    }
+    // Limited coverage or failed reads cannot establish a page-wide success.
+    // Running conversations also keep this page from being an empty view.
+    if (unconfirmed || hasRunning || inbox.unreported) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 24),
+        child: Semantics(
+          key: ValueKey(
+            unconfirmed ? 'inbox-check-unconfirmed' : 'inbox-status',
+          ),
+          liveRegion: unconfirmed,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                unconfirmed
+                    ? s.inboxStatusUnknown
+                    : inbox.unreported
+                    ? s.inboxCheckedNoRequests
+                    : s.inboxNoRequests,
+                style: style,
+              ),
+              if (inbox.unreported) ...[const SizedBox(height: 8), scope()],
+              if (unconfirmed) ...[
+                const SizedBox(height: 12),
+                Align(alignment: Alignment.centerLeft, child: refresh()),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 48),
+      child: EmptyState(
+        key: const ValueKey('inbox-all-clear'),
+        icon: Icons.check_circle_outline,
+        title: s.allClear,
+        message: s.allClearHint,
+        action: refresh(),
       ),
     );
   }

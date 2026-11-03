@@ -23,6 +23,10 @@ class _SearchClient extends FakeHostClient {
   Future<HistorySearchStatus> historyStatus() async => _status;
 
   @override
+  Future<LiveState> live(String sessionId) async =>
+      LiveState.fromJson({...state.json, 'sessionId': sessionId});
+
+  @override
   Future<HistorySearchResult> historySearch(
     HistorySearchQuery query, {
     CancellationToken? cancellation,
@@ -122,27 +126,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a connected inbox is clear and opens the computer switcher', (
-    tester,
-  ) async {
-    await _mount(tester);
-    expect(find.text('All caught up'), findsOneWidget);
-    final switcher = find.byKey(const ValueKey('computer-switcher'));
-    expect(switcher, findsOneWidget);
-    expect(
-      find.descendant(of: switcher, matching: find.text('Studio')),
-      findsOneWidget,
-    );
-    await tester.tap(switcher);
-    await tester.pumpAndSettle();
-    expect(find.text('Switch computer'), findsWidgets);
-    expect(find.textContaining('Current'), findsOneWidget);
-    expect(find.byKey(const ValueKey('switcher-address')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('switcher-address')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('computer-address')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'a connected inbox scopes its status and opens the computer switcher',
+    (tester) async {
+      await _mount(tester);
+      expect(find.text('All caught up'), findsNothing);
+      expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
+      expect(
+        find.text('No pending items found in the checked conversations'),
+        findsOneWidget,
+      );
+      final switcher = find.byKey(const ValueKey('computer-switcher'));
+      expect(switcher, findsOneWidget);
+      expect(
+        find.descendant(of: switcher, matching: find.text('Studio')),
+        findsOneWidget,
+      );
+      await tester.tap(switcher);
+      await tester.pumpAndSettle();
+      expect(find.text('Switch computer'), findsWidgets);
+      expect(find.textContaining('Current'), findsOneWidget);
+      expect(find.byKey(const ValueKey('switcher-address')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('switcher-address')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('computer-address')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('search filters conversation titles on the current computer', (
     tester,

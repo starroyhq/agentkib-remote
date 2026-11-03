@@ -965,7 +965,10 @@
   "hostChangedHint": "Return to the conversation list",
   "revokedComputerTitle": "This device's access to this computer has ended",
   "revokedComputerPair": "Generate a new access code on the computer and pair again",
-  "inboxUnreported": "This computer doesn't report which conversations need you, so only the {count} most recent are checked",
+  "inboxNoRequests": "No items need your attention",
+  "inboxCheckedNoRequests": "No pending items found in the checked conversations",
+  "inboxStatusUnknown": "Pending status could not be confirmed",
+  "inboxUnreported": "This computer does not report all pending items. Up to {count} conversations can be checked at a time",
   "@inboxUnreported": {
     "placeholders": {
       "count": {
@@ -1263,5 +1266,17 @@
     }
   },
   "subagentsPartialHistory": "The complete record is not available yet; showing received content",
-  "subagentsHistoryWindow": "Showing part of the conversation record"
+  "subagentsHistoryWindow": "Showing part of the conversation record",
+  "reviewTitle": "To review",
+  "reviewManualUnread": "Unread conversation",
+  "reviewUnread": "Unread result",
+  "reviewCompleted": "Completed",
+  "reviewFailed": "Failed",
+  "reviewCancelled": "Cancelled",
+  "reviewEnded": "Ended",
+  "reviewUnknown": "Reading status could not be confirmed",
+  "reviewUnsupported": "Upgrade this computer to sync unread results",
+  "reviewFallback": "Read status is tracked by AgentKib; reading in the native app cannot be synchronized",
+  "reviewStale": "Reading state is being refreshed",
+  "reviewViewResult": "View result"
 }

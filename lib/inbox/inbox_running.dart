@@ -8,14 +8,17 @@ import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/session_row.dart';
 import 'inbox_controller.dart';
+import '../conversations/read_state_repository.dart';
+import '../ui/app_theme.dart';
 
 /// "In progress": the conversations with a turn running now, in AgentKib, in
 /// a connected terminal or in the Codex app, newest first. Those waiting for
 /// the person are under "Needs you" instead. Only what the catalog reports
 /// shows, so a cached catalog shows none of them.
 class InboxRunning extends StatelessWidget {
-  const InboxRunning({super.key, required this.inbox});
+  const InboxRunning({super.key, required this.inbox, this.reading});
   final InboxController inbox;
+  final ReadStateRepository? reading;
 
   /// The conversations listed, newest first, with what each is doing.
   static List<(SessionSummary, SessionActivity)> sessions(
@@ -71,6 +74,21 @@ class InboxRunning extends StatelessWidget {
                 agent: item.agent,
                 status: activity.status,
                 statusLabel: activity.label(s),
+                trailing: reading?.state(item.id)?.unread == true
+                    ? Semantics(
+                        label: s.reviewUnread,
+                        child: Container(
+                          key: ValueKey('running-unread:${item.id}'),
+                          margin: const EdgeInsets.only(top: 6),
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: AppColors.of(context).waiting.main,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      )
+                    : null,
                 meta: [
                   ?activity.place(s, item),
                   labels[item.id] ?? names[item.workspaceId]?.name ?? '',

@@ -163,6 +163,36 @@ class CatalogSnapshotStore {
       if (value != null) result[entry.key] = value;
     }
     if (origin != null) result['origin'] = origin;
+    if (source['readState'] != null) {
+      final state = ConversationReadState.fromJson(
+        _object(source['readState']),
+      );
+      final first = state.firstUnread, latest = state.latestResult;
+      result['readState'] = {
+        'source': state.source,
+        'status': state.status,
+        'freshness': 'stale',
+        'version': state.version,
+        'firstUnread': first == null
+            ? null
+            : first['type'] == 'threadStart'
+            ? {'type': 'threadStart'}
+            : {
+                'type': 'result',
+                'resultId': first['resultId'],
+                'turnId': first['turnId'],
+              },
+        'latestResult': latest == null
+            ? null
+            : {
+                'id': latest.id,
+                'turnId': latest.turnId,
+                'itemId': latest.itemId,
+                'outcome': latest.outcome,
+                'completedAt': latest.json['completedAt'],
+              },
+      };
+    }
     if (source['archived'] case final value?) {
       if (value is! bool) {
         throw const FormatException('Invalid snapshot archived flag');

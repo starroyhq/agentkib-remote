@@ -554,6 +554,18 @@ class ConversationController extends ChangeNotifier {
   }
 
   /// 正在进行的重读；期间再来的请求等它（包括为它们补的那次重读）结束。
+  /// Obtain an actual latest page for a visible reading receipt. A retained
+  /// body or an SSE connection alone is not proof of the terminal snapshot.
+  Future<ConversationEventPage?> readLatestForReceipt() async {
+    if (!valid || _suspended || loading) return null;
+    final epoch = _loadEpoch, pageEpoch = history.generation;
+    final page = await client.events(session.id);
+    if (!_current(epoch) || pageEpoch != history.generation) return null;
+    history.mergePage(page, generation: pageEpoch);
+    _changed();
+    return page;
+  }
+
   Completer<void>? _liveFlight;
   bool _liveAgain = false;
 

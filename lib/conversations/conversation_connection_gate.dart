@@ -22,11 +22,13 @@ class ConversationConnectionGate extends ConsumerStatefulWidget {
     required this.sessionId,
     this.initialSession,
     this.firstMessage,
+    this.reviewState,
   });
 
   final String sessionId;
   final SessionSummary? initialSession;
   final String? firstMessage;
+  final ConversationReadState? reviewState;
 
   @override
   ConsumerState<ConversationConnectionGate> createState() =>
@@ -232,6 +234,7 @@ class _ConversationConnectionGateState
         key: ValueKey('$_hostGeneration:${widget.sessionId}'),
         session: _session!,
         firstMessage: _firstMessage,
+        reviewState: widget.reviewState,
       );
     }
     final connecting = sameIdentity && _connecting && !authorization;
