@@ -116,6 +116,45 @@ void main() {
       final dirty = await build();
       expect(dirty.exitCode, isNot(0));
       expect('${dirty.stderr}', contains('requires a clean checkout'));
+
+      Future<ProcessResult> deviceDebug({
+        String environment = 'dev',
+        List<String> extra = const [],
+      }) => Process.run('dart', [
+        script,
+        '--environment',
+        environment,
+        '--device-debug',
+        '--output',
+        'build/device-debug.json',
+        ...extra,
+      ], workingDirectory: temporary.path);
+      final liveDebug = await deviceDebug();
+      expect(liveDebug.exitCode, 0, reason: '${liveDebug.stderr}');
+      final liveDefines =
+          jsonDecode(
+                await File(
+                  '${temporary.path}/build/device-debug.json',
+                ).readAsString(),
+              )
+              as Map<String, dynamic>;
+      expect(liveDefines['AGENTKIB_DEV'], true);
+      expect(liveDefines['AGENTKIB_DEVICE_DEBUG'], true);
+      expect(liveDefines['AGENTKIB_SOURCE_DIRTY'], true);
+      expect(liveDefines['AGENTKIB_APP_SHA'], 'unknown');
+      expect(
+        liveDefines['AGENTKIB_WORKTREE_BASE_SHA'],
+        defines['AGENTKIB_APP_SHA'],
+      );
+      expect(liveDefines.containsKey('AGENTKIB_API_ORIGIN'), false);
+      expect(liveDefines.containsKey('AGENTKIB_TEST_CA_PEM_BASE64'), false);
+      expect((await deviceDebug(environment: 'prod')).exitCode, isNot(0));
+      expect(
+        (await deviceDebug(extra: ['--extra-defines', 'test.json'])).exitCode,
+        isNot(0),
+      );
+      await override.writeAsString('dependency_overrides: {}\n');
+      expect((await deviceDebug()).exitCode, isNot(0));
     },
   );
 
