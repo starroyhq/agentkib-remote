@@ -266,6 +266,101 @@ void main() {
     },
   );
 
+  test('live state and fallback text bursts retain history list identity', () {
+    final history = ConversationHistory();
+    var state = baseline(items: [item('reply', content: 'persisted')]);
+    void apply(SessionStreamEvent event) {
+      state = reduceSessionEvent(state, event);
+      history.applyStream(
+        ConversationUpdate(
+          state: state,
+          event: HostEvent(type: 'session-event', data: event.json),
+        ),
+      );
+    }
+
+    apply(snapshot(0, items: state.items));
+    final items = history.items;
+    for (var i = 1; i <= 40; i++) {
+      apply(envelope('state', i, {'streamText': 'text $i'}));
+      expect(identical(history.items, items), isTrue);
+    }
+    apply(envelope('text-delta', 41, {'offset': 7, 'text': ' more'}));
+    expect(identical(history.items, items), isTrue);
+    expect(state.streamText, 'text 40 more');
+    final invalidation = envelope('invalidate', 42, {
+      'domains': ['history'],
+    });
+    state = reduceSessionEvent(state, invalidation);
+    expect(
+      history.applyStream(
+        ConversationUpdate(
+          state: state,
+          event: HostEvent(type: 'session-event', data: invalidation.json),
+        ),
+      ),
+      isTrue,
+    );
+    expect(identical(history.items, items), isTrue);
+    apply(
+      envelope('text-delta', 43, {
+        'itemId': 'new',
+        'offset': 0,
+        'text': 'new reply',
+      }),
+    );
+    expect(identical(history.items, items), isFalse);
+    expect(history.items.last.content, 'new reply');
+  });
+
+  test(
+    'a delayed final-answer page cannot shorten a newer streamed message',
+    () {
+      final history = ConversationHistory();
+      final live = item(
+        'reply',
+        turn: 'turn',
+        content: 'Hello 😀',
+        ephemeral: true,
+      );
+      final event = snapshot(0, items: [live]);
+      history.applyStream(
+        ConversationUpdate(
+          state: reduceSessionEvent(ConversationState(sessionId: 's1'), event),
+          event: HostEvent(type: 'session-event', data: event.json),
+        ),
+      );
+      history.mergePage(
+        ConversationEventPage.fromJson({
+          'events': [
+            item(
+              'reply',
+              turn: 'turn',
+              content: 'Hello',
+              phase: 'final_answer',
+            ).json,
+          ],
+        }),
+      );
+      expect(history.items.single.content, 'Hello 😀');
+      expect(history.items.single.ephemeral, isTrue);
+      history.mergePage(
+        ConversationEventPage.fromJson({
+          'events': [
+            item(
+              'reply',
+              turn: 'turn',
+              content: 'Hello 😀 finished',
+              phase: 'final_answer',
+            ).json,
+          ],
+        }),
+      );
+      expect(history.items.single.content, 'Hello 😀 finished');
+      expect(history.items.single.ephemeral, isFalse);
+    },
+  );
+
   test(
     'replaceItems removes old live overlay but keeps persisted pages and rollback',
     () {

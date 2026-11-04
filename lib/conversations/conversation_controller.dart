@@ -157,6 +157,8 @@ class ConversationController extends ChangeNotifier {
   final readingPosition = ConversationReadingPosition();
   final invalidAttachmentIds = <String>{};
   bool _initialized = false;
+  bool _controlsInitialized = false;
+  int _liveDelivery = 0;
   List<PendingControl> pending = [];
   List<UploadedAttachment> attachments = [];
   List<HistoryReference> references = [];
@@ -337,6 +339,7 @@ class ConversationController extends ChangeNotifier {
   bool get canControl =>
       valid &&
       !_suspended &&
+      _controlsInitialized &&
       connected &&
       client.routeState != ConnectionRouteState.recovering &&
       !acting &&
@@ -360,6 +363,7 @@ class ConversationController extends ChangeNotifier {
   bool get canUpload =>
       valid &&
       !_suspended &&
+      (!client.supportsControl || _controlsInitialized) &&
       (!client.supportsControl || connected) &&
       client.routeState != ConnectionRouteState.recovering &&
       !acting &&
@@ -418,6 +422,7 @@ class ConversationController extends ChangeNotifier {
     _draftText = '';
     acknowledgedDraft = null;
     streamText = '';
+    _controlsInitialized = false;
     connected = loading = loadingMore = acting = resolvingReferences = false;
     error = 'hostChanged';
   }
@@ -467,6 +472,7 @@ class ConversationController extends ChangeNotifier {
     _historyReloadFlight = null;
     ++_capabilityEpoch;
     loading = true;
+    _controlsInitialized = false;
     error = null;
     connected = false;
     if (!preserveLive) {
@@ -480,66 +486,90 @@ class ConversationController extends ChangeNotifier {
     await previous?.cancel();
     try {
       if (!_current(epoch)) return;
-      if (loadHistory) {
-        final page = await client.events(session.id);
-        if (!_current(epoch)) return;
-        history.mergePage(page);
+      if (watch && client.supportsControl) {
+        _subscription = client
+            .watchSession(session.id)
+            .listen(
+              (update) {
+                if (_current(epoch)) _onUpdate(update);
+              },
+              onError: (Object e) {
+                if (_current(epoch)) {
+                  error = e;
+                  connected = false;
+                  _changed();
+                }
+              },
+              onDone: () {
+                if (_current(epoch)) {
+                  host.synchronizeAccess();
+                  connected = false;
+                  _changed();
+                }
+              },
+            );
       }
-      if (!client.supportsControl) return;
-      final nextLive = await client.live(session.id);
+      // Start observation before independent HTTP baselines. A slow history or
+      // receipt read must not hold back text already produced by the computer.
+      final liveDelivery = _liveDelivery;
+      final pageEpoch = history.generation;
+      final capabilityEpoch = _capabilityEpoch;
+      await Future.wait<void>([
+        if (loadHistory)
+          () async {
+            final page = await client.events(session.id);
+            if (!_current(epoch)) return;
+            history.mergePage(page, generation: pageEpoch);
+            _changed();
+          }(),
+        if (client.supportsControl)
+          () async {
+            final next = await client.live(session.id);
+            if (!_current(epoch)) return;
+            if (next.sessionId != session.id) {
+              throw const ApiException('session_mismatch');
+            }
+            // A stream epoch can reset the native revision. Delivery order, not
+            // numeric max(revision), decides whether this HTTP baseline is stale.
+            if (liveDelivery == _liveDelivery) {
+              live = next;
+              streamText = next.streamText;
+              _changed();
+            }
+          }(),
+        if (client.supportsControl)
+          () async {
+            if (['codex', 'claude-code'].contains(session.agent)) {
+              try {
+                final next = await client.sessionCapabilities(
+                  session.id,
+                  agent: session.agent,
+                );
+                if (!_current(epoch)) return;
+                if (capabilityEpoch == _capabilityEpoch &&
+                    next.sessionId == session.id) {
+                  capabilities = next;
+                }
+              } on ApiException catch (e) {
+                if (e.statusCode != 404) rethrow;
+              }
+            }
+            if (!_current(epoch)) return;
+            await _checkUncertainDraft();
+            if (!_current(epoch)) return;
+            final nextPending = await client.reconcilePending();
+            if (!_current(epoch)) return;
+            pending = _sessionPending(nextPending);
+            if (resuming) await _revalidateAttachments(epoch);
+          }(),
+      ]);
       if (!_current(epoch)) return;
-      if (nextLive.sessionId != session.id) {
-        throw const ApiException('session_mismatch');
-      }
-      live = nextLive;
-      streamText = nextLive.streamText;
-      if (['codex', 'claude-code'].contains(session.agent)) {
-        try {
-          final next = await client.sessionCapabilities(
-            session.id,
-            agent: session.agent,
-          );
-          if (!_current(epoch)) return;
-          if (next.sessionId == session.id) capabilities = next;
-        } on ApiException catch (e) {
-          if (e.statusCode != 404) rethrow;
-        }
-      }
-      if (!_current(epoch)) return;
-      await _checkUncertainDraft();
-      if (!_current(epoch)) return;
-      final nextPending = await client.reconcilePending();
-      if (!_current(epoch)) return;
-      pending = _sessionPending(nextPending);
-      if (resuming) await _revalidateAttachments(epoch);
-      if (!_current(epoch)) return;
+      _controlsInitialized = client.supportsControl;
       if (loadHistory) unawaited(refreshSettings());
-      if (!watch) {
+      if (!watch && client.supportsControl) {
         // 不开事件流：刚读到的就是当前状态，之后由 refreshLive 重读。
         connected = true;
-        return;
       }
-      _subscription = client
-          .watchSession(session.id)
-          .listen(
-            (update) {
-              if (_current(epoch)) _onUpdate(update);
-            },
-            onError: (Object e) {
-              if (_current(epoch)) {
-                error = e;
-                connected = false;
-                _changed();
-              }
-            },
-            onDone: () {
-              if (_current(epoch)) {
-                host.synchronizeAccess();
-                connected = false;
-                _changed();
-              }
-            },
-          );
     } catch (e) {
       if (_current(epoch)) error = e;
     } finally {
@@ -601,6 +631,7 @@ class ConversationController extends ChangeNotifier {
           }
           live = next;
           streamText = next.streamText;
+          _controlsInitialized = true;
           connected = true;
           error = null;
         } catch (e) {
@@ -663,15 +694,24 @@ class ConversationController extends ChangeNotifier {
       if (loadHistory && history.applyStream(update)) {
         unawaited(_refreshHistory());
       }
-      if (update.state.live?.sessionId == session.id) live = update.state.live;
+      if (update.state.live?.sessionId == session.id) {
+        _liveDelivery++;
+        live = update.state.live;
+      }
       streamText = update.state.streamText;
       if (event.type == 'invalidate') unawaited(refreshCapabilities());
     } else if (update.event.type == 'session-ready' &&
         update.state.live?.sessionId == session.id) {
       live = update.state.live;
+      _liveDelivery++;
       streamText = update.state.streamText;
     }
-    if (connected && pending.isEmpty && !hasUncertainSend) error = null;
+    if (_controlsInitialized &&
+        connected &&
+        pending.isEmpty &&
+        !hasUncertainSend) {
+      error = null;
+    }
     _changed();
   }
 
@@ -738,6 +778,7 @@ class ConversationController extends ChangeNotifier {
     _subscription = null;
     uploadCancellation?.cancel();
     connected = loading = resolvingReferences = false;
+    _controlsInitialized = false;
     _changed();
   }
 

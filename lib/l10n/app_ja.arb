@@ -386,6 +386,7 @@
   "composerAwaitingApproval": "承認を待っています",
   "composerAwaitingAnswer": "回答を待っています",
   "composerRunning": "Agent が実行中です。次のメッセージを準備できます",
+  "conversationWorking": "作業中…",
   "unavailable": "現在メッセージを受信できません",
   "ready": "",
   "composerModel": "モデル設定",

@@ -24,7 +24,6 @@ import '../ui/group.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import '../ui/popover_menu.dart';
-import '../ui/quick_reply.dart';
 import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
@@ -38,7 +37,6 @@ import 'conversation_menu.dart';
 import 'slash_command_menu.dart';
 import 'tool_details.dart';
 import 'conversation_status.dart';
-import 'quick_replies.dart';
 import 'request_prompts.dart';
 import 'conversation_state_store.dart';
 import 'file_references.dart';
@@ -46,6 +44,7 @@ import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'subagents.dart';
+import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
 import '../inbox/inbox_review.dart' show resultLabel;
 export 'interaction_screen.dart';
@@ -91,18 +90,26 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   final _attemptedReadingResults = <String>{};
   final _readingMarkerKey = GlobalKey();
   ConversationReadState? _reviewTarget;
-  final _resultKeys = <String, GlobalKey>{};
+  final _resultContentKeys = <String, GlobalKey>{};
   final composer = TextEditingController();
   late final ScrollController scroll;
   final _viewport = GlobalKey();
+  final _footerKey = GlobalKey();
+  final _footerControlsKey = GlobalKey();
+  double _footerHeight = 0, _footerControlsHeight = 0;
+  bool _footerMeasureScheduled = false;
   final _messageKeys = <String, GlobalKey>{};
   bool _restoring = false, _adjustingScroll = false;
   bool _captureScheduled = false, _bottomScheduled = false;
-  bool _nearBottom = true, _hasNewMessages = false;
+  int? _changeFrame;
+  bool _nearBottom = true, _awayFromBottom = false;
+  bool _bottomDistanceScheduled = false;
+  Offset? _keyboardDragStart;
+  bool _composerExpanded = false;
 
   /// 手指正在拖动会话，或松手后仍在惯性滚动。跟随最新消息要等它停下：
   /// 懒加载列表在拖动时几乎每帧都会重估长度，这时跳到底部会打断拖动，
-  /// 离底部不到 100 点时就再也拖不上去。
+  /// 离底部不到跟随阈值时就再也拖不上去。
   bool get _userScrolling =>
       scroll.hasClients &&
       scroll.position.userScrollDirection != ScrollDirection.idle;
@@ -110,6 +117,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   int _acknowledgement = 0;
   Map<String, String> _content = {};
   String _stream = '';
+  List<ConversationItem>? _transcriptItems;
+  List<_TranscriptBlock> _transcriptBlocks = const [];
   (int, int?, String?)? _draftMenuSnapshot;
 
   /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
@@ -164,8 +173,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     controller.addListener(_changed);
     composer.addListener(() => controller.updateDraft(composer.text));
     scroll.addListener(() {
-      if (scroll.hasClients && !_adjustingScroll && !_restoring) {
-        _nearBottom = scroll.position.extentAfter < 100;
+      if (!scroll.hasClients) return;
+      _updateBottomDistance();
+      if (!_adjustingScroll && !_restoring) {
+        _nearBottom = scroll.position.extentAfter < conversationBottomThreshold;
         _scheduleCapture();
         _scheduleReadCheck();
       }
@@ -217,7 +228,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   bool _needsTerminalMarker(ConversationReadState state) {
     if (state.emptyThreadUnread) return true;
     final result = state.latestResult;
-    if (result == null || _resultItem(state) != null) return false;
+    if (result == null) return false;
+    final item = _resultItem(state);
+    if (item != null) {
+      return item.content.trim().isEmpty &&
+          item.attachmentCount == 0 &&
+          !item.truncated;
+    }
     return result.itemId == null ||
         controller.items.any(
           (item) =>
@@ -228,24 +245,46 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   bool _itemVisible(ConversationItem item) {
     return _renderVisible(
-      _resultKeys[item.id]?.currentContext?.findRenderObject(),
+      _resultContentKeys[item.id]?.currentContext?.findRenderObject(),
     );
   }
 
   bool _renderVisible(RenderObject? render) {
-    final viewport = _viewport.currentContext?.findRenderObject();
+    final bounds = _visibleTranscriptBounds();
     if (render is! RenderBox ||
-        viewport is! RenderBox ||
         !render.attached ||
         !render.hasSize ||
-        !viewport.hasSize) {
+        bounds == null ||
+        bounds.height <= 0) {
       return false;
     }
     final top = render.localToGlobal(Offset.zero).dy;
-    final start = viewport.localToGlobal(Offset.zero).dy;
     return render.size.height > 0 &&
-        top < start + viewport.size.height &&
-        top + render.size.height > start;
+        top < bounds.bottom &&
+        top + render.size.height > bounds.top;
+  }
+
+  /// The footer is transparent but its controls can obscure a result. Reading
+  /// receipts and saved anchors use only the unobstructed part of the viewport.
+  Rect? _visibleTranscriptBounds() {
+    final viewport = _viewport.currentContext?.findRenderObject();
+    final footer = _footerKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox ||
+        footer is! RenderBox ||
+        !viewport.attached ||
+        !footer.attached ||
+        !viewport.hasSize ||
+        !footer.hasSize) {
+      return null;
+    }
+    final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+    final footerTop = footer.localToGlobal(Offset.zero).dy;
+    return Rect.fromLTRB(
+      bounds.left,
+      bounds.top,
+      bounds.right,
+      math.max(bounds.top, math.min(bounds.bottom, footerTop)),
+    );
   }
 
   Future<void> _prepareReadingSnapshot() async {
@@ -311,6 +350,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       }
       final reading = _reading.state(widget.session.id);
       if (reading == null || !reading.current || !reading.unread) return;
+      final visibleBounds = _visibleTranscriptBounds();
+      if (visibleBounds == null || visibleBounds.height <= 0) return;
       final resultKey = reading.latestResult?.id ?? 'threadStart';
       if (_attemptedReadingResults.contains(resultKey)) return;
       if (_readingProofVersion != reading.version) {
@@ -337,12 +378,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           _reviewSeeks++;
           _restoring = false;
           _nearBottom = false;
-          final targetContext = _resultKeys[item.id]?.currentContext;
+          final targetContext = _resultContentKeys[item.id]?.currentContext;
           if (targetContext != null) {
             unawaited(
               Scrollable.ensureVisible(
                 targetContext,
-                alignment: .5,
+                // Centering in the full scroll viewport can leave the result
+                // behind a tall footer. Its top remains the reading origin.
+                alignment: 0,
                 duration: Duration.zero,
               ),
             );
@@ -408,16 +451,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       position.itemId = null;
       return;
     }
-    final viewport = _viewport.currentContext?.findRenderObject();
-    if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
-      return;
-    }
-    final top = viewport.localToGlobal(Offset.zero).dy;
+    final bounds = _visibleTranscriptBounds();
+    if (bounds == null || bounds.height <= 0) return;
+    final top = bounds.top;
     for (final item in controller.items) {
       final render = _messageKeys[item.id]?.currentContext?.findRenderObject();
       if (render is! RenderBox || !render.hasSize) continue;
       final offset = render.localToGlobal(Offset.zero).dy - top;
-      if (offset + render.size.height > 0 && offset < viewport.size.height) {
+      if (offset + render.size.height > 0 && offset < bounds.height) {
         position.itemId = item.id;
         position.viewportOffset = offset;
         break;
@@ -486,6 +527,34 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   void _changed() {
     if (!mounted) return;
+    // The status lives in a lazy transcript now; keep usage fresh even while
+    // its tail is outside the viewport.
+    _usage.observe(controller);
+    if (!controller.valid) {
+      // Identity loss must remove the private body immediately, even when a
+      // burst of text already queued a frame for this screen.
+      _cancelChangeFrame();
+      _transcriptItems = null;
+      _transcriptBlocks = const [];
+      _applyChange();
+      return;
+    }
+    // Network frames can arrive in a burst. Merge their display work at the
+    // next frame's start, without delaying text by a fixed timer or rescanning
+    // the complete transcript for every delta.
+    _changeFrame ??= WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _changeFrame = null;
+      if (mounted) _applyChange();
+    });
+  }
+
+  void _cancelChangeFrame() {
+    final frame = _changeFrame;
+    _changeFrame = null;
+    if (frame != null) WidgetsBinding.instance.cancelFrameCallbackWithId(frame);
+  }
+
+  void _applyChange() {
     final reading = _reading.state(widget.session.id);
     final result = reading == null ? null : _resultItem(reading);
     if (_readingProofVersion != null &&
@@ -512,9 +581,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _itemCount = controller.items.length;
     _stream = controller.visibleStreamText;
     _content = {for (final item in controller.items) item.id: item.content};
-    setState(() {
-      if (newContent && !_nearBottom) _hasNewMessages = true;
-    });
+    setState(() {});
     if (newContent &&
         _nearBottom &&
         !_restoring &&
@@ -549,8 +616,25 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         scroll.jumpTo(scroll.position.maxScrollExtent);
         _adjustingScroll = false;
       }
-      setState(() => _hasNewMessages = false);
+      _updateBottomDistance();
       _scheduleReadCheck();
+    });
+  }
+
+  void _updateBottomDistance() {
+    if (!mounted || !scroll.hasClients) return;
+    final away =
+        controller.valid &&
+        scroll.position.extentAfter >= conversationBottomThreshold;
+    if (away != _awayFromBottom) setState(() => _awayFromBottom = away);
+  }
+
+  void _scheduleBottomDistance() {
+    if (_bottomDistanceScheduled) return;
+    _bottomDistanceScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bottomDistanceScheduled = false;
+      _updateBottomDistance();
     });
   }
 
@@ -847,6 +931,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   void dispose() {
+    _cancelChangeFrame();
     _reading.removeListener(_readChanged);
     _releaseReading();
     if (_firstMessageListener != null) {
@@ -872,8 +957,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         : widget.session.title;
     final current = controller.host.current;
     final computer = current == null ? null : context.computerName(current);
+    final readOnly = switch (controller.composerAvailability) {
+      ComposerAvailability.readOnlyProtocol ||
+      ComposerAvailability.readOnlyHost ||
+      ComposerAvailability.readOnlyPermission => true,
+      _ => false,
+    };
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final composerBottom = readOnly
+        ? 4.0
+        : math.max(4.0, bottomInset - (_composerExpanded ? 0 : 12));
     return Scaffold(
       body: SafeArea(
+        bottom: !controller.valid,
         child: Column(
           children: [
             AppPageHeader(
@@ -919,112 +1015,158 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 ),
               ],
             ),
-            ConversationStatusStrip(
-              controller: controller,
-              usage: _usage,
-              onOpenRequests: _openRequests,
-            ),
-            if (_reading.state(widget.session.id)?.unread == true)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  key: const ValueKey('reading-view-result'),
-                  onPressed: _reading.current ? _viewUnreadResult : null,
-                  icon: const Icon(Icons.mark_chat_unread_outlined, size: 16),
-                  label: Text(s.reviewViewResult),
-                ),
-              ),
             if (!controller.valid)
               const Expanded(child: HostChangedState())
-            else ...[
-              // An outcome the computer did not confirm is shown by the
-              // verify card above the composer, with its own action.
-              if (controller.error != null &&
-                  !(controller.error is ApiException &&
-                      (controller.error as ApiException).outcomeUnknown &&
-                      controller.composerAvailability ==
-                          ComposerAvailability.verifying))
-                ErrorNotice(
-                  controller.error!,
-                  retry: controller.acting
-                      ? null
-                      : () => perform(context, _resume),
-                ),
-              // The request card shares the space between the strip and the
-              // composer with the conversation. A decision comes first: the
-              // conversation keeps about 160 points, or more than half of a
-              // small space, and a taller card scrolls.
+            else
               Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final height = constraints.maxHeight;
-                    final requests = _requests(
-                      context,
-                      live,
-                      maxHeight: math.max(height * .45, height - 160),
-                    );
-                    return Column(
-                      children: [
-                        Expanded(child: _messages(context)),
-                        ?requests,
-                      ],
-                    );
-                  },
-                ),
+                child: _floatingConversation(context, live, composerBottom),
               ),
-              if (controller.uploadProgress != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: LinearProgressIndicator(
-                          value: controller.uploadProgress,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: s.cancel,
-                        onPressed: controller.uploadCancellation?.cancel,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                ),
-              // Quick replies only while the conversation waits for the
-              // person: not while it runs, waits on a request, is being
-              // verified or is read-only.
-              if (controller.composerAvailability == ComposerAvailability.ready)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
-                  child: QuickReplyBar(
-                    replies: ref.watch(quickRepliesProvider).items(s),
-                    onSelected: _fill,
-                    onEdit: () => showQuickReplyEditor(context),
-                  ),
-                ),
-              if (const {'codex', 'claude-code'}.contains(widget.session.agent))
-                SubagentPanel(
-                  key: ValueKey('subagents:${widget.session.id}'),
-                  parent: controller,
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                // A conversation that cannot be written to says why in the
-                // composer's place.
-                child: switch (controller.composerAvailability) {
-                  ComposerAvailability.readOnlyProtocol ||
-                  ComposerAvailability.readOnlyHost ||
-                  ComposerAvailability.readOnlyPermission => ComposerNotice(
-                    s.composerStatus(controller.composerAvailability),
-                    key: const ValueKey('composer-read-only'),
-                  ),
-                  _ => _composer(context),
-                },
-              ),
-            ],
           ],
         ),
       ),
+    );
+  }
+
+  void _scheduleFooterMeasure() {
+    if (_footerMeasureScheduled) return;
+    _footerMeasureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _footerMeasureScheduled = false;
+      if (!mounted || !controller.valid) return;
+      final footer = _footerKey.currentContext?.findRenderObject();
+      final controls = _footerControlsKey.currentContext?.findRenderObject();
+      if (footer is! RenderBox ||
+          controls is! RenderBox ||
+          !footer.hasSize ||
+          !controls.hasSize) {
+        return;
+      }
+      if ((_footerHeight - footer.size.height).abs() < .5 &&
+          (_footerControlsHeight - controls.size.height).abs() < .5) {
+        return;
+      }
+      setState(() {
+        _footerHeight = footer.size.height;
+        _footerControlsHeight = controls.size.height;
+      });
+      _scheduleCapture();
+      _scheduleReadCheck();
+    });
+  }
+
+  Widget _floatingConversation(
+    BuildContext context,
+    LiveState? live,
+    double composerBottom,
+  ) {
+    final s = context.strings;
+    _scheduleFooterMeasure();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = math.max(
+          0.0,
+          constraints.maxHeight - _footerControlsHeight,
+        );
+        final requests = _requests(
+          context,
+          live,
+          maxHeight: math.max(available * .45, available - 160),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            _messages(context),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: KeyedSubtree(
+                key: const ValueKey('conversation-floating-footer'),
+                child: NotificationListener<SizeChangedLayoutNotification>(
+                  onNotification: (_) {
+                    _scheduleFooterMeasure();
+                    return false;
+                  },
+                  child: SizeChangedLayoutNotifier(
+                    child: Column(
+                      key: _footerKey,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Loose flex also bounds a tall request on the initial
+                        // frame, before the controls have been measured.
+                        if (requests != null) Flexible(child: requests),
+                        Column(
+                          key: _footerControlsKey,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (controller.uploadProgress != null)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: LinearProgressIndicator(
+                                        value: controller.uploadProgress,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: s.cancel,
+                                      onPressed:
+                                          controller.uploadCancellation?.cancel,
+                                      icon: const Icon(Icons.close),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (const {
+                              'codex',
+                              'claude-code',
+                            }.contains(widget.session.agent))
+                              SubagentPanel(
+                                key: ValueKey('subagents:${widget.session.id}'),
+                                parent: controller,
+                              ),
+                            AnimatedPadding(
+                              duration: reduceMotionOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 180),
+                              padding: EdgeInsets.fromLTRB(
+                                12,
+                                4,
+                                12,
+                                composerBottom,
+                              ),
+                              // A conversation that cannot be written to says why in the
+                              // composer's place.
+                              child: switch (controller.composerAvailability) {
+                                ComposerAvailability.readOnlyProtocol ||
+                                ComposerAvailability.readOnlyHost ||
+                                ComposerAvailability.readOnlyPermission =>
+                                  SafeArea(
+                                    top: false,
+                                    child: ComposerNotice(
+                                      s.composerStatus(
+                                        controller.composerAvailability,
+                                      ),
+                                      key: const ValueKey('composer-read-only'),
+                                    ),
+                                  ),
+                                _ => _composer(context),
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1138,37 +1280,72 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  /// Observe the transcript's own drag without competing with scrolling or
+  /// reacting to nested code/output viewports.
+  bool _dismissKeyboardOnBodyDrag(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    switch (notification) {
+      case ScrollStartNotification(:final dragDetails):
+        _keyboardDragStart = dragDetails?.globalPosition;
+      case ScrollEndNotification():
+        _keyboardDragStart = null;
+      case ScrollUpdateNotification(:final dragDetails) ||
+          OverscrollNotification(:final dragDetails):
+        final start = _keyboardDragStart;
+        if (start != null && dragDetails != null) {
+          // Finger travel works at either edge and in short conversations too;
+          // their content may not move. Ignore inertia and programmatic scrolls.
+          final travel = dragDetails.globalPosition - start;
+          if (travel.dy >= conversationKeyboardDismissDistance &&
+              travel.dy > travel.dx.abs()) {
+            _keyboardDragStart = null;
+            FocusManager.instance.primaryFocus?.unfocus();
+          }
+        }
+      default:
+        break;
+    }
+    return false;
+  }
+
   /// The conversation, with each run of consecutive tool calls folded into
   /// one row.
   Widget _messages(BuildContext context) {
     final s = context.strings;
     final files = controller.host.access?.device?.files == true;
-    // 隐藏被包装的工具项（其内部原生项会替代它显示）。
-    final visible = [
-      for (final item in controller.items)
-        if (!isHiddenWrapperTool(item)) item,
-    ];
-    // 按轮分段，轮内再把连续工具项折叠成一行；每轮末尾追加一次文件汇总。
-    final blocks = <_TranscriptBlock>[];
-    for (final turn in conversationTurns(visible)) {
-      final rows = <List<ConversationItem>>[];
-      for (final item in turn) {
-        if (isToolItem(item) &&
-            rows.isNotEmpty &&
-            isToolItem(rows.last.first)) {
-          rows.last.add(item);
-        } else {
-          rows.add([item]);
+    if (!identical(_transcriptItems, controller.items)) {
+      _transcriptItems = controller.items;
+      // 隐藏被包装的工具项（其内部原生项会替代它显示）。
+      final visible = [
+        for (final item in controller.items)
+          if (!isHiddenWrapperTool(item)) item,
+      ];
+      // 状态、额度或输入框变化不必重新计算未变化的会话分组。
+      final blocks = <_TranscriptBlock>[];
+      for (final turn in conversationTurns(visible)) {
+        final rows = <List<ConversationItem>>[];
+        for (final item in turn) {
+          if (isToolItem(item) &&
+              rows.isNotEmpty &&
+              isToolItem(rows.last.first)) {
+            rows.last.add(item);
+          } else {
+            rows.add([item]);
+          }
+        }
+        for (final row in rows) {
+          blocks.add(_TranscriptBlock.row(row));
+        }
+        if (turnFileChanges(turn).isNotEmpty) {
+          blocks.add(_TranscriptBlock.files(turn));
         }
       }
-      for (final row in rows) {
-        blocks.add(_TranscriptBlock.row(row));
-      }
-      if (turnFileChanges(turn).isNotEmpty) {
-        blocks.add(_TranscriptBlock.files(turn));
-      }
+      _transcriptBlocks = blocks;
     }
-    return Stack(
+    final blocks = _transcriptBlocks;
+    final transcript = Stack(
       children: [
         NotificationListener<ScrollMetricsNotification>(
           onNotification: (_) {
@@ -1177,12 +1354,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             if (_nearBottom && !_restoring && !_userScrolling) {
               _bottom(animated: false);
             }
+            _scheduleBottomDistance();
             return false;
           },
           child: ListView.builder(
             key: _viewport,
             controller: scroll,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            // Even a short conversation must accept the keyboard-dismiss drag.
+            physics: const AlwaysScrollableScrollPhysics(),
+            // The transcript listener applies the downward distance threshold.
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+            // Paint behind floating controls, while allowing the final result
+            // to scroll fully above their current (possibly animated) height.
+            padding: EdgeInsets.fromLTRB(16, 8, 16, _footerHeight + 16),
             itemCount: blocks.length + 3,
             itemBuilder: (context, index) {
               if (index == blocks.length + 2) {
@@ -1191,14 +1375,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 final marker =
                     reading?.unread == true && _needsTerminalMarker(reading!);
                 return Column(
+                  key: const ValueKey('conversation-transcript-tail'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (marker)
                       Padding(
-                        key: _readingMarkerKey,
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Text(
-                          resultLabel(s, reading),
-                          key: const ValueKey('reading-result-marker'),
+                        child: KeyedSubtree(
+                          key: _readingMarkerKey,
+                          child: Text(
+                            resultLabel(s, reading),
+                            key: const ValueKey('reading-result-marker'),
+                          ),
                         ),
                       ),
                     if (card != null)
@@ -1206,6 +1394,38 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         padding: const EdgeInsets.only(top: 8, bottom: 4),
                         child: card,
                       ),
+                    if (controller.error != null &&
+                        !(controller.error is ApiException &&
+                            (controller.error as ApiException).outcomeUnknown &&
+                            controller.composerAvailability ==
+                                ComposerAvailability.verifying))
+                      ErrorNotice(
+                        controller.error!,
+                        retry: controller.acting
+                            ? null
+                            : () => perform(context, _resume),
+                      ),
+                    if (reading?.unread == true)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          key: const ValueKey('reading-view-result'),
+                          onPressed: _reading.current
+                              ? _viewUnreadResult
+                              : null,
+                          icon: const Icon(
+                            Icons.mark_chat_unread_outlined,
+                            size: 16,
+                          ),
+                          label: Text(s.reviewViewResult),
+                        ),
+                      ),
+                    ConversationStatusStrip(
+                      key: const ValueKey('conversation-transcript-status'),
+                      controller: controller,
+                      usage: _usage,
+                      onOpenRequests: _openRequests,
+                    ),
                   ],
                 );
               }
@@ -1245,14 +1465,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               }
               final row = block.items, first = row.first;
               final key = _messageKeys.putIfAbsent(first.id, GlobalKey.new);
-              for (final item in row) {
-                _resultKeys[item.id] = key;
-              }
               if (row.length == 1) {
                 return MessageCard(
                   key: key,
                   item: first,
                   controller: controller,
+                  contentKey: first.kind == 'agent-message'
+                      ? _resultContentKeys.putIfAbsent(first.id, GlobalKey.new)
+                      : null,
                 );
               }
               return ToolActivityGroup(
@@ -1270,21 +1490,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             },
           ),
         ),
-        if (_hasNewMessages)
+        if (_awayFromBottom)
           Positioned(
-            right: 8,
-            bottom: 8,
-            child: Tooltip(
-              message: s.jumpLatest,
-              child: LiquidGlassButton.icon(
-                icon: Icons.arrow_downward,
-                sfSymbol: 'arrow.down',
-                semanticLabel: s.jumpLatest,
-                onPressed: _bottom,
+            left: 0,
+            right: 0,
+            bottom: _footerHeight + 8,
+            child: Center(
+              child: Tooltip(
+                message: s.jumpLatest,
+                child: LiquidGlassButton.icon(
+                  key: const ValueKey('conversation-jump-latest'),
+                  icon: Icons.arrow_downward,
+                  sfSymbol: 'arrow.down',
+                  semanticLabel: s.jumpLatest,
+                  onPressed: _bottom,
+                ),
               ),
             ),
           ),
       ],
+    );
+    return NotificationListener<ScrollNotification>(
+      onNotification: _dismissKeyboardOnBodyDrag,
+      child: transcript,
     );
   }
 
@@ -1423,6 +1651,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (stopBusy ||
             !sendable && (controller.canStop || running && !_hasDraftContent));
     final composerWidget = ChatComposer(
+      onExpandedChanged: _composerExpansionChanged,
       text: composer,
       hint: s.composerHint,
       enabled: controller.valid && !controller.acting,
@@ -1533,6 +1762,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ),
       ],
     );
+  }
+
+  void _composerExpansionChanged(bool expanded) {
+    if (mounted && _composerExpanded != expanded) {
+      setState(() => _composerExpanded = expanded);
+    }
   }
 
   /// Sends now, or, while the agent is running, does what the person chose
@@ -1965,9 +2200,15 @@ class SafeMarkdown extends StatelessWidget {
 }
 
 class MessageCard extends StatelessWidget {
-  const MessageCard({super.key, required this.item, this.controller});
+  const MessageCard({
+    super.key,
+    required this.item,
+    this.controller,
+    this.contentKey,
+  });
   final ConversationItem item;
   final ConversationController? controller;
+  final Key? contentKey;
   void _details(BuildContext context) =>
       showMessageDetails(context, item, controller: controller);
   @override
@@ -2048,10 +2289,12 @@ class MessageCard extends StatelessWidget {
             child: Padding(
               padding: EdgeInsets.all(user ? 16 : 4),
               child: Column(
+                key: item.content.trim().isEmpty ? contentKey : null,
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SafeMarkdown(
+                    key: item.content.trim().isEmpty ? null : contentKey,
                     item.content.length > 40000
                         ? String.fromCharCodes(item.content.runes.take(40000))
                         : item.content,

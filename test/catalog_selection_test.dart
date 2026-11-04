@@ -255,7 +255,7 @@ void main() {
   );
 
   test(
-    'late history cannot start live or stream after reclassification',
+    'reclassification cancels early stream and rejects late history',
     () async {
       await connect();
       final controller = ConversationController(host, _session('interactive'));
@@ -265,14 +265,20 @@ void main() {
       client.onEvents = (_) => delayed.future;
       final initialization = controller.initialize();
       await Future<void>.delayed(Duration.zero);
+      expect(client.liveReads, 1);
+      expect(client.streamReads, 1);
       client.listing = _catalog(_session('execution'));
       await host.refresh();
+      expect(client.streamCancellations, 1);
       delayed.complete(client.page);
       await initialization;
+      client.ready();
+      await Future<void>.delayed(Duration.zero);
       expect(controller.valid, isFalse);
       expect(controller.items, isEmpty);
-      expect(client.liveReads, 0);
-      expect(client.streamReads, 0);
+      expect(controller.live, isNull);
+      expect(client.liveReads, 1);
+      expect(client.streamReads, 1);
       await expectLater(controller.send('late'), throwsA(isA<ApiException>()));
       expect(client.sends, 0);
     },

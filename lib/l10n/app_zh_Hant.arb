@@ -386,6 +386,7 @@
   "composerAwaitingApproval": "等待審批",
   "composerAwaitingAnswer": "等待你的回答",
   "composerRunning": "Agent 正在執行，可先編輯下一則訊息",
+  "conversationWorking": "正在工作…",
   "unavailable": "電腦目前無法接收訊息",
   "ready": "",
   "composerModel": "模型設定",

@@ -39,6 +39,13 @@ List<ConversationItem> _removePersistedOverlays(
   return previous.where((item) {
     if (!item.ephemeral) return true;
     final native = persisted[item.id];
+    if (native != null &&
+        item.content.length > native.content.length &&
+        item.content.startsWith(native.content)) {
+      // An HTTP page can have been captured before newer text deltas arrived.
+      // Its final-answer phase alone cannot roll that same message backward.
+      return true;
+    }
     if (item.truncated &&
         native != null &&
         native.content.startsWith(item.content) &&
@@ -233,6 +240,14 @@ class ConversationHistory {
     }
     final snapshot = event.type == 'snapshot';
     final p = event.payload;
+    if (!snapshot &&
+        event.type != 'item-upsert' &&
+        !(event.type == 'text-delta' && p['itemId'] is String)) {
+      // Live state and fallback stream text do not change message coverage.
+      // Retain list identity so a token/state burst does not regroup history.
+      return event.type == 'invalidate' &&
+          _ids(p['domains']).contains('history');
+    }
     final cacheEpoch = snapshot ? p['historyCacheEpoch'] as String? : null;
     final reset = cacheEpoch != null && cacheEpoch != _historyCacheEpoch;
     if (reset) {

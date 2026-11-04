@@ -5,6 +5,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../core/strings.dart';
 import '../files/files_screen.dart' show formatBytes;
 import '../ui/app_theme.dart';
+import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 
 /// One item waiting to go with the next message: an uploaded file, a
@@ -22,12 +23,12 @@ class ComposerAttachment {
   final VoidCallback? onRemove;
 }
 
-/// The floating composer of a conversation: the attachments as cards, the
-/// message field (up to six lines, then it scrolls), and a row with the
-/// "+" menu, the model capsule and one button at the end that sends or stops.
+/// The floating composer rests as one line, expanding while editing or holding
+/// a draft. Attachments sit above the message field (up to six lines), with
+/// the "+" menu, model capsule and send/stop action below it while expanded.
 /// The page decides what the buttons do; the composer reports the button so
 /// menus can anchor to it.
-class ChatComposer extends StatelessWidget {
+class ChatComposer extends StatefulWidget {
   const ChatComposer({
     super.key,
     required this.text,
@@ -43,6 +44,7 @@ class ChatComposer extends StatelessWidget {
     this.onSend,
     this.onSendLongPress,
     this.busy = false,
+    this.onExpandedChanged,
   });
 
   final TextEditingController text;
@@ -77,128 +79,238 @@ class ChatComposer extends StatelessWidget {
   /// pressed until it ends.
   final bool busy;
 
+  /// Reports the initial layout and subsequent changes after layout, so the
+  /// page can adjust its bottom spacing without rebuilding an active editor.
+  final ValueChanged<bool>? onExpandedChanged;
+
+  @override
+  State<ChatComposer> createState() => _ChatComposerState();
+}
+
+class _ChatComposerState extends State<ChatComposer> {
+  final _focus = FocusNode();
+  // Graft the editor subtree when accessibility settings remove its animation
+  // wrapper, rather than replacing a focused native text input.
+  final _contentKey = GlobalKey();
+  late bool _expanded;
+  bool? _reportedExpansion;
+  bool _expansionScheduled = false;
+
+  bool get _needsExpansion =>
+      _focus.hasFocus ||
+      widget.text.text.isNotEmpty ||
+      widget.attachments.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = _needsExpansion;
+    _focus.addListener(_updateLayout);
+    widget.text.addListener(_updateLayout);
+    _reportExpansion();
+  }
+
+  @override
+  void didUpdateWidget(ChatComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      oldWidget.text.removeListener(_updateLayout);
+      widget.text.addListener(_updateLayout);
+    }
+    _expanded = _needsExpansion;
+    if (oldWidget.onExpandedChanged != widget.onExpandedChanged) {
+      _reportedExpansion = null;
+    }
+    _reportExpansion();
+  }
+
+  void _updateLayout() {
+    final next = _needsExpansion;
+    if (_expanded != next) {
+      setState(() => _expanded = next);
+      _reportExpansion();
+    }
+  }
+
+  void _reportExpansion() {
+    if (widget.onExpandedChanged == null ||
+        _expansionScheduled ||
+        _reportedExpansion == _expanded) {
+      return;
+    }
+    _expansionScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _expansionScheduled = false;
+      if (!mounted || _reportedExpansion == _expanded) return;
+      _reportedExpansion = _expanded;
+      widget.onExpandedChanged?.call(_expanded);
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.text.removeListener(_updateLayout);
+    _focus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    return LiquidGlassSurface(
-      radius: AppRadius.xl,
-      padding: const EdgeInsets.all(8),
+    final composer = widget;
+    final content = KeyedSubtree(
+      key: _contentKey,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (attachments.isNotEmpty)
+          if (composer.attachments.isNotEmpty)
             SizedBox(
               height: 64,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-                itemCount: attachments.length,
+                itemCount: composer.attachments.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (context, index) =>
-                    _AttachmentCard(attachments[index]),
+                    _AttachmentCard(composer.attachments[index]),
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: TextField(
-              controller: text,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                fontSize: kChatFontSize,
-                height: 1.4,
-              ),
-              minLines: 1,
-              maxLines: 6,
-              maxLength: 16000,
-              enabled: enabled,
-              textInputAction: TextInputAction.newline,
-              decoration: InputDecoration(
-                hintText: hint,
-                counterText: '',
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-              ),
-              onChanged: onChanged,
-            ),
-          ),
-          Row(
+          // Keep the field in the same tree position across both layouts so
+          // focus, selection and an IME composing range survive expansion.
+          Stack(
+            key: const ValueKey('composer-layout'),
             children: [
-              if (onAdd != null)
-                // A one-action group rather than an icon button: the native
-                // group names the button by its action ID for UI tests;
-                // glass 0.5.0 icon buttons use their symbol name instead.
-                Builder(
-                  builder: (anchor) => LiquidGlassButtonGroup(
-                    key: const ValueKey('composer-actions'),
-                    actions: [
-                      LiquidGlassAction(
-                        id: 'composer-attach',
-                        label: s.attach,
-                        icon: Icons.add,
-                        sfSymbol: 'plus',
-                        onPressed: enabled ? () => onAdd!(anchor) : null,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: _expanded
+                      ? const EdgeInsets.fromLTRB(12, 0, 12, 52)
+                      : EdgeInsetsDirectional.only(
+                          start: composer.onAdd == null ? 12 : 56,
+                          end: 56,
+                        ),
+                  child: TextField(
+                    controller: composer.text,
+                    focusNode: _focus,
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      fontSize: kChatFontSize,
+                      height: 1.4,
+                    ),
+                    minLines: _expanded ? 2 : 1,
+                    maxLines: 6,
+                    maxLength: 16000,
+                    enabled: composer.enabled,
+                    textInputAction: TextInputAction.newline,
+                    decoration: InputDecoration(
+                      hintText: composer.hint,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        vertical: _expanded ? 8 : 12,
                       ),
-                    ],
-                  ),
-                ),
-              // The capsule may use all the free width and shrinks to its
-              // label; stop and send keep their place at the end.
-              if (model != null) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: _ModelCapsule(
-                      label: model!,
-                      onPressed: enabled ? onModel : null,
+                      // Long translated hints must not turn the resting field
+                      // into multiple lines before the person starts editing.
+                      hintMaxLines: _expanded ? null : 1,
+                      counterText: '',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
                     ),
+                    onChanged: composer.onChanged,
                   ),
                 ),
-              ] else
-                const Spacer(),
-              const SizedBox(width: 8),
-              if (showStop)
-                Tooltip(
-                  message: s.stop,
-                  child: LiquidGlassButton(
-                    key: const ValueKey('composer-stop'),
-                    id: 'composer-stop',
-                    semanticLabel: s.stop,
-                    sfSymbol: 'stop.fill',
-                    icon: Icons.stop,
-                    loading: busy,
-                    onPressed: onStop,
-                  ),
-                )
-              else
-                Builder(
-                  builder: (anchor) => Tooltip(
-                    message: s.send,
-                    // A long press on send is an action, so it never shows the tooltip.
-                    triggerMode: onSendLongPress == null
-                        ? null
-                        : TooltipTriggerMode.manual,
-                    child: LiquidGlassButton(
-                      key: const ValueKey('composer-send'),
-                      id: 'composer-send',
-                      semanticLabel: s.send,
-                      sfSymbol: 'arrow.up',
-                      prominent: onSend != null || busy,
-                      loading: busy,
-                      icon: Icons.arrow_upward,
-                      onPressed: onSend == null ? null : () => onSend!(anchor),
-                      onLongPress: onSendLongPress == null
-                          ? null
-                          : () => onSendLongPress!(anchor),
-                    ),
-                  ),
+              ),
+              PositionedDirectional(
+                start: 0,
+                end: 0,
+                top: _expanded ? null : 0,
+                bottom: 0,
+                child: Row(
+                  children: [
+                    if (composer.onAdd != null)
+                      // A one-action group rather than an icon button: the native
+                      // group names the button by its action ID for UI tests;
+                      // glass 0.5.0 icon buttons use their symbol name instead.
+                      Builder(
+                        builder: (anchor) => LiquidGlassButtonGroup(
+                          key: const ValueKey('composer-actions'),
+                          actions: [
+                            LiquidGlassAction(
+                              id: 'composer-attach',
+                              label: s.attach,
+                              icon: Icons.add,
+                              sfSymbol: 'plus',
+                              onPressed: composer.enabled
+                                  ? () => composer.onAdd!(anchor)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    // The capsule may use all the free width and shrinks to its
+                    // label; stop and send keep their place at the end.
+                    if (_expanded && composer.model != null) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: _ModelCapsule(
+                            label: composer.model!,
+                            onPressed: composer.enabled
+                                ? composer.onModel
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(width: 8),
+                    if (composer.showStop)
+                      Tooltip(
+                        message: s.stop,
+                        child: LiquidGlassButton(
+                          key: const ValueKey('composer-stop'),
+                          id: 'composer-stop',
+                          semanticLabel: s.stop,
+                          sfSymbol: 'stop.fill',
+                          icon: Icons.stop,
+                          loading: composer.busy,
+                          onPressed: composer.onStop,
+                        ),
+                      )
+                    else
+                      Builder(
+                        builder: (anchor) => Tooltip(
+                          message: s.send,
+                          // A long press on send is an action, so it never shows the tooltip.
+                          triggerMode: composer.onSendLongPress == null
+                              ? null
+                              : TooltipTriggerMode.manual,
+                          child: LiquidGlassButton(
+                            key: const ValueKey('composer-send'),
+                            id: 'composer-send',
+                            semanticLabel: s.send,
+                            sfSymbol: 'arrow.up',
+                            prominent: composer.onSend != null || composer.busy,
+                            loading: composer.busy,
+                            icon: Icons.arrow_upward,
+                            onPressed: composer.onSend == null
+                                ? null
+                                : () => composer.onSend!(anchor),
+                            onLongPress: composer.onSendLongPress == null
+                                ? null
+                                : () => composer.onSendLongPress!(anchor),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
+              ),
             ],
           ),
-          if (!enabled && text.text.isNotEmpty)
+          if (!composer.enabled && composer.text.text.isNotEmpty)
             Semantics(
               liveRegion: true,
               child: Padding(
@@ -210,6 +322,36 @@ class ChatComposer extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+    final duration = reduceMotionOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final editor = reduceMotionOf(context)
+        ? content
+        : AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.bottomCenter,
+            child: content,
+          );
+    return LayoutBuilder(
+      builder: (context, constraints) => Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1,
+        child: AnimatedContainer(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          width: constraints.hasBoundedWidth
+              ? constraints.maxWidth * (_expanded ? 1 : .88)
+              : null,
+          child: LiquidGlassSurface(
+            key: const ValueKey('composer-surface'),
+            radius: AppRadius.xl,
+            padding: EdgeInsets.all(_expanded ? 8 : 4),
+            child: editor,
+          ),
+        ),
       ),
     );
   }

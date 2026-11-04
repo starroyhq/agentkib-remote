@@ -100,6 +100,54 @@ void main() {
     },
   );
   testWidgets(
+    'early stream body and readiness cannot acknowledge before initial history finishes',
+    (tester) async {
+      final delayed = Completer<ConversationEventPage>();
+      var reads = 0;
+      client.onEvents = (_) =>
+          ++reads == 1 ? delayed.future : Future.value(client.page);
+      await chat(tester, ready: false);
+      final event = SessionStreamEvent.fromJson({
+        'protocolVersion': 2,
+        'subscriptionId': 'stream',
+        'sessionId': 'session-test',
+        'runtimeBootId': 'boot-test',
+        'epoch': 'epoch',
+        'seq': 0,
+        'cursor': 'cursor',
+        'type': 'snapshot',
+        'payload': {
+          'live': client.state.json,
+          'items': client.page.events.map((v) => v.json).toList(),
+        },
+      });
+      client.updates.add(
+        ConversationUpdate(
+          state: reduceSessionEvent(
+            ConversationState(sessionId: 'session-test'),
+            event,
+          ),
+          event: HostEvent(type: 'session-event', data: event.json),
+        ),
+      );
+      client.ready();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Synthetic result'), findsOneWidget);
+      expect(client.readingPosts, 0);
+      final controller = container
+          .read(conversationStateProvider)
+          .acquire(client.session);
+      expect(controller.connected, true);
+      expect(controller.loading, true);
+      expect(controller.canControl, false);
+      delayed.complete(client.page);
+      await tester.pumpAndSettle();
+      expect(client.readingPosts, 1);
+      expect(reads, 2);
+    },
+  );
+  testWidgets(
     'an empty manual-unread thread can acknowledge a fresh visible empty view',
     (tester) async {
       client.reading = readingState(empty: true);

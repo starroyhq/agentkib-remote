@@ -567,7 +567,7 @@ void main() {
         ),
       );
       await settle(tester);
-      expect(find.text('1 active subagent'), findsOneWidget);
+      expect(find.text('Subagents'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('subagents-capsule')));
       await settle(tester);
       expect(find.byKey(const ValueKey('subagent:one')), findsOneWidget);

@@ -453,6 +453,8 @@
   "composerAwaitingApproval": "Waiting for approval",
   "composerAwaitingAnswer": "Waiting for your answer",
   "composerRunning": "Agent is working. You can prepare your next message",
+  "conversationWorking": "Working…",
+  "@conversationWorking": {"description": "Short transcript-tail status shown only while the host reports active work."},
   "unavailable": "The computer cannot accept a message right now",
   "ready": "",
   "composerModel": "Model settings",

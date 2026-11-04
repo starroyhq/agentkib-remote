@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
-import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
-import '../ui/status_strip.dart';
+import '../ui/status_tag.dart';
+import '../ui/tokens.dart';
 import 'composer_strings.dart';
 import 'conversation_controller.dart';
 
@@ -189,19 +189,9 @@ Future<void> showContextUsage(
   ],
 );
 
-/// The band under a conversation's header. It appears only when the
-/// conversation needs the person or cannot be written to here, and says why:
-/// an operation to verify, a request waiting for an answer, a lost
-/// connection, a conversation that another client such as the Codex app
-/// holds or runs, a connected terminal, a context compaction, or a reason the
-/// computer gives. A conversation that is idle, or runs here, shows no band:
-/// the composer's button sends or stops. Loading and connecting appear only
-/// when they last more than a second, so opening a conversation does not
-/// flash the band. It grows and shrinks rather than appearing at once.
-///
-/// Waiting for an approval or an answer is amber and opens
-/// [onOpenRequests]; otherwise a tap shows the context usage report. Only
-/// states the computer reports are shown.
+/// A lightweight status at the transcript's end, scrolling with its messages.
+/// Loading/connecting wait a second; only verified work displays as working.
+/// Approval and question states still open [onOpenRequests].
 class ConversationStatusStrip extends StatefulWidget {
   const ConversationStatusStrip({
     super.key,
@@ -224,7 +214,10 @@ class ConversationStatusStrip extends StatefulWidget {
       _ConversationStatusStripState();
 }
 
-class _ConversationStatusStripState extends State<ConversationStatusStrip> {
+class _ConversationStatusStripState extends State<ConversationStatusStrip>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   final _ownUsage = ContextUsageWatch();
 
   /// Whether this conversation has been connected while the strip was
@@ -316,7 +309,6 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
         ? null
         : () => showContextUsage(context, controller, usage);
     final availability = controller.composerAvailability;
-    final agent = agentName(controller.session.agent);
     final elsewhere =
         live != null &&
         (live.executionLocation == 'external' ||
@@ -388,23 +380,17 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
         true,
         null,
       ),
-      // The Codex app or another client holds the conversation, so this
-      // device cannot stop or send. Its turn shows as running when the
-      // computer can tell; otherwise the band says how to continue here.
-      _ when elsewhere && live.externalTurn?.running == true => (
+      ComposerAvailability.compacting => (
         StatusTone.running,
-        s.runningIn(agent),
+        s.compacting,
         null,
         null,
-        null,
+        usageTap,
       ),
-      _ when elsewhere => (
-        StatusTone.neutral,
-        s.inUseIn(agent),
-        s.quitToContinue(agent),
-        false,
-        null,
-      ),
+      _ when live?.status == 'running' || live?.externalTurn?.running == true =>
+        (StatusTone.running, s.conversationWorking, null, null, null),
+      // Native ownership by itself is not evidence of ongoing work.
+      _ when elsewhere => null,
       // A connected terminal has the conversation; while it is idle the band
       // says where it runs, as on the desktop.
       ComposerAvailability.ready ||
@@ -416,14 +402,6 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
         s.terminalConnected,
         context0,
         false,
-        usageTap,
-      ),
-      // Sending waits for the compaction to finish.
-      ComposerAvailability.compacting => (
-        StatusTone.running,
-        s.compacting,
-        null,
-        null,
         usageTap,
       ),
       // Idle, running here, or sending: the composer's button shows it.
@@ -452,6 +430,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final shown = controller.valid ? _content(context.strings) : null;
     final Widget band;
     if (shown case (
@@ -461,14 +440,59 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip> {
       final spinning,
       final onTap,
     )) {
-      band = StatusStrip(
+      final colors = AppColors.of(context);
+      band = Semantics(
         key: const ValueKey('conversation-status'),
-        tone: tone,
-        label: label,
-        detail: detail == null || detail.isEmpty ? null : detail,
-        spinning: spinning,
+        liveRegion: true,
+        button: onTap != null,
+        label: detail == null || detail.isEmpty ? label : '$label, $detail',
+        excludeSemantics: true,
         onTap: onTap,
-        minHeight: 48,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: onTap == null ? 8 : 12),
+              child: Row(
+                children: [
+                  StatusMark(tone, size: 6, spinning: spinning),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 3,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          label,
+                          style: AppText.rowSubtitle.copyWith(
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                        if (detail != null && detail.isNotEmpty) ...[
+                          Text(
+                            '·',
+                            style: AppText.rowSubtitle.copyWith(
+                              color: colors.textTertiary,
+                            ),
+                          ),
+                          Text(
+                            detail,
+                            style: AppText.rowSubtitle.copyWith(
+                              color: colors.textTertiary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       );
     } else {
       band = const SizedBox(width: double.infinity);

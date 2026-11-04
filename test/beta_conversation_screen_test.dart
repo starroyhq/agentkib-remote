@@ -292,7 +292,7 @@ void main() {
   );
 
   testWidgets(
-    'a run here shows as the stop button with a draft; the status says reconnecting and read-only runs',
+    'a run keeps the stop button and transcript status through reconnecting and read-only',
     (tester) async {
       await _mount(tester, host);
       await _open(tester, client);
@@ -301,7 +301,8 @@ void main() {
       client.publish();
       await tester.pumpAndSettle();
       // Nothing can be sent while it runs, so the one button stops the run.
-      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-status')), findsOneWidget);
+      expect(find.text('Working…'), findsOneWidget);
       expect(find.byKey(const ValueKey('composer-send')), findsNothing);
       expect(
         tester
@@ -336,7 +337,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Running'),
+          matching: find.text('Working…'),
         ),
         findsNothing,
       );
@@ -362,7 +363,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Running'),
+          matching: find.text('Working…'),
         ),
         findsOneWidget,
       );
@@ -540,6 +541,10 @@ void main() {
       client.features['settings'] = {'available': true};
       await _mount(tester, host);
       await _open(tester, client);
+      // The resting composer is one line; editing reveals its model row.
+      expect(find.byKey(const ValueKey('composer-model')), findsNothing);
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
       expect(
         find.text('effective-model · Medium · Pending application'),
         findsOneWidget,

@@ -32,6 +32,165 @@ void main() {
       expect(controller.canSend, true);
     },
   );
+  test(
+    'subscribes before slow baselines and keeps newer streamed reply and live state',
+    () async {
+      final history = Completer<ConversationEventPage>();
+      final live = Completer<LiveState>();
+      client.onEvents = (_) => history.future;
+      client.onLive = () => live.future;
+      final initializing = controller.initialize();
+      await settle();
+      expect(client.watches, 1);
+      expect(client.eventReads, 1);
+      client.state = LiveState.fromJson({
+        ...idleLive(8).json,
+        'status': 'running',
+        'turnId': 'turn',
+        'stopEnabled': true,
+      });
+      client.frame('snapshot', 0, {'live': client.state.json, 'items': []});
+      client.frame('text-delta', 1, {
+        'itemId': 'reply',
+        'turnId': 'turn',
+        'offset': 0,
+        'text': 'Hello 😀',
+        'ephemeral': true,
+      });
+      client.streamReady();
+      await settle();
+      expect(controller.items.single.content, 'Hello 😀');
+      expect(controller.loading, true);
+      expect(controller.connected, true);
+      expect(controller.canControl, false);
+      expect(controller.canUpload, false);
+      history.complete(
+        ConversationEventPage.fromJson({
+          'events': [
+            {
+              'id': 'user',
+              'kind': 'user-message',
+              'content': 'Question',
+              'turn_id': 'turn',
+            },
+            {
+              'id': 'reply',
+              'kind': 'agent-message',
+              'content': 'Hello',
+              'turn_id': 'turn',
+              'message_phase': 'final_answer',
+            },
+          ],
+        }),
+      );
+      live.complete(idleLive(1));
+      await initializing;
+      expect(controller.live!.revision, 8);
+      expect(controller.live!.status, 'running');
+      expect(controller.items.map((v) => v.id), ['user', 'reply']);
+      expect(controller.items.last.content, 'Hello 😀');
+      expect(controller.canControl, true);
+      expect(controller.canStop, true);
+      client.frame('item-upsert', 2, {
+        'id': 'reply',
+        'kind': 'agent-message',
+        'turn_id': 'turn',
+        'content': 'Hello 😀 finished',
+        'message_phase': 'final_answer',
+      });
+      client.frame('state', 3, {
+        ...idleLive(9).json,
+        'turnId': 'turn',
+        'streamText': '',
+      });
+      await settle();
+      expect(controller.items.where((v) => v.id == 'reply'), hasLength(1));
+      expect(controller.items.last.content, 'Hello 😀 finished');
+      expect(controller.visibleStreamText, isEmpty);
+      expect(controller.canSend, true);
+    },
+  );
+  test('early stream readiness cannot bypass pending reconciliation', () async {
+    final pending = Completer<List<PendingControl>>();
+    client.onReconcile = () => pending.future;
+    final initializing = controller.initialize();
+    await settle();
+    client.ready();
+    await settle();
+    expect(controller.connected, true);
+    expect(controller.canSend, false);
+    expect(controller.canUpload, false);
+    await expectLater(
+      controller.send('must not send'),
+      throwsA(isA<ApiException>()),
+    );
+    expect(client.sends, 0);
+    pending.complete([
+      const PendingControl(
+        requestId: 'unknown',
+        kind: 'send',
+        sessionId: 'session-test',
+      ),
+    ]);
+    await initializing;
+    expect(controller.pending.single.requestId, 'unknown');
+    expect(controller.canSend, false);
+    expect(client.reconciliations, 1);
+  });
+  test(
+    'failed initial history retains streaming body without unlocking controls or hiding failure',
+    () async {
+      final history = Completer<ConversationEventPage>();
+      client.onEvents = (_) => history.future;
+      final initializing = controller.initialize();
+      await settle();
+      client.frame('snapshot', 0, {'live': idleLive().json, 'items': []});
+      client.streamReady();
+      client.frame('text-delta', 1, {
+        'itemId': 'reply',
+        'offset': 0,
+        'text': 'Visible',
+        'ephemeral': true,
+      });
+      await settle();
+      history.completeError(const ApiException('history_unavailable'));
+      await initializing;
+      client.frame('text-delta', 2, {
+        'itemId': 'reply',
+        'offset': 7,
+        'text': ' reply',
+        'ephemeral': true,
+      });
+      await settle();
+      expect(controller.items.single.content, 'Visible reply');
+      expect((controller.error as ApiException).code, 'history_unavailable');
+      expect(controller.loading, false);
+      expect(controller.canControl, false);
+      expect(client.sends, 0);
+    },
+  );
+  test(
+    'stream cache reset rejects initial page requested under old coverage',
+    () async {
+      final stale = Completer<ConversationEventPage>();
+      var reads = 0;
+      client.onEvents = (_) =>
+          ++reads == 1 ? stale.future : Future.value(eventPage('fresh'));
+      final initializing = controller.initialize();
+      await settle();
+      client.frame('snapshot', 0, {
+        'live': idleLive().json,
+        'items': [],
+        'historyCacheEpoch': 'replacement',
+        'replaceItems': true,
+      });
+      await settle();
+      stale.complete(eventPage('must not return'));
+      await initializing;
+      expect(reads, 2);
+      expect(controller.items.map((v) => v.content), ['fresh']);
+    },
+  );
   test('host switch clears content and rejects late history', () async {
     final delayed = Completer<ConversationEventPage>();
     client.onEvents = (_) => delayed.future;
@@ -626,6 +785,52 @@ class ReviewClient extends FakeHostClient {
   @override
   ConnectionRouteState get routeState => route;
   Future<LiveState> Function()? onLive;
+  Future<List<PendingControl>> Function()? onReconcile;
+  int watches = 0, reconciliations = 0;
+  ConversationState streamState = ConversationState(sessionId: 'session-test');
+  @override
+  Stream<ConversationUpdate> watchSession(String sessionId) {
+    if (sessionId.isNotEmpty) watches++;
+    return super.watchSession(sessionId);
+  }
+
+  @override
+  Future<List<PendingControl>> reconcilePending() {
+    reconciliations++;
+    return onReconcile?.call() ?? super.reconcilePending();
+  }
+
+  void frame(String type, int seq, JsonMap payload) {
+    final event = SessionStreamEvent.fromJson({
+      'protocolVersion': 2,
+      'subscriptionId': 'subscription',
+      'sessionId': 'session-test',
+      'runtimeBootId': 'boot-test',
+      'epoch': 'epoch',
+      'seq': seq,
+      'cursor': '$seq',
+      'type': type,
+      'payload': payload,
+    });
+    streamState = reduceSessionEvent(streamState, event);
+    updates.add(
+      ConversationUpdate(
+        state: streamState,
+        event: HostEvent(type: 'session-event', data: event.json),
+      ),
+    );
+  }
+
+  void streamReady() {
+    streamState = streamState.copyWith(ready: true);
+    updates.add(
+      ConversationUpdate(
+        state: streamState,
+        event: const HostEvent(type: 'session-ready'),
+      ),
+    );
+  }
+
   Future<HistoryReferencesResult> Function(List<HistoryReference>)? onResolve;
   Future<UploadedAttachment> Function()? onUpload;
   ControlReceipt receiptValue = ControlReceipt.fromJson({'found': false});
