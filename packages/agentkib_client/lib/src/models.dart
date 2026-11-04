@@ -572,6 +572,12 @@ class LiveState extends WireModel {
   String? get executionLocation => optionalString('executionLocation');
   String? get ownershipReason => optionalString('ownershipReason');
 
+  /// The agent's own app (Codex, DeepSeek Harness) runs the conversation and
+  /// this host follows it: messages and answers sent here reach that app.
+  bool get followsExternalTurn =>
+      executionLocation == 'external' &&
+      const {'codex-follower', 'dsh-follower'}.contains(executionMode);
+
   /// The turn that the client holding the conversation runs now, when the
   /// computer can tell. Null while that client is idle or unknown.
   ExternalTurn? get externalTurn =>

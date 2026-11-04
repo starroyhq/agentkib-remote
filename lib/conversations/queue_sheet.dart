@@ -217,6 +217,20 @@ class _QueueSheetState extends State<_QueueSheet> {
                         editLabel: s.edit,
                         moveUpLabel: s.moveUp,
                         removeLabel: s.remove,
+                        // Hosts that can move a waiting message into the
+                        // running turn say so; the others show no button.
+                        steerLabel: controls.has('queue-steer')
+                            ? s.steer
+                            : null,
+                        onSteer:
+                            controls.pendingItem(item) && can('queue-steer')
+                            ? () => controls.run(
+                                context,
+                                'queue-steer',
+                                revision: revision,
+                                parameters: {'queuedSubmissionId': item.id},
+                              )
+                            : null,
                         onEdit:
                             controls.pendingItem(item) &&
                                 !item.hasAttachments &&

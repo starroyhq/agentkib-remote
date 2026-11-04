@@ -14,8 +14,10 @@ class QueueItemRow extends StatelessWidget {
     required this.editLabel,
     required this.moveUpLabel,
     required this.removeLabel,
+    this.steerLabel,
     this.status,
     this.attachmentNote,
+    this.onSteer,
     this.onEdit,
     this.onMoveUp,
     this.onRemove,
@@ -24,10 +26,14 @@ class QueueItemRow extends StatelessWidget {
   final String text, editLabel, moveUpLabel, removeLabel;
   final String? status;
 
+  /// Labels the button that moves the message into the running turn. Only
+  /// agents that can do that pass it; others show no such button.
+  final String? steerLabel;
+
   /// Shown instead of [status] for an item with attachments, whose text
   /// cannot be edited.
   final String? attachmentNote;
-  final VoidCallback? onEdit, onMoveUp, onRemove;
+  final VoidCallback? onSteer, onEdit, onMoveUp, onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -112,6 +118,13 @@ class QueueItemRow extends StatelessWidget {
               ),
             ),
           ),
+          if (steerLabel != null)
+            action(
+              'queue-steer',
+              Icons.subdirectory_arrow_right,
+              steerLabel!,
+              onSteer,
+            ),
           action('queue-edit', Icons.edit_outlined, editLabel, onEdit),
           action('queue-up', Icons.arrow_upward, moveUpLabel, onMoveUp),
           action(

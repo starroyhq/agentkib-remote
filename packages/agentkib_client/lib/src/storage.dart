@@ -139,8 +139,15 @@ class PendingControl {
         (result.workspaceId != null &&
             (result.workspaceId!.isEmpty ||
                 result.workspaceId!.length > 256)) ||
+        // The agents the client controls (AgentKibClient.controlledAgents). One
+        // an entry names that is missing here makes every later read of the
+        // pending store throw, which blocks all controls on that computer.
         (result.agent != null &&
-            !{'codex', 'claude-code'}.contains(result.agent)) ||
+            !{
+              'codex',
+              'claude-code',
+              'deepseek-harness',
+            }.contains(result.agent)) ||
         !{
           'send',
           'stop',
@@ -156,6 +163,7 @@ class PendingControl {
           'queue-add',
           'queue-update',
           'queue-delete',
+          'queue-steer',
           'queue-reorder',
           'queue-start',
           'queue-pause',

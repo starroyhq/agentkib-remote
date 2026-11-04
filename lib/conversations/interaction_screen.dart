@@ -14,6 +14,13 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 
+/// Where to answer a request this app cannot, while the agent's own app runs
+/// the conversation; null to say the host does not support it.
+String? answerElsewhereText(AppLocalizations s, ConversationController c) =>
+    c.live?.followsExternalTurn == true
+    ? s.handleIn(agentName(c.session.agent))
+    : null;
+
 /// Pending approvals and agent questions for one conversation.
 class InteractionScreen extends StatelessWidget {
   const InteractionScreen({super.key, required this.controller});
@@ -43,7 +50,10 @@ class InteractionScreen extends StatelessWidget {
                           question.questions.map((q) => q.question).join('\n'),
                         ),
                         subtitle: !questionRenderable(question)
-                            ? Text(s.unsupported)
+                            ? Text(
+                                answerElsewhereText(s, controller) ??
+                                    s.unsupported,
+                              )
                             : null,
                         trailing: const Icon(Icons.chevron_right, size: AppIconSize.small),
                         onTap: controller.questionCurrent(question)
@@ -136,6 +146,7 @@ class _ApprovalEntry extends StatelessWidget {
     agent: controller.session.agent,
     decisions: _decisions(context),
     supported: approvalRenderable(approval),
+    unsupportedText: answerElsewhereText(context.strings, controller),
     showRequest: true,
   );
 }
@@ -293,7 +304,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
           InlineNotice(
             key: const ValueKey('question-expired'),
             icon: Icons.schedule,
-            text: s.staleRevision,
+            // The agent's own app takes answers too; there the first wins.
+            text: widget.controller.live?.followsExternalTurn == true
+                ? s.answeredIn(agentName(session.agent))
+                : s.staleRevision,
           ),
           const SizedBox(height: 16),
         ],

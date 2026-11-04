@@ -21,6 +21,19 @@
         "artifacts/resolve"
       ],
       "status": "desktop P8 worktree, not desktop main"
+    },
+    {
+      "fixture": "dsh_follower.json",
+      "sourceCommit": "cd391c228608c8b814aa2289794c913a5ade5e69",
+      "sourceFiles": [
+        "packages/backend/src/dsh-bridge.ts",
+        "apps/desktop/electron/main/web/service.ts",
+        "packages/web-client/src/index.ts"
+      ],
+      "optionalRoutes": [
+        "managed/action queue-steer"
+      ],
+      "status": "DeepSeek Harness integration worktree on top of this commit (uncommitted), not desktop main"
     }
   ]
 }

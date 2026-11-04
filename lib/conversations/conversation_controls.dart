@@ -35,7 +35,8 @@ class ConversationControls extends ChangeNotifier {
   int _epoch = 0;
   bool _disposed = false;
 
-  bool get supported => ['codex', 'claude-code'].contains(c.session.agent);
+  bool get supported =>
+      AgentKibClient.controlledAgents.contains(c.session.agent);
   bool has(String feature) =>
       c.capabilities?.features.containsKey(feature) == true;
   bool allowed(String action, {int? revision}) =>

@@ -240,7 +240,9 @@ class ConversationController extends ChangeNotifier {
     if (live?.questions.isNotEmpty == true) {
       return ComposerAvailability.awaitingAnswer;
     }
-    if (live != null && live?.status != 'idle') {
+    // `unsupported` means the conversation cannot be continued here now, such
+    // as when its DeepSeek Harness is not running; nothing runs.
+    if (live != null && !{'idle', 'unsupported'}.contains(live?.status)) {
       return ComposerAvailability.running;
     }
     return canSend
@@ -255,7 +257,7 @@ class ConversationController extends ChangeNotifier {
     if (operation == 'send') return canSend;
     if (!{'steer', 'queue-add'}.contains(operation) ||
         !canControl ||
-        !['codex', 'claude-code'].contains(session.agent) ||
+        !AgentKibClient.controlledAgents.contains(session.agent) ||
         host.access?.device?.advancedControl != true ||
         capabilities?.sessionId != session.id ||
         capabilities?.allows(operation) != true) {
@@ -539,7 +541,7 @@ class ConversationController extends ChangeNotifier {
           }(),
         if (client.supportsControl)
           () async {
-            if (['codex', 'claude-code'].contains(session.agent)) {
+            if (AgentKibClient.controlledAgents.contains(session.agent)) {
               try {
                 final next = await client.sessionCapabilities(
                   session.id,
@@ -785,7 +787,7 @@ class ConversationController extends ChangeNotifier {
   Future<void> refreshCapabilities() async {
     if (!valid ||
         _suspended ||
-        !['codex', 'claude-code'].contains(session.agent)) {
+        !AgentKibClient.controlledAgents.contains(session.agent)) {
       return;
     }
     final epoch = _loadEpoch, request = ++_capabilityEpoch;
@@ -1634,6 +1636,8 @@ bool approvalRenderable(Approval value) {
           'item/permissions/requestApproval',
           'claude/can_use_tool',
           'session/request_permission',
+          // A tool call DeepSeek Harness asks about: allow it once or decline.
+          'dsh/approval',
         }.contains(value.method)) {
       return false;
     }
@@ -1650,6 +1654,8 @@ bool approvalRenderable(Approval value) {
         ? ['allow', 'deny']
         : value.method == 'session/request_permission'
         ? value.options.map((option) => option.optionId).toList()
+        : value.method == 'dsh/approval'
+        ? ['accept', 'decline']
         : ['accept', 'decline', 'cancel'];
     return value.availableDecisions.isNotEmpty &&
         value.availableDecisions.every(allowed.contains);
@@ -1767,6 +1773,7 @@ bool questionRenderable(UserQuestionRequest value) {
         {
           'item/tool/requestUserInput',
           'claude/AskUserQuestion',
+          'dsh/question',
         }.contains(value.method) &&
         questions.isNotEmpty &&
         questions.map((question) => question.id).toSet().length ==

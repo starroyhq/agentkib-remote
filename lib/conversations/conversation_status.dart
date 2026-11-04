@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
@@ -309,12 +310,20 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         ? null
         : () => showContextUsage(context, controller, usage);
     final availability = controller.composerAvailability;
+    final agent = agentName(controller.session.agent);
+    // Following the agent's own app is not being held elsewhere: this device
+    // can send, answer and stop.
+    final following = live?.followsExternalTurn == true;
     final elsewhere =
         live != null &&
+        !following &&
         (live.executionLocation == 'external' ||
             _heldElsewhere.contains(live.ownershipReason));
     final terminalIdle =
         live?.executionLocation == 'terminal' && live?.status == 'idle';
+    final hostReason = availability == ComposerAvailability.unavailable
+        ? _hostReason(s, agent, live?.reason)
+        : null;
     final readOnly = {
       ComposerAvailability.readOnlyProtocol,
       ComposerAvailability.readOnlyHost,
@@ -391,6 +400,16 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         (StatusTone.running, s.conversationWorking, null, null, null),
       // Native ownership by itself is not evidence of ongoing work.
       _ when elsewhere => null,
+      // The agent's own app runs it and this device follows; while it is idle
+      // the band says where it runs, as for a connected terminal. A reason
+      // the host gives for not taking messages comes first.
+      _ when following && live?.status == 'idle' && hostReason == null => (
+        StatusTone.neutral,
+        s.connectedIn(agent),
+        context0,
+        false,
+        usageTap,
+      ),
       // A connected terminal has the conversation; while it is idle the band
       // says where it runs, as on the desktop.
       ComposerAvailability.ready ||
@@ -416,6 +435,14 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         live == null || live.status == 'idle'
             ? null
             : (StatusTone.running, s.running, context0, null, usageTap),
+      // The host says why, and what to do, when it can.
+      _ when hostReason != null => (
+        StatusTone.neutral,
+        hostReason.$1,
+        hostReason.$2,
+        false,
+        null,
+      ),
       _ => (
         availability == ComposerAvailability.invalidAttachments
             ? StatusTone.failed
@@ -427,6 +454,22 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ),
     };
   }
+
+  /// Why a DeepSeek Harness conversation cannot take messages now, and what
+  /// to do about it.
+  static (String, String?)? _hostReason(
+    AppLocalizations s,
+    String agent,
+    String? reason,
+  ) => switch (reason) {
+    'dsh-runtime-offline' => (
+      s.agentNotConnected(agent),
+      s.openAgentOnComputer(agent),
+    ),
+    'dsh-runtime-ambiguous' => (s.agentAmbiguous(agent), s.openInOneOfThem),
+    'dsh-session-controller-unavailable' => (s.agentViewOnly(agent), null),
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {

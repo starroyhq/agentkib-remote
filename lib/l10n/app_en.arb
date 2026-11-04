@@ -1187,6 +1187,73 @@
     }
   },
   "terminalConnected": "Running in terminal · Connected",
+  "connectedIn": "Running in {agent} · Connected",
+  "@connectedIn": {
+    "description": "Status of a conversation the agent's own app runs while this phone follows it and can send to it.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "handleIn": "Handle this request in {agent}",
+  "@handleIn": {
+    "description": "Shown on a request this phone cannot answer while the agent's own app runs the conversation.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "answeredIn": "Already handled in {agent}",
+  "@answeredIn": {
+    "description": "Shown on a request someone already answered in the agent's own app.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "agentNotConnected": "{agent} isn't connected",
+  "@agentNotConnected": {
+    "description": "Status when the agent's own app that runs the conversation is not connected to the computer.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "openAgentOnComputer": "Open {agent} on the computer to continue",
+  "@openAgentOnComputer": {
+    "description": "What to do when the agent's own app is not connected.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "agentAmbiguous": "More than one {agent} is running",
+  "@agentAmbiguous": {
+    "description": "Status when several copies of the agent's app run and none has the conversation open.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "openInOneOfThem": "Open this conversation in one of them first",
+  "@openInOneOfThem": {
+    "description": "What to do when several copies of the agent's app run."
+  },
+  "agentViewOnly": "This {agent} profile can only be viewed",
+  "@agentViewOnly": {
+    "description": "Status when the agent's app runs with a profile that cannot take messages.",
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "terminalBadge": "Terminal",
   "inAgent": "In {agent}",
   "@inAgent": {
