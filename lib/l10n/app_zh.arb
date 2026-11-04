@@ -51,8 +51,8 @@
   "password": "密码",
   "newPassword": "新密码",
   "changePassword": "修改密码",
-  "totp": "验证码（可选）",
-  "recoveryCode": "恢复码（可选）",
+  "totp": "动态验证码",
+  "recoveryCode": "恢复码",
   "reauth": "重新验证身份",
   "enableTotp": "设置验证器",
   "disableTotp": "关闭验证器",
@@ -353,7 +353,7 @@
   "showPassword": "显示密码",
   "hidePassword": "隐藏密码",
   "verification": "双重验证",
-  "verificationHint": "未开启双重验证可留空。恢复码可代替验证码，使用后会退出其他登录会话",
+  "verificationHint": "输入身份验证器中的六位验证码",
   "authenticator": "验证码",
   "recovery": "恢复码",
   "totpError": "请输入六位验证码",
@@ -369,7 +369,7 @@
   "storageError": "无法安全保存登录，请解锁设备后重新登录",
   "signupUnknown": "注册可能已经完成。请使用刚设置的密码登录；登录成功后，在账号安全中重新生成恢复码。请勿重复提交注册",
   "resetUnknown": "密码可能已经重置。请使用新密码登录，不要再次使用该恢复码重置密码",
-  "loginUnknown": "无法确认登录结果。若使用了恢复码，该码可能已经消耗。请使用验证码或另一枚未使用的恢复码重新登录",
+  "loginUnknown": "无法确认登录结果。请重新输入账号和密码开始登录，不会自动重复提交验证码",
   "registrationCodesHint": "这些恢复码只显示一次。请先妥善保存，再继续。忘记密码时需要使用恢复码找回账号",
   "ended": "连接已结束",
   "verifying": "请先核对上次操作结果，再继续发送",
@@ -791,5 +791,8 @@
   "officialAccountRequired": "登录后使用官方中继",
   "officialAccountHint": "请登录与电脑相同的账号，仍需八位配对码和电脑授权。",
   "accountMismatch": "请登录这台电脑所属的账号。",
-  "accountServiceUpdate": "请更新这台电脑及账号服务，以使用安全账号登录。"
+  "accountServiceUpdate": "请更新这台电脑及账号服务，以使用安全账号登录。",
+  "loginVerificationHint": "密码已验证，请输入身份验证器中的验证码完成登录",
+  "loginVerificationExpired": "验证已过期，请重新输入账号和密码",
+  "totpRejected": "验证码不正确或已使用，请输入新的验证码"
 }

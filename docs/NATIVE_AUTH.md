@@ -1,28 +1,29 @@
 # 原生账号流程（0.2.1+3）
 
 > 本文原始验收对应更名前的版本；当前 remote 包名、客户端标识及新旧兼容规则见 [远程客户端身份](REMOTE_IDENTITY.md)。
-登录、注册、恢复密码使用 Flutter 页面，验证码／恢复码在登录页互斥选择。账号请求只发送到配置的 API origin，不打开账号网页，不伪造网页 Origin 或使用网页 Cookie。文件预览仍保留自己的 WebView。
+登录、注册、恢复密码使用 Flutter 页面。登录第一步只输入账号密码；密码通过后，已启用双重验证的账号才进入仅填写动态验证码的第二步。恢复码只用于忘记密码时重设密码，不作为登录或敏感操作重新认证的替代因子。账号请求只发送到配置的 API origin，不打开账号网页，不伪造网页 Origin 或使用网页 Cookie。文件预览仍保留自己的 WebView。
 
 ## 接口与兼容
 
 | 接口 | 合同 |
 | --- | --- |
 | `GET /v1/auth/native/config?clientId=…` | `{nativePasswordAuth:true, signup:{enabled:true, requiresCode:false}}`；旧服务返回 `requiresCode:true` 时只提示服务需要更新 |
-| `POST /v1/auth/native/login` | `clientId, username, password, totp? / recoveryCode?`；成功为现有 `accessToken, refreshToken, expiresIn, account` |
+| `POST /v1/auth/native/login`（第一步） | `clientId, username, password`；无需 2FA 时返回现有令牌；需 2FA 时返回 `{requiresTotp:true, challengeToken, expiresIn:300}`，不创建登录 |
+| `POST /v1/auth/native/login`（第二步） | `clientId, challengeToken, totp`；验证码通过后返回 `accessToken, refreshToken, expiresIn, account`，不再次发送密码 |
 | `POST /v1/auth/native/signup` | `clientId, username, password`；201，令牌／账号加 `recoveryCodes` |
 | `POST /v1/auth/native/reset` | `clientId, username, password, recoveryCode`；`{ok:true}`，完成后重新登录 |
 
 令牌刷新仍走 `/v1/auth/token`，存储键继续按 API origin 与 client ID 隔离，旧 mobile 刷新令牌无需迁移。原生入口拒绝 Origin、Cookie 和 Authorization；固定 client ID 不构成秘密，也不能由客户端选择会话权限。正式身份为 `agentkib-mobile-ios`／`agentkib-mobile-android`；开发身份加 `-dev`，仅测试后端显式启用时接受。
 
-后端保留网页与旧移动／桌面 PKCE 登录兼容，不要求更新旧客户端。该版本 App 已删除账号认证浏览器依赖、Android 回调 Activity 和 iOS 回调 URL scheme。
+后端保留网页与旧移动／桌面 PKCE 登录以及既有账号密码加 TOTP 的单请求兼容；恢复码登录和恢复码重新认证已禁止。旧服务未提供 challenge 时仍可完成无 2FA 登录，不猜测账号是否启用 2FA。该版本 App 已删除账号认证浏览器依赖、Android 回调 Activity 和 iOS 回调 URL scheme。
 
 ## 失败和敏感数据
 
-密码、验证码和恢复码只存当前页面内存，退出或完成流程清理，不写诊断、日志或偏好设置。访问令牌留内存，刷新令牌进入系统安全存储，刷新结果不明时不重放旧令牌。
+密码在提交后即清空，第二步只持有内存中的短期 challenge，不保留密码。challenge 最多有效五分钟，退出、返回第一步、切换账号、过期或未知结果时清理；迟到响应不能恢复旧 challenge 或登录其他身份。验证码和密码恢复页的恢复码只存当前页面内存，退出或完成流程清理，不写诊断、日志或偏好设置。访问令牌留内存，刷新令牌进入系统安全存储，刷新结果不明时不重放旧令牌。
 
 登录、注册和重置不会自动重试。离页使未完成认证失效，迟到响应不能登录已退出的页面或覆盖其他账号。注册结果不明时账号可能已创建：使用刚设置的密码登录，再到安全设置显式重新生成恢复码，旧码会失效。重置结果不明时先尝试新密码登录，不重复提交一次性恢复码。
 
-注册成功先存好刷新令牌，再显示一次性恢复码并要求确认保存。若安全存储失败或进程被回收，重新登录后生成新的恢复码。恢复码登录在服务端撤销旧会话后签发新 mobile 会话；恢复码重置撤销全部旧会话并移除遗失的 TOTP，沿用原有语义。
+注册成功先存好刷新令牌，再显示一次性恢复码并要求确认保存。若安全存储失败或进程被回收，重新登录后生成新的恢复码。恢复码重置撤销全部旧会话并移除遗失的 TOTP，之后必须用新密码重新登录。验证码错误可由用户重新输入并主动提交；challenge 过期或连续失败达到服务端限制时返回第一步。结果不明不会重复发送 challenge 或验证码。
 
 ## 本地验收
 
@@ -63,3 +64,17 @@ flutter test integration_test/native_auth_flow_test.dart --flavor dev \
 ## 2026-11-03 官方中继登录与月用量
 
 官方中继改用后端签发的两分钟 PKCE + 主机挑战 proof，手机与电脑必须为同一账号，随后仍需独立配对。仅 sessionId 的旧接口只保留给独立旧主机；官方域名或声明 `accountLogin` 的主机不能降级使用它。上述 11 月 2 日的兼容记录不代表官方中继允许跳过 proof。已有配对可补登录证明，明确的 `account_login_required` 不删除配对，云令牌始终不发给电脑。月用量来自单独账号接口，初值 100 GB，可由服务端全局调整，界面隐藏电脑配额但后台仍保留原逻辑。接口、LAN 冷启动边界和验证入口见 [官方中继用量与登录](RELAY_USAGE.md)。
+
+## 2026-11-04 两步登录本地回归
+
+账号服务真实回归入口：
+
+```sh
+AGENTKIB_BACKEND_SOURCE=/path/to/account-login-backend \
+  flutter test tool/integration_account/account_service_test.dart \
+  --plain-name 'native signup, two-step login, rotation and recovery reset against real backend'
+```
+
+该用例使用临时真实 HTTP 后端，完成注册、令牌轮换、启用 TOTP、两步登录（含错误验证码）、恢复码重设密码及新密码登录。用例不访问生产账号。文件中其他月流量和真实主机用例还需要带相应功能的后端源码及电脑端源码，不能用只包含账号认证能力的分支替代，也不能将按名称选择运行记作完整联调通过。
+
+发布顺序为后端两步认证能力 → 账号网页与 Flutter。未提供 challenge 的旧服务仍支持无 2FA 登录；已启用 2FA 的账号需先升级服务端，客户端不通过猜测或重发密码绕过第二步。

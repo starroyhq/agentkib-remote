@@ -234,13 +234,13 @@ void main() {
   );
 
   test(
-    'login accepts one second factor and rejects two before dispatch',
+    'login rejects recovery codes before dispatch and retains legacy TOTP compatibility',
     () async {
       var requests = 0;
       final repo = repository(MemorySecretStore(), (request) {
         requests++;
-        expect(payload(request)['recoveryCode'], recoveryCodes().first);
-        expect(payload(request).containsKey('totp'), isFalse);
+        expect(payload(request)['totp'], '123456');
+        expect(payload(request).containsKey('recoveryCode'), isFalse);
         return response(tokens());
       });
       await expectLater(
@@ -253,11 +253,19 @@ void main() {
         throwsA(failure('invalid_credentials')),
       );
       expect(requests, 0);
+      await expectLater(
+        repo.login(
+          username: 'account_a',
+          password: 'synthetic password',
+          recoveryCode: recoveryCodes().first,
+        ),
+        throwsA(failure('invalid_credentials')),
+      );
+      expect(requests, 0);
       await repo.login(
         username: 'account_a',
         password: 'synthetic password',
-        totp: '',
-        recoveryCode: recoveryCodes().first,
+        totp: '123456',
       );
       expect(requests, 1);
     },
@@ -1115,7 +1123,7 @@ void main() {
   );
 
   test(
-    'recovery-code reauthentication clears revoked login and malformed success is not trusted',
+    'legacy reauthentication can require a fresh login; malformed success is not trusted',
     () async {
       for (final valid in [false, true]) {
         final store = MemorySecretStore();
@@ -1131,13 +1139,7 @@ void main() {
         );
         await repo.login(username: 'account_a', password: 'synthetic password');
         if (valid) {
-          expect(
-            await repo.reauthenticate(
-              password: 'test password',
-              recoveryCode: 'test recovery',
-            ),
-            false,
-          );
+          expect(await repo.reauthenticate(password: 'test password'), false);
           expect(repo.profile, isNull);
           expect(store.values, isEmpty);
         } else {

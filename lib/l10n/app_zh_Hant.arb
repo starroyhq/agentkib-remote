@@ -51,8 +51,8 @@
   "password": "密碼",
   "newPassword": "新密碼",
   "changePassword": "變更密碼",
-  "totp": "驗證碼（選填）",
-  "recoveryCode": "復原碼（選填）",
+  "totp": "動態驗證碼",
+  "recoveryCode": "復原碼",
   "reauth": "重新驗證身分",
   "enableTotp": "設定驗證器",
   "disableTotp": "停用驗證器",
@@ -353,7 +353,7 @@
   "showPassword": "顯示密碼",
   "hidePassword": "隱藏密碼",
   "verification": "雙重驗證",
-  "verificationHint": "未開啟雙重驗證可留空。復原碼可代替驗證碼，使用後會登出其他登入工作階段",
+  "verificationHint": "輸入驗證器中的六位驗證碼",
   "authenticator": "驗證碼",
   "recovery": "復原碼",
   "totpError": "請輸入六位驗證碼",
@@ -369,7 +369,7 @@
   "storageError": "無法安全儲存登入，請解鎖裝置後重新登入",
   "signupUnknown": "註冊可能已經完成。請使用剛設定的密碼登入；登入成功後，在帳號安全中重新產生復原碼。請勿重複提交註冊",
   "resetUnknown": "密碼可能已經重設。請使用新密碼登入，不要再次使用該復原碼重設密碼",
-  "loginUnknown": "無法確認登入結果。若使用了復原碼，該碼可能已經消耗。請使用驗證碼或另一枚未使用的復原碼重新登入",
+  "loginUnknown": "無法確認登入結果。請重新輸入帳號和密碼開始登入，不會自動重複提交驗證碼",
   "registrationCodesHint": "這些復原碼只顯示一次。請先妥善儲存，再繼續。忘記密碼時需要使用復原碼找回帳號",
   "ended": "連線已結束",
   "verifying": "請先核對上次操作結果，再繼續傳送",
@@ -791,5 +791,8 @@
   "officialAccountRequired": "登入後使用官方中繼",
   "officialAccountHint": "請登入與電腦相同的帳號，仍需八位配對碼和電腦授權。",
   "accountMismatch": "請登入這台電腦所屬的帳號。",
-  "accountServiceUpdate": "請更新這台電腦及帳號服務，以使用安全帳號登入。"
+  "accountServiceUpdate": "請更新這台電腦及帳號服務，以使用安全帳號登入。",
+  "loginVerificationHint": "密碼已驗證，請輸入驗證器中的驗證碼完成登入",
+  "loginVerificationExpired": "驗證已過期，請重新輸入帳號和密碼",
+  "totpRejected": "驗證碼不正確或已使用，請輸入新的驗證碼"
 }

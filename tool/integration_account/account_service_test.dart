@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/secret_store.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
@@ -18,6 +20,31 @@ class _MemorySecrets implements SecretStore {
   Future<void> write(String key, String value) async => values[key] = value;
   @override
   Future<void> delete(String key) async => values.remove(key);
+}
+
+// The isolated service supplies this synthetic secret through its real setup
+// route. Generate the same RFC 6238 code an authenticator would display.
+String _totp(String secret, int step) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  var bits = 0, value = 0;
+  final key = <int>[];
+  for (final rune in secret.runes) {
+    value = (value << 5) | alphabet.indexOf(String.fromCharCode(rune));
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      key.add((value >> bits) & 255);
+    }
+  }
+  final counter = ByteData(8)..setUint64(0, step);
+  final digest = Hmac(sha1, key).convert(counter.buffer.asUint8List()).bytes;
+  final offset = digest.last & 15;
+  final number =
+      ((digest[offset] & 127) << 24) |
+      (digest[offset + 1] << 16) |
+      (digest[offset + 2] << 8) |
+      digest[offset + 3];
+  return (number % 1000000).toString().padLeft(6, '0');
 }
 
 Future<({Uri origin, Map credentials})> _backend({
@@ -458,7 +485,7 @@ void main() {
   );
 
   test(
-    'native signup, login, rotation, security, recovery reset and logout against real backend',
+    'native signup, two-step login, rotation and recovery reset against real backend',
     () async {
       final backend = await _backend();
       final origin = backend.origin;
@@ -508,6 +535,17 @@ void main() {
         'action': 'setup',
       });
       expect(setup['secret'] is String, true);
+      final secret = setup['secret'] as String;
+      // Enabling with the previous accepted time window leaves the current
+      // code unused for the next sign-in, without waiting through a full step.
+      if (DateTime.now().millisecondsSinceEpoch % 30000 > 29000) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      final step = DateTime.now().millisecondsSinceEpoch ~/ 30000;
+      await restored.mutate('/v1/account/totp', {
+        'action': 'enable',
+        'code': _totp(secret, step - 1),
+      });
       expect(
         (await restored.events()).any(
           (entry) => entry['type'] == 'mobile_login',
@@ -517,6 +555,37 @@ void main() {
       await restored.logout();
       expect(restored.profile, isNull);
       expect(store.values, isEmpty);
+      await restored.login(
+        username: 'synthetic_mobile',
+        password: 'Synthetic integration phrase 842!',
+      );
+      expect(restored.needsLoginVerification, isTrue);
+      expect(restored.profile, isNull);
+      expect(store.values, isEmpty);
+      final current = DateTime.now().millisecondsSinceEpoch ~/ 30000;
+      final valid = _totp(secret, current);
+      final neighboring = {
+        for (final n in [current - 1, current, current + 1]) _totp(secret, n),
+      };
+      var wrong = '000000';
+      for (var n = 0; neighboring.contains(wrong); n++) {
+        wrong = n.toString().padLeft(6, '0');
+      }
+      await expectLater(
+        restored.verifyLogin(totp: wrong),
+        throwsA(
+          isA<AccountException>().having(
+            (error) => error.code,
+            'code',
+            'invalid_totp',
+          ),
+        ),
+      );
+      expect(restored.needsLoginVerification, isTrue);
+      await restored.verifyLogin(totp: valid);
+      expect(restored.profile!.totpEnabled, isTrue);
+      expect(restored.needsLoginVerification, isFalse);
+      await restored.logout();
       await restored.resetPassword(
         username: 'synthetic_mobile',
         password: 'Changed synthetic integration phrase 952!',
@@ -526,8 +595,9 @@ void main() {
       await restored.login(
         username: 'synthetic_mobile',
         password: 'Changed synthetic integration phrase 952!',
-        recoveryCode: recoveryCodes[1],
       );
+      expect(restored.needsLoginVerification, isFalse);
+      expect(restored.profile!.totpEnabled, isFalse);
       final regenerated = await restored.mutate('/v1/account/recovery-codes');
       expect((regenerated['recoveryCodes'] as List).length, 10);
       await restored.logout();

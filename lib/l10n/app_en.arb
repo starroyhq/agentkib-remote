@@ -51,8 +51,8 @@
   "password": "Password",
   "newPassword": "New password",
   "changePassword": "Change password",
-  "totp": "Authenticator code (optional)",
-  "recoveryCode": "Recovery code (optional)",
+  "totp": "Authenticator code",
+  "recoveryCode": "Recovery code",
   "reauth": "Verify your identity",
   "enableTotp": "Set up authenticator",
   "disableTotp": "Disable authenticator",
@@ -420,7 +420,7 @@
   "showPassword": "Show password",
   "hidePassword": "Hide password",
   "verification": "Two-step verification",
-  "verificationHint": "Leave blank if two-step verification is not enabled. A recovery code can replace the authenticator code and signs out other sessions",
+  "verificationHint": "Enter the six-digit code from your authenticator",
   "authenticator": "Authenticator",
   "recovery": "Recovery code",
   "totpError": "Enter a six-digit code",
@@ -436,7 +436,7 @@
   "storageError": "Sign-in could not be saved securely. Unlock your device and sign in again",
   "signupUnknown": "Registration may have completed. Sign in with the password you just set. If successful, generate new recovery codes in Security; do not submit registration again",
   "resetUnknown": "The password may already have changed. Sign in with your new password; do not reuse the recovery code to reset it again",
-  "loginUnknown": "Sign-in could not be confirmed. If you used a recovery code, it may have been consumed. Sign in again using an authenticator code or another unused recovery code",
+  "loginUnknown": "Sign-in could not be confirmed. Enter your username and password to start again. The verification code will not be sent again automatically",
   "registrationCodesHint": "These codes are shown only once. Save them somewhere safe before continuing. They let you recover your account if you forget your password",
   "ended": "This connection has ended",
   "verifying": "Verify the previous result before sending again",
@@ -1293,5 +1293,8 @@
   "accountServiceUpdate": "Update this computer and its account service to use secure account sign-in.",
   "@relayUsageReset": {"placeholders": {"date": {"type": "String"}}},
   "@relayUsageAmounts": {"placeholders": {"used": {"type": "String"}, "limit": {"type": "String"}}},
-  "@relayUsageRemaining": {"placeholders": {"amount": {"type": "String"}}}
+  "@relayUsageRemaining": {"placeholders": {"amount": {"type": "String"}}},
+  "loginVerificationHint": "Your password is verified. Enter the code from your authenticator to finish signing in",
+  "loginVerificationExpired": "Verification expired. Enter your username and password again",
+  "totpRejected": "The verification code is incorrect or was already used. Enter a new code"
 }
