@@ -1870,8 +1870,11 @@ class AgentKibClient {
     });
   }
 
+  /// Agents whose sessions the host controls through the managed routes. What
+  /// each session may do still comes from the capabilities the host reports.
+  static const controlledAgents = {'codex', 'claude-code', 'deepseek-harness'};
   String _agent(String agent) {
-    if (agent != 'codex' && agent != 'claude-code') {
+    if (!controlledAgents.contains(agent)) {
       throw const ApiException(
         'unsupported_agent',
         controlOutcome: 'not-dispatched',
@@ -2088,6 +2091,8 @@ class AgentKibClient {
     'queue-add',
     'queue-update',
     'queue-delete',
+    // Moves a queued message into the running turn; DeepSeek Harness offers it.
+    'queue-steer',
     'queue-reorder',
     'queue-start',
     'queue-pause',

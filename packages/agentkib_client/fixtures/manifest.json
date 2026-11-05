@@ -21,6 +21,21 @@
         "artifacts/resolve"
       ],
       "status": "desktop P8 worktree, not desktop main"
+    },
+    {
+      "fixture": "dsh_follower.json",
+      "sourceCommit": "fa17d6180075219720c64453026cbfd36a90b125",
+      "sourceFiles": [
+        "packages/backend/src/dsh-bridge.ts",
+        "apps/desktop/electron/main/web/service.ts",
+        "packages/web-client/src/index.ts"
+      ],
+      "optionalRoutes": [
+        "managed/action queue-steer",
+        "managed/options agent=deepseek-harness",
+        "managed/create agent=deepseek-harness"
+      ],
+      "status": "DeepSeek Harness integration branch worktree-dsh-integration (phases 1 and 2a), not desktop main"
     }
   ]
 }

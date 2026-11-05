@@ -38,7 +38,8 @@ class AccountAuthenticationScreen extends ConsumerStatefulWidget {
 }
 
 class _AccountAuthenticationScreenState
-    extends ConsumerState<AccountAuthenticationScreen> {
+    extends ConsumerState<AccountAuthenticationScreen>
+    with WidgetsBindingObserver {
   late final AccountRepository _repository;
   var _form = GlobalKey<FormState>();
   final _messageKey = GlobalKey();
@@ -48,7 +49,10 @@ class _AccountAuthenticationScreenState
   final _totp = TextEditingController();
   final _recovery = TextEditingController();
   _AuthMode _mode = _AuthMode.signIn;
-  SecondFactor _factor = SecondFactor.authenticator;
+  bool _verifying = false;
+  Timer? _verificationTimer;
+  int? _verificationGeneration;
+  int _attempt = 0;
   NativeAuthConfig? _config;
   bool _loading = true, _submitting = false;
   bool _unknown = false;
@@ -67,6 +71,7 @@ class _AccountAuthenticationScreenState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _repository = ref.read(accountProvider);
     _repository.addListener(_accountChanged);
     unawaited(_loadConfig());
@@ -75,6 +80,14 @@ class _AccountAuthenticationScreenState
   void _accountChanged() {
     if (!mounted || _closing) return;
     setState(() {
+      if (_verifying &&
+          !_submitting &&
+          _verificationGeneration != _repository.identityGeneration) {
+        _clearVerification();
+        _clearSecrets();
+        _form = GlobalKey<FormState>();
+        _error = const AccountException('authentication_required');
+      }
       if (_codes != null &&
           (_codesGeneration != _repository.identityGeneration ||
               _repository.profile == null)) {
@@ -113,8 +126,57 @@ class _AccountAuthenticationScreenState
     }
   }
 
+  void _clearVerification() {
+    _verificationTimer?.cancel();
+    _verificationTimer = null;
+    _verificationGeneration = null;
+    _verifying = false;
+    _totp.clear();
+  }
+
+  void _startVerification() {
+    final deadline = _repository.loginVerificationExpiresAt!;
+    _verificationTimer?.cancel();
+    setState(() {
+      _verifying = true;
+      _verificationGeneration = _repository.identityGeneration;
+      _form = GlobalKey<FormState>();
+      _clearSecrets();
+    });
+    _verificationTimer = Timer(
+      deadline.difference(DateTime.now()),
+      _expireVerification,
+    );
+  }
+
+  void _expireVerification() {
+    if (!mounted || _closing || !_verifying) return;
+    ++_attempt;
+    unawaited(_repository.cancelAuthentication());
+    setState(() {
+      _clearVerification();
+      _clearSecrets();
+      _submitting = false;
+      _form = GlobalKey<FormState>();
+      _fieldErrors = const {};
+      _error = const AccountException('login_challenge_expired');
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _verifying &&
+        !(_repository.loginVerificationExpiresAt?.isAfter(DateTime.now()) ??
+            false)) {
+      _expireVerification();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _verificationTimer?.cancel();
     _repository.removeListener(_accountChanged);
     // Cancel immediately, before the route's in-flight result can establish a
     // new identity. Completed sign-ins and the recovery-code screen are no-ops.
@@ -127,23 +189,29 @@ class _AccountAuthenticationScreenState
     super.dispose();
   }
 
-  String _title(AppLocalizations s) => switch (_mode) {
-    _AuthMode.signIn => s.signIn,
-    _AuthMode.signUp => s.signUp,
-    _AuthMode.reset => s.reset,
-  };
+  String _title(AppLocalizations s) => _verifying
+      ? s.verification
+      : switch (_mode) {
+          _AuthMode.signIn => s.signIn,
+          _AuthMode.signUp => s.signUp,
+          _AuthMode.reset => s.reset,
+        };
 
   void _changeMode(
     _AuthMode mode, {
     String Function(AppLocalizations s)? notice,
+    bool cancelPending = false,
   }) {
-    if (_submitting) return;
+    if (_submitting && !cancelPending) return;
+    ++_attempt;
+    unawaited(_repository.cancelAuthentication());
     FocusScope.of(context).unfocus();
     setState(() {
       _clearSecrets();
+      _clearVerification();
+      _submitting = false;
       _form = GlobalKey<FormState>();
       _mode = mode;
-      _factor = SecondFactor.authenticator;
       _unknown = false;
       _error = null;
       _fieldErrors = const {};
@@ -153,7 +221,11 @@ class _AccountAuthenticationScreenState
   }
 
   /// The field a rejected request points at, so its message shows there.
-  static String? _errorField(Object error, _AuthMode mode) {
+  static String? _errorField(
+    Object error,
+    _AuthMode mode, {
+    bool verifying = false,
+  }) {
     if (error is! AccountException || error.uncertain || error.status == 429) {
       return null;
     }
@@ -161,7 +233,8 @@ class _AccountAuthenticationScreenState
       'invalid_username' ||
       'username_unavailable' when mode == _AuthMode.signUp => 'username',
       'password_policy' when mode != _AuthMode.signIn => 'password',
-      'invalid_recovery_code' => 'recovery',
+      'invalid_recovery_code' when mode == _AuthMode.reset => 'recovery',
+      'invalid_totp' when verifying => 'totp',
       _ => null,
     };
   }
@@ -203,32 +276,38 @@ class _AccountAuthenticationScreenState
       _noticeUncertain = false;
     });
     final mode = _mode;
+    final attempt = ++_attempt;
     var showCodes = false;
     try {
       switch (mode) {
         case _AuthMode.signIn:
-          await _repository.login(
-            username: _username.text.trim(),
-            password: _password.text,
-            totp: _factor == SecondFactor.authenticator && _totp.text.isNotEmpty
-                ? _totp.text
-                : null,
-            recoveryCode:
-                _factor == SecondFactor.recovery &&
-                    _recovery.text.trim().isNotEmpty
-                ? _recovery.text.trim()
-                : null,
-          );
-          if (!mounted || _closing) return;
+          if (_verifying) {
+            final work = _repository.verifyLogin(totp: _totp.text);
+            _totp.clear();
+            await work;
+          } else {
+            final work = _repository.login(
+              username: _username.text.trim(),
+              password: _password.text,
+            );
+            _password.clear();
+            await work;
+          }
+          if (!mounted || _closing || attempt != _attempt) return;
+          if (_repository.needsLoginVerification) {
+            _startVerification();
+            return;
+          }
           TextInput.finishAutofillContext();
           _clearSecrets();
+          _clearVerification();
           Navigator.pop(context);
         case _AuthMode.signUp:
           final codes = await _repository.signup(
             username: _username.text.trim(),
             password: _password.text,
           );
-          if (!mounted || _closing) return;
+          if (!mounted || _closing || attempt != _attempt) return;
           TextInput.finishAutofillContext();
           setState(() {
             _clearSecrets();
@@ -242,15 +321,19 @@ class _AccountAuthenticationScreenState
             password: _password.text,
             recoveryCode: _recovery.text.trim(),
           );
-          if (!mounted || _closing) return;
+          if (!mounted || _closing || attempt != _attempt) return;
           _submitting = false;
           _changeMode(_AuthMode.signIn, notice: (s) => s.resetDone);
           _revealMessage();
       }
     } catch (error) {
-      if (!mounted || _closing) return;
+      if (!mounted || _closing || attempt != _attempt) return;
       setState(() {
-        final field = _errorField(error, mode);
+        if (_verifying && !_repository.needsLoginVerification) {
+          _clearVerification();
+          _form = GlobalKey<FormState>();
+        }
+        final field = _errorField(error, mode, verifying: _verifying);
         if (field != null) {
           _fieldErrors = {field: error};
         } else {
@@ -272,7 +355,9 @@ class _AccountAuthenticationScreenState
       });
       _revealMessage();
     } finally {
-      if (mounted && !_closing) setState(() => _submitting = false);
+      if (mounted && !_closing && attempt == _attempt) {
+        setState(() => _submitting = false);
+      }
     }
     if (showCodes && mounted && !_closing) await _presentCodes();
   }
@@ -307,11 +392,13 @@ class _AccountAuthenticationScreenState
         _codesGeneration == account.identityGeneration &&
         account.profile != null;
     return PopScope(
-      canPop: !codesValid,
+      canPop: !codesValid && !_verifying,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _closing = true;
           unawaited(_repository.cancelAuthentication());
+        } else if (_verifying) {
+          _changeMode(_AuthMode.signIn, cancelPending: true);
         }
       },
       child: Scaffold(
@@ -473,50 +560,50 @@ class _AccountAuthenticationScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _heading(_title(s), switch (_mode) {
-              _AuthMode.signIn => s.loginHint,
-              _AuthMode.reset => s.resetHint,
-              _AuthMode.signUp => null,
-            }),
-            username,
-            if (_mode == _AuthMode.reset)
-              AppTextField(
-                fieldKey: const ValueKey('auth-recovery'),
-                controller: _recovery,
-                label: s.recovery,
+            _heading(
+              _title(s),
+              _verifying
+                  ? s.loginVerificationHint
+                  : switch (_mode) {
+                      _AuthMode.signIn => s.loginHint,
+                      _AuthMode.reset => s.resetHint,
+                      _AuthMode.signUp => null,
+                    },
+            ),
+            if (_verifying)
+              AuthenticatorCodeField(
+                controller: _totp,
                 enabled: enabled,
-                secret: true,
-                mono: true,
-                maxLength: 128,
-                errorText: fieldError('recovery'),
-                onChanged: (_) => _fieldChanged('recovery'),
-                validator: (value) =>
-                    value?.trim().isNotEmpty == true ? null : s.fieldRequired,
+                autofocus: true,
+                errorText: fieldError('totp'),
+                onChanged: (_) => _fieldChanged('totp'),
               ),
-            password,
-            if (!signIn) confirmation,
-            if (signIn)
-              SecondFactorFields(
-                factor: _factor,
-                enabled: enabled,
-                totp: _totp,
-                recovery: _recovery,
-                recoveryError: fieldError('recovery'),
-                onRecoveryChanged: (_) => _fieldChanged('recovery'),
-                onFactorChanged: (value) => setState(() {
-                  _factor = value;
-                  _totp.clear();
-                  _recovery.clear();
-                  _fieldErrors = {..._fieldErrors}..remove('recovery');
-                }),
-              ),
+            if (!_verifying) ...[
+              username,
+              if (_mode == _AuthMode.reset)
+                AppTextField(
+                  fieldKey: const ValueKey('auth-recovery'),
+                  controller: _recovery,
+                  label: s.recovery,
+                  enabled: enabled,
+                  secret: true,
+                  mono: true,
+                  maxLength: 128,
+                  errorText: fieldError('recovery'),
+                  onChanged: (_) => _fieldChanged('recovery'),
+                  validator: (value) =>
+                      value?.trim().isNotEmpty == true ? null : s.fieldRequired,
+                ),
+              password,
+              if (!signIn) confirmation,
+            ],
             const SizedBox(height: 6),
             LiquidGlassButton(
               key: const ValueKey('auth-submit'),
               prominent: true,
               loading: _submitting,
               onPressed: _submitting || _unknown ? null : _submit,
-              label: _title(s),
+              label: _verifying ? s.confirm : _title(s),
             ),
             // Revealing a result also brings the way on, such as "Back to
             // sign in" below an unknown outcome, into view.
@@ -602,7 +689,7 @@ class _AccountAuthenticationScreenState
       onPressed: _submitting ? null : () => _changeMode(mode),
       child: Text(label),
     );
-    if (_mode != _AuthMode.signIn) {
+    if (_mode != _AuthMode.signIn || _verifying) {
       return Center(child: link('login', s.backToLogin, _AuthMode.signIn));
     }
     return Column(

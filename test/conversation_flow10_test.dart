@@ -1,7 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
-import 'package:agentkib_remote/conversations/quick_replies.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
@@ -10,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
-import 'support/sheet_actions.dart';
 
 Map<String, Object?> _event(
   String id,
@@ -177,6 +175,12 @@ void main() {
   final failure = find.byKey(const ValueKey('turn-failure'));
   final replies = find.byKey(const ValueKey('quick-replies'));
 
+  void expectNoQuickReplyEntry() {
+    expect(replies, findsNothing);
+    expect(find.byKey(const ValueKey('quick-replies-edit')), findsNothing);
+    expect(find.byKey(const ValueKey('quick-reply-field')), findsNothing);
+  }
+
   testWidgets('a turn seen finishing shows what it did', (tester) async {
     await open(
       tester,
@@ -193,8 +197,8 @@ void main() {
     expect(find.text('−1'), findsOneWidget);
     expect(find.byKey(const ValueKey('turn-archive')), findsOneWidget);
     expect(find.byKey(const ValueKey('turn-changes')), findsOneWidget);
-    // Waiting for the person again: the quick replies come back.
-    expect(replies, findsOneWidget);
+    // A completed turn does not bring the removed shortcut row back.
+    expectNoQuickReplyEntry();
     // The next run takes the card away.
     await report(tester, _live(status: 'running'));
     expect(summary, findsNothing);
@@ -210,7 +214,7 @@ void main() {
       live: _live(outcome: 'succeeded'),
     );
     expect(summary, findsNothing);
-    expect(replies, findsOneWidget);
+    expectNoQuickReplyEntry();
   });
 
   testWidgets('without a reported outcome the turn only ended', (tester) async {
@@ -286,7 +290,10 @@ void main() {
       ),
       'Keep the old runner',
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
+    // Expanding the editor reduces the viewport; bring the fix back into it.
+    await tester.ensureVisible(find.byKey(const ValueKey('turn-failure-fix')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('turn-failure-fix')));
     await tester.pumpAndSettle();
     expect(
@@ -322,12 +329,22 @@ void main() {
     expect(find.byKey(const ValueKey('turn-failure-fix')), findsOneWidget);
   });
 
-  testWidgets('quick replies show only while the conversation waits for the '
-      'person', (tester) async {
+  testWidgets('idle, running and approval states have no shortcut row and keep '
+      'manual drafts editable', (tester) async {
     await open(tester, events: _turn, live: _live());
-    expect(replies, findsOneWidget);
+    expectNoQuickReplyEntry();
+    final field = find.descendant(
+      of: find.byType(ChatComposer),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(field, 'Draft while idle');
+    await tester.pumpAndSettle();
+    expect(composerField(tester).controller!.text, 'Draft while idle');
     await report(tester, _live(status: 'running'));
-    expect(replies, findsNothing);
+    expectNoQuickReplyEntry();
+    expect(composerField(tester).controller!.text, 'Draft while idle');
+    await tester.enterText(field, 'Draft while running');
+    await tester.pumpAndSettle();
     await report(
       tester,
       _live(
@@ -345,17 +362,30 @@ void main() {
         },
       ),
     );
-    expect(replies, findsNothing);
+    expectNoQuickReplyEntry();
+    expect(composerField(tester).controller!.text, 'Draft while running');
+    await tester.enterText(field, 'Draft while approval is pending');
+    await tester.pumpAndSettle();
     await report(tester, _live());
-    expect(replies, findsOneWidget);
+    expectNoQuickReplyEntry();
+    expect(
+      composerField(tester).controller!.text,
+      'Draft while approval is pending',
+    );
+    expect(client.sends, 0);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a read-only device gets no quick replies', (tester) async {
+  testWidgets('a read-only device has no shortcut entry and retains its '
+      'read-only permission boundary', (tester) async {
     await open(tester, events: _turn, live: _live(), device: {'send': false});
-    expect(replies, findsNothing);
+    expectNoQuickReplyEntry();
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(client.sends, 0);
   });
 
-  testWidgets('an operation to verify hides the quick replies', (tester) async {
+  testWidgets('an operation to verify has no shortcut entry and is never '
+      'automatically resent', (tester) async {
     await open(tester, events: _turn, live: _live());
     client.onSend = () async {
       client.pending = [
@@ -377,93 +407,66 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
-    expect(replies, findsNothing);
+    expectNoQuickReplyEntry();
+    expect(client.sends, 1);
   });
 
-  testWidgets('a quick reply fills the draft without sending', (tester) async {
+  testWidgets('removing shortcut entry points does not delete previously saved '
+      'quick-reply preferences', (tester) async {
+    const storageKey = 'quickReplies';
+    const saved = '["Keep local workflow","Run pre-existing tests"]';
+    SharedPreferences.setMockInitialValues({storageKey: saved});
+    final preferences = await SharedPreferences.getInstance();
     await open(tester, events: _turn, live: _live());
-    await tester.tap(find.text('Run the tests first'));
-    await tester.pump();
-    expect(composerField(tester).controller!.text, 'Run the tests first');
-    await tester.tap(find.text('Continue'));
-    await tester.pump();
+    expectNoQuickReplyEntry();
+    expect(find.text('Keep local workflow'), findsNothing);
+    expect(find.text('Run pre-existing tests'), findsNothing);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'Typed directly into the composer',
+    );
+    await tester.pumpAndSettle();
+    await report(tester, _live(status: 'running'));
+    await report(tester, _live());
+    expectNoQuickReplyEntry();
     expect(
       composerField(tester).controller!.text,
-      'Run the tests first\nContinue',
+      'Typed directly into the composer',
     );
     expect(client.sends, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await preferences.reload();
+    expect(preferences.getString(storageKey), saved);
   });
 
-  testWidgets('the editor adds, removes and restores, and keeps the list', (
-    tester,
-  ) async {
-    await open(tester, events: _turn, live: _live());
-    await tester.tap(find.byKey(const ValueKey('quick-replies-edit')));
-    await tester.pumpAndSettle();
-    expect(find.text('Quick replies'), findsWidgets);
-    await tester.tap(find.byTooltip('Remove Continue'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Add quick reply'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('quick-reply-field')),
-      'Commit the change',
-    );
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-    await tapSheetAction(tester, 'quick-replies-done');
-    await tester.pumpAndSettle();
-    expect(find.text('Continue'), findsNothing);
-    expect(find.text('Commit the change'), findsOneWidget);
-    final saved = await SharedPreferences.getInstance();
-    expect(saved.getString(QuickReplies.storageKey), contains('Commit'));
-
-    // A new store reads the same list back.
-    final store = QuickReplies();
-    await store.initialize();
-    expect(store.customized, isTrue);
-    expect(store.items(lookupAppLocalizations(const Locale('en'))), [
-      'Run the tests first',
-      'Explain this change',
-      'Summarize progress so far',
-      'Commit the change',
-    ]);
-
-    await tester.tap(find.byKey(const ValueKey('quick-replies-edit')));
-    await tester.pumpAndSettle();
-    await tapSheetAction(tester, 'quick-replies-restore');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Confirm'));
-    await tester.pumpAndSettle();
-    await tapSheetAction(tester, 'quick-replies-done');
-    await tester.pumpAndSettle();
-    expect(find.text('Continue'), findsOneWidget);
-    expect(find.text('Commit the change'), findsNothing);
-    expect(saved.getString(QuickReplies.storageKey), isNull);
-  });
-
-  testWidgets('the failure card and quick replies fit 320 points at 1.8x '
-      'text', (tester) async {
-    await open(
-      tester,
-      events: [
-        ..._turn.take(1),
-        _event(
-          'f',
-          'tool-summary',
-          tool: 'exec_command',
-          status: 'failed',
-          content: 'error: a long line of output that keeps going and going',
-        ),
-      ],
-      live: _live(),
-      size: const Size(320, 640),
-      textScale: 1.8,
-    );
-    await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
-    expect(replies, findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'the failure card fits 320 points at 1.8x text without a shortcut '
+    'row',
+    (tester) async {
+      await open(
+        tester,
+        events: [
+          ..._turn.take(1),
+          _event(
+            'f',
+            'tool-summary',
+            tool: 'exec_command',
+            status: 'failed',
+            content: 'error: a long line of output that keeps going and going',
+          ),
+        ],
+        live: _live(),
+        size: const Size(320, 640),
+        textScale: 1.8,
+      );
+      await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
+      expectNoQuickReplyEntry();
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('the summary card fits 320 points at 1.8x text', (tester) async {
     await open(

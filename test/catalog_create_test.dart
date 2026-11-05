@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/sheet_actions.dart';
 
 class _CreateClient extends FakeHostClient {
   _CreateClient(super.connection) {
@@ -21,6 +22,10 @@ class _CreateClient extends FakeHostClient {
 
   final creates = <Map<String, Object?>>[];
   bool created = false;
+  String createdAgent = 'codex';
+
+  /// What the computer says about starting a DeepSeek Harness conversation.
+  Map<String, Object?> dshOptions = {'available': true};
 
   LiveState _live(String id) =>
       LiveState.fromJson({...idleLive().json, 'sessionId': id});
@@ -44,7 +49,7 @@ class _CreateClient extends FakeHostClient {
         {
           'id': 'new-session',
           'workspace_id': 'workspace-test',
-          'agent': 'codex',
+          'agent': createdAgent,
           'title': 'New conversation',
           'availability': 'readable',
         },
@@ -61,13 +66,17 @@ class _CreateClient extends FakeHostClient {
         'workspaces': [
           {'id': 'workspace-test', 'name': 'Synthetic'},
         ],
-        'models': [
-          {
-            'id': 'model-a',
-            'name': 'Model A',
-            'efforts': ['low', 'high'],
-          },
-        ],
+        // A new DeepSeek Harness session takes no model or permission here.
+        if (agent == 'deepseek-harness')
+          ...dshOptions
+        else
+          'models': [
+            {
+              'id': 'model-a',
+              'name': 'Model A',
+              'efforts': ['low', 'high'],
+            },
+          ],
       });
 
   @override
@@ -91,6 +100,7 @@ class _CreateClient extends FakeHostClient {
       'model': model,
     });
     created = true;
+    createdAgent = agent;
     return ControlResult.fromJson({
       'accepted': true,
       'sessionId': 'new-session',
@@ -98,41 +108,47 @@ class _CreateClient extends FakeHostClient {
   }
 }
 
+/// Opens the new-conversation sheet of a synthetic computer named Studio.
+Future<_CreateClient> _openCreateSheet(WidgetTester tester) async {
+  late _CreateClient client;
+  final secrets = MemorySecrets();
+  final host = HostRepository(
+    secrets,
+    clientFactory: (connection, _, _) => client = _CreateClient(connection),
+  );
+  await host.connect('https://synthetic.example.test', name: 'Studio');
+  final preferences = Preferences()
+    ..locale = const Locale('en')
+    ..reduceTransparency = true
+    ..reduceMotion = true;
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        secretStoreProvider.overrideWithValue(secrets),
+        preferencesProvider.overrideWith((_) => preferences),
+        hostProvider.overrideWith((_) => host),
+      ],
+      child: const AgentKibApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.descendant(
+      of: find.byType(LiquidGlassTabBar),
+      matching: find.text('Conversations'),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('catalog-create')));
+  await tester.pumpAndSettle();
+  return client;
+}
+
 void main() {
   testWidgets(
     'a new conversation is created first, then opened with its message',
     (tester) async {
-      late _CreateClient client;
-      final secrets = MemorySecrets();
-      final host = HostRepository(
-        secrets,
-        clientFactory: (connection, _, _) => client = _CreateClient(connection),
-      );
-      await host.connect('https://synthetic.example.test', name: 'Studio');
-      final preferences = Preferences()
-        ..locale = const Locale('en')
-        ..reduceTransparency = true
-        ..reduceMotion = true;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            secretStoreProvider.overrideWithValue(secrets),
-            preferencesProvider.overrideWith((_) => preferences),
-            hostProvider.overrideWith((_) => host),
-          ],
-          child: const AgentKibApp(),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(LiquidGlassTabBar),
-          matching: find.text('Conversations'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('catalog-create')));
-      await tester.pumpAndSettle();
+      final client = await _openCreateSheet(tester);
       // The only workspace is chosen; the computer is the current one.
       expect(find.text('Synthetic'), findsWidgets);
       expect(find.text('Studio'), findsWidgets);
@@ -160,6 +176,53 @@ void main() {
       client.readyFor('new-session');
       await tester.pumpAndSettle();
       expect(client.sends, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a DeepSeek Harness conversation starts in the one running, and says why not',
+    (tester) async {
+      final client = await _openCreateSheet(tester);
+      client.dshOptions = {
+        'available': false,
+        'reason': 'dsh-create-ambiguous',
+      };
+      await tester.tap(find.text('DeepSeek Harness'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'More than one DeepSeek Harness is running\n'
+          'Start the conversation in the one you want; it shows up here',
+        ),
+        findsOneWidget,
+      );
+      // Nothing to choose beyond the workspace.
+      expect(find.byKey(const ValueKey('create-advanced')), findsNothing);
+      expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      client.dshOptions = {'available': true};
+      await tester.tap(find.byKey(const ValueKey('catalog-create')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DeepSeek Harness'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(client.creates, [
+        {
+          'operation': 'create',
+          'agent': 'deepseek-harness',
+          'workspaceId': 'workspace-test',
+          'model': null,
+        },
+      ]);
+      final screen = tester.widget<ConversationScreen>(
+        find.byType(ConversationScreen),
+      );
+      expect(screen.session.id, 'new-session');
+      expect(screen.session.agent, 'deepseek-harness');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

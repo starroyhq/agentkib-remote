@@ -560,8 +560,22 @@ class _CreateSheet extends StatefulWidget {
   State<_CreateSheet> createState() => _CreateSheetState();
 }
 
+/// Why [agent] cannot start a conversation now, in words where the
+/// computer's reason has them.
+String _createUnavailable(AppLocalizations s, String agent, String? reason) {
+  final name = agentName(agent);
+  return switch (reason) {
+    'dsh-runtime-offline' =>
+      '${s.agentNotConnected(name)}\n${s.openAgentOnComputer(name)}',
+    'dsh-create-ambiguous' =>
+      '${s.agentAmbiguous(name)}\n${s.startInOneOfThem}',
+    null || 'unsupported_host' => s.unsupported,
+    final other => other,
+  };
+}
+
 class _CreateSheetState extends State<_CreateSheet> {
-  static const _agents = ['codex', 'claude-code'];
+  static const _agents = ['codex', 'claude-code', 'deepseek-harness'];
   String agent = 'codex';
   String? workspace, model, effort, permission;
   bool advanced = false;
@@ -599,7 +613,11 @@ class _CreateSheetState extends State<_CreateSheet> {
       final options = snapshot.data ?? cached;
       final reading =
           snapshot.connectionState != ConnectionState.done && options == null;
-      final failed = snapshot.hasError && options == null;
+      // AgentKib on a computer older than the agent does not know it.
+      final unknownAgent =
+          snapshot.error is ApiException &&
+          (snapshot.error! as ApiException).code == 'invalid_agent';
+      final failed = snapshot.hasError && options == null && !unknownAgent;
       final available = options?.available == true;
       final workspaces = options?.workspaces ?? const <WorkspaceSummary>[];
       final chosenWorkspace =
@@ -731,7 +749,11 @@ class _CreateSheetState extends State<_CreateSheet> {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                options?.reason ?? s.unsupported,
+                _createUnavailable(
+                  s,
+                  agent,
+                  unknownAgent ? null : options?.reason,
+                ),
                 style: AppText.rowSubtitle.copyWith(
                   color: colors.textSecondary,
                 ),
@@ -776,58 +798,64 @@ class _CreateSheetState extends State<_CreateSheet> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          AppGroup(
-            children: [
-              SettingsRow(
-                key: const ValueKey('create-advanced'),
-                icon: Icons.tune,
-                label: s.advancedSettings,
-                value: summary.isEmpty ? s.inherit : summary.join(' · '),
-                chevron: true,
-                onTap: available
-                    ? () => setState(() => advanced = !advanced)
-                    : null,
-              ),
-              if (advanced && available) ...[
-                AppPickerRow<String>(
-                  label: s.model,
-                  value: model ?? '',
-                  choices: {
-                    '': s.inherit,
-                    for (final v in options!.models) v.id: v.name,
-                  },
-                  onChanged: (v) => setState(() {
-                    model = v.isEmpty ? null : v;
-                    effort = null;
-                  }),
+          // Codex always takes a model; another agent only shows what the
+          // computer offers to choose (DeepSeek Harness offers nothing here).
+          if (agent == 'codex' ||
+              (options?.models.isNotEmpty ?? false) ||
+              permissions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            AppGroup(
+              children: [
+                SettingsRow(
+                  key: const ValueKey('create-advanced'),
+                  icon: Icons.tune,
+                  label: s.advancedSettings,
+                  value: summary.isEmpty ? s.inherit : summary.join(' · '),
+                  chevron: true,
+                  onTap: available
+                      ? () => setState(() => advanced = !advanced)
+                      : null,
                 ),
-                if (efforts.isNotEmpty)
+                if (advanced && available) ...[
                   AppPickerRow<String>(
-                    key: ValueKey('create-effort:$model'),
-                    label: s.effort,
-                    value: effort ?? '',
+                    label: s.model,
+                    value: model ?? '',
                     choices: {
                       '': s.inherit,
-                      for (final v in efforts) v: s.effortLabel(v),
+                      for (final v in options!.models) v.id: v.name,
                     },
-                    onChanged: (v) =>
-                        setState(() => effort = v.isEmpty ? null : v),
+                    onChanged: (v) => setState(() {
+                      model = v.isEmpty ? null : v;
+                      effort = null;
+                    }),
                   ),
-                if (permissions.isNotEmpty)
-                  AppPickerRow<String>(
-                    label: s.permission,
-                    value: permission ?? '',
-                    choices: {
-                      '': s.inherit,
-                      for (final v in permissions) v.id: v.name,
-                    },
-                    onChanged: (v) =>
-                        setState(() => permission = v.isEmpty ? null : v),
-                  ),
+                  if (efforts.isNotEmpty)
+                    AppPickerRow<String>(
+                      key: ValueKey('create-effort:$model'),
+                      label: s.effort,
+                      value: effort ?? '',
+                      choices: {
+                        '': s.inherit,
+                        for (final v in efforts) v: s.effortLabel(v),
+                      },
+                      onChanged: (v) =>
+                          setState(() => effort = v.isEmpty ? null : v),
+                    ),
+                  if (permissions.isNotEmpty)
+                    AppPickerRow<String>(
+                      label: s.permission,
+                      value: permission ?? '',
+                      choices: {
+                        '': s.inherit,
+                        for (final v in permissions) v.id: v.name,
+                      },
+                      onChanged: (v) =>
+                          setState(() => permission = v.isEmpty ? null : v),
+                    ),
+                ],
               ],
-            ],
-          ),
+            ),
+          ],
           const SizedBox(height: 8),
         ],
       );

@@ -202,33 +202,207 @@ void main() {
     expect(find.byType(AccountAuthenticationScreen), findsNothing);
   });
 
-  testWidgets(
-    'factor choice clears the other code and sends only the chosen factor',
-    (tester) async {
-      Map<String, Object?>? sent;
-      await _mount(
-        tester,
-        handler: (request) {
-          sent = Map<String, Object?>.from(jsonDecode(request.body) as Map);
-          return _response(_tokens());
-        },
-      );
-      await _credentials(tester);
-      await _enter(tester, 'totp', '123456');
-      final recovery = find.descendant(
-        of: _key('factor'),
-        matching: find.text('Recovery code'),
-      );
-      await tester.ensureVisible(recovery);
-      await tester.tap(recovery);
-      await tester.pumpAndSettle();
-      expect(_key('totp'), findsNothing);
-      await _enter(tester, 'recovery', 'unused recovery code');
-      await _tap(tester, 'submit');
-      expect(sent?['recoveryCode'], 'unused recovery code');
-      expect(sent?.containsKey('totp'), isFalse);
-    },
-  );
+  testWidgets('TOTP appears only after the password is verified', (
+    tester,
+  ) async {
+    final requests = <Map<String, Object?>>[];
+    final repository = await _mount(
+      tester,
+      handler: (request) {
+        final sent = Map<String, Object?>.from(jsonDecode(request.body) as Map);
+        requests.add(sent);
+        if (requests.length == 1) {
+          return _response({
+            'requiresTotp': true,
+            'challengeToken': 'c' * 43,
+            'expiresIn': 300,
+          });
+        }
+        return _response(_tokens());
+      },
+    );
+    expect(_key('totp'), findsNothing);
+    expect(_key('recovery'), findsNothing);
+    expect(_key('factor'), findsNothing);
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    expect(repository.profile, isNull);
+    expect(_key('password'), findsNothing);
+    expect(_key('username'), findsNothing);
+    expect(_key('recovery'), findsNothing);
+    expect(_key('totp'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(
+            find.descendant(of: _key('totp'), matching: find.byType(TextField)),
+          )
+          .autofocus,
+      isTrue,
+    );
+    expect(requests.single.keys.toSet(), {'clientId', 'username', 'password'});
+    await _enter(tester, 'totp', '123456');
+    await _tap(tester, 'submit');
+    expect(requests.last, {
+      'clientId': _config.clientId,
+      'challengeToken': 'c' * 43,
+      'totp': '123456',
+    });
+    expect(repository.profile, isNotNull);
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+  });
+
+  testWidgets('an unexpected factor error cannot silently reveal step two', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      handler: (_) => _response({'error': 'invalid_totp'}, 401),
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    expect(_key('totp'), findsNothing);
+    expect(_key('password'), findsOneWidget);
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).totpRejected),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('wrong TOTP stays on step two and only a new action retries', (
+    tester,
+  ) async {
+    var calls = 0;
+    await _mount(
+      tester,
+      handler: (_) {
+        ++calls;
+        return calls == 1
+            ? _response({
+                'requiresTotp': true,
+                'challengeToken': 'c' * 43,
+                'expiresIn': 300,
+              })
+            : calls == 2
+            ? _response({'error': 'invalid_totp'}, 401)
+            : _response(_tokens());
+      },
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    await _enter(tester, 'totp', '123456');
+    await _tap(tester, 'submit');
+    expect(_key('totp'), findsOneWidget);
+    expect(
+      tester.widget<TextFormField>(_key('totp')).controller!.text,
+      isEmpty,
+    );
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).totpRejected),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+    expect(calls, 2);
+    await _enter(tester, 'totp', '654321');
+    await _tap(tester, 'submit');
+    expect(calls, 3);
+    expect(find.byType(AccountAuthenticationScreen), findsNothing);
+  });
+
+  testWidgets('back from TOTP discards proof and cannot reuse the password', (
+    tester,
+  ) async {
+    var calls = 0;
+    final repository = await _mount(
+      tester,
+      handler: (_) {
+        ++calls;
+        return _response({
+          'requiresTotp': true,
+          'challengeToken': 'c' * 43,
+          'expiresIn': 300,
+        });
+      },
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_key('totp'), findsNothing);
+    expect(repository.needsLoginVerification, isFalse);
+    expect(
+      tester.widget<TextFormField>(_key('password')).controller!.text,
+      isEmpty,
+    );
+    await _tap(tester, 'submit');
+    expect(calls, 1);
+    await _tap(tester, 'mode-reset');
+    expect(_key('recovery'), findsOneWidget);
+  });
+
+  testWidgets('unknown TOTP completion withdraws proof without replay', (
+    tester,
+  ) async {
+    var calls = 0;
+    final repository = await _mount(
+      tester,
+      handler: (_) {
+        ++calls;
+        if (calls == 1) {
+          return _response({
+            'requiresTotp': true,
+            'challengeToken': 'c' * 43,
+            'expiresIn': 300,
+          });
+        }
+        throw http.ClientException('synthetic lost completion');
+      },
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    await _enter(tester, 'totp', '123456');
+    await _tap(tester, 'submit');
+    expect(repository.needsLoginVerification, isFalse);
+    expect(_key('totp'), findsNothing);
+    expect(_key('password'), findsOneWidget);
+    expect(
+      tester.widget<TextFormField>(_key('password')).controller!.text,
+      isEmpty,
+    );
+    expect(
+      find.text(lookupAppLocalizations(const Locale('en')).loginUnknown),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 10));
+    expect(calls, 2);
+    expect(repository.profile, isNull);
+  });
+
+  testWidgets('expired TOTP returns to the first step and clears the code', (
+    tester,
+  ) async {
+    final repository = await _mount(
+      tester,
+      handler: (_) => _response({
+        'requiresTotp': true,
+        'challengeToken': 'c' * 43,
+        'expiresIn': 300,
+      }),
+    );
+    await _credentials(tester);
+    await _tap(tester, 'submit');
+    await _enter(tester, 'totp', '123456');
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    expect(repository.needsLoginVerification, isFalse);
+    expect(_key('totp'), findsNothing);
+    expect(_key('password'), findsOneWidget);
+    expect(
+      find.text(
+        lookupAppLocalizations(const Locale('en')).loginVerificationExpired,
+      ),
+      findsOneWidget,
+    );
+  });
 
   testWidgets(
     'pending login dispatches once and back cancels its late result',
@@ -603,7 +777,16 @@ void main() {
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-          await _mount(tester, locale: locale, theme: theme);
+          await _mount(
+            tester,
+            locale: locale,
+            theme: theme,
+            handler: (_) => _response({
+              'requiresTotp': true,
+              'challengeToken': 'c' * 43,
+              'expiresIn': 300,
+            }),
+          );
           await _credentials(tester);
           final passwordField = tester.widget<TextField>(
             find.descendant(
@@ -621,6 +804,17 @@ void main() {
             lessThanOrEqualTo(534),
           );
           expect(tester.takeException(), isNull);
+          await _tap(tester, 'submit');
+          expect(_key('totp'), findsOneWidget);
+          expect(_key('recovery'), findsNothing);
+          expect(_key('password'), findsNothing);
+          await tester.ensureVisible(_key('submit'));
+          expect(
+            tester.getBottomLeft(_key('submit')).dy,
+            lessThanOrEqualTo(534),
+          );
+          expect(tester.takeException(), isNull);
+          await _tap(tester, 'mode-login');
           tester.view.resetViewInsets();
           await tester.pumpAndSettle();
           await _tap(tester, 'mode-signup');

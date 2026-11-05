@@ -156,6 +156,11 @@ Future<void> _verify(WidgetTester tester) async {
   await tester.ensureVisible(password);
   await tester.pumpAndSettle();
   await tester.enterText(password, _password);
+  final totp = _key('reauth-totp');
+  if (totp.evaluate().isNotEmpty) {
+    await tester.ensureVisible(totp);
+    await tester.enterText(totp, '123456');
+  }
   await tapSheetAction(tester, 'reauth-confirm');
   await tester.pumpAndSettle();
 }
@@ -426,7 +431,7 @@ void main() {
     },
   );
 
-  testWidgets('verifying the account sends only the chosen second factor', (
+  testWidgets('verifying an account with 2FA requires TOTP without recovery', (
     tester,
   ) async {
     final account = _Account(totp: true);
@@ -447,21 +452,14 @@ void main() {
     expect(account.reauths, isEmpty);
     await tester.enterText(_key('reauth-password'), _password);
     await tester.enterText(_key('reauth-totp'), '123456');
-    await tester.tap(
-      find.descendant(
-        of: _key('reauth-factor'),
-        matching: find.text(_en.recovery),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(_key('reauth-totp'), findsNothing);
-    await tester.enterText(_key('reauth-recovery'), 'c' * 32);
+    expect(_key('reauth-factor'), findsNothing);
+    expect(_key('reauth-recovery'), findsNothing);
     await tapSheetAction(tester, 'reauth-confirm');
     await tester.pumpAndSettle();
     expect(account.reauths.single, {
       'password': _password,
-      'totp': null,
-      'recoveryCode': 'c' * 32,
+      'totp': '123456',
+      'recoveryCode': null,
     });
     expect(verified, isTrue);
   });

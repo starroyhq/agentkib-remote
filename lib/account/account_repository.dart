@@ -26,6 +26,13 @@ class NativeAuthConfig {
   final bool signupEnabled;
 }
 
+class _LoginVerification {
+  const _LoginVerification(this.token, this.expiresAt, this.generation);
+  final String token;
+  final DateTime expiresAt;
+  final int generation;
+}
+
 class AccountProfile {
   const AccountProfile({
     required this.id,
@@ -148,6 +155,9 @@ class AccountRepository extends ChangeNotifier {
   int _sessionGeneration = 0;
   int _operationTicket = 0;
   int? _authenticationGeneration;
+  _LoginVerification? _loginVerification;
+  bool get needsLoginVerification => _loginVerification != null;
+  DateTime? get loginVerificationExpiresAt => _loginVerification?.expiresAt;
   List<AccountDevice> _devices = const [];
   bool hasDeviceDirectory = false;
   int _deviceRead = 0;
@@ -282,10 +292,8 @@ class AccountRepository extends ChangeNotifier {
     String? totp,
     String? recoveryCode,
   }) => _authenticate((generation) async {
-    if (totp != null &&
-        totp.isNotEmpty &&
-        recoveryCode != null &&
-        recoveryCode.isNotEmpty) {
+    // Recovery codes only reset a forgotten password; they cannot replace TOTP.
+    if (recoveryCode != null) {
       throw const AccountException('invalid_credentials');
     }
     final data = await _nativeRequest(
@@ -296,11 +304,74 @@ class AccountRepository extends ChangeNotifier {
         'username': username,
         'password': password,
         if (totp != null && totp.isNotEmpty) 'totp': totp,
-        if (recoveryCode != null && recoveryCode.isNotEmpty)
-          'recoveryCode': recoveryCode,
       },
     );
+    _checkIdentity(generation);
+    if (data['requiresTotp'] == true) {
+      final challenge = data['challengeToken'], expires = data['expiresIn'];
+      if (challenge is! String ||
+          !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(challenge) ||
+          expires is! int ||
+          expires < 1 ||
+          expires > 300 ||
+          data.containsKey('accessToken') ||
+          data.containsKey('refreshToken') ||
+          data.containsKey('account')) {
+        throw const AccountException('response_unknown', uncertain: true);
+      }
+      _loginVerification = _LoginVerification(
+        challenge,
+        DateTime.now().add(Duration(seconds: expires)),
+        generation,
+      );
+      return;
+    }
     await _acceptAuthenticationTokens(data, generation);
+  });
+
+  /// Completes a password-verified login without retaining or sending the
+  /// password again. A lost response withdraws this one-time proof.
+  Future<void> verifyLogin({required String totp}) => _run(() async {
+    final verification = _loginVerification;
+    final generation = _generation;
+    if (verification == null ||
+        verification.generation != generation ||
+        !verification.expiresAt.isAfter(DateTime.now()) ||
+        profile != null) {
+      _loginVerification = null;
+      throw const AccountException('login_challenge_expired', status: 401);
+    }
+    _authenticationGeneration = generation;
+    try {
+      final data = await _nativeRequest(
+        'POST',
+        '/v1/auth/native/login',
+        body: {
+          'clientId': config.clientId,
+          'challengeToken': verification.token,
+          'totp': totp,
+        },
+      );
+      _checkIdentity(generation);
+      if (!identical(_loginVerification, verification)) {
+        throw const AccountException('identity_changed');
+      }
+      _loginVerification = null;
+      await _acceptAuthenticationTokens(data, generation);
+    } catch (error) {
+      if (generation == _generation &&
+          identical(_loginVerification, verification) &&
+          !(error is AccountException &&
+              !error.uncertain &&
+              (error.code == 'invalid_totp' || error.status == 429))) {
+        _loginVerification = null;
+      }
+      rethrow;
+    } finally {
+      if (_authenticationGeneration == generation) {
+        _authenticationGeneration = null;
+      }
+    }
   });
 
   Future<List<String>> signup({
@@ -368,6 +439,7 @@ class AccountRepository extends ChangeNotifier {
         if (_accessToken != null || _refreshToken != null || profile != null) {
           throw const AccountException('account_already_signed_in');
         }
+        _loginVerification = null;
         final generation = ++_generation;
         _authenticationGeneration = generation;
         try {
@@ -382,9 +454,13 @@ class AccountRepository extends ChangeNotifier {
   /// Discard an unfinished authentication only. An accepted login (including a
   /// signup whose recovery codes are being shown) is retained on route disposal.
   Future<void> cancelAuthentication() async {
-    if (_authenticationGeneration == null || profile != null) return;
+    if ((_authenticationGeneration == null && _loginVerification == null) ||
+        profile != null) {
+      return;
+    }
     ++_generation;
     _authenticationGeneration = null;
+    _loginVerification = null;
     ++_operationTicket;
     busy = false;
     error = null;
@@ -642,12 +718,13 @@ class AccountRepository extends ChangeNotifier {
     String? totp,
     String? recoveryCode,
   }) async {
+    if (recoveryCode != null) {
+      throw const AccountException('invalid_credentials');
+    }
     final generation = _generation;
     final result = await mutate('/v1/auth/reauth', {
       'password': password,
       if (totp != null && totp.isNotEmpty) 'totp': totp,
-      if (recoveryCode != null && recoveryCode.isNotEmpty)
-        'recoveryCode': recoveryCode,
     });
     _checkIdentity(generation);
     if (result['ok'] != true) {
@@ -657,7 +734,7 @@ class AccountRepository extends ChangeNotifier {
       throw const AccountException('response_unknown', uncertain: true);
     }
     if (result['loginRequired'] == true) {
-      // A recovery code ended every login of the account, this one included.
+      // Older services can explicitly require a new sign-in after verification.
       await _clear(definite: true);
       return false;
     }
@@ -929,6 +1006,7 @@ class AccountRepository extends ChangeNotifier {
     ++_sessionGeneration;
     _accessToken = null;
     _refreshToken = null;
+    _loginVerification = null;
     profile = null;
     _devices = const [];
     hasDeviceDirectory = false;
@@ -970,6 +1048,7 @@ class AccountRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _loginVerification = null;
     ++_generation;
     _client.close();
     unawaited(_endings.close());

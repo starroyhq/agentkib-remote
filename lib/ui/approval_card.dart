@@ -106,6 +106,7 @@ class ApprovalCard extends StatelessWidget {
     this.agent,
     this.statusLabel,
     this.supported = true,
+    this.unsupportedText,
     this.showRequest = false,
     this.onMoreOptions,
     this.explanation,
@@ -127,6 +128,10 @@ class ApprovalCard extends StatelessWidget {
   /// False when the app cannot render this request's decisions; the card
   /// then explains that instead of offering buttons.
   final bool supported;
+
+  /// Where to answer instead, such as the agent's own app; defaults to the
+  /// host not supporting the request.
+  final String? unsupportedText;
 
   /// Shows the complete request below the summary.
   final bool showRequest;
@@ -286,7 +291,7 @@ class ApprovalCard extends StatelessWidget {
             const SizedBox(height: 10),
             if (!supported)
               Text(
-                s.unsupported,
+                unsupportedText ?? s.unsupported,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
                 ),

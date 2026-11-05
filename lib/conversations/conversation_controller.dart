@@ -56,12 +56,28 @@ class ConversationController extends ChangeNotifier {
        _bootId = host.access?.bootId,
        _deviceId = host.access?.device?.id,
        _routeRecovery = host.routeRecovery,
-       _historyScope = host.access?.historySearchScope {
+       _historyScope = host.access?.historySearchScope,
+       _openedCatalogTitle = _catalogTitleOf(host, session) {
     host.addListener(_hostChanged);
   }
   final HostRepository host;
   final SessionSummary session;
   final bool loadHistory, watch;
+
+  /// The title the conversation opened with, until the catalog's title for it
+  /// changes; then the catalog's, so a rename made here or elsewhere shows at
+  /// once.
+  String get title {
+    final now = _catalogTitleOf(host, session);
+    return now != null && now != _openedCatalogTitle ? now : session.title;
+  }
+
+  final String? _openedCatalogTitle;
+  static String? _catalogTitleOf(HostRepository host, SessionSummary session) =>
+      host.catalog?.sessions
+          .where((item) => item.id == session.id)
+          .firstOrNull
+          ?.title;
   final AgentKibClient client;
   final int hostGeneration;
   final String? _bootId, _deviceId;
@@ -77,8 +93,12 @@ class ConversationController extends ChangeNotifier {
   /// malformed optional fields; none of those getters may escape into build.
   SessionSettings? get effectiveSettings {
     if (!valid || live == null) return null;
+    // Whether the live state carries settings at all; a malformed value does.
+    var carried = true;
     try {
-      final embedded = _projectSettings(live!.settings);
+      final value = live!.settings;
+      carried = value != null;
+      final embedded = _projectSettings(value);
       if (embedded != null) return embedded;
     } on FormatException {
       // A malformed optional live projection cannot hide a valid HTTP read.
@@ -86,7 +106,12 @@ class ConversationController extends ChangeNotifier {
       // Treat unknown wire shapes as unavailable, never as writable defaults.
     }
     try {
-      return _projectSettings(settings);
+      // Settings cannot change while a turn runs, so for an agent whose live
+      // state carries none the last read still names the model.
+      return _projectSettings(
+        settings,
+        duringTurn: !carried && live!.status != 'idle',
+      );
     } on FormatException {
       return null;
     } on TypeError {
@@ -94,10 +119,15 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  SessionSettings? _projectSettings(SessionSettings? value) {
+  SessionSettings? _projectSettings(
+    SessionSettings? value, {
+    bool duringTurn = false,
+  }) {
+    final revision = live?.revision;
     if (value == null ||
         value.sessionId != session.id ||
-        value.revision != live?.revision) {
+        (value.revision != revision &&
+            !(duringTurn && revision != null && value.revision < revision))) {
       return null;
     }
     final current = value.current;
@@ -105,7 +135,10 @@ class ConversationController extends ChangeNotifier {
       'sessionId': value.sessionId,
       'revision': value.revision,
       'available': value.available,
-      'applicationStatus': value.applicationStatus,
+      // Whether a pending choice took effect with the turn is known after it.
+      'applicationStatus': value.revision == revision
+          ? value.applicationStatus
+          : null,
       'current': {'modelId': current.modelId, 'effort': current.effort},
     });
   }
@@ -157,6 +190,11 @@ class ConversationController extends ChangeNotifier {
   final readingPosition = ConversationReadingPosition();
   final invalidAttachmentIds = <String>{};
   bool _initialized = false;
+  bool _controlsInitialized = false;
+  int _liveDelivery = 0;
+
+  /// How many times the computer said this conversation's queue changed.
+  int queueChanges = 0;
   List<PendingControl> pending = [];
   List<UploadedAttachment> attachments = [];
   List<HistoryReference> references = [];
@@ -238,7 +276,9 @@ class ConversationController extends ChangeNotifier {
     if (live?.questions.isNotEmpty == true) {
       return ComposerAvailability.awaitingAnswer;
     }
-    if (live != null && live?.status != 'idle') {
+    // `unsupported` means the conversation cannot be continued here now, such
+    // as when its DeepSeek Harness is not running; nothing runs.
+    if (live != null && !{'idle', 'unsupported'}.contains(live?.status)) {
       return ComposerAvailability.running;
     }
     return canSend
@@ -253,7 +293,7 @@ class ConversationController extends ChangeNotifier {
     if (operation == 'send') return canSend;
     if (!{'steer', 'queue-add'}.contains(operation) ||
         !canControl ||
-        !['codex', 'claude-code'].contains(session.agent) ||
+        !AgentKibClient.controlledAgents.contains(session.agent) ||
         host.access?.device?.advancedControl != true ||
         capabilities?.sessionId != session.id ||
         capabilities?.allows(operation) != true) {
@@ -337,6 +377,7 @@ class ConversationController extends ChangeNotifier {
   bool get canControl =>
       valid &&
       !_suspended &&
+      _controlsInitialized &&
       connected &&
       client.routeState != ConnectionRouteState.recovering &&
       !acting &&
@@ -360,6 +401,7 @@ class ConversationController extends ChangeNotifier {
   bool get canUpload =>
       valid &&
       !_suspended &&
+      (!client.supportsControl || _controlsInitialized) &&
       (!client.supportsControl || connected) &&
       client.routeState != ConnectionRouteState.recovering &&
       !acting &&
@@ -418,6 +460,7 @@ class ConversationController extends ChangeNotifier {
     _draftText = '';
     acknowledgedDraft = null;
     streamText = '';
+    _controlsInitialized = false;
     connected = loading = loadingMore = acting = resolvingReferences = false;
     error = 'hostChanged';
   }
@@ -467,6 +510,7 @@ class ConversationController extends ChangeNotifier {
     _historyReloadFlight = null;
     ++_capabilityEpoch;
     loading = true;
+    _controlsInitialized = false;
     error = null;
     connected = false;
     if (!preserveLive) {
@@ -480,66 +524,90 @@ class ConversationController extends ChangeNotifier {
     await previous?.cancel();
     try {
       if (!_current(epoch)) return;
-      if (loadHistory) {
-        final page = await client.events(session.id);
-        if (!_current(epoch)) return;
-        history.mergePage(page);
+      if (watch && client.supportsControl) {
+        _subscription = client
+            .watchSession(session.id)
+            .listen(
+              (update) {
+                if (_current(epoch)) _onUpdate(update);
+              },
+              onError: (Object e) {
+                if (_current(epoch)) {
+                  error = e;
+                  connected = false;
+                  _changed();
+                }
+              },
+              onDone: () {
+                if (_current(epoch)) {
+                  host.synchronizeAccess();
+                  connected = false;
+                  _changed();
+                }
+              },
+            );
       }
-      if (!client.supportsControl) return;
-      final nextLive = await client.live(session.id);
+      // Start observation before independent HTTP baselines. A slow history or
+      // receipt read must not hold back text already produced by the computer.
+      final liveDelivery = _liveDelivery;
+      final pageEpoch = history.generation;
+      final capabilityEpoch = _capabilityEpoch;
+      await Future.wait<void>([
+        if (loadHistory)
+          () async {
+            final page = await client.events(session.id);
+            if (!_current(epoch)) return;
+            history.mergePage(page, generation: pageEpoch);
+            _changed();
+          }(),
+        if (client.supportsControl)
+          () async {
+            final next = await client.live(session.id);
+            if (!_current(epoch)) return;
+            if (next.sessionId != session.id) {
+              throw const ApiException('session_mismatch');
+            }
+            // A stream epoch can reset the native revision. Delivery order, not
+            // numeric max(revision), decides whether this HTTP baseline is stale.
+            if (liveDelivery == _liveDelivery) {
+              live = next;
+              streamText = next.streamText;
+              _changed();
+            }
+          }(),
+        if (client.supportsControl)
+          () async {
+            if (AgentKibClient.controlledAgents.contains(session.agent)) {
+              try {
+                final next = await client.sessionCapabilities(
+                  session.id,
+                  agent: session.agent,
+                );
+                if (!_current(epoch)) return;
+                if (capabilityEpoch == _capabilityEpoch &&
+                    next.sessionId == session.id) {
+                  capabilities = next;
+                }
+              } on ApiException catch (e) {
+                if (e.statusCode != 404) rethrow;
+              }
+            }
+            if (!_current(epoch)) return;
+            await _checkUncertainDraft();
+            if (!_current(epoch)) return;
+            final nextPending = await client.reconcilePending();
+            if (!_current(epoch)) return;
+            pending = _sessionPending(nextPending);
+            if (resuming) await _revalidateAttachments(epoch);
+          }(),
+      ]);
       if (!_current(epoch)) return;
-      if (nextLive.sessionId != session.id) {
-        throw const ApiException('session_mismatch');
-      }
-      live = nextLive;
-      streamText = nextLive.streamText;
-      if (['codex', 'claude-code'].contains(session.agent)) {
-        try {
-          final next = await client.sessionCapabilities(
-            session.id,
-            agent: session.agent,
-          );
-          if (!_current(epoch)) return;
-          if (next.sessionId == session.id) capabilities = next;
-        } on ApiException catch (e) {
-          if (e.statusCode != 404) rethrow;
-        }
-      }
-      if (!_current(epoch)) return;
-      await _checkUncertainDraft();
-      if (!_current(epoch)) return;
-      final nextPending = await client.reconcilePending();
-      if (!_current(epoch)) return;
-      pending = _sessionPending(nextPending);
-      if (resuming) await _revalidateAttachments(epoch);
-      if (!_current(epoch)) return;
+      _controlsInitialized = client.supportsControl;
       if (loadHistory) unawaited(refreshSettings());
-      if (!watch) {
+      if (!watch && client.supportsControl) {
         // 不开事件流：刚读到的就是当前状态，之后由 refreshLive 重读。
         connected = true;
-        return;
       }
-      _subscription = client
-          .watchSession(session.id)
-          .listen(
-            (update) {
-              if (_current(epoch)) _onUpdate(update);
-            },
-            onError: (Object e) {
-              if (_current(epoch)) {
-                error = e;
-                connected = false;
-                _changed();
-              }
-            },
-            onDone: () {
-              if (_current(epoch)) {
-                host.synchronizeAccess();
-                connected = false;
-                _changed();
-              }
-            },
-          );
     } catch (e) {
       if (_current(epoch)) error = e;
     } finally {
@@ -601,6 +669,7 @@ class ConversationController extends ChangeNotifier {
           }
           live = next;
           streamText = next.streamText;
+          _controlsInitialized = true;
           connected = true;
           error = null;
         } catch (e) {
@@ -663,15 +732,29 @@ class ConversationController extends ChangeNotifier {
       if (loadHistory && history.applyStream(update)) {
         unawaited(_refreshHistory());
       }
-      if (update.state.live?.sessionId == session.id) live = update.state.live;
+      if (update.state.live?.sessionId == session.id) {
+        _liveDelivery++;
+        live = update.state.live;
+      }
       streamText = update.state.streamText;
-      if (event.type == 'invalidate') unawaited(refreshCapabilities());
+      if (event.type == 'invalidate') {
+        unawaited(refreshCapabilities());
+        final domains = event.payload['domains'];
+        if (domains is List && domains.contains('queue')) queueChanges++;
+      }
     } else if (update.event.type == 'session-ready' &&
         update.state.live?.sessionId == session.id) {
       live = update.state.live;
+      _liveDelivery++;
       streamText = update.state.streamText;
     }
-    if (connected && pending.isEmpty && !hasUncertainSend) error = null;
+    _calibrateSettings();
+    if (_controlsInitialized &&
+        connected &&
+        pending.isEmpty &&
+        !hasUncertainSend) {
+      error = null;
+    }
     _changed();
   }
 
@@ -738,13 +821,14 @@ class ConversationController extends ChangeNotifier {
     _subscription = null;
     uploadCancellation?.cancel();
     connected = loading = resolvingReferences = false;
+    _controlsInitialized = false;
     _changed();
   }
 
   Future<void> refreshCapabilities() async {
     if (!valid ||
         _suspended ||
-        !['codex', 'claude-code'].contains(session.agent)) {
+        !AgentKibClient.controlledAgents.contains(session.agent)) {
       return;
     }
     final epoch = _loadEpoch, request = ++_capabilityEpoch;
@@ -765,6 +849,29 @@ class ConversationController extends ChangeNotifier {
         _changed();
       }
     }
+  }
+
+  /// The live revision the settings were last read again for.
+  int? _settingsCalibration;
+
+  /// Reads the settings again once the conversation is idle at a newer
+  /// revision. A turn advances the revision without saying the settings
+  /// changed, and an agent whose live state carries no settings (DeepSeek
+  /// Harness) would otherwise show no model until the page reopens. Web does
+  /// the same; streaming revisions never trigger a read.
+  void _calibrateSettings() {
+    final value = live;
+    if (!loadHistory ||
+        value == null ||
+        value.status != 'idle' ||
+        value.settings != null ||
+        settings?.revision == value.revision ||
+        _settingsCalibration == value.revision ||
+        capabilities?.features.containsKey('settings') != true) {
+      return;
+    }
+    _settingsCalibration = value.revision;
+    unawaited(refreshSettings());
   }
 
   Future<void> refreshSettings() async {
@@ -1593,6 +1700,8 @@ bool approvalRenderable(Approval value) {
           'item/permissions/requestApproval',
           'claude/can_use_tool',
           'session/request_permission',
+          // A tool call DeepSeek Harness asks about: allow it once or decline.
+          'dsh/approval',
         }.contains(value.method)) {
       return false;
     }
@@ -1609,6 +1718,8 @@ bool approvalRenderable(Approval value) {
         ? ['allow', 'deny']
         : value.method == 'session/request_permission'
         ? value.options.map((option) => option.optionId).toList()
+        : value.method == 'dsh/approval'
+        ? ['accept', 'decline']
         : ['accept', 'decline', 'cancel'];
     return value.availableDecisions.isNotEmpty &&
         value.availableDecisions.every(allowed.contains);
@@ -1726,6 +1837,7 @@ bool questionRenderable(UserQuestionRequest value) {
         {
           'item/tool/requestUserInput',
           'claude/AskUserQuestion',
+          'dsh/question',
         }.contains(value.method) &&
         questions.isNotEmpty &&
         questions.map((question) => question.id).toSet().length ==

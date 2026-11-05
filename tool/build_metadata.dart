@@ -108,7 +108,11 @@ int _compareVersions(List<int> left, List<int> right) {
 /// Run from the App checkout. The output contains public build identity only.
 Future<void> main(List<String> arguments) async {
   final options = <String, String>{};
-  for (var i = 0; i < arguments.length; i += 2) {
+  for (var i = 0; i < arguments.length; i++) {
+    if (arguments[i] == '--device-debug') {
+      options['--device-debug'] = 'true';
+      continue;
+    }
     if (i + 1 >= arguments.length ||
         !{
           '--environment',
@@ -117,15 +121,22 @@ Future<void> main(List<String> arguments) async {
         }.contains(arguments[i])) {
       throw ArgumentError(
         'Expected --environment dev|prod --output FILE '
-        '[--extra-defines FILE]',
+        '[--extra-defines FILE] [--device-debug]',
       );
     }
-    options[arguments[i]] = arguments[i + 1];
+    options[arguments[i]] = arguments[++i];
   }
   final environment = options['--environment'];
   final output = options['--output'];
+  final deviceDebug = options['--device-debug'] == 'true';
   if (!{'dev', 'prod'}.contains(environment) || output == null) {
     throw ArgumentError('An explicit environment and output file are required');
+  }
+  if (deviceDebug &&
+      (environment != 'dev' || options.containsKey('--extra-defines'))) {
+    throw StateError(
+      'Device debugging requires dev identity and fixed production services',
+    );
   }
   if (File('pubspec_overrides.yaml').existsSync()) {
     throw StateError(
@@ -133,7 +144,8 @@ Future<void> main(List<String> arguments) async {
     );
   }
   final status = await Process.run('git', ['status', '--porcelain']);
-  if (status.exitCode != 0 || '${status.stdout}'.trim().isNotEmpty) {
+  if (status.exitCode != 0 ||
+      !deviceDebug && '${status.stdout}'.trim().isNotEmpty) {
     throw StateError('Reproducible build identity requires a clean checkout');
   }
   final pubspec = File('pubspec.yaml').readAsStringSync();
@@ -156,12 +168,19 @@ Future<void> main(List<String> arguments) async {
     'AGENTKIB_DEV': environment == 'dev',
     'AGENTKIB_APP_VERSION': version.group(1)!,
     'AGENTKIB_BUILD_NUMBER': version.group(2)!,
-    'AGENTKIB_APP_SHA': appSha,
+    // A live session changes after launch. Never report HEAD as the identity
+    // of the running, hot-reloaded working tree or a reproducible release.
+    'AGENTKIB_APP_SHA': deviceDebug ? 'unknown' : appSha,
+    if (deviceDebug) ...{
+      'AGENTKIB_DEVICE_DEBUG': true,
+      'AGENTKIB_WORKTREE_BASE_SHA': appSha,
+      'AGENTKIB_SOURCE_DIRTY': '${status.stdout}'.trim().isNotEmpty,
+    },
     // Preserve the diagnostic key; hosted packages use their archive SHA256.
     'AGENTKIB_GLASS_SHA': component.sha256,
   };
   final extraPath = options['--extra-defines'];
-  if (environment == 'dev' && extraPath == null) {
+  if (environment == 'dev' && extraPath == null && !deviceDebug) {
     throw StateError(
       'Development builds require explicit test API/account origins',
     );
@@ -194,7 +213,7 @@ Future<void> main(List<String> arguments) async {
     '${const JsonEncoder.withIndent('  ').convert(defines)}\n',
   );
   stdout.writeln(
-    'Build identity written: $environment, App $appSha, '
+    'Build identity written: $environment${deviceDebug ? ' live device debug (unverified working tree)' : ''}, base $appSha, '
     'component ${component.version}, SHA256 ${component.sha256}',
   );
 }

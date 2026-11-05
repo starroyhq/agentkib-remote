@@ -28,6 +28,18 @@ flutter run --flavor prod --dart-define-from-file=build/metadata/prod.json \
 
 Build metadata requires a clean checkout and no `pubspec_overrides.yaml`. The compile-only development definitions use explicit loopback HTTPS origins; they do not start an account service. For real local authentication, follow [the isolated environment guide](../docs/BETA_LOCAL.md), replace `--extra-defines` with that run's `build-defines.json`, and regenerate metadata before rebuilding. Production metadata excludes test definitions; production remote login requires the matching remote client allowlist on the backend.
 
+For a resident, hot-reloadable session on an authorized physical device, use the explicit device-debug entry:
+
+```sh
+dart run tool/build_metadata.dart --environment dev --device-debug \
+  --output .dart_tool/device-debug/defines.json
+flutter run --debug --flavor dev --no-pub \
+  --dart-define-from-file=.dart_tool/device-debug/defines.json \
+  -t lib/main.dart -d <physical-device-id>
+```
+
+This installs `ai.agentkib.remote.dev` with separate app storage and Keychain, while explicitly selecting the official production account services and their production mobile client identity. It is accepted only in Debug with the dev flavor; custom account origins and test certificates are rejected. It does not enable development clients on the production backend. Source changes are expected during the session, so metadata records its base commit and initial dirty state, and reports the running source SHA as `unknown`. Normal dev/prod verification builds still require a clean checkout. Do not use device-debug definitions for archives or distribution.
+
 For local validation, create a dedicated simulator instead of using another project's active device. With Flutter 3.41.9 and Xcode 27, a generic `flutter build ios --simulator` can misread the combined `arm64 x86_64` architecture list. The device-targeted commands above build only the selected simulator architecture; add `--debug --no-resident` for a one-time launch. The generic simulator build procedure is recorded in [Historical beta record](../docs/MOBILE_BETA.md). No global toolchain or cached Flutter source patch is required.
 
 Physical-device acceptance remains necessary for camera/photo selection, LAN permission denial/recovery, Keychain persistence and native account forms and recovery. Simulator compilation alone does not validate those flows.

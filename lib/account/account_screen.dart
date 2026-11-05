@@ -56,7 +56,7 @@ Future<bool> verifyAccount(
     builder: (_) => AccountIdentityGuard(
       identity: scope,
       dialog: true,
-      child: const _ReauthSheet(),
+      child: _ReauthSheet(totpEnabled: repository.profile?.totpEnabled == true),
     ),
   );
   if (fields == null || !context.mounted || !scope.valid) return false;
@@ -66,7 +66,6 @@ Future<bool> verifyAccount(
         () => repository.reauthenticate(
           password: fields['password']!,
           totp: fields['totp'],
-          recoveryCode: fields['recoveryCode'],
         ),
       ) ??
       false;
@@ -1261,10 +1260,11 @@ class _AuthenticatorSetupSheetState extends State<_AuthenticatorSetupSheet> {
 }
 
 /// Verifies the account again before a sensitive change: the password and,
-/// when two-step verification is on, an authenticator or recovery code.
+/// when two-step verification is on, an authenticator code.
 /// Returns the fields for `AccountRepository.reauthenticate`.
 class _ReauthSheet extends StatefulWidget {
-  const _ReauthSheet();
+  const _ReauthSheet({required this.totpEnabled});
+  final bool totpEnabled;
 
   @override
   State<_ReauthSheet> createState() => _ReauthSheetState();
@@ -1272,14 +1272,11 @@ class _ReauthSheet extends StatefulWidget {
 
 class _ReauthSheetState extends State<_ReauthSheet> {
   final _form = GlobalKey<FormState>();
-  final _password = TextEditingController(),
-      _totp = TextEditingController(),
-      _recovery = TextEditingController();
-  var _factor = SecondFactor.authenticator;
+  final _password = TextEditingController(), _totp = TextEditingController();
 
   @override
   void dispose() {
-    for (final controller in [_password, _totp, _recovery]) {
+    for (final controller in [_password, _totp]) {
       controller.clear();
       controller.dispose();
     }
@@ -1290,10 +1287,7 @@ class _ReauthSheetState extends State<_ReauthSheet> {
     if (!_form.currentState!.validate()) return;
     Navigator.pop(context, {
       'password': _password.text,
-      if (_factor == SecondFactor.authenticator && _totp.text.isNotEmpty)
-        'totp': _totp.text,
-      if (_factor == SecondFactor.recovery && _recovery.text.trim().isNotEmpty)
-        'recoveryCode': _recovery.text.trim(),
+      if (widget.totpEnabled) 'totp': _totp.text,
     });
   }
 
@@ -1335,17 +1329,8 @@ class _ReauthSheetState extends State<_ReauthSheet> {
           validator: (value) =>
               value == null || value.isEmpty ? s.fieldRequired : null,
         ),
-        SecondFactorFields(
-          keyPrefix: 'reauth',
-          factor: _factor,
-          totp: _totp,
-          recovery: _recovery,
-          onFactorChanged: (value) => setState(() {
-            _factor = value;
-            _totp.clear();
-            _recovery.clear();
-          }),
-        ),
+        if (widget.totpEnabled)
+          AuthenticatorCodeField(keyPrefix: 'reauth', controller: _totp),
       ],
     );
   }

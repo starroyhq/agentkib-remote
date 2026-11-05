@@ -202,7 +202,7 @@ void main() {
   });
 
   testWidgets(
-    'a waiting approval shows above the composer and in the status strip',
+    'a waiting approval shows above the composer and at the transcript end',
     (tester) async {
       await open(
         tester,
@@ -226,34 +226,35 @@ void main() {
     },
   );
 
-  testWidgets('a run here shows as the stop button rather than a band', (
-    tester,
-  ) async {
-    await open(
-      tester,
-      events: [
-        _tool('t1', 'exec_command', 'flutter build ios', status: 'running'),
-      ],
-      live: LiveState.fromJson({
-        ...idleLive(2).json,
-        'status': 'running',
-        'turnId': 'turn-a',
-        'sendEnabled': false,
-        'stopEnabled': true,
-      }),
-    );
-    expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
-    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
-    expect(
-      tester
-          .widget<LiquidGlassButton>(
-            find.byKey(const ValueKey('composer-stop')),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'a run here shows a stop button and lightweight transcript status',
+    (tester) async {
+      await open(
+        tester,
+        events: [
+          _tool('t1', 'exec_command', 'flutter build ios', status: 'running'),
+        ],
+        live: LiveState.fromJson({
+          ...idleLive(2).json,
+          'status': 'running',
+          'turnId': 'turn-a',
+          'sendEnabled': false,
+          'stopEnabled': true,
+        }),
+      );
+      expect(inStrip('Working…'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+      expect(
+        tester
+            .widget<LiquidGlassButton>(
+              find.byKey(const ValueKey('composer-stop')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'an unknown outcome locks sending, keeps the draft editable and verifies',

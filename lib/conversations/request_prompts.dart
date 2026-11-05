@@ -7,7 +7,7 @@ import '../ui/approval_card.dart';
 import '../ui/question_card.dart';
 import 'approval_choices.dart';
 import 'conversation_controller.dart';
-import 'interaction_screen.dart' show showQuestionSheet;
+import 'interaction_screen.dart' show answerElsewhereText, showQuestionSheet;
 
 /// An approval as a card with the refusal and the one-time grant. "More
 /// options" opens the approval sheet with the full request and broader
@@ -43,6 +43,7 @@ class ApprovalPrompt extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       supported: approvalRenderable(approval),
+      unsupportedText: answerElsewhereText(s, controller),
       decisions: [
         if (deny != null)
           ApprovalDecision(
@@ -95,6 +96,7 @@ class QuestionPrompt extends StatelessWidget {
       subtitle: subtitle,
       enabled: current,
       supported: questionRenderable(question),
+      unsupportedText: answerElsewhereText(context.strings, controller),
       onSubmit: onAnswer,
       onCustomAnswer: !current
           ? null

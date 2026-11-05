@@ -151,7 +151,7 @@ class _QueueSheetState extends State<_QueueSheet> {
           AppSheetHeader(
             title: q == null ? s.queue : '${s.queue} · ${items.length}',
             subtitle: [
-              if (c.session.title.trim().isNotEmpty) c.session.title.trim(),
+              if (c.title.trim().isNotEmpty) c.title.trim(),
               agentName(c.session.agent),
             ].join(' · '),
             trailing: control,
@@ -217,6 +217,20 @@ class _QueueSheetState extends State<_QueueSheet> {
                         editLabel: s.edit,
                         moveUpLabel: s.moveUp,
                         removeLabel: s.remove,
+                        // Hosts that can move a waiting message into the
+                        // running turn say so; the others show no button.
+                        steerLabel: controls.has('queue-steer')
+                            ? s.steer
+                            : null,
+                        onSteer:
+                            controls.pendingItem(item) && can('queue-steer')
+                            ? () => controls.run(
+                                context,
+                                'queue-steer',
+                                revision: revision,
+                                parameters: {'queuedSubmissionId': item.id},
+                              )
+                            : null,
                         onEdit:
                             controls.pendingItem(item) &&
                                 !item.hasAttachments &&

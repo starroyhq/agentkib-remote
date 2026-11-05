@@ -208,7 +208,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
           title: s.controls,
           subtitle: c.valid
               ? [
-                  if (c.session.title.trim().isNotEmpty) c.session.title.trim(),
+                  if (c.title.trim().isNotEmpty) c.title.trim(),
                   agentName(c.session.agent),
                 ].join(' · ')
               : null,
@@ -779,7 +779,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             'settings',
             readRevision: settings.revision,
           );
-      final title = c.session.title.isEmpty ? s.sessions : c.session.title;
+      final title = c.title.isEmpty ? s.sessions : c.title;
       Widget notice(String text, {StatusTone tone = StatusTone.neutral}) {
         final status = colors.status(tone);
         return Padding(
@@ -866,60 +866,69 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   draft.setModel,
                   allowDefault: true,
                 ),
-                _effort(),
+                // A model that offers no reasoning effort has nothing to choose.
+                if (draft.modelOption?.efforts.isNotEmpty ?? true) _effort(),
               ],
             ),
-            const SizedBox(height: 14),
-            AppGroup(
-              children: [
-                if (draft.claude)
-                  _select(
-                    'permissionMode',
-                    s.permission,
-                    draft.permission,
-                    options.permissionModes
-                        .where(
-                          (v) =>
-                              {'default', 'plan', 'acceptEdits'}.contains(v.id),
-                        )
-                        .toList(),
-                    (v) => draft.permission = v,
-                  )
-                else ...[
-                  _select(
-                    'policy',
-                    s.permission,
-                    draft.policy,
-                    options.policies,
-                    (v) => draft.policy = v,
-                  ),
-                  _select(
-                    'mode',
-                    s.mode,
-                    draft.mode,
-                    options.collaborationModes
-                        .where((v) => {'default', 'plan'}.contains(v.id))
-                        .toList(),
-                    (v) => draft.mode = v,
-                  ),
-                  _select(
-                    'serviceTier',
-                    s.serviceTier,
-                    draft.tier,
-                    options.serviceTiers
-                        .where(
-                          (v) =>
-                              draft.modelOption?.serviceTierIds.isNotEmpty !=
-                                  true ||
-                              draft.modelOption!.serviceTierIds.contains(v.id),
-                        )
-                        .toList(),
-                    (v) => draft.tier = v,
-                    allowDefault: true,
-                  ),
+            // DeepSeek Harness offers only a model and its effort here.
+            if (c.session.agent != 'deepseek-harness') ...[
+              const SizedBox(height: 14),
+              AppGroup(
+                children: [
+                  if (draft.claude)
+                    _select(
+                      'permissionMode',
+                      s.permission,
+                      draft.permission,
+                      options.permissionModes
+                          .where(
+                            (v) => {
+                              'default',
+                              'plan',
+                              'acceptEdits',
+                            }.contains(v.id),
+                          )
+                          .toList(),
+                      (v) => draft.permission = v,
+                    )
+                  else ...[
+                    _select(
+                      'policy',
+                      s.permission,
+                      draft.policy,
+                      options.policies,
+                      (v) => draft.policy = v,
+                    ),
+                    _select(
+                      'mode',
+                      s.mode,
+                      draft.mode,
+                      options.collaborationModes
+                          .where((v) => {'default', 'plan'}.contains(v.id))
+                          .toList(),
+                      (v) => draft.mode = v,
+                    ),
+                    _select(
+                      'serviceTier',
+                      s.serviceTier,
+                      draft.tier,
+                      options.serviceTiers
+                          .where(
+                            (v) =>
+                                draft.modelOption?.serviceTierIds.isNotEmpty !=
+                                    true ||
+                                draft.modelOption!.serviceTierIds.contains(
+                                  v.id,
+                                ),
+                          )
+                          .toList(),
+                      (v) => draft.tier = v,
+                      allowDefault: true,
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1082,7 +1091,7 @@ class _GoalSheetState extends State<_GoalSheet> {
           AppSheetHeader(
             title: s.goals,
             subtitle: [
-              if (c.session.title.trim().isNotEmpty) c.session.title.trim(),
+              if (c.title.trim().isNotEmpty) c.title.trim(),
               agentName(c.session.agent),
             ].join(' · '),
             trailing: status == null ? null : goalStatusTag(s, status),

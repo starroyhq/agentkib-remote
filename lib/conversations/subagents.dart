@@ -14,6 +14,7 @@ import '../ui/sheets.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
+import 'conversation_scroll.dart';
 import 'conversation_screen.dart' show MessageCard, SafeMarkdown;
 import 'tool_details.dart';
 
@@ -397,11 +398,17 @@ class SubagentWatch extends ChangeNotifier with WidgetsBindingObserver {
   }
 }
 
-/// The sole child-agent capsule, above the composer. Completed children keep a
-/// quiet history entry; only positively active, fresh states contribute a count.
+/// A compact entry to child-agent details, centered with any sibling capsules.
 class SubagentPanel extends StatefulWidget {
-  const SubagentPanel({super.key, required this.parent});
+  const SubagentPanel({
+    super.key,
+    required this.parent,
+    this.companions = const [],
+  });
   final ConversationController parent;
+
+  /// Sibling capsules share one centered group; absent capsules reserve no space.
+  final List<Widget> companions;
   @override
   State<SubagentPanel> createState() => _SubagentPanelState();
 }
@@ -454,31 +461,61 @@ class _SubagentPanelState extends State<SubagentPanel> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: watch,
     builder: (context, _) {
-      if (!watch.valid || watch.agents.isEmpty) return const SizedBox.shrink();
+      if (!watch.valid || watch.agents.isEmpty && widget.companions.isEmpty) {
+        return const SizedBox.shrink();
+      }
       final s = context.strings;
-      final label = watch.stale
-          ? '${s.subagents} · ${s.subagentsStale}'
-          : watch.activeCount == 0
-          ? s.subagents
-          : [
-              s.subagentsActive(watch.activeCount),
-              if (watch.waitingCount > 0)
-                s.subagentsWaiting(watch.waitingCount),
-            ].join(' · ');
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: Builder(
-            builder: (anchor) => LiquidGlassButton(
-              key: const ValueKey('subagents-capsule'),
-              id: 'subagents-capsule',
-              label: label,
-              icon: Icons.smart_toy_outlined,
-              sfSymbol: 'person.2',
-              menuIndicator: true,
-              onPressed: () => _open(anchor),
-            ),
+        child: Center(
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (watch.agents.isNotEmpty)
+                Builder(
+                  builder: (anchor) => Semantics(
+                    button: true,
+                    label: s.subagents,
+                    excludeSemantics: true,
+                    onTap: () => _open(anchor),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: const ValueKey('subagents-capsule'),
+                        customBorder: const StadiumBorder(),
+                        onTap: () => _open(anchor),
+                        // Keep the visible capsule small without shrinking its
+                        // touch target or clipping larger accessibility text.
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: LiquidGlassSurface(
+                            key: const ValueKey('subagents-capsule-surface'),
+                            radius: 16,
+                            style: LiquidGlassSurfaceStyle.control,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            child: Text(
+                              s.subagents,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                height: 20 / 14,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ...widget.companions,
+            ],
           ),
         ),
       );
@@ -526,7 +563,8 @@ class _SubagentSheetState extends State<_SubagentSheet> {
     final value = ScrollController();
     value.addListener(() {
       if (value.hasClients) {
-        final following = value.position.extentAfter < 80;
+        final following =
+            value.position.extentAfter < conversationBottomThreshold;
         watch.history(id).followLatest = following;
         if (_following[id] != following) {
           _following[id] = following;
@@ -731,22 +769,26 @@ class _SubagentSheetState extends State<_SubagentSheet> {
         ),
         if (_following[value.id] == false)
           Positioned(
-            right: 12,
+            left: 0,
+            right: 0,
             bottom: 8,
-            child: LiquidGlassButton(
-              key: const ValueKey('subagent-latest'),
-              id: 'subagent-latest',
-              label: s.jumpLatest,
-              icon: Icons.arrow_downward,
-              onPressed: () {
-                _following[value.id] = true;
-                unawaited(watch.jumpToLatest());
-                final scroll = _scroll(value.id);
-                if (scroll.hasClients) {
-                  scroll.jumpTo(scroll.position.maxScrollExtent);
-                }
-                setState(() {});
-              },
+            child: Center(
+              child: LiquidGlassButton.icon(
+                key: const ValueKey('subagent-latest'),
+                id: 'subagent-latest',
+                semanticLabel: s.jumpLatest,
+                icon: Icons.arrow_downward,
+                sfSymbol: 'arrow.down',
+                onPressed: () {
+                  _following[value.id] = true;
+                  unawaited(watch.jumpToLatest());
+                  final scroll = _scroll(value.id);
+                  if (scroll.hasClients) {
+                    scroll.jumpTo(scroll.position.maxScrollExtent);
+                  }
+                  setState(() {});
+                },
+              ),
             ),
           ),
       ],

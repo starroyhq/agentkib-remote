@@ -12,6 +12,8 @@ extension AuthText on AppLocalizations {
       'invalid_username' || 'username_unavailable' => usernameError,
       'password_policy' => passwordHint,
       'invalid_recovery_code' => recoveryError,
+      'invalid_totp' => totpRejected,
+      'login_challenge_expired' => loginVerificationExpired,
       'signup_disabled' => signupDisabled,
       'rate_limited' || 'authentication_busy' => rateError,
       'secure_storage_unavailable' => storageError,
