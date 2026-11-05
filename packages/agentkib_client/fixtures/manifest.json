@@ -24,7 +24,7 @@
     },
     {
       "fixture": "dsh_follower.json",
-      "sourceCommit": "fa17d6180075219720c64453026cbfd36a90b125",
+      "sourceCommit": "c55b10ce3caf70860b6e88ef98bae67890aa5001",
       "sourceFiles": [
         "packages/backend/src/dsh-bridge.ts",
         "apps/desktop/electron/main/web/service.ts",
@@ -35,7 +35,7 @@
         "managed/options agent=deepseek-harness",
         "managed/create agent=deepseek-harness"
       ],
-      "status": "DeepSeek Harness integration branch worktree-dsh-integration (phases 1 and 2a), not desktop main"
+      "status": "DeepSeek Harness branch dsh-images (phase 2b, image attachments) on desktop main 138e3c437; phases 1 and 2a are on desktop main"
     }
   ]
 }

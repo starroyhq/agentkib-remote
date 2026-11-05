@@ -137,7 +137,7 @@
       "reconcile": {"available": true},
       "adopt": {"available": false, "reason": "operation-unavailable"},
       "release": {"available": false, "reason": "operation-unavailable"},
-      "attachments": {"available": false, "reason": "dsh-attachments-unavailable"},
+      "attachments": {"available": true},
       "resources": {"available": false, "reason": "operation-unavailable"},
       "settings": {"available": false, "reason": "session-busy"},
       "settings-state": {"available": true},
@@ -165,7 +165,10 @@
     "sessionId": "s1",
     "paused": false,
     "requiresResume": false,
-    "data": [{"id": "q1", "status": "pending", "hasAttachments": false, "text": "Then run the linter"}]
+    "data": [
+      {"id": "q1", "status": "pending", "hasAttachments": false, "text": "Then run the linter"},
+      {"id": "q2", "status": "pending", "hasAttachments": true, "text": "Compare with this screenshot"}
+    ]
   },
   "settings": {
     "sessionId": "s1",
