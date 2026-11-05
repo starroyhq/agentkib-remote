@@ -56,12 +56,28 @@ class ConversationController extends ChangeNotifier {
        _bootId = host.access?.bootId,
        _deviceId = host.access?.device?.id,
        _routeRecovery = host.routeRecovery,
-       _historyScope = host.access?.historySearchScope {
+       _historyScope = host.access?.historySearchScope,
+       _openedCatalogTitle = _catalogTitleOf(host, session) {
     host.addListener(_hostChanged);
   }
   final HostRepository host;
   final SessionSummary session;
   final bool loadHistory, watch;
+
+  /// The title the conversation opened with, until the catalog's title for it
+  /// changes; then the catalog's, so a rename made here or elsewhere shows at
+  /// once.
+  String get title {
+    final now = _catalogTitleOf(host, session);
+    return now != null && now != _openedCatalogTitle ? now : session.title;
+  }
+
+  final String? _openedCatalogTitle;
+  static String? _catalogTitleOf(HostRepository host, SessionSummary session) =>
+      host.catalog?.sessions
+          .where((item) => item.id == session.id)
+          .firstOrNull
+          ?.title;
   final AgentKibClient client;
   final int hostGeneration;
   final String? _bootId, _deviceId;
@@ -77,8 +93,12 @@ class ConversationController extends ChangeNotifier {
   /// malformed optional fields; none of those getters may escape into build.
   SessionSettings? get effectiveSettings {
     if (!valid || live == null) return null;
+    // Whether the live state carries settings at all; a malformed value does.
+    var carried = true;
     try {
-      final embedded = _projectSettings(live!.settings);
+      final value = live!.settings;
+      carried = value != null;
+      final embedded = _projectSettings(value);
       if (embedded != null) return embedded;
     } on FormatException {
       // A malformed optional live projection cannot hide a valid HTTP read.
@@ -86,7 +106,12 @@ class ConversationController extends ChangeNotifier {
       // Treat unknown wire shapes as unavailable, never as writable defaults.
     }
     try {
-      return _projectSettings(settings);
+      // Settings cannot change while a turn runs, so for an agent whose live
+      // state carries none the last read still names the model.
+      return _projectSettings(
+        settings,
+        duringTurn: !carried && live!.status != 'idle',
+      );
     } on FormatException {
       return null;
     } on TypeError {
@@ -94,10 +119,15 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  SessionSettings? _projectSettings(SessionSettings? value) {
+  SessionSettings? _projectSettings(
+    SessionSettings? value, {
+    bool duringTurn = false,
+  }) {
+    final revision = live?.revision;
     if (value == null ||
         value.sessionId != session.id ||
-        value.revision != live?.revision) {
+        (value.revision != revision &&
+            !(duringTurn && revision != null && value.revision < revision))) {
       return null;
     }
     final current = value.current;
@@ -105,7 +135,10 @@ class ConversationController extends ChangeNotifier {
       'sessionId': value.sessionId,
       'revision': value.revision,
       'available': value.available,
-      'applicationStatus': value.applicationStatus,
+      // Whether a pending choice took effect with the turn is known after it.
+      'applicationStatus': value.revision == revision
+          ? value.applicationStatus
+          : null,
       'current': {'modelId': current.modelId, 'effort': current.effort},
     });
   }
@@ -159,6 +192,9 @@ class ConversationController extends ChangeNotifier {
   bool _initialized = false;
   bool _controlsInitialized = false;
   int _liveDelivery = 0;
+
+  /// How many times the computer said this conversation's queue changed.
+  int queueChanges = 0;
   List<PendingControl> pending = [];
   List<UploadedAttachment> attachments = [];
   List<HistoryReference> references = [];
@@ -701,13 +737,18 @@ class ConversationController extends ChangeNotifier {
         live = update.state.live;
       }
       streamText = update.state.streamText;
-      if (event.type == 'invalidate') unawaited(refreshCapabilities());
+      if (event.type == 'invalidate') {
+        unawaited(refreshCapabilities());
+        final domains = event.payload['domains'];
+        if (domains is List && domains.contains('queue')) queueChanges++;
+      }
     } else if (update.event.type == 'session-ready' &&
         update.state.live?.sessionId == session.id) {
       live = update.state.live;
       _liveDelivery++;
       streamText = update.state.streamText;
     }
+    _calibrateSettings();
     if (_controlsInitialized &&
         connected &&
         pending.isEmpty &&
@@ -808,6 +849,29 @@ class ConversationController extends ChangeNotifier {
         _changed();
       }
     }
+  }
+
+  /// The live revision the settings were last read again for.
+  int? _settingsCalibration;
+
+  /// Reads the settings again once the conversation is idle at a newer
+  /// revision. A turn advances the revision without saying the settings
+  /// changed, and an agent whose live state carries no settings (DeepSeek
+  /// Harness) would otherwise show no model until the page reopens. Web does
+  /// the same; streaming revisions never trigger a read.
+  void _calibrateSettings() {
+    final value = live;
+    if (!loadHistory ||
+        value == null ||
+        value.status != 'idle' ||
+        value.settings != null ||
+        settings?.revision == value.revision ||
+        _settingsCalibration == value.revision ||
+        capabilities?.features.containsKey('settings') != true) {
+      return;
+    }
+    _settingsCalibration = value.revision;
+    unawaited(refreshSettings());
   }
 
   Future<void> refreshSettings() async {

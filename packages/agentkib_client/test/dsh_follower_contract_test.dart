@@ -92,6 +92,78 @@ void main() {
     expect(h.requests.length, sent);
   });
 
+  test(
+    'a running DeepSeek Harness session renames and forks; the rest waits',
+    () {
+      final capabilities = SessionCapabilities.fromJson(
+        dshFixture('capabilities'),
+      );
+      expect(capabilities.allows('rename'), isTrue);
+      expect(capabilities.allows('fork'), isTrue);
+      expect(capabilities.allows('settings-state'), isTrue);
+      for (final action in ['archive', 'unarchive', 'settings']) {
+        expect(capabilities.allows(action), isFalse);
+        expect(capabilities.features[action]?.reason, 'session-busy');
+      }
+    },
+  );
+
+  test(
+    'DeepSeek Harness models come from the managed settings route',
+    () async {
+      final h = Harness(
+        live: dshFixture('liveIdle'),
+        handler: (request) async => switch (endpoint(request)) {
+          'managed/settings' => response(dshFixture('settings')),
+          _ => response({'accepted': true, 'controlOutcome': 'accepted'}),
+        },
+      );
+      addTearDown(h.client.close);
+      await h.ready();
+      final settings = await h.client.sessionSettings(
+        's1',
+        agent: 'deepseek-harness',
+      );
+      expect(endpoint(h.requests.last), 'managed/settings');
+      expect(h.requests.last.url.queryParameters, {
+        'sessionId': 's1',
+        'agent': 'deepseek-harness',
+      });
+      expect(settings.current.modelId, 'deepseek/deepseek-chat');
+      expect(settings.current.effort, 'low');
+      // A provider name with a slash stays one encoded picker ID.
+      expect(settings.options.models.map((model) => model.id), [
+        'deepseek/deepseek-chat',
+        'mock%2Flocal/m-1',
+      ]);
+      expect(settings.writable['model']?.available, isTrue);
+      expect(settings.writable['mode']?.available, isFalse);
+    },
+  );
+
+  test('a new DeepSeek Harness session says why it cannot start', () async {
+    final h = Harness(
+      live: dshFixture('liveIdle'),
+      handler: (request) async => switch (endpoint(request)) {
+        'managed/options' => response(dshFixture('createOptionsAmbiguous')),
+        _ => response({'accepted': true, 'controlOutcome': 'accepted'}),
+      },
+    );
+    addTearDown(h.client.close);
+    await h.ready();
+    final options = await h.client.managedOptions(agent: 'deepseek-harness');
+    expect(endpoint(h.requests.last), 'managed/options');
+    expect(h.requests.last.url.queryParameters, {'agent': 'deepseek-harness'});
+    expect(options.available, isFalse);
+    expect(options.reason, 'dsh-create-ambiguous');
+    expect(options.workspaces.single.id, 'w1');
+    final ready = ManagedOptions.fromJson(dshFixture('createOptions'));
+    expect(ready.available, isTrue);
+    // Nothing to choose beyond the workspace.
+    expect(ready.models, isEmpty);
+    expect(ready.permissionModes, isEmpty);
+  });
+
   test('a queue-steer awaiting its receipt survives storage', () {
     final control = PendingControl.fromJson({
       'requestId': '00000000-0000-4000-8000-000000000001',

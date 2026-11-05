@@ -7,6 +7,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart'
     show ResourcePicker;
 import 'package:agentkib_remote/conversations/queue_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -78,6 +79,7 @@ void main() {
   late _Controller controller;
   late LiveState live;
   late Access access;
+  late int queueChanges;
   setUpAll(() {
     registerFallbackValue(_ctx);
     registerFallbackValue(
@@ -117,7 +119,10 @@ void main() {
         'title': 'Fixture',
       }),
     );
+    when(() => controller.title).thenAnswer((_) => controller.session.title);
     when(() => controller.live).thenAnswer((_) => live);
+    queueChanges = 0;
+    when(() => controller.queueChanges).thenAnswer((_) => queueChanges);
     when(() => controller.canControl).thenReturn(true);
     when(() => controller.valid).thenReturn(true);
     when(() => controller.acting).thenReturn(false);
@@ -288,6 +293,95 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('DeepSeek Harness settings offer only the model and its effort', (
+    tester,
+  ) async {
+    when(() => controller.session).thenReturn(
+      SessionSummary.fromJson({
+        'id': 's',
+        'agent': 'deepseek-harness',
+        'title': 'Fixture',
+      }),
+    );
+    when(
+      () => client.sessionSettings('s', agent: 'deepseek-harness'),
+    ).thenAnswer((_) async => settings());
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSessionSettings(context, controller),
+              child: const Text('Open settings'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open settings'));
+    await tester.pumpAndSettle();
+    Finder row(String field) => find.byWidgetPredicate(
+      (widget) =>
+          widget is AppPickerRow && '${widget.key}'.contains("'$field:"),
+    );
+    expect(row('model'), findsOneWidget);
+    for (final field in ['policy', 'mode', 'serviceTier', 'permissionMode']) {
+      expect(row(field), findsNothing, reason: field);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('a model that offers no reasoning effort shows no effort row', (
+    tester,
+  ) async {
+    when(() => client.sessionSettings('s', agent: 'codex')).thenAnswer(
+      (_) async => SessionSettings.fromJson({
+        'sessionId': 's',
+        'available': true,
+        'revision': 1,
+        'current': {'modelId': 'm0'},
+        'writable': {
+          'model': {'available': true},
+          'effort': {'available': true},
+        },
+        'options': {
+          'models': [
+            {'id': 'm0', 'name': 'Model Zero', 'efforts': []},
+            {
+              'id': 'm1',
+              'name': 'Model One',
+              'efforts': ['high', 'low'],
+            },
+          ],
+        },
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSessionSettings(context, controller),
+              child: const Text('Open settings'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Model Zero'), findsOneWidget);
+    expect(find.text('Reasoning effort'), findsNothing);
+    await tester.tap(find.text('Model Zero'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Model One').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Reasoning effort'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'an open settings draft becomes unsendable after live state changes',
     (tester) async {
@@ -399,6 +493,51 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('the queue is read again when the computer says it changed', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var items = [
+      {'id': 'first', 'text': 'Run the tests', 'status': 'pending'},
+    ];
+    when(
+      () => client.sessionQueue('s', agent: 'codex'),
+    ).thenAnswer((_) async => SessionQueue.fromJson({'data': items}));
+    final controls = ConversationControls(controller);
+    addTearDown(controls.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showQueueSheet(context, controls),
+              child: const Text('Open queue'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open queue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Queue · 1'), findsOneWidget);
+    // The agent reports the removal after the action returned: the revision
+    // moves past the one this queue was read at.
+    live = live.merge({'revision': 2});
+    controller.changes.notifyListeners();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('queue-stale')), findsOneWidget);
+    items = [];
+    queueChanges++;
+    controller.changes.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Queue · 0'), findsOneWidget);
+    expect(find.byKey(const ValueKey('queue-stale')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('the goal shows its status and budget and asks before clearing', (
     tester,

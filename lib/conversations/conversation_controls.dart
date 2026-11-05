@@ -22,7 +22,7 @@ import 'conversation_controller.dart';
 /// ([advancedActionAvailable]) and carries the revision it was read at.
 /// Nothing here retries an action whose outcome is unknown.
 class ConversationControls extends ChangeNotifier {
-  ConversationControls(this.c) {
+  ConversationControls(this.c) : _queueChanges = c.queueChanges {
     c.addListener(_changed);
   }
 
@@ -33,6 +33,7 @@ class ConversationControls extends ChangeNotifier {
   bool? managedReconciled;
   bool loading = false;
   int _epoch = 0;
+  int _queueChanges;
   bool _disposed = false;
 
   bool get supported =>
@@ -117,6 +118,13 @@ class ConversationControls extends ChangeNotifier {
       queueRevision = null;
       inspection = null;
       managedReconciled = null;
+    }
+    // A queue changed elsewhere, or by an agent that reports its queue after
+    // the action that changed it, raises the revision after this page read
+    // it; reading it again keeps the shown queue current instead of stale.
+    if (c.queueChanges != _queueChanges) {
+      _queueChanges = c.queueChanges;
+      if (queue != null && c.valid) unawaited(load(capabilities: false));
     }
     notifyListeners();
   }

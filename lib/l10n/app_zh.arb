@@ -742,6 +742,7 @@
   "openAgentOnComputer": "在电脑上打开 {agent} 后即可继续",
   "agentAmbiguous": "有多个 {agent} 在运行",
   "openInOneOfThem": "请先在其中一个打开这个会话",
+  "startInOneOfThem": "直接在要用的那个里新建会话，它会出现在这里",
   "agentViewOnly": "这个 {agent} 配置只能查看",
   "terminalBadge": "终端",
   "inAgent": "在 {agent} 中",

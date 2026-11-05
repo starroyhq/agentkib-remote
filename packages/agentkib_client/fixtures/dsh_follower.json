@@ -139,8 +139,8 @@
       "release": {"available": false, "reason": "operation-unavailable"},
       "attachments": {"available": false, "reason": "dsh-attachments-unavailable"},
       "resources": {"available": false, "reason": "operation-unavailable"},
-      "settings": {"available": false, "reason": "operation-unavailable"},
-      "settings-state": {"available": false, "reason": "operation-unavailable"},
+      "settings": {"available": false, "reason": "session-busy"},
+      "settings-state": {"available": true},
       "queue": {"available": true},
       "queue-list": {"available": true},
       "queue-add": {"available": true},
@@ -150,10 +150,10 @@
       "queue-reorder": {"available": false, "reason": "operation-unavailable"},
       "queue-resume": {"available": false, "reason": "operation-unavailable"},
       "queue-pause": {"available": false, "reason": "operation-unavailable"},
-      "fork": {"available": false, "reason": "operation-unavailable"},
-      "rename": {"available": false, "reason": "operation-unavailable"},
-      "archive": {"available": false, "reason": "operation-unavailable"},
-      "unarchive": {"available": false, "reason": "operation-unavailable"},
+      "fork": {"available": true},
+      "rename": {"available": true},
+      "archive": {"available": false, "reason": "session-busy"},
+      "unarchive": {"available": false, "reason": "session-busy"},
       "goal": {"available": false, "reason": "operation-unavailable"},
       "goal-set": {"available": false, "reason": "operation-unavailable"},
       "goal-pause": {"available": false, "reason": "operation-unavailable"},
@@ -166,5 +166,38 @@
     "paused": false,
     "requiresResume": false,
     "data": [{"id": "q1", "status": "pending", "hasAttachments": false, "text": "Then run the linter"}]
+  },
+  "settings": {
+    "sessionId": "s1",
+    "available": true,
+    "executionMode": "dsh-follower",
+    "revision": 4,
+    "current": {"modelId": "deepseek/deepseek-chat", "effort": "low"},
+    "selected": {"modelId": "deepseek/deepseek-chat", "effort": "low"},
+    "defaults": {"modelId": "deepseek/deepseek-chat"},
+    "writable": {
+      "model": {"available": true},
+      "effort": {"available": true},
+      "mode": {"available": false},
+      "policy": {"available": false},
+      "serviceTier": {"available": false},
+      "restoreDefaults": {"available": true}
+    },
+    "options": {
+      "models": [
+        {"id": "deepseek/deepseek-chat", "name": "DeepSeek Chat", "efforts": ["low", "high"], "serviceTierIds": []},
+        {"id": "mock%2Flocal/m-1", "name": "Mock One", "efforts": [], "serviceTierIds": []}
+      ],
+      "policies": [],
+      "serviceTiers": [],
+      "collaborationModes": []
+    },
+    "usage": {"available": false, "state": "unavailable", "reason": "usage-unavailable"}
+  },
+  "createOptions": {"available": true, "workspaces": [{"id": "w1", "name": "Synthetic workspace"}]},
+  "createOptionsAmbiguous": {
+    "available": false,
+    "reason": "dsh-create-ambiguous",
+    "workspaces": [{"id": "w1", "name": "Synthetic workspace"}]
   }
 }

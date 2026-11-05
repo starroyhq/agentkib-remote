@@ -151,7 +151,7 @@ class _QueueSheetState extends State<_QueueSheet> {
           AppSheetHeader(
             title: q == null ? s.queue : '${s.queue} · ${items.length}',
             subtitle: [
-              if (c.session.title.trim().isNotEmpty) c.session.title.trim(),
+              if (c.title.trim().isNotEmpty) c.title.trim(),
               agentName(c.session.agent),
             ].join(' · '),
             trailing: control,

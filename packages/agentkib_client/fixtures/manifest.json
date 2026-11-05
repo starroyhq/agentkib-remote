@@ -24,16 +24,18 @@
     },
     {
       "fixture": "dsh_follower.json",
-      "sourceCommit": "cd391c228608c8b814aa2289794c913a5ade5e69",
+      "sourceCommit": "b2a2e27e05239171eeb26c008f42398071a1f75b",
       "sourceFiles": [
         "packages/backend/src/dsh-bridge.ts",
         "apps/desktop/electron/main/web/service.ts",
         "packages/web-client/src/index.ts"
       ],
       "optionalRoutes": [
-        "managed/action queue-steer"
+        "managed/action queue-steer",
+        "managed/options agent=deepseek-harness",
+        "managed/create agent=deepseek-harness"
       ],
-      "status": "DeepSeek Harness integration worktree on top of this commit (uncommitted), not desktop main"
+      "status": "DeepSeek Harness integration worktree: phase 1 at this commit; settings, createOptions and the rename, fork, archive and settings capabilities are phase 2a on top of it (uncommitted), not desktop main"
     }
   ]
 }

@@ -48,6 +48,20 @@ class _SafetyClient extends FakeHostClient {
 
   SessionSettings settingsValue = _settings();
   Future<SessionSettings> Function()? onSettings;
+  String? catalogTitle;
+
+  @override
+  Future<ConversationCatalog> catalog() async {
+    final value = await super.catalog();
+    if (catalogTitle == null) return value;
+    return ConversationCatalog.fromJson({
+      ...value.json,
+      'sessions': [
+        {...testSession().json, 'title': catalogTitle},
+      ],
+    });
+  }
+
   Future<List<UploadedAttachment>> Function()? onAttachments;
   Future<List<PendingControl>> Function()? onReconcilePending;
   ControlReceipt receiptValue = ControlReceipt.fromJson({'found': false});
@@ -322,6 +336,58 @@ void main() {
       expect(client.sends, 1);
     },
   );
+
+  test(
+    'settings are read again once idle at a newer revision, never while streaming',
+    () async {
+      var reads = 0;
+      client.onSettings = () async {
+        reads++;
+        return reads == 1
+            ? _settings(model: 'before-turn')
+            : _settings(revision: 3, model: 'after-turn');
+      };
+      await ready();
+      await _settle();
+      expect(reads, 1);
+      expect(controller.effectiveSettings!.current.modelId, 'before-turn');
+      // A turn runs: its revisions say nothing about the settings.
+      client.state = LiveState.fromJson({
+        ...idleLive(2).json,
+        'status': 'running',
+        'turnId': 'turn-1',
+      });
+      client.ready();
+      await _settle();
+      expect(reads, 1);
+      // Settings cannot change mid-turn, so the last read still names the
+      // model; whether a pending choice took effect is not claimed.
+      final during = controller.effectiveSettings!;
+      expect(during.current.modelId, 'before-turn');
+      expect(during.applicationStatus, isNull);
+      // Idle again at a newer revision, with no settings in the live state.
+      client.state = idleLive(3);
+      client.ready();
+      await _settle();
+      await _settle();
+      expect(reads, 2);
+      expect(controller.effectiveSettings!.current.modelId, 'after-turn');
+      // The same revision is not read twice.
+      client.ready();
+      await _settle();
+      expect(reads, 2);
+    },
+  );
+
+  test('the title follows the catalog after a rename', () async {
+    await ready();
+    expect(controller.title, 'Synthetic conversation');
+    client.catalogTitle = 'Renamed elsewhere';
+    await host.refresh();
+    expect(controller.title, 'Renamed elsewhere');
+    // The summary the page opened with is unchanged.
+    expect(controller.session.title, 'Synthetic conversation');
+  });
 
   test('newer settings response wins within one live revision', () async {
     await ready();

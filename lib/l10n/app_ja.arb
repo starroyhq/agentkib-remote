@@ -742,6 +742,7 @@
   "openAgentOnComputer": "パソコンで {agent} を開くと続けられます",
   "agentAmbiguous": "{agent} が複数実行されています",
   "openInOneOfThem": "先にいずれかでこの会話を開いてください",
+  "startInOneOfThem": "使いたい方で会話を始めると、ここに表示されます",
   "agentViewOnly": "この {agent} プロファイルは表示のみです",
   "terminalBadge": "ターミナル",
   "inAgent": "{agent} で",

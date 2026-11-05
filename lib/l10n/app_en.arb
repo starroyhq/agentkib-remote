@@ -1245,6 +1245,10 @@
   "@openInOneOfThem": {
     "description": "What to do when several copies of the agent's app run."
   },
+  "startInOneOfThem": "Start the conversation in the one you want; it shows up here",
+  "@startInOneOfThem": {
+    "description": "What to do when several copies of the agent's app run and a new conversation is requested."
+  },
   "agentViewOnly": "This {agent} profile can only be viewed",
   "@agentViewOnly": {
     "description": "Status when the agent's app runs with a profile that cannot take messages.",

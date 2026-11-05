@@ -952,9 +952,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final s = context.strings,
         live = controller.live,
         access = controller.host.access?.device;
-    final title = widget.session.title.isEmpty
-        ? s.sessions
-        : widget.session.title;
+    final title = controller.title.isEmpty ? s.sessions : controller.title;
     final current = controller.host.current;
     final computer = current == null ? null : context.computerName(current);
     final readOnly = switch (controller.composerAvailability) {
