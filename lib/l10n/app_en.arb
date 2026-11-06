@@ -1372,5 +1372,7 @@
   "@relayUsageRemaining": {"placeholders": {"amount": {"type": "String"}}},
   "loginVerificationHint": "Your password is verified. Enter the code from your authenticator to finish signing in",
   "loginVerificationExpired": "Verification expired. Enter your username and password again",
-  "totpRejected": "The verification code is incorrect or was already used. Enter a new code"
+  "totpRejected": "The verification code is incorrect or was already used. Enter a new code",
+  "accountRestoring": "Restoring sign-in…",
+  "accountRefreshSignInRequired": "The previous refresh could not be confirmed by this account service. Sign in again; paired computers stay saved."
 }

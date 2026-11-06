@@ -95,6 +95,50 @@ List<int> frame(String type, JsonMap data) =>
     utf8.encode('event: $type\ndata: ${jsonEncode(data)}\n\n');
 
 void main() {
+  for (final status in [401, 403]) {
+    test('temporary stream $status retains pairing and reconnects', () async {
+      final transport = StreamTransport()..nextStreamStatus = status;
+      final store = MemoryCredentialStore();
+      final connection = HostConnection.https(
+        Uri.parse('https://host.example.invalid'),
+      );
+      await store.write(
+        connection.storageKey,
+        HostCredentials(bearerToken: 'saved-pairing'),
+      );
+      final client = AgentKibClient(
+        connection: connection,
+        credentialStore: store,
+        httpClient: transport,
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final subscription = client.watchSession('s1').listen(updates.add);
+      addTearDown(subscription.cancel);
+      await eventually(() => transport.streams.isNotEmpty);
+      transport.streams.first.add(
+        utf8.encode(
+          status == 401
+              ? '<html>Proxy unavailable</html>'
+              : '{"error":"permission_denied"}',
+        ),
+      );
+      await transport.streams.first.close();
+      await eventually(() => transport.streams.length == 2);
+      expect(client.accessState!.approved, isTrue);
+      expect(
+        (await store.read(connection.storageKey))?.bearerToken,
+        'saved-pairing',
+      );
+      expect(
+        updates.any((value) => value.event.type == 'access-ended'),
+        isFalse,
+      );
+    });
+  }
+
   test('stream idle timeout defaults to three host heartbeat intervals', () {
     final client = AgentKibClient(
       connection: HostConnection.https(

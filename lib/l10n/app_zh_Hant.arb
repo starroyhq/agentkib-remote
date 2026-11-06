@@ -807,5 +807,7 @@
   "accountServiceUpdate": "請更新這台電腦及帳號服務，以使用安全帳號登入。",
   "loginVerificationHint": "密碼已驗證，請輸入驗證器中的驗證碼完成登入",
   "loginVerificationExpired": "驗證已過期，請重新輸入帳號和密碼",
-  "totpRejected": "驗證碼不正確或已使用，請輸入新的驗證碼"
+  "totpRejected": "驗證碼不正確或已使用，請輸入新的驗證碼",
+  "accountRestoring": "正在恢復登入…",
+  "accountRefreshSignInRequired": "此帳號服務無法確認上次登入續期的結果。請重新登入，已配對的電腦會保留。"
 }

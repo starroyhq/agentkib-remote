@@ -349,7 +349,7 @@ class AgentKibClient {
         ConnectionRouteFailureStage.networkProbe,
         ConnectionRouteFailureCategory.fromError(error),
       );
-      if (error is ApiException && [401, 403].contains(error.statusCode)) {
+      if (error is ApiException && error.code == 'access_ended') {
         await _endAccess();
       } else {
         if (candidate != null) {
@@ -1358,9 +1358,6 @@ class AgentKibClient {
       try {
         value = jsonDecode(utf8.decode(bytes));
       } on FormatException {
-        if (response.statusCode == 401 && _access?.approved == true) {
-          await _endAccess();
-        }
         throw ApiException(
           'invalid_response',
           statusCode: response.statusCode,
@@ -1376,9 +1373,9 @@ class AgentKibClient {
       if (response.statusCode == 401 && _access?.approved == true) {
         if (candidate == 'account_login_required') {
           _requireAccountLogin();
-        } else {
-          // Unknown/HTML proxy 401 responses retain their fail-closed
-          // semantics; only the explicit bootstrap error preserves pairing.
+        } else if (candidate == 'access_ended') {
+          // Only a host's explicit revocation ends pairing. A proxy rejection
+          // or broken response fails this request without deleting credentials.
           await _endAccess();
         }
       }
@@ -2583,13 +2580,31 @@ class AgentKibClient {
             _requireAccountLogin();
             continue;
           }
-          await _endAccess();
-          return;
+          if (code == 'access_ended') {
+            await _endAccess();
+            return;
+          }
+          throw const ApiException(
+            'stream_authentication_unavailable',
+            statusCode: 401,
+          );
         }
         if (response.statusCode == 403) {
-          await response.stream.listen(null).cancel();
-          await _endAccess();
-          return;
+          final code = await _refusalCode(response);
+          if (watcher.stopped ||
+              _closed ||
+              token.isCancelled ||
+              generation != _identityGeneration) {
+            continue;
+          }
+          if (code == 'access_ended') {
+            await _endAccess();
+            return;
+          }
+          throw const ApiException(
+            'stream_permission_unavailable',
+            statusCode: 403,
+          );
         }
         if (response.statusCode == 429) {
           // 立刻重连只会再被拒。宿主有两种 429：流名额已满（stream_limit，含

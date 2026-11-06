@@ -66,6 +66,9 @@ Future<_Fixture> _mount(WidgetTester tester) async {
         '/v1/account/devices' => _response({'devices': <Object>[]}),
         '/v1/auth/logout' => _response({'ok': true}),
         '/v1/account' => _response({'error': 'authentication_required'}, 401),
+        // Access rejection alone can be a rotation race. Only the refresh
+        // endpoint's confirmed revocation ends this account and its pairings.
+        '/v1/auth/token' => _response({'error': 'invalid_grant'}, 400),
         _ => throw StateError('Unexpected synthetic account request'),
       },
     ),

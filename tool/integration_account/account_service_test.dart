@@ -22,6 +22,49 @@ class _MemorySecrets implements SecretStore {
   Future<void> delete(String key) async => values.remove(key);
 }
 
+/// Delivers real requests and drops only the first committed refresh response.
+class _LostRefreshTransport extends http.BaseClient {
+  final _client = http.Client();
+  final refreshIds = <String>[];
+  bool dropNextRefresh = true;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final bytes = await request.finalize().toBytes();
+    final body = bytes.isEmpty ? null : jsonDecode(utf8.decode(bytes));
+    final rotating = body is Map && body['grantType'] == 'refresh_token';
+    if (rotating) refreshIds.add(body['refreshRequestId'] as String);
+    final forwarded = http.Request(request.method, request.url)
+      ..followRedirects = false
+      ..headers.addAll(request.headers)
+      ..bodyBytes = bytes;
+    final response = await http.Response.fromStream(
+      await _client.send(forwarded),
+    );
+    if (rotating && dropNextRefresh) {
+      dropNextRefresh = false;
+      throw http.ClientException(
+        'Synthetic refresh response lost after real commit',
+      );
+    }
+    var result = response.bodyBytes;
+    if (request.url.path == '/v1/auth/native/login' &&
+        response.statusCode == 200) {
+      final tokens = jsonDecode(response.body) as Map;
+      tokens['expiresIn'] =
+          1; // Expire the local cache without waiting ten minutes.
+      result = utf8.encode(jsonEncode(tokens));
+    }
+    return http.StreamedResponse(
+      Stream.value(result),
+      response.statusCode,
+      headers: {...response.headers}..remove('content-length'),
+    );
+  }
+
+  @override
+  void close() => _client.close();
+}
+
 // The isolated service supplies this synthetic secret through its real setup
 // route. Generate the same RFC 6238 code an authenticator would display.
 String _totp(String secret, int step) {
@@ -147,6 +190,62 @@ class _FixtureHostTransport extends http.BaseClient {
 }
 
 void main() {
+  test(
+    'real native refresh survives response loss and repository restart',
+    () async {
+      final backend = await _backend();
+      final secrets = _MemorySecrets();
+      final transport = _LostRefreshTransport();
+      final config = AppConfig(
+        development: true,
+        apiOrigin: backend.origin,
+        accountOrigin: Uri.parse('https://account.example.test'),
+        clientId: 'agentkib-remote-ios-dev',
+      );
+      final owner = backend.credentials['owner'] as Map;
+      final account = AccountRepository(
+        config: config,
+        store: secrets,
+        client: transport,
+      );
+      final endings = <bool>[];
+      final subscription = account.loginEndings.listen(endings.add);
+      await account.login(
+        username: owner['username'] as String,
+        password: owner['password'] as String,
+      );
+      final accountId = account.profile!.id;
+      await expectLater(account.refresh(), throwsA(isA<AccountException>()));
+      expect(account.profile!.id, accountId);
+      expect(endings, isEmpty);
+      expect(transport.refreshIds, hasLength(1));
+      final requestId = transport.refreshIds.single;
+      expect(RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(requestId), isTrue);
+      await subscription.cancel();
+      account.dispose();
+      // A new HTTP client and repository simulate a cold restart, retaining only secure storage.
+      final nextTransport = _LostRefreshTransport()..dropNextRefresh = false;
+      final restored = AccountRepository(
+        config: config,
+        store: secrets,
+        client: nextTransport,
+      );
+      addTearDown(restored.dispose);
+      await restored.initialize();
+      expect(restored.profile!.id, accountId);
+      expect(nextTransport.refreshIds, [requestId]);
+      final session = await restored.currentSessionId();
+      expect(session, isNotNull);
+      await restored.refresh();
+      expect(await restored.currentSessionId(), session);
+      expect(
+        nextTransport.refreshIds,
+        hasLength(1),
+        reason: 'Recovered access is reused',
+      );
+    },
+  );
+
   test(
     'Dart pairs through the real host with real same-account cloud proof',
     () async {
@@ -519,12 +618,12 @@ void main() {
         password: 'Synthetic integration phrase 842!',
       );
       final beforeRotation = store.values.values.single;
-      // A second repository models process restart and exercises real token rotation.
+      // A cold restart reuses still-valid encrypted access instead of rotating solely for startup.
       final restored = AccountRepository(config: config, store: store);
       addTearDown(restored.dispose);
       await restored.initialize();
       expect(restored.profile!.username, 'synthetic_mobile');
-      expect(store.values.values.single == beforeRotation, false);
+      expect(store.values.values.single, beforeRotation);
       expect(
         await restored.reauthenticate(
           password: 'Synthetic integration phrase 842!',
