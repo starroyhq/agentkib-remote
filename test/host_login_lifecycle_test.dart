@@ -53,6 +53,58 @@ class _Client extends FakeHostClient {
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test(
+    'same-account recovery keeps pairing across sessions and restart',
+    () async {
+      final store = MemorySecrets();
+      AccountLogin? login = _oldLogin;
+      final clients = <_Client>[];
+      HostRepository createHost() => HostRepository(
+        store,
+        accountLogin: () async => login,
+        clientFactory: (connection, credentials, _) {
+          final client = _Client(connection, credentials);
+          clients.add(client);
+          return client;
+        },
+      );
+      final host = createHost();
+      await host.connect(_first);
+      await host.pair('12345678', 'phone');
+      await _settle();
+      await host.endLogin(definite: false);
+      login = _newLogin;
+      await host.adoptLogin();
+      expect(host.saved.single.authorized, isTrue);
+      expect(host.saved.single.login, _newLogin);
+      expect(clients.every((client) => client.logouts == 0), isTrue);
+      expect(
+        (await SecureHostCredentials(
+          store,
+        ).read(HostRepository.connection(_first).storageKey))?.bearerToken,
+        'new-pairing',
+      );
+      host.dispose();
+      final restored = createHost();
+      addTearDown(restored.dispose);
+      await restored.initialize();
+      expect(restored.saved.single.authorized, isTrue);
+      expect(restored.saved.single.login, _newLogin);
+      login = const AccountLogin(
+        accountId: 'other-account',
+        sessionId: 'new-session',
+      );
+      await restored.adoptLogin();
+      expect(restored.saved.single.authorized, isFalse);
+      expect(
+        await SecureHostCredentials(
+          store,
+        ).read(HostRepository.connection(_first).storageKey),
+        isNull,
+      );
+    },
+  );
+
   test('an unbound response retries on the next refresh', () async {
     late _Client client;
     final host = HostRepository(
@@ -198,11 +250,15 @@ void main() {
         },
       );
       addTearDown(host.dispose);
-      // Another login's old pairing makes adoption await a remote logout.
+      // Another account's old pairing makes adoption await a remote logout.
       await host.connect(_first);
       await _settle();
       host.saved = [
-        const SavedHost(address: _first, name: 'One', login: _oldLogin),
+        const SavedHost(
+          address: _first,
+          name: 'One',
+          login: AccountLogin(accountId: 'other', sessionId: 'old-session'),
+        ),
         const SavedHost(address: _second, name: 'Two'),
       ];
       final reply = Completer<void>();

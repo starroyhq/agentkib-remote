@@ -87,6 +87,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     with WidgetsBindingObserver, ComputerConnectionFlow<AccountScreen> {
   int? _accountGeneration;
   String? _accountId;
+  bool? _accountNeedsReauthentication;
   Future<List<AccountDevice>>? _devices;
 
   @override
@@ -163,11 +164,15 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     navigateWhenApproved(host);
     final identity = AccountIdentity(account);
     if (_accountGeneration != account.identityGeneration ||
-        _accountId != account.profile?.id) {
+        _accountId != account.profile?.id ||
+        _accountNeedsReauthentication != account.needsReauthentication) {
       _accountGeneration = account.identityGeneration;
       _accountId = account.profile?.id;
-      _devices = account.profile == null ? null : account.devices();
-      if (account.profile != null) {
+      _accountNeedsReauthentication = account.needsReauthentication;
+      _devices = account.profile == null || account.needsReauthentication
+          ? null
+          : account.devices();
+      if (account.profile != null && !account.needsReauthentication) {
         final generation = account.identityGeneration;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && generation == account.identityGeneration) {
@@ -191,15 +196,31 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           s.account,
           padding: const EdgeInsets.only(top: 12, bottom: 8),
         ),
-        if (account.busy) const LinearProgressIndicator(minHeight: 2),
-        if (account.error != null)
+        if (account.busy || account.restoring)
+          const LinearProgressIndicator(minHeight: 2),
+        if (account.error != null && !account.needsReauthentication)
           ErrorNotice(
             account.error!,
-            retry: profile == null ? null : _refreshComputers,
+            retry: profile == null ? account.initialize : _refreshComputers,
           ),
         if (preferences.error != null) ErrorNotice(preferences.error!),
         if (account.uncertain) ErrorNotice(s.uncertain),
         _ProfileHeader(account: account, onScan: connectByScan),
+        if (account.needsReauthentication) ...[
+          const SizedBox(height: 12),
+          Text(s.accountRefreshSignInRequired),
+          const SizedBox(height: 12),
+          if (profile != null)
+            LiquidGlassButton(
+              key: const ValueKey('account-sign-in-again'),
+              prominent: true,
+              onPressed: account.busy
+                  ? null
+                  : () => openAccountAuthentication(context),
+              icon: Icons.login,
+              label: s.signIn,
+            ),
+        ],
         const SizedBox(height: AppSpace.section),
         _ComputersSection(
           host: host,
@@ -410,7 +431,7 @@ class _ProfileHeader extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      s.notSignedIn,
+                      account.restoring ? s.accountRestoring : s.notSignedIn,
                       style: AppText.sectionTitle.copyWith(
                         color: colors.textPrimary,
                       ),
@@ -430,8 +451,8 @@ class _ProfileHeader extends StatelessWidget {
           const SizedBox(height: 16),
           LiquidGlassButton(
             prominent: true,
-            loading: account.busy,
-            onPressed: account.busy
+            loading: account.busy || account.restoring,
+            onPressed: account.busy || account.restoring
                 ? null
                 : () async {
                     if (await openAccountAuthentication(context)) {

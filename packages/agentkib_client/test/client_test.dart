@@ -692,19 +692,61 @@ void main() {
     expect(await store.read(h.client.connection.storageKey), isNull);
   });
 
-  test('non JSON 401 revokes access and close is idempotent', () async {
-    final h = Harness(handler: (_) async => http.Response('Unauthorized', 401));
+  test('proxy 401 retains pairing and a later request can recover', () async {
+    final store = MemoryCredentialStore();
+    final connection = HostConnection.https(
+      Uri.parse('https://host.example.invalid'),
+    );
+    await store.write(
+      connection.storageKey,
+      HostCredentials(bearerToken: 'saved-pairing'),
+    );
+    var unavailable = true;
+    final h = Harness(
+      connection: connection,
+      credentials: store,
+      handler: (_) async => unavailable
+          ? http.Response('Unauthorized', 401)
+          : response(fixture('catalog')),
+    );
     await h.client.connect();
     await expectLater(
       h.client.catalog(),
       throwsA(apiError('invalid_response')),
     );
-    expect(h.client.accessState!.status, 'ended');
+    expect(h.client.accessState!.approved, isTrue);
+    expect(
+      (await store.read(connection.storageKey))?.bearerToken,
+      'saved-pairing',
+    );
+    unavailable = false;
+    await h.client.catalog();
     h.client.close();
     h.client.close();
     await expectLater(
       h.client.catalog(),
       throwsA(apiError('client_closed', outcome: 'not-dispatched')),
     );
+  });
+
+  test('explicit host revocation still removes saved pairing', () async {
+    final store = MemoryCredentialStore();
+    final connection = HostConnection.https(
+      Uri.parse('https://host.example.invalid'),
+    );
+    await store.write(
+      connection.storageKey,
+      HostCredentials(bearerToken: 'saved-pairing'),
+    );
+    final h = Harness(
+      connection: connection,
+      credentials: store,
+      handler: (_) async => response({'error': 'access_ended'}, status: 401),
+    );
+    addTearDown(h.client.close);
+    await h.client.connect();
+    await expectLater(h.client.catalog(), throwsA(apiError('access_ended')));
+    expect(h.client.accessState!.status, 'ended');
+    expect(await store.read(connection.storageKey), isNull);
   });
 }

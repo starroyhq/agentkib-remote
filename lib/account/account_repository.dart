@@ -147,6 +147,16 @@ class AccountRepository extends ChangeNotifier {
   bool uncertain = false;
   String? error;
   String? _accessToken, _refreshToken;
+  bool _refreshRecovery = false;
+  bool _refreshPending = false;
+  String? _refreshRequestId;
+  bool _restoring = false;
+  bool _needsReauthentication = false;
+  bool get restoring => _restoring;
+
+  /// Older services cannot safely recover a refresh whose response was lost.
+  /// Keep the last identity and pairing while asking for a new sign-in.
+  bool get needsReauthentication => _needsReauthentication;
   DateTime _expiresAt = DateTime.fromMillisecondsSinceEpoch(0);
   Future<void>? _refreshFlight;
   int? _refreshGeneration;
@@ -185,8 +195,8 @@ class AccountRepository extends ChangeNotifier {
   /// One event each time this phone's login ends: `true` when it definitely
   /// ended (signed out here, or the account service rejected it: revoked,
   /// expired, password changed, recovery code used, account deleted),
-  /// `false` when the app dropped it without knowing, such as a refresh whose
-  /// answer was lost.
+  /// `false` for an explicitly discarded local login with an unknown outcome.
+  /// A lost refresh response retains the login and does not emit an ending.
   Stream<bool> get loginEndings => _endings.stream;
   final _endings = StreamController<bool>.broadcast(sync: true);
 
@@ -221,13 +231,14 @@ class AccountRepository extends ChangeNotifier {
 
   Future<void> initialize() async {
     var generation = _generation;
+    _restoring = true;
+    _changed();
     try {
       final saved = await _storage(() => store.read(_storageKey));
       _checkIdentity(generation);
-      if (saved == null ||
-          busy ||
-          _refreshToken != null ||
-          _accessToken != null) {
+      if (saved == null || busy) return;
+      if (_refreshToken != null || _accessToken != null) {
+        await refresh();
         return;
       }
       Json data;
@@ -236,13 +247,44 @@ class AccountRepository extends ChangeNotifier {
       } catch (_) {
         data = const {};
       }
-      if (data['rotating'] == true || !_validToken(data['refreshToken'])) {
+      if (!_validToken(data['refreshToken'])) {
         generation++;
         await _clear();
         _checkIdentity(generation);
         throw const AccountException('authentication_required');
       }
       _refreshToken = data['refreshToken'] as String;
+      _refreshRecovery = data['refreshRecovery'] == true;
+      _refreshPending = data['rotating'] == true;
+      final requestId = data['refreshRequestId'];
+      if (_refreshPending) {
+        if (_refreshRecovery &&
+            requestId is String &&
+            RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(requestId)) {
+          _refreshRequestId = requestId;
+        } else {
+          _needsReauthentication = true;
+        }
+      }
+      if (data['account'] is Map) {
+        profile = AccountProfile.fromJson(
+          Map<String, Object?>.from(data['account'] as Map),
+        );
+      }
+      final expiry = data['accessExpiresAt'];
+      if (_validToken(data['accessToken']) &&
+          expiry is int &&
+          expiry > 0 &&
+          expiry <= 8640000000000000) {
+        _accessToken = data['accessToken'] as String;
+        _expiresAt = DateTime.fromMillisecondsSinceEpoch(expiry, isUtc: true);
+      }
+      // The cached identity is useful offline. Only a confirmed revocation may
+      // discard it; restoring is not itself a new sign-in or an end of pairing.
+      _changed();
+      if (_needsReauthentication) {
+        throw const AccountException('authentication_required', status: 401);
+      }
       await refresh();
     } catch (e) {
       if (_disposed ||
@@ -250,7 +292,10 @@ class AccountRepository extends ChangeNotifier {
           (e is AccountException && e.code == 'identity_changed')) {
         return;
       }
-      error = e is AccountException ? e.code : 'authentication_required';
+      error = e is AccountException ? e.code : 'secure_storage_unavailable';
+      _changed();
+    } finally {
+      _restoring = false;
       _changed();
     }
   }
@@ -337,7 +382,7 @@ class AccountRepository extends ChangeNotifier {
     if (verification == null ||
         verification.generation != generation ||
         !verification.expiresAt.isAfter(DateTime.now()) ||
-        profile != null) {
+        (profile != null && !_needsReauthentication)) {
       _loginVerification = null;
       throw const AccountException('login_challenge_expired', status: 401);
     }
@@ -434,28 +479,30 @@ class AccountRepository extends ChangeNotifier {
     }
   });
 
-  Future<T> _authenticate<T>(Future<T> Function(int generation) action) =>
-      _run(() async {
-        if (_accessToken != null || _refreshToken != null || profile != null) {
-          throw const AccountException('account_already_signed_in');
+  Future<T> _authenticate<T>(Future<T> Function(int generation) action) => _run(
+    () async {
+      if (!_needsReauthentication &&
+          (_accessToken != null || _refreshToken != null || profile != null)) {
+        throw const AccountException('account_already_signed_in');
+      }
+      _loginVerification = null;
+      final generation = ++_generation;
+      _authenticationGeneration = generation;
+      try {
+        return await action(generation);
+      } finally {
+        if (_authenticationGeneration == generation) {
+          _authenticationGeneration = null;
         }
-        _loginVerification = null;
-        final generation = ++_generation;
-        _authenticationGeneration = generation;
-        try {
-          return await action(generation);
-        } finally {
-          if (_authenticationGeneration == generation) {
-            _authenticationGeneration = null;
-          }
-        }
-      });
+      }
+    },
+  );
 
   /// Discard an unfinished authentication only. An accepted login (including a
   /// signup whose recovery codes are being shown) is retained on route disposal.
   Future<void> cancelAuthentication() async {
     if ((_authenticationGeneration == null && _loginVerification == null) ||
-        profile != null) {
+        (profile != null && !_needsReauthentication)) {
       return;
     }
     ++_generation;
@@ -467,6 +514,8 @@ class AccountRepository extends ChangeNotifier {
     // Route disposal invalidates identity immediately, but listeners may still
     // be unmounting in the same frame. Notify after that teardown completes.
     scheduleMicrotask(_changed);
+    // Canceling a replacement sign-in must not erase the sealed old journal.
+    if (_needsReauthentication) return;
     // This deletion is queued before any new login's write, including when a
     // canceled write is already in flight. Its late result cannot sign in.
     try {
@@ -510,9 +559,12 @@ class AccountRepository extends ChangeNotifier {
       await _acceptTokens(data, generation, newSession: true);
     } catch (failure) {
       _checkIdentity(generation);
-      // A storage write can fail after committing. Clear it or invalidate the
-      // saved value before reporting a failed login.
-      await _clear();
+      // A first sign-in must not leave a login that was never accepted (or a
+      // signup whose recovery codes were never shown). A replacement attempt,
+      // however, must not erase the previous login's recovery journal.
+      if (_refreshToken == null && profile == null) {
+        await _clear();
+      }
       if (failure is AccountException) rethrow;
       throw const AccountException('invalid_response');
     }
@@ -797,17 +849,53 @@ class AccountRepository extends ChangeNotifier {
     }
   }
 
+  Json _savedLogin({bool? rotating, String? requestId}) => {
+    'refreshToken': _refreshToken,
+    'refreshRecovery': _refreshRecovery,
+    'rotating': rotating ?? _refreshPending,
+    if (requestId ?? _refreshRequestId case final String id)
+      'refreshRequestId': id,
+    if (_accessToken != null) 'accessToken': _accessToken,
+    'accessExpiresAt': _expiresAt.millisecondsSinceEpoch,
+    if (profile case final AccountProfile account)
+      'account': _profileJson(account),
+  };
+
+  static Json _profileJson(AccountProfile account) => {
+    'id': account.id,
+    'username': account.username,
+    'deviceCount': account.deviceCount,
+    'deviceLimit': account.deviceLimit,
+    'totpEnabled': account.totpEnabled,
+  };
+
+  Future<void> _writeLogin(Json data, int generation) async {
+    try {
+      await _storage(() async {
+        _checkIdentity(generation);
+        await store.write(_storageKey, jsonEncode(data));
+      });
+    } catch (_) {
+      _checkIdentity(generation);
+      throw const AccountException('secure_storage_unavailable');
+    }
+    _checkIdentity(generation);
+  }
+
   Future<void> _ensureToken(int generation) async {
     _checkIdentity(generation);
-    if (_accessToken != null &&
+    // Wait before consulting access expiry: another request may already be
+    // rotating this credential, including after a server returned an old 401.
+    final existing = _refreshFlight;
+    if (existing != null && _refreshGeneration == generation) return existing;
+    if (_needsReauthentication || _refreshToken == null) {
+      throw const AccountException('authentication_required', status: 401);
+    }
+    if (!_refreshPending &&
+        _accessToken != null &&
         _expiresAt.isAfter(DateTime.now().add(const Duration(seconds: 30)))) {
       return;
     }
-    if (_refreshToken == null) {
-      throw const AccountException('authentication_required', status: 401);
-    }
-    final existing = _refreshFlight;
-    if (existing != null && _refreshGeneration == generation) return existing;
     final work = _rotate(generation);
     _refreshGeneration = generation;
     _refreshFlight = work;
@@ -821,15 +909,39 @@ class AccountRepository extends ChangeNotifier {
     }
   }
 
+  static bool _definiteRefreshRejection(AccountException error) =>
+      !error.uncertain &&
+      [400, 401, 403].contains(error.status) &&
+      const {
+        'invalid_grant',
+        'authentication_required',
+        'session_revoked',
+        'account_revoked',
+        'account_disabled',
+        'account_deleted',
+      }.contains(error.code);
+
   Future<void> _rotate(int generation) async {
     final token = _refreshToken!;
     try {
-      // Persist uncertainty before dispatch. A crash must never replay a refresh.
-      await _storage(() async {
-        _checkIdentity(generation);
-        await store.write(_storageKey, jsonEncode({'rotating': true}));
-      });
-      _checkIdentity(generation);
+      if (!_refreshPending) {
+        final requestId = _refreshRecovery
+            ? base64Url
+                  .encode(
+                    List<int>.generate(32, (_) => Random.secure().nextInt(256)),
+                  )
+                  .replaceAll('=', '')
+            : null;
+        // Preserve the original credential and idempotency key before sending.
+        // Recovery-capable services can replay this exact journal after a crash;
+        // older services must seal it rather than consuming the old token twice.
+        await _writeLogin(
+          _savedLogin(rotating: true, requestId: requestId),
+          generation,
+        );
+        _refreshPending = true;
+        _refreshRequestId = requestId;
+      }
       final data = await _request(
         'POST',
         '/v1/auth/token',
@@ -837,21 +949,22 @@ class AccountRepository extends ChangeNotifier {
           'grantType': 'refresh_token',
           'refreshToken': token,
           'clientId': config.clientId,
+          if (_refreshRequestId != null) 'refreshRequestId': _refreshRequestId,
         },
         authenticated: false,
       );
       await _acceptTokens(data, generation);
-    } catch (error) {
+    } catch (failure) {
       _checkIdentity(generation);
-      // The service refused this login (revoked, expired, replaced). A lost
-      // answer, or a page that is not the service's (a captive portal),
-      // leaves it unknown.
-      await _clear(
-        definite:
-            error is AccountException &&
-            !error.uncertain &&
-            [400, 401, 403].contains(error.status),
-      );
+      if (failure is AccountException && _definiteRefreshRejection(failure)) {
+        await _clear(definite: true);
+      } else {
+        if (_refreshPending && !_refreshRecovery) {
+          _needsReauthentication = true;
+        }
+        error = failure is AccountException ? failure.code : 'request_failed';
+        _changed();
+      }
       rethrow;
     }
   }
@@ -872,33 +985,49 @@ class AccountRepository extends ChangeNotifier {
         expires < 1 ||
         expires > 600 ||
         expires != expires.toInt() ||
+        (data.containsKey('refreshRecovery') &&
+            data['refreshRecovery'] is! bool) ||
         data['account'] is! Map) {
       throw const AccountException('invalid_response');
     }
     final next = AccountProfile.fromJson(
       Map<String, Object?>.from(data['account'] as Map),
     );
-    if (profile != null && profile!.id != next.id) {
+    if (!newSession && profile != null && profile!.id != next.id) {
       throw const AccountException('identity_changed');
     }
-    try {
-      await _storage(() async {
-        _checkIdentity(generation);
-        await store.write(
-          _storageKey,
-          jsonEncode({'refreshToken': refresh, 'rotating': false}),
-        );
-      });
-    } catch (_) {
-      _checkIdentity(generation);
-      throw const AccountException('secure_storage_unavailable');
-    }
-    _checkIdentity(generation);
+    // Measure expiry when receiving the response, not after secure-storage IO.
+    final expiry = DateTime.now().add(Duration(seconds: expires.toInt()));
+    final recovery = data['refreshRecovery'] == true;
+    await _writeLogin({
+      'refreshToken': refresh,
+      'refreshRecovery': recovery,
+      'rotating': false,
+      'accessToken': access,
+      'accessExpiresAt': expiry.millisecondsSinceEpoch,
+      'account': _profileJson(next),
+    }, generation);
     _accessToken = access as String;
     _refreshToken = refresh as String;
-    _expiresAt = DateTime.now().add(Duration(seconds: expires.toInt()));
+    _expiresAt = expiry;
+    _refreshRecovery = recovery;
+    _refreshPending = false;
+    _refreshRequestId = null;
+    _needsReauthentication = false;
     profile = next;
-    if (newSession) ++_sessionGeneration;
+    if (newSession) {
+      ++_sessionGeneration;
+      _session = null;
+      _devices = const [];
+      hasDeviceDirectory = false;
+      ++_deviceRead;
+      ++_deviceMutation;
+      ++_usageRead;
+      relayUsage = null;
+      relayUsageError = null;
+      relayUsageLoading = false;
+      relayUsageSupported = true;
+    }
     uncertain = false;
     error = null;
     _changed();
@@ -910,6 +1039,7 @@ class AccountRepository extends ChangeNotifier {
     Json? body,
     Map<String, String>? queryParameters,
     bool authenticated = true,
+    bool afterUnauthorized = false,
   }) async {
     if (!RegExp(r'^/v1/(auth|account)(/|$)').hasMatch(path) ||
         path.contains('..') ||
@@ -922,7 +1052,7 @@ class AccountRepository extends ChangeNotifier {
     // a new account merely because their shared refresh completed late.
     final generation = _generation;
     _checkIdentity(generation);
-    if (authenticated) await _ensureToken(generation);
+    if (authenticated && !afterUnauthorized) await _ensureToken(generation);
     _checkIdentity(generation);
     final sentToken = _accessToken;
     final request = http.Request(
@@ -957,13 +1087,34 @@ class AccountRepository extends ChangeNotifier {
       throw AccountException('network_unknown', uncertain: method != 'GET');
     }
     _checkIdentity(generation);
-    // A definite rejection applies only to the credential that was sent. A
-    // concurrent rotation may already have replaced that access token.
-    if (authenticated &&
-        response.statusCode == 401 &&
-        sentToken == _accessToken) {
-      await _clear(definite: true);
-      throw const AccountException('authentication_required', status: 401);
+    if (authenticated && response.statusCode == 401) {
+      if (!afterUnauthorized) {
+        // A 401 rejects this access token, not the refresh credential. An older
+        // read may receive it while a successful rotation is still in flight.
+        final rotation = _refreshFlight;
+        if (rotation != null && _refreshGeneration == generation) {
+          await rotation;
+        } else if (sentToken == _accessToken) {
+          _expiresAt = DateTime.fromMillisecondsSinceEpoch(0);
+          await _ensureToken(generation);
+        }
+        _checkIdentity(generation);
+        if (method == 'GET') {
+          return _request(
+            method,
+            path,
+            queryParameters: queryParameters,
+            afterUnauthorized: true,
+          );
+        }
+      }
+      // Never replay an account mutation, even after repairing authentication.
+      // Its caller must read back state before another explicit action.
+      throw AccountException(
+        'authentication_required',
+        status: 401,
+        uncertain: method != 'GET',
+      );
     }
     Json data;
     try {
@@ -1006,6 +1157,10 @@ class AccountRepository extends ChangeNotifier {
     ++_sessionGeneration;
     _accessToken = null;
     _refreshToken = null;
+    _refreshRecovery = false;
+    _refreshPending = false;
+    _refreshRequestId = null;
+    _needsReauthentication = false;
     _loginVerification = null;
     profile = null;
     _devices = const [];

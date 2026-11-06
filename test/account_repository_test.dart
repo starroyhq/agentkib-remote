@@ -51,10 +51,12 @@ Json tokens({
   String access = 'a',
   String refresh = 'r',
   int expires = 600,
+  bool recovery = false,
 }) => {
   'accessToken': token(access),
   'refreshToken': token(refresh),
   'expiresIn': expires,
+  if (recovery) 'refreshRecovery': true,
   'account': account(id),
 };
 http.Response response(Object body, [int status = 200]) => http.Response(
@@ -116,11 +118,14 @@ void main() {
         totp: '123456',
       );
       expect(repo.profile!.id, 'account_a');
-      expect(jsonDecode(store.values[storageKey]!), {
-        'refreshToken': token('r'),
-        'rotating': false,
-      });
-      for (final secret in [token('a'), 'synthetic password', '123456']) {
+      final saved = jsonDecode(store.values[storageKey]!) as Map;
+      expect(saved['refreshToken'], token('r'));
+      expect(saved['accessToken'], token('a'));
+      expect(saved['refreshRecovery'], false);
+      expect(saved['rotating'], false);
+      expect(saved['account'], account());
+      expect(saved['accessExpiresAt'], isA<int>());
+      for (final secret in ['synthetic password', '123456']) {
         expect(store.values[storageKey], isNot(contains(secret)));
       }
       await expectLater(
@@ -758,7 +763,10 @@ void main() {
           rotations++;
           expect(body['clientId'], config.clientId);
           expect(body['refreshToken'], token('r'));
-          expect(jsonDecode(store.values[storageKey]!), {'rotating': true});
+          final saved = jsonDecode(store.values[storageKey]!) as Map;
+          expect(saved['rotating'], true);
+          expect(saved['refreshToken'], token('r'));
+          expect(saved['account'], account());
           refreshEntered.complete();
           return refreshReply.future;
         }
@@ -781,7 +789,7 @@ void main() {
   );
 
   test(
-    'startup rotation marker is discarded without replaying the saved credential',
+    'legacy pending refresh is sealed without replaying the saved credential',
     () async {
       final store = MemorySecretStore()
         ..values[storageKey] = jsonEncode({
@@ -795,14 +803,15 @@ void main() {
       });
       await repo.initialize();
       expect(calls, 0);
-      expect(store.values, isEmpty);
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('r'));
+      expect(repo.needsReauthentication, true);
       expect(repo.profile, isNull);
       expect(repo.error, 'authentication_required');
     },
   );
 
   test(
-    'uncertain refresh is never replayed and clears local credentials',
+    'legacy uncertain refresh keeps identity and seals its credential without replay',
     () async {
       final store = MemorySecretStore();
       var rotations = 0;
@@ -815,8 +824,9 @@ void main() {
       });
       await repo.login(username: 'account_a', password: 'synthetic password');
       await expectLater(repo.sessions(), throwsA(failure('network_unknown')));
-      expect(store.values, isEmpty);
-      expect(repo.profile, isNull);
+      expect(jsonDecode(store.values[storageKey]!)['rotating'], true);
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.needsReauthentication, true);
       await expectLater(
         repo.sessions(),
         throwsA(failure('authentication_required')),
@@ -826,15 +836,15 @@ void main() {
   );
 
   test(
-    'a secure-storage failure after rotation invalidates the session',
+    'a secure-storage failure after rotation preserves the original recovery journal',
     () async {
       final store = MemorySecretStore();
       final repo = repository(
         store,
         (request) => response(
           isLogin(request)
-              ? tokens(expires: 1)
-              : tokens(access: 'b', refresh: 's'),
+              ? tokens(expires: 1, recovery: true)
+              : tokens(access: 'b', refresh: 's', recovery: true),
         ),
       );
       await repo.login(username: 'account_a', password: 'synthetic password');
@@ -847,8 +857,12 @@ void main() {
         repo.sessions(),
         throwsA(failure('secure_storage_unavailable')),
       );
-      expect(repo.profile, isNull);
-      expect(store.values, isEmpty);
+      expect(repo.profile!.id, 'account_a');
+      final journal = jsonDecode(store.values[storageKey]!) as Map;
+      expect(journal['refreshToken'], token('r'));
+      expect(journal['rotating'], true);
+      expect(journal['refreshRequestId'], matches(r'^[A-Za-z0-9_-]{43}$'));
+      expect(repo.needsReauthentication, false);
     },
   );
 
@@ -1061,17 +1075,18 @@ void main() {
           );
         }
         if (request.url.path.endsWith('devices')) {
-          entered.complete();
-          return reply.future;
+          if (!entered.isCompleted) {
+            entered.complete();
+            return reply.future;
+          }
+          expect(request.headers['authorization'], 'Bearer ${token('b')}');
+          return response({'devices': <Json>[]});
         }
         return response({'events': <Json>[]});
       });
       await repo.login(username: 'account_a', password: 'synthetic password');
       final read = repo.devices();
-      final assertion = expectLater(
-        read,
-        throwsA(failure('authentication_required')),
-      );
+      final assertion = expectLater(read, completion(isEmpty));
       await entered.future;
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       await repo.events();
@@ -1173,7 +1188,7 @@ void main() {
   );
 
   test(
-    'a definite 401 clears local credentials even if its response body is not JSON',
+    'an unstructured refresh rejection preserves the journal and cached identity',
     () async {
       final store = MemorySecretStore();
       final repo = repository(
@@ -1183,12 +1198,10 @@ void main() {
             : http.Response('Unauthorized', 401),
       );
       await repo.login(username: 'account_a', password: 'synthetic password');
-      await expectLater(
-        repo.events(),
-        throwsA(failure('authentication_required')),
-      );
-      expect(repo.profile, isNull);
-      expect(store.values, isEmpty);
+      await expectLater(repo.events(), throwsA(failure('response_unknown')));
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.needsReauthentication, true);
+      expect(jsonDecode(store.values[storageKey]!)['rotating'], true);
     },
   );
 
@@ -1427,7 +1440,7 @@ void main() {
 
   for (final rejectedRefresh in [false, true]) {
     test(
-      'login end distinguishes a lost refresh from rejection (rejected=$rejectedRefresh)',
+      'only a confirmed refresh rejection ends the login (rejected=$rejectedRefresh)',
       () async {
         final repo = repository(MemorySecretStore(), (request) {
           if (isLogin(request)) return response(tokens(expires: 1));
@@ -1445,9 +1458,9 @@ void main() {
         await repo.login(username: 'account_a', password: 'synthetic password');
         await expectLater(repo.refresh(), throwsA(isA<AccountException>()));
         await Future<void>.delayed(Duration.zero);
-        expect(repo.profile, isNull);
-        expect(endings, [rejectedRefresh]);
-        expect(await repo.currentSessionId(), isNull);
+        expect(repo.profile?.id, rejectedRefresh ? null : 'account_a');
+        expect(endings, rejectedRefresh ? [true] : isEmpty);
+        if (rejectedRefresh) expect(await repo.currentSessionId(), isNull);
         expect(repo.cachedDevices, isEmpty);
       },
     );
@@ -1471,6 +1484,472 @@ void main() {
       await repo.forgetLocalLogin();
       await Future<void>.delayed(Duration.zero);
       expect(endings, [true]);
+    },
+  );
+
+  test(
+    'startup restores cached identity before an offline account read finishes',
+    () async {
+      final store = MemorySecretStore();
+      final signedIn = repository(
+        store,
+        (_) => response(tokens(recovery: true)),
+      );
+      await signedIn.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
+      final readStarted = Completer<void>(),
+          readReply = Completer<http.Response>();
+      var rotations = 0;
+      final reopened = repository(store, (request) {
+        if (request.url.path == '/v1/auth/token') rotations++;
+        readStarted.complete();
+        return readReply.future;
+      });
+      final restoring = reopened.initialize();
+      await readStarted.future;
+      expect(reopened.restoring, true);
+      expect(reopened.profile!.id, 'account_a');
+      expect(reopened.sessionGeneration, 0);
+      readReply.completeError(http.ClientException('Synthetic offline read'));
+      await restoring;
+      expect(reopened.restoring, false);
+      expect(reopened.profile!.id, 'account_a');
+      expect(reopened.error, 'network_unknown');
+      expect(rotations, 0);
+      expect(jsonDecode(store.values[storageKey]!)['rotating'], false);
+    },
+  );
+
+  test(
+    'legacy stable refresh credentials migrate to a recoverable full snapshot',
+    () async {
+      final store = MemorySecretStore()
+        ..values[storageKey] = jsonEncode({
+          'refreshToken': token('r'),
+          'rotating': false,
+        });
+      var rotations = 0;
+      final repo = repository(store, (request) {
+        if (request.url.path == '/v1/auth/token') {
+          rotations++;
+          expect(payload(request).containsKey('refreshRequestId'), false);
+          return response(tokens(access: 'b', refresh: 's', recovery: true));
+        }
+        return response(account());
+      });
+      await repo.initialize();
+      expect(rotations, 1);
+      expect(repo.profile!.id, 'account_a');
+      final saved = jsonDecode(store.values[storageKey]!) as Map;
+      expect(saved['refreshRecovery'], true);
+      expect(saved['accessToken'], token('b'));
+      expect(saved['account'], account());
+    },
+  );
+
+  test(
+    'a lost recoverable refresh keeps identity and only reuses its persisted request ID on the next read',
+    () async {
+      final store = MemorySecretStore();
+      final requests = <Json>[];
+      var reads = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(tokens(expires: 1, recovery: true));
+        }
+        if (request.url.path == '/v1/auth/token') {
+          final body = payload(request);
+          requests.add(body);
+          final journal = jsonDecode(store.values[storageKey]!) as Map;
+          expect(journal['refreshToken'], token('r'));
+          expect(journal['refreshRequestId'], body['refreshRequestId']);
+          expect(journal['rotating'], true);
+          if (requests.length == 1) {
+            throw http.ClientException('Synthetic lost refresh');
+          }
+          return response(tokens(access: 'b', refresh: 's', recovery: true));
+        }
+        reads++;
+        return response({'events': <Json>[]});
+      });
+      final endings = <bool>[];
+      final subscription = repo.loginEndings.listen(endings.add);
+      addTearDown(subscription.cancel);
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      final identity = repo.identityGeneration,
+          session = repo.sessionGeneration;
+      await expectLater(repo.events(), throwsA(failure('network_unknown')));
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, hasLength(1));
+      expect(reads, 0);
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.needsReauthentication, false);
+      expect(repo.uncertain, false);
+      expect(repo.identityGeneration, identity);
+      expect(repo.sessionGeneration, session);
+      expect(endings, isEmpty);
+      await repo.events();
+      expect(requests, hasLength(2));
+      expect(requests[0]['refreshRequestId'], matches(r'^[A-Za-z0-9_-]{43}$'));
+      expect(requests[1], requests[0]);
+      expect(reads, 1);
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+      expect(jsonDecode(store.values[storageKey]!)['rotating'], false);
+      expect(
+        jsonDecode(store.values[storageKey]!).containsKey('refreshRequestId'),
+        false,
+      );
+    },
+  );
+
+  test(
+    'a restarted repository recovers an interrupted rotation with the same original token and ID',
+    () async {
+      final store = MemorySecretStore();
+      Json? pending;
+      final first = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(tokens(expires: 1, recovery: true));
+        }
+        pending = payload(request);
+        throw http.ClientException(
+          'Synthetic committed rotation with lost response',
+        );
+      });
+      await first.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(first.events(), throwsA(failure('network_unknown')));
+      var rotations = 0;
+      final reopened = repository(store, (request) {
+        if (request.url.path == '/v1/auth/token') {
+          rotations++;
+          expect(payload(request), pending);
+          return response(
+            tokens(access: 'b', refresh: 's', expires: 73, recovery: true),
+          );
+        }
+        expect(request.headers['authorization'], 'Bearer ${token('b')}');
+        return response(account());
+      });
+      await reopened.initialize();
+      expect(rotations, 1);
+      expect(reopened.profile!.id, 'account_a');
+      expect(reopened.error, isNull);
+      final saved = jsonDecode(store.values[storageKey]!) as Map;
+      expect(saved['refreshToken'], token('s'));
+      final lifetime =
+          (saved['accessExpiresAt'] as int) -
+          DateTime.now().millisecondsSinceEpoch;
+      expect(lifetime, inInclusiveRange(70000, 73000));
+    },
+  );
+
+  test(
+    'an ambiguous token storage replacement keeps the journal available for recovery',
+    () async {
+      final store = MemorySecretStore();
+      final attempts = <Json>[];
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(tokens(expires: 1, recovery: true));
+        }
+        if (request.url.path == '/v1/auth/token') {
+          attempts.add(payload(request));
+          return response(tokens(access: 'b', refresh: 's', recovery: true));
+        }
+        return response({'events': <Json>[]});
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      store.onWrite = (_, value) async {
+        if ((jsonDecode(value) as Map)['refreshToken'] == token('s')) {
+          throw StateError('Synthetic storage replacement failure');
+        }
+      };
+      await expectLater(
+        repo.events(),
+        throwsA(failure('secure_storage_unavailable')),
+      );
+      final journal = store.values[storageKey];
+      expect(repo.profile!.id, 'account_a');
+      expect((jsonDecode(journal!) as Map)['rotating'], true);
+      store.onWrite = null;
+      await repo.events();
+      expect(attempts, hasLength(2));
+      expect(attempts[1], attempts[0]);
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+    },
+  );
+
+  test(
+    'a failed journal write never dispatches a refresh or clears the stable login',
+    () async {
+      final store = MemorySecretStore();
+      var rotations = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(tokens(expires: 1, recovery: true));
+        }
+        if (request.url.path == '/v1/auth/token') rotations++;
+        return response(tokens(access: 'b', refresh: 's', recovery: true));
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      final stable = store.values[storageKey];
+      store.onWrite = (_, _) async =>
+          throw StateError('Synthetic locked storage');
+      await expectLater(
+        repo.events(),
+        throwsA(failure('secure_storage_unavailable')),
+      );
+      expect(rotations, 0);
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.needsReauthentication, false);
+      expect(store.values[storageKey], stable);
+    },
+  );
+
+  test(
+    'only explicit refresh rejection codes invalidate the durable login',
+    () async {
+      for (final code in [
+        'invalid_grant',
+        'session_revoked',
+        'account_revoked',
+        'account_disabled',
+        'account_deleted',
+        'authentication_required',
+        'invalid_request',
+      ]) {
+        final store = MemorySecretStore();
+        final repo = repository(
+          store,
+          (request) => isLogin(request)
+              ? response(tokens(expires: 1, recovery: true))
+              : response({'error': code}, 400),
+        );
+        await repo.login(username: 'account_a', password: 'synthetic password');
+        await expectLater(repo.events(), throwsA(failure(code)));
+        if (code == 'invalid_request') {
+          expect(repo.profile!.id, 'account_a');
+          expect(jsonDecode(store.values[storageKey]!)['rotating'], true);
+        } else {
+          expect(repo.profile, isNull);
+          expect(store.values, isEmpty);
+        }
+      }
+    },
+  );
+
+  test(
+    'an old 401 waits for the pending rotation before safely reading back with its new access token',
+    () async {
+      final store = MemorySecretStore();
+      final oldReadStarted = Completer<void>(),
+          oldReadReply = Completer<http.Response>();
+      final rotationStarted = Completer<void>(),
+          rotationReply = Completer<http.Response>();
+      var eventReads = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(tokens(expires: 31, recovery: true));
+        }
+        if (request.url.path == '/v1/account/events') {
+          if (++eventReads == 1) {
+            oldReadStarted.complete();
+            return oldReadReply.future;
+          }
+          expect(request.headers['authorization'], 'Bearer ${token('b')}');
+          return response({'events': <Json>[]});
+        }
+        if (request.url.path == '/v1/auth/token') {
+          rotationStarted.complete();
+          return rotationReply.future;
+        }
+        return response({'sessions': <Json>[]});
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      final oldRead = repo.events();
+      await oldReadStarted.future;
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      final rotatingRead = repo.sessions();
+      await rotationStarted.future;
+      oldReadReply.complete(
+        response({'error': 'authentication_required'}, 401),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.profile!.id, 'account_a');
+      expect(jsonDecode(store.values[storageKey]!)['rotating'], true);
+      rotationReply.complete(
+        response(tokens(access: 'b', refresh: 's', recovery: true)),
+      );
+      expect(await oldRead, isEmpty);
+      expect(await rotatingRead, isEmpty);
+      expect(eventReads, 2);
+      expect(repo.profile!.id, 'account_a');
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+    },
+  );
+
+  test(
+    'a 401 repairs access once without replaying account mutations',
+    () async {
+      final store = MemorySecretStore();
+      var mutations = 0, rotations = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) return response(tokens(recovery: true));
+        if (request.url.path == '/v1/auth/token') {
+          rotations++;
+          return response(tokens(access: 'b', refresh: 's', recovery: true));
+        }
+        if (request.method == 'POST') {
+          mutations++;
+          return response({'error': 'authentication_required'}, 401);
+        }
+        return response(account());
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(
+        repo.mutate('/v1/account/recovery-codes'),
+        throwsA(
+          isA<AccountException>()
+              .having((e) => e.code, 'code', 'authentication_required')
+              .having((e) => e.uncertain, 'uncertain', true),
+        ),
+      );
+      expect(mutations, 1);
+      expect(rotations, 1);
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.uncertain, true);
+      await expectLater(
+        repo.mutate('/v1/account/recovery-codes'),
+        throwsA(failure('outcome_unconfirmed')),
+      );
+      expect(mutations, 1);
+      await repo.refresh();
+      expect(repo.uncertain, false);
+    },
+  );
+
+  test(
+    'a repeated read 401 does not discard a refresh credential the token endpoint accepted',
+    () async {
+      final store = MemorySecretStore();
+      var rotations = 0, reads = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) return response(tokens(recovery: true));
+        if (request.url.path == '/v1/auth/token') {
+          rotations++;
+          return response(tokens(access: 'b', refresh: 's', recovery: true));
+        }
+        reads++;
+        return response({'error': 'authentication_required'}, 401);
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(
+        repo.events(),
+        throwsA(failure('authentication_required')),
+      );
+      expect(reads, 2);
+      expect(rotations, 1);
+      expect(repo.profile!.id, 'account_a');
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+    },
+  );
+
+  test(
+    'an explicit replacement sign-in can replace a sealed legacy login without ending pairing first',
+    () async {
+      final store = MemorySecretStore();
+      var logins = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(
+            ++logins == 1
+                ? tokens(expires: 1)
+                : tokens(access: 'b', refresh: 's', recovery: true),
+          );
+        }
+        throw http.ClientException('Synthetic legacy lost refresh');
+      });
+      final endings = <bool>[];
+      final subscription = repo.loginEndings.listen(endings.add);
+      addTearDown(subscription.cancel);
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(repo.events(), throwsA(failure('network_unknown')));
+      expect(repo.needsReauthentication, true);
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.needsReauthentication, false);
+      expect(endings, isEmpty);
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
+    },
+  );
+
+  test(
+    'canceling verification of a sealed legacy login retains its original journal and cached identity',
+    () async {
+      final store = MemorySecretStore();
+      var logins = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          if (++logins == 1) return response(tokens(expires: 1));
+          return response({
+            'requiresTotp': true,
+            'challengeToken': token('c'),
+            'expiresIn': 180,
+          });
+        }
+        throw http.ClientException('Synthetic legacy lost refresh');
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(repo.events(), throwsA(failure('network_unknown')));
+      final journal = store.values[storageKey];
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      expect(repo.needsLoginVerification, true);
+      await repo.cancelAuthentication();
+      expect(repo.needsLoginVerification, false);
+      expect(repo.needsReauthentication, true);
+      expect(repo.profile!.id, 'account_a');
+      expect(store.values[storageKey], journal);
+    },
+  );
+
+  test(
+    'a failed replacement login write retains the sealed login and its recovery journal',
+    () async {
+      final store = MemorySecretStore();
+      var logins = 0;
+      final repo = repository(store, (request) {
+        if (isLogin(request)) {
+          return response(
+            ++logins == 1
+                ? tokens(expires: 1)
+                : tokens(access: 'b', refresh: 's', recovery: true),
+          );
+        }
+        throw http.ClientException('Synthetic legacy lost refresh');
+      });
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      await expectLater(repo.events(), throwsA(failure('network_unknown')));
+      final journal = store.values[storageKey];
+      final session = repo.sessionGeneration;
+      store.onWrite = (_, value) async {
+        if ((jsonDecode(value) as Map)['refreshToken'] == token('s')) {
+          throw StateError('Synthetic replacement storage failure');
+        }
+      };
+      await expectLater(
+        repo.login(username: 'account_a', password: 'synthetic password'),
+        throwsA(failure('secure_storage_unavailable')),
+      );
+      expect(repo.profile!.id, 'account_a');
+      expect(repo.sessionGeneration, session);
+      expect(repo.needsReauthentication, true);
+      expect(store.values[storageKey], journal);
+      store.onWrite = null;
+      await repo.login(username: 'account_a', password: 'synthetic password');
+      expect(repo.needsReauthentication, false);
+      expect(jsonDecode(store.values[storageKey]!)['refreshToken'], token('s'));
     },
   );
 }

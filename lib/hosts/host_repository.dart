@@ -1259,21 +1259,23 @@ class HostRepository extends ChangeNotifier {
     unawaited(_saveIndex().catchError((Object _) {}));
   }
 
-  /// Pairings belong to this phone's account [login]: those of another login
-  /// end on this phone (the computers stay listed and ask for a new code),
-  /// and approved ones that belong to no login now belong to [login].
+  /// A transient login recovery must not destroy this phone's pairing. A fresh
+  /// login for the same account updates its lifecycle association; changing
+  /// accounts still retires the old account's authorization.
   Future<void> _applyLogin(AccountLogin login, int loginEpoch) async {
     var linked = false;
     for (final entry in saved.toList()) {
       if (_disposed || loginEpoch != _loginEpoch) return;
-      if (entry.login != null && entry.login != login) {
+      if (entry.login != null && entry.login!.accountId != login.accountId) {
         await _endAuthorization(entry);
-      } else if (entry.login == null && entry.authorized) {
+      } else if (entry.login != login && entry.authorized) {
         final latest = saved
             .where((value) => value.address == entry.address)
             .firstOrNull;
         // An ending that ran meanwhile wins: an ended pairing is not linked.
-        if (latest == null || !latest.authorized || latest.login != null) {
+        if (latest == null ||
+            !latest.authorized ||
+            latest.login != entry.login) {
           continue;
         }
         _replaceSaved(latest.copyWith(login: login));
@@ -1479,8 +1481,8 @@ class HostRepository extends ChangeNotifier {
   /// This phone's account login ended. When it definitely ended, every
   /// pairing ends on this phone, including one whose link to the login could
   /// not be read yet; the computers stay listed and ask for a new code. An
-  /// unknown ending changes nothing here: the next sign-in is a new login,
-  /// and pairings of the old one end then.
+  /// unknown ending preserves pairing: a new login for the same account can
+  /// recover it, while a different account must pair separately.
   Future<void> endLogin({required bool definite}) async {
     ++_loginEpoch;
     _bindingFlights.clear();
