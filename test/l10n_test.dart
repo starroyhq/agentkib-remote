@@ -71,5 +71,16 @@ void main() {
       en.errorText(const ApiException('not_a_known_code')),
       en.requestFailed,
     );
+    // An image the agent refused says why, for every agent that takes images.
+    expect(
+      en.errorText(const ApiException('model-images-unsupported')),
+      en.modelImagesUnsupported,
+    );
+    for (final code in ['attachment-invalid', 'invalid_attachment_image']) {
+      expect(en.errorText(ApiException(code)), en.attachmentInvalid);
+    }
+    for (final code in ['attachment-changed', 'attachment-unavailable']) {
+      expect(en.errorText(ApiException(code)), en.attachmentChanged);
+    }
   });
 }

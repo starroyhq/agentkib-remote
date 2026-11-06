@@ -40,6 +40,10 @@ extension AppValueText on AppLocalizations {
       'account_mismatch' || 'device_unavailable' => accountMismatch,
       'account_service_update_required' => accountServiceUpdate,
       'relay_quota_exhausted' => relayUsageExhausted,
+      // The agent refused an image; the draft stays for another try.
+      'model-images-unsupported' => modelImagesUnsupported,
+      'attachment-invalid' || 'invalid_attachment_image' => attachmentInvalid,
+      'attachment-changed' || 'attachment-unavailable' => attachmentChanged,
       _ => requestFailed,
     };
   }

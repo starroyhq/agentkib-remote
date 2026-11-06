@@ -63,7 +63,12 @@ void main() {
     expect(capabilities.allows('queue-reorder'), isFalse);
     final queue = await h.client.sessionQueue('s1', agent: 'deepseek-harness');
     expect(endpoint(h.requests.last), 'managed/queue');
-    expect(queue.items.single.text, 'Then run the linter');
+    expect(queue.items.map((item) => item.text), [
+      'Then run the linter',
+      'Compare with this screenshot',
+    ]);
+    // A message with images waits in DSH like any other; it cannot be edited.
+    expect(queue.items.map((item) => item.hasAttachments), [false, true]);
     await h.client.sessionAction(
       'queue-steer',
       ctx,
@@ -101,6 +106,8 @@ void main() {
       expect(capabilities.allows('rename'), isTrue);
       expect(capabilities.allows('fork'), isTrue);
       expect(capabilities.allows('settings-state'), isTrue);
+      // Images go with a queued or steered message while the turn runs.
+      expect(capabilities.allows('attachments'), isTrue);
       for (final action in ['archive', 'unarchive', 'settings']) {
         expect(capabilities.allows(action), isFalse);
         expect(capabilities.features[action]?.reason, 'session-busy');
