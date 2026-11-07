@@ -60,6 +60,13 @@ class _DshClient extends FakeHostClient {
       'sessionId': sessionId,
     });
   }
+
+  @override
+  Future<SubagentCatalog> subagents(String sessionId) async =>
+      SubagentCatalog.fromJson({
+        ..._fixture('subagents'),
+        'sessionId': sessionId,
+      });
 }
 
 void main() {
@@ -113,6 +120,15 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a DeepSeek Harness session shows its subagents, read-only', (
+    tester,
+  ) async {
+    await open(tester, _live('liveIdle'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('subagents-capsule')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'without a running DeepSeek Harness the phone says how to continue, not that it works',

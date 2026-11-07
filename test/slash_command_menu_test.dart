@@ -60,6 +60,50 @@ void main() {
       );
     });
 
+    test(
+      'DeepSeek Harness options keep its own text, as this device may run them',
+      () {
+        final commands = catalog([
+          {'name': 'compact', 'description': 'Compact older history'},
+          {'name': 'export', 'description': 'Download this Session log'},
+          {
+            'name': 'goal',
+            'description': 'Set or view the goal',
+            'argumentHint': '[objective]',
+          },
+          {'name': 'permission', 'argumentHint': '<preset>'},
+          {'name': 'plan', 'description': 'Enter or leave plan mode'},
+        ]);
+        List<SlashCommandOption> options({required bool fullAccess}) =>
+            slashCommandOptions(
+              en,
+              agent: 'deepseek-harness',
+              commands: commands,
+              fullAccess: fullAccess,
+            );
+        // `/export` works only in DSH's window; `/goal` and `/permission`
+        // need a device with full access.
+        expect(options(fullAccess: false).map((option) => option.name), [
+          'compact',
+          'plan',
+        ]);
+        expect(options(fullAccess: true).map((option) => option.name), [
+          'compact',
+          'goal',
+          'permission',
+          'plan',
+        ]);
+        // DSH runs the command, so its own description stays.
+        final goal = options(fullAccess: true)[1];
+        expect(goal.description, 'Set or view the goal');
+        expect(goal.argumentHint, '[objective]');
+        expect(
+          slashCommandOptions(en, agent: 'deepseek-harness', commands: null),
+          isEmpty,
+        );
+      },
+    );
+
     test('Codex options are the fixed localized menu list', () {
       final options = slashCommandOptions(en, agent: 'codex', commands: null);
       expect(options.map((option) => option.name), codexMenuCommands);

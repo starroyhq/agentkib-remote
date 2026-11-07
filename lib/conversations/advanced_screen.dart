@@ -91,7 +91,13 @@ bool advancedActionAvailable(
           action.startsWith('goal-'))) {
     return false;
   }
-  if (action == 'settings' && controller.live?.status != 'idle') return false;
+  // DeepSeek Harness says per setting what a running turn allows: its
+  // permission preset changes at once, its model waits for the turn to end.
+  if (action == 'settings' &&
+      controller.live?.status != 'idle' &&
+      controller.session.agent != 'deepseek-harness') {
+    return false;
+  }
   if (action == 'steer' && controller.live?.turnId == null) return false;
   if (controller.session.agent == 'codex' &&
       {'queue-pause', 'queue-resume'}.contains(action)) {
@@ -850,8 +856,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             // Settings shown from the last visit are replaced by the read in flight.
             if (stale && !loading)
               notice(s.staleDraft, tone: StatusTone.verify),
+            // A DeepSeek Harness permission preset changes during a turn; its
+            // model and effort wait for the turn to end.
             if (c.live?.status != 'idle')
-              notice(s.settingsWhileRunning, tone: StatusTone.running),
+              notice(
+                c.session.agent == 'deepseek-harness' &&
+                        draft.writable('policy')
+                    ? s.settingsWhileRunningModel
+                    : s.settingsWhileRunning,
+                tone: StatusTone.running,
+              ),
             if (settings.applicationStatus == 'pending')
               notice(s.settingsPending, tone: StatusTone.running),
             if (settings.applicationStatus == 'unknown')
@@ -870,7 +884,23 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 if (draft.modelOption?.efforts.isNotEmpty ?? true) _effort(),
               ],
             ),
-            // DeepSeek Harness offers only a model and its effort here.
+            // DeepSeek Harness offers a model, its effort and its permission
+            // presets (sandbox mode with approval policy) here.
+            if (c.session.agent == 'deepseek-harness' &&
+                options.policies.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              AppGroup(
+                children: [
+                  _select(
+                    'policy',
+                    s.permission,
+                    draft.policy,
+                    options.policies,
+                    (v) => draft.policy = v,
+                  ),
+                ],
+              ),
+            ],
             if (c.session.agent != 'deepseek-harness') ...[
               const SizedBox(height: 14),
               AppGroup(
@@ -973,13 +1003,35 @@ class _GoalSheetState extends State<_GoalSheet> {
   bool loading = false;
   Object? error;
   @override
+  void initState() {
+    super.initState();
+    c.addListener(_follow);
+  }
+
+  @override
   void dispose() {
+    c.removeListener(_follow);
     objective.dispose();
     budget.dispose();
     super.dispose();
   }
 
+  /// Whether the person changed the form since it was read.
+  bool get _edited =>
+      objective.text.trim() != (goal.goal?.objective ?? '').trim() ||
+      budget.text.trim() != (goal.goal?.tokenBudget?.toString() ?? '');
+
+  /// As on the web and desktop, a form nobody edited follows the conversation
+  /// (a goal change sets off several in DeepSeek Harness); an edited one keeps
+  /// its draft and says the conversation changed.
+  void _follow() {
+    if (!mounted || loading || error != null || !c.valid || _edited) return;
+    final revision = c.live?.revision;
+    if (revision != null && revision != goal.revision) unawaited(_reload());
+  }
+
   Future<void> _reload() async {
+    final watched = c.live?.revision;
     setState(() {
       loading = true;
       error = null;
@@ -1001,6 +1053,8 @@ class _GoalSheetState extends State<_GoalSheet> {
     } finally {
       if (mounted) setState(() => loading = false);
     }
+    // The conversation moved on during the read: follow it once more.
+    if (mounted && c.live?.revision != watched) _follow();
   }
 
   bool enabled(String action) =>
@@ -1039,7 +1093,9 @@ class _GoalSheetState extends State<_GoalSheet> {
               ? {
                   'objective': objective.text.trim(),
                   'intent': goal.goal == null ? 'start' : 'update',
-                  'tokenBudget': budget.text.trim().isEmpty
+                  // A goal bounded by rounds takes no token budget.
+                  'tokenBudget':
+                      goal.boundedByRounds || budget.text.trim().isEmpty
                       ? null
                       : int.parse(budget.text.trim()),
                 }
@@ -1057,6 +1113,7 @@ class _GoalSheetState extends State<_GoalSheet> {
       final s = context.strings, colors = AppColors.of(context);
       final parsed = int.tryParse(budget.text.trim());
       final validBudget =
+          goal.boundedByRounds ||
           budget.text.trim().isEmpty ||
           parsed != null && parsed > 0 && parsed <= 9007199254740991;
       final status = goal.goal?.status;
@@ -1068,7 +1125,11 @@ class _GoalSheetState extends State<_GoalSheet> {
         'budget-exhausted',
       }.contains(status);
       final stale = goal.revision != c.live?.revision;
-      final used = goal.goal?.tokensUsed, limit = goal.goal?.tokenBudget;
+      // DeepSeek Harness bounds a goal by rounds rather than tokens.
+      final rounds = goal.goal?.rounds;
+      final used = rounds?.used ?? goal.goal?.tokensUsed,
+          limit = rounds?.limit ?? goal.goal?.tokenBudget;
+      final detail = goal.goal?.detail;
       return AppSheetPage(
         actions: [
           LiquidGlassAction(
@@ -1135,21 +1196,35 @@ class _GoalSheetState extends State<_GoalSheet> {
               textInputAction: TextInputAction.newline,
               onChanged: (_) => setState(() {}),
             ),
-            AppTextField(
-              fieldKey: const ValueKey('goal-budget'),
-              controller: budget,
-              label: s.tokenBudget,
-              enabled: enabled('set'),
-              mono: true,
-              keyboardType: TextInputType.number,
-              helper: s.tokenBudgetHint,
-              errorText: validBudget ? null : s.positiveInteger,
-              onChanged: (_) => setState(() {}),
-            ),
+            if (!goal.boundedByRounds)
+              AppTextField(
+                fieldKey: const ValueKey('goal-budget'),
+                controller: budget,
+                label: s.tokenBudget,
+                enabled: enabled('set'),
+                mono: true,
+                keyboardType: TextInputType.number,
+                helper: s.tokenBudgetHint,
+                errorText: validBudget ? null : s.positiveInteger,
+                onChanged: (_) => setState(() {}),
+              ),
+            if (detail != null && detail.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InlineNotice(
+                  key: const ValueKey('goal-detail'),
+                  text: detail,
+                ),
+              ),
             if (used != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
-                child: _GoalUsage(used: used, budget: limit, status: status),
+                child: _GoalUsage(
+                  used: used,
+                  budget: limit,
+                  status: status,
+                  rounds: rounds != null,
+                ),
               ),
             if (goal.goal != null)
               OverflowBar(
@@ -1222,12 +1297,20 @@ StatusTag goalStatusTag(AppLocalizations s, String status) => StatusTag(
 
 /// Tokens a goal used, against its budget when it has one.
 class _GoalUsage extends StatelessWidget {
-  const _GoalUsage({required this.used, this.budget, this.status});
+  const _GoalUsage({
+    required this.used,
+    this.budget,
+    this.status,
+    this.rounds = false,
+  });
   final int used;
   final int? budget;
 
   /// Colours the bar like the goal's status tag.
   final String? status;
+
+  /// [used] and [budget] count rounds rather than tokens.
+  final bool rounds;
 
   /// 18400 as "18.4K".
   static String compact(int value) {
@@ -1245,7 +1328,9 @@ class _GoalUsage extends StatelessWidget {
     final limit = budget != null && budget! > 0 ? budget : null;
     final progress = limit == null ? null : (used / limit).clamp(0.0, 1.0);
     final percent = progress == null ? null : '${(progress * 100).round()}%';
-    final label = limit == null
+    final label = rounds && limit != null
+        ? s.goalRounds('$used', '$limit')
+        : limit == null
         ? '${s.tokensUsed} ${compact(used)}'
         : s.goalTokens(compact(used), compact(limit));
     return Container(
@@ -1282,7 +1367,7 @@ class _GoalUsage extends StatelessWidget {
               color: status == null
                   ? null
                   : colors.status(_goalStatus(status!).tone).main,
-              semanticLabel: s.tokensUsed,
+              semanticLabel: rounds ? label : s.tokensUsed,
               semanticValue: percent,
             ),
           ],

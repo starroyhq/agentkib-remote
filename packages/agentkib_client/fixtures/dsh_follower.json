@@ -30,7 +30,8 @@
       "available": false,
       "state": "unavailable",
       "reason": "usage-unavailable"
-    }
+    },
+    "activity": null
   },
   "liveIdle": {
     "sessionId": "s1",
@@ -63,7 +64,8 @@
       "available": false,
       "state": "unavailable",
       "reason": "usage-unavailable"
-    }
+    },
+    "activity": null
   },
   "liveOffline": {
     "sessionId": "s1",
@@ -93,7 +95,8 @@
       "available": false,
       "state": "unavailable",
       "reason": "usage-unavailable"
-    }
+    },
+    "activity": null
   },
   "approval": {
     "requestId": "dsh-approval-1",
@@ -224,8 +227,7 @@
         "reason": "operation-unavailable"
       },
       "settings": {
-        "available": false,
-        "reason": "session-busy"
+        "available": true
       },
       "settings-state": {
         "available": true
@@ -275,26 +277,50 @@
         "reason": "session-busy"
       },
       "goal": {
-        "available": false,
-        "reason": "operation-unavailable"
+        "available": true
       },
       "goal-set": {
-        "available": false,
-        "reason": "operation-unavailable"
+        "available": true
       },
       "goal-pause": {
-        "available": false,
-        "reason": "operation-unavailable"
+        "available": true
       },
       "goal-resume": {
-        "available": false,
-        "reason": "operation-unavailable"
+        "available": true
       },
       "goal-clear": {
+        "available": true
+      },
+      "compact": {
         "available": false,
-        "reason": "operation-unavailable"
+        "reason": "session-busy"
       }
-    }
+    },
+    "commands": [
+      {
+        "name": "compact",
+        "description": "Compact older conversation history"
+      },
+      {
+        "name": "export",
+        "description": "Download this Session log as a ZIP archive"
+      },
+      {
+        "name": "goal",
+        "description": "Set or view the goal for a long-running task",
+        "argumentHint": "[<objective>|clear|edit <objective>|pause|resume]"
+      },
+      {
+        "name": "permission",
+        "description": "Switch the permission preset (sandbox mode + approval policy)",
+        "argumentHint": "<preset>"
+      },
+      {
+        "name": "plan",
+        "description": "Enter or leave plan mode",
+        "argumentHint": "[off|message]"
+      }
+    ]
   },
   "queue": {
     "sessionId": "s1",
@@ -322,11 +348,13 @@
     "revision": 4,
     "current": {
       "modelId": "deepseek/deepseek-chat",
-      "effort": "low"
+      "effort": "low",
+      "policyId": "workspace-write"
     },
     "selected": {
       "modelId": "deepseek/deepseek-chat",
-      "effort": "low"
+      "effort": "low",
+      "policyId": "workspace-write"
     },
     "defaults": {
       "modelId": "deepseek/deepseek-chat"
@@ -342,7 +370,7 @@
         "available": false
       },
       "policy": {
-        "available": false
+        "available": true
       },
       "serviceTier": {
         "available": false
@@ -369,7 +397,23 @@
           "serviceTierIds": []
         }
       ],
-      "policies": [],
+      "policies": [
+        {
+          "id": "read-only",
+          "name": "Read only · ask when needed",
+          "description": "Can read the workspace; changes and other actions require user approval."
+        },
+        {
+          "id": "workspace-write",
+          "name": "Workspace write · ask when needed",
+          "description": "Can write inside the workspace and permitted temporary directories; wider access requires user approval."
+        },
+        {
+          "id": "danger-full-access",
+          "name": "Full access · no approval prompts",
+          "description": "Can access all files and run commands without prompting for approvals."
+        }
+      ],
       "serviceTiers": [],
       "collaborationModes": []
     },
@@ -397,5 +441,92 @@
         "name": "Synthetic workspace"
       }
     ]
+  },
+  "liveCompacting": {
+    "sessionId": "s1",
+    "sourceSessionId": "dsh-native-1",
+    "workspaceId": "w1",
+    "runtimeBootId": "boot-fixture",
+    "executionMode": "dsh-follower",
+    "executionLocation": "external",
+    "ownershipReason": null,
+    "connectionGeneration": "runtime-fixture",
+    "cliVersion": "0.2.1-rc.5 (DeepSeek Harness)",
+    "bridgeCompatibility": {
+      "cliVersion": "0.2.1-rc.5",
+      "status": "verified"
+    },
+    "revision": 9,
+    "status": "idle",
+    "reason": "session-compacting",
+    "turnId": null,
+    "activity": "compacting",
+    "sendEnabled": false,
+    "steerEnabled": false,
+    "queueEnabled": false,
+    "queueEditEnabled": true,
+    "queuedCount": 0,
+    "stopEnabled": false,
+    "approvals": [],
+    "questions": [],
+    "streamText": "",
+    "streamTextTruncated": false,
+    "usage": {
+      "available": false,
+      "state": "unavailable",
+      "reason": "usage-unavailable"
+    }
+  },
+  "goal": {
+    "available": true,
+    "revision": 8,
+    "budget": "rounds",
+    "goal": {
+      "objective": "Ship the release",
+      "status": "blocked",
+      "rounds": {
+        "used": 3,
+        "limit": 256
+      },
+      "detail": "Which branch should I release from?"
+    },
+    "actions": {
+      "set": {
+        "available": true
+      },
+      "pause": {
+        "available": false,
+        "reason": "goal-action-unavailable"
+      },
+      "resume": {
+        "available": true
+      },
+      "clear": {
+        "available": true
+      }
+    }
+  },
+  "subagents": {
+    "version": 1,
+    "sessionId": "s1",
+    "agents": [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "Explore the repo",
+        "agent": "deepseek-harness",
+        "status": "completed",
+        "updatedAt": "2023-11-14T22:13:20.000Z",
+        "readable": true
+      },
+      {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name": "Run the tests",
+        "agent": "deepseek-harness",
+        "status": "stopped",
+        "updatedAt": "2023-11-14T22:13:20.000Z",
+        "readable": true
+      }
+    ],
+    "truncated": false
   }
 }

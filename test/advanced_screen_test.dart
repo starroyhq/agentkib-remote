@@ -332,6 +332,90 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets(
+    'DeepSeek Harness permission presets change during a turn; the model waits',
+    (tester) async {
+      when(() => controller.session).thenReturn(
+        SessionSummary.fromJson({
+          'id': 's',
+          'agent': 'deepseek-harness',
+          'title': 'Fixture',
+        }),
+      );
+      live = live.merge({'status': 'running'});
+      const busy = {'available': false, 'reason': 'session-busy'};
+      when(
+        () => client.sessionSettings('s', agent: 'deepseek-harness'),
+      ).thenAnswer(
+        (_) async => SessionSettings.fromJson({
+          'sessionId': 's',
+          'available': true,
+          'revision': 1,
+          'current': {
+            'modelId': 'm1',
+            'effort': 'high',
+            'policyId': 'workspace-write',
+          },
+          'writable': {
+            'model': busy,
+            'effort': busy,
+            'policy': {'available': true},
+          },
+          'options': {
+            'models': [
+              {
+                'id': 'm1',
+                'name': 'Model One',
+                'efforts': ['high', 'low'],
+              },
+            ],
+            'policies': [
+              {'id': 'read-only', 'name': 'Read only · ask when needed'},
+              {
+                'id': 'workspace-write',
+                'name': 'Workspace write · ask when needed',
+              },
+            ],
+          },
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSessionSettings(context, controller),
+                child: const Text('Open settings'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open settings'));
+      await tester.pumpAndSettle();
+      AppPickerRow<String> row(String field) => tester.widget(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is AppPickerRow && '${widget.key}'.contains("'$field:"),
+        ),
+      );
+      expect(row('policy').onChanged, isNotNull);
+      expect(row('model').onChanged, isNull);
+      expect(
+        find.text(
+          'The model and reasoning effort can be changed when the conversation is idle',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Settings can be changed when the conversation is idle'),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets('a model that offers no reasoning effort shows no effort row', (
     tester,
   ) async {
@@ -559,7 +643,7 @@ void main() {
       return SessionGoalState.fromJson({
         'sessionId': 's',
         'available': true,
-        'revision': 1,
+        'revision': live.revision,
         'goal': {
           'objective': 'Ship the redesign',
           'status': 'active',
@@ -600,17 +684,119 @@ void main() {
     await tester.tap(find.text('Cancel').last);
     await tester.pumpAndSettle();
     verifyNever(() => controller.run(any()));
+    // A form nobody edited follows the conversation, as on the web and desktop.
     live = live.merge({'revision': 2});
     controller.changes.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.byKey(const ValueKey('goal-stale')), findsNothing);
+    // An edited one keeps its draft and says the conversation changed.
+    await tester.enterText(
+      find.byKey(const ValueKey('goal-objective')),
+      'Ship the new redesign',
+    );
+    live = live.merge({'revision': 3});
+    controller.changes.notifyListeners();
     await tester.pump();
+    expect(reads, 2);
     expect(find.byKey(const ValueKey('goal-stale')), findsOneWidget);
     expect(sheetActionEnabled(tester, 'goal-save'), isFalse);
     await tester.tap(find.byKey(const ValueKey('goal-reload')));
     await tester.pumpAndSettle();
-    expect(reads, 2);
+    expect(reads, 3);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'a DeepSeek Harness goal shows its rounds and takes no token budget',
+    (tester) async {
+      when(() => controller.session).thenReturn(
+        SessionSummary.fromJson({
+          'id': 's',
+          'agent': 'deepseek-harness',
+          'title': 'Fixture',
+        }),
+      );
+      when(
+        () => client.sessionGoals('s', agent: 'deepseek-harness'),
+      ).thenAnswer(
+        (_) async => SessionGoalState.fromJson({
+          'sessionId': 's',
+          'available': true,
+          'revision': 1,
+          'budget': 'rounds',
+          'goal': {
+            'objective': 'Ship the release',
+            'status': 'blocked',
+            'rounds': {'used': 3, 'limit': 256},
+            'detail': 'Which branch should I release from?',
+          },
+          'actions': {
+            for (final action in ['set', 'resume', 'clear'])
+              action: {'available': true},
+          },
+        }),
+      );
+      when(() => controller.run(any())).thenAnswer(
+        (invocation) =>
+            (invocation.positionalArguments.single
+                as Future<ControlResult> Function(ControlContext))(_ctx),
+      );
+      when(
+        () => client.sessionAction(
+          'goal-set',
+          any(),
+          agent: 'deepseek-harness',
+          parameters: any(named: 'parameters'),
+        ),
+      ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showGoalSheet(context, controller),
+                child: const Text('Open goal'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open goal'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 of 256 rounds started'), findsOneWidget);
+      expect(find.text('Which branch should I release from?'), findsOneWidget);
+      // DSH bounds a goal by rounds, so there is no token budget to set.
+      expect(find.byKey(const ValueKey('goal-budget')), findsNothing);
+      expect(find.byKey(const ValueKey('goal-resume')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('goal-objective')),
+        'Ship 1.0',
+      );
+      await tester.pump();
+      await tapSheetAction(tester, 'goal-save');
+      await tester.pumpAndSettle();
+      final parameters =
+          verify(
+                () => client.sessionAction(
+                  'goal-set',
+                  any(),
+                  agent: 'deepseek-harness',
+                  parameters: captureAny(named: 'parameters'),
+                ),
+              ).captured.single
+              as JsonMap;
+      expect(parameters, {
+        'objective': 'Ship 1.0',
+        'intent': 'update',
+        'tokenBudget': null,
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('taking control waits until the handoff is ticked', (
     tester,

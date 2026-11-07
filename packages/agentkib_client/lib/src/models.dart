@@ -800,6 +800,18 @@ class SessionGoal extends WireModel {
   int? get tokenBudget => optionalInt('tokenBudget');
   int? get tokensUsed => optionalInt('tokensUsed');
   int? get elapsedMs => optionalInt('elapsedMs');
+
+  /// 按轮次限制目标的 Agent（DeepSeek Harness）已开始和允许的轮次。
+  GoalRounds? get rounds => object('rounds', GoalRounds.fromJson);
+
+  /// 目标受阻的原因，Agent 自己的说法。
+  String? get detail => optionalString('detail');
+}
+
+class GoalRounds extends WireModel {
+  GoalRounds.fromJson(super.value);
+  int get used => integer('used');
+  int get limit => integer('limit');
 }
 
 class SessionGoalState extends WireModel {
@@ -808,6 +820,9 @@ class SessionGoalState extends WireModel {
   bool get available => flag('available');
   String? get reason => optionalString('reason');
   int get revision => integer('revision');
+
+  /// 目标按轮次限制（`budget: "rounds"`），不接受 token 预算；缺省时按 token。
+  bool get boundedByRounds => optionalString('budget') == 'rounds';
   SessionGoal? get goal => object('goal', SessionGoal.fromJson);
   Map<String, FeatureAvailability> get actions => Map.unmodifiable(
     jsonObject(

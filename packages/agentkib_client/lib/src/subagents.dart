@@ -90,7 +90,7 @@ class SubagentSummary extends WireModel {
   SubagentSummary.fromJson(super.value) {
     _text(json, 'id');
     _text(json, 'name', codePoints: true);
-    if (!{'codex', 'claude-code'}.contains(json['agent']) ||
+    if (!{'codex', 'claude-code', 'deepseek-harness'}.contains(json['agent']) ||
         json['status'] is! String ||
         json['readable'] is! bool) {
       throw const FormatException('Invalid subagent');
