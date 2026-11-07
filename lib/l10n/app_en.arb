@@ -86,6 +86,17 @@
   "modelImagesUnsupported": "The current model does not take images, so the message was not sent. Switch to a model that does, or remove the images",
   "attachmentInvalid": "The agent does not accept this image's format, dimensions or size, so the message was not sent",
   "attachmentChanged": "An attachment changed or can no longer be read, so the message was not sent. Remove it and add it again",
+  "goalChanged": "The goal changed elsewhere, so nothing was done. Check the current goal and try again",
+  "goalActionUnavailable": "The goal's current state does not allow this",
+  "goalRoundsExhausted": "The goal has used all its rounds and cannot continue",
+  "goalTokenBudgetUnavailable": "This agent limits a goal by rounds and takes no token budget",
+  "dshGoalUnavailable": "DeepSeek Harness's goal cannot be read right now. Try again shortly",
+  "dshPermissionsUnavailable": "DeepSeek Harness's permission presets cannot be read right now. Try again shortly",
+  "dshCommandWindowOnly": "This command only works in DeepSeek Harness's own window, so the message was not sent",
+  "dshCommandAttachments": "DeepSeek Harness commands take no attachments, so the message was not sent. Remove the attachments and send again",
+  "dshCommandFullAccess": "This command needs full access, so the message was not sent",
+  "dshCommandUnavailable": "DeepSeek Harness no longer has this command, so the message was not sent",
+  "dshCommandFailed": "DeepSeek Harness did not complete this; the conversation shows why",
   "connect": "Connect",
   "disconnect": "Disconnect",
   "addComputer": "Connect a computer",
@@ -322,6 +333,7 @@
   "staleDraft": "The conversation changed. Reload this form before submitting",
   "reloadDraft": "Reload form",
   "settingsWhileRunning": "Settings can be changed when the conversation is idle",
+  "settingsWhileRunningModel": "The model and reasoning effort can be changed when the conversation is idle",
   "settingsPending": "The host has accepted the settings; application is pending",
   "settingsUnknown": "The applied settings are not confirmed. Refresh to verify",
   "restoreDefaults": "Restore host defaults",
@@ -940,6 +952,17 @@
       }
     }
   },
+  "goalRounds": "{used} of {limit} rounds started",
+  "@goalRounds": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
   "selectedCount": "{n, plural, =1{1 selected} other{{n} selected}}",
   "@selectedCount": {
     "placeholders": {
@@ -984,6 +1007,7 @@
   "slashMenuLabel": "Claude Code commands",
   "slashMenuEmpty": "Commands are listed here once Claude Code has run in this session.",
   "slashMenuCodexLabel": "Codex commands",
+  "slashMenuDshLabel": "DeepSeek Harness commands",
   "slashModel": "Change the next-turn model",
   "slashEffort": "Change the next-turn reasoning effort",
   "slashRename": "Rename the session in AgentKib",

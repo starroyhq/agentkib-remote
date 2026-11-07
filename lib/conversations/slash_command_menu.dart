@@ -55,11 +55,27 @@ String? _codexDescription(AppLocalizations s, String name) => switch (name) {
 /// 当前会话 `/` 菜单的选项。Claude Code 从 CLI 上报的目录出发
 /// （[claudeMenuCommands] 已按远程设备过滤），只覆盖 model/effort/rename/goal 的描述与
 /// 参数提示；Codex 则把固定的 [codexMenuCommands] 全部用 AgentKib 的说法描述。
+/// DeepSeek Harness 的命令由 DSH 自己执行，保留 DSH 的描述（[dshMenuCommands] 按
+/// [fullAccess] 过滤）。
 List<SlashCommandOption> slashCommandOptions(
   AppLocalizations s, {
   required String agent,
   required List<ClaudeCommandEntry>? commands,
+  bool fullAccess = false,
 }) {
+  if (agent == 'deepseek-harness') {
+    return [
+      for (final command in dshMenuCommands(
+        commands ?? const [],
+        fullAccess: fullAccess,
+      ))
+        SlashCommandOption(
+          name: command.name,
+          description: command.description,
+          argumentHint: command.argumentHint,
+        ),
+    ];
+  }
   if (agent == 'codex') {
     final options = <SlashCommandOption>[];
     for (final name in codexMenuCommands) {

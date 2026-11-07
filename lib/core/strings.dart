@@ -44,6 +44,18 @@ extension AppValueText on AppLocalizations {
       'model-images-unsupported' => modelImagesUnsupported,
       'attachment-invalid' || 'invalid_attachment_image' => attachmentInvalid,
       'attachment-changed' || 'attachment-unavailable' => attachmentChanged,
+      // DeepSeek Harness refused a goal change, or did not run a slash command.
+      'goal-changed' => goalChanged,
+      'goal-action-unavailable' => goalActionUnavailable,
+      'goal-rounds-exhausted' => goalRoundsExhausted,
+      'goal-token-budget-unavailable' => goalTokenBudgetUnavailable,
+      'dsh-goal-unavailable' => dshGoalUnavailable,
+      'dsh-permissions-unavailable' => dshPermissionsUnavailable,
+      'dsh-command-window-only' => dshCommandWindowOnly,
+      'dsh-command-attachments' => dshCommandAttachments,
+      'dsh-command-full-access' => dshCommandFullAccess,
+      'dsh-command-unavailable' => dshCommandUnavailable,
+      'dsh-command-failed' => dshCommandFailed,
       _ => requestFailed,
     };
   }

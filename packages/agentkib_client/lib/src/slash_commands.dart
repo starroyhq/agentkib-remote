@@ -746,6 +746,55 @@ const List<String> codexMenuCommands = [
 ];
 
 // ==========================================================================
+// DeepSeek Harness（对应 runtime-protocol/dsh-commands.ts）
+// ==========================================================================
+//
+// DSH 自己用命令注册表执行 `/name`，从不交给模型：它的窗口把以已注册命令开头的一行当作
+// 命令执行，其他内容作为消息发送。AgentKib 对运行中的 DSH 上报的命令也这样做（运行中同样
+// 如此），所以客户端照常发送，命令和 DSH 的回答出现在会话历史里。`/export` 在 DSH 自己的
+// 窗口里下载文件，不从 AgentKib 运行；`/goal`、`/permission` 以及其他 DSH 插件的命令需要
+// 完全访问的设备。
+
+/// 只作用于本会话的命令；能发送的设备都可以运行。
+const Set<String> _dshSessionCommands = {'compact', 'plan', 'feedback'};
+const Set<String> _dshWindowOnly = {'export'};
+
+// DSH 自己的语法（`parseCommand`）只认小写的命令名。
+final RegExp _dshCommandName = RegExp(r'^[a-z][a-z0-9_-]*$');
+
+/// `/` 菜单提供的 DSH 命令：这台设备在此可以运行的那些，保留 DSH 的描述与参数提示。
+List<ClaudeMenuCommand> dshMenuCommands(
+  List<ClaudeCommandEntry> commands, {
+  required bool fullAccess,
+}) {
+  final menu = <ClaudeMenuCommand>[];
+  for (final entry in commands) {
+    final name = entry._reportedName;
+    if (name == null ||
+        !_dshCommandName.hasMatch(name) ||
+        _dshWindowOnly.contains(name) ||
+        (!fullAccess && !_dshSessionCommands.contains(name))) {
+      continue;
+    }
+    final description = entry.description;
+    final argumentHint = entry.argumentHint;
+    menu.add(
+      ClaudeMenuCommand(
+        name: name,
+        description: (description != null && description.isNotEmpty)
+            ? description
+            : null,
+        argumentHint: (argumentHint != null && argumentHint.isNotEmpty)
+            ? argumentHint
+            : null,
+        aliases: const [],
+      ),
+    );
+  }
+  return menu;
+}
+
+// ==========================================================================
 // 共享辅助（`/` 菜单的查询、匹配，以及被拒命令对应的 AgentKib 动作/面板）
 // ==========================================================================
 

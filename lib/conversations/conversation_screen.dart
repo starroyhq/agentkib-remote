@@ -1121,6 +1121,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                             if (const {
                               'codex',
                               'claude-code',
+                              'deepseek-harness',
                             }.contains(widget.session.agent))
                               SubagentPanel(
                                 key: ValueKey('subagents:${widget.session.id}'),
@@ -1702,14 +1703,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final agent = controller.session.agent;
     final enabled = controller.valid && !controller.acting;
     final draft = composer.text;
-    final query = (agent == 'codex' || agent == 'claude-code') && enabled
+    final commands = controller.capabilities?.commands;
+    // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。
+    final dsh = agent == 'deepseek-harness' && (commands?.isNotEmpty ?? false);
+    final query = (agent == 'codex' || agent == 'claude-code' || dsh) && enabled
         ? slashCommandQuery(draft)
         : null;
-    final commands = controller.capabilities?.commands;
     final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
     final options = query == null
         ? const <SlashCommandOption>[]
-        : slashCommandOptions(s, agent: agent, commands: commands);
+        : slashCommandOptions(
+            s,
+            agent: agent,
+            commands: commands,
+            fullAccess: controller.host.access?.device?.accessMode == 'full',
+          );
     final matches = query == null
         ? const <SlashCommandOption>[]
         : matchSlashCommands(options, query);
@@ -1733,7 +1741,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             options: options,
             draft: draft,
             catalogKnown: catalogKnown,
-            label: agent == 'codex' ? s.slashMenuCodexLabel : s.slashMenuLabel,
+            label: agent == 'codex'
+                ? s.slashMenuCodexLabel
+                : agent == 'deepseek-harness'
+                ? s.slashMenuDshLabel
+                : s.slashMenuLabel,
             onChoose: (text) {
               composer.value = TextEditingValue(
                 text: text,

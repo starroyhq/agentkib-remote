@@ -108,12 +108,115 @@ void main() {
       expect(capabilities.allows('settings-state'), isTrue);
       // Images go with a queued or steered message while the turn runs.
       expect(capabilities.allows('attachments'), isTrue);
-      for (final action in ['archive', 'unarchive', 'settings']) {
+      // A permission preset and the goal change during the turn too.
+      expect(capabilities.allows('settings'), isTrue);
+      for (final action in ['goal', 'goal-set', 'goal-pause', 'goal-clear']) {
+        expect(capabilities.allows(action), isTrue);
+      }
+      for (final action in ['archive', 'unarchive', 'compact']) {
         expect(capabilities.allows(action), isFalse);
         expect(capabilities.features[action]?.reason, 'session-busy');
       }
     },
   );
+
+  test('a DeepSeek Harness goal is bounded by rounds, not tokens', () async {
+    final h = Harness(
+      live: dshFixture('liveIdle'),
+      handler: (request) async => switch (endpoint(request)) {
+        'managed/goals' => response(dshFixture('goal')),
+        _ => response({'accepted': true, 'controlOutcome': 'accepted'}),
+      },
+    );
+    addTearDown(h.client.close);
+    await h.ready();
+    final state = await h.client.sessionGoals('s1', agent: 'deepseek-harness');
+    expect(endpoint(h.requests.last), 'managed/goals');
+    expect(h.requests.last.url.queryParameters, {
+      'sessionId': 's1',
+      'agent': 'deepseek-harness',
+    });
+    expect(state.boundedByRounds, isTrue);
+    expect(state.goal?.status, 'blocked');
+    expect(state.goal?.rounds?.used, 3);
+    expect(state.goal?.rounds?.limit, 256);
+    expect(state.goal?.detail, 'Which branch should I release from?');
+    expect(state.goal?.tokenBudget, isNull);
+    expect(state.actions['pause']?.reason, 'goal-action-unavailable');
+    expect(state.actions['resume']?.available, isTrue);
+    // A Codex goal still counts tokens.
+    expect(
+      SessionGoalState.fromJson({
+        'available': true,
+        'revision': 1,
+      }).boundedByRounds,
+      isFalse,
+    );
+  });
+
+  test('DeepSeek Harness permission presets are its execution policy', () {
+    final settings = SessionSettings.fromJson(dshFixture('settings'));
+    expect(settings.current.policyId, 'workspace-write');
+    expect(settings.writable['policy']?.available, isTrue);
+    expect(settings.options.policies.map((policy) => policy.id), [
+      'read-only',
+      'workspace-write',
+      'danger-full-access',
+    ]);
+    expect(
+      settings.options.policies.last.name,
+      'Full access · no approval prompts',
+    );
+  });
+
+  test('DeepSeek Harness slash commands come with the capabilities', () {
+    final commands = SessionCapabilities.fromJson(
+      dshFixture('capabilities'),
+    ).commands;
+    List<String> names({required bool fullAccess}) => [
+      for (final command in dshMenuCommands(commands, fullAccess: fullAccess))
+        command.name,
+    ];
+    // `/export` works only in DSH's window; `/goal` and `/permission` need
+    // full access.
+    expect(names(fullAccess: false), ['compact', 'plan']);
+    expect(names(fullAccess: true), ['compact', 'goal', 'permission', 'plan']);
+    final goal = dshMenuCommands(commands, fullAccess: true)[1];
+    expect(goal.description, 'Set or view the goal for a long-running task');
+    expect(
+      goal.argumentHint,
+      '[<objective>|clear|edit <objective>|pause|resume]',
+    );
+  });
+
+  test('a DeepSeek Harness session lists its subagents', () async {
+    final h = Harness(
+      live: dshFixture('liveIdle'),
+      handler: (request) async => switch (endpoint(request)) {
+        'subagents' => response(dshFixture('subagents')),
+        _ => response({'accepted': true, 'controlOutcome': 'accepted'}),
+      },
+    );
+    addTearDown(h.client.close);
+    await h.ready();
+    final catalog = await h.client.subagents('s1');
+    expect(catalog.agents.map((agent) => agent.agent).toSet(), {
+      'deepseek-harness',
+    });
+    expect(catalog.agents.map((agent) => [agent.name, agent.status]), [
+      ['Explore the repo', 'completed'],
+      ['Run the tests', 'stopped'],
+    ]);
+    expect(catalog.agents.every((agent) => agent.readable), isTrue);
+  });
+
+  test('a compacting DeepSeek Harness session takes no message', () {
+    final live = LiveState.fromJson(dshFixture('liveCompacting'));
+    expect(live.activity, 'compacting');
+    expect(live.sendEnabled, isFalse);
+    expect(live.reason, 'session-compacting');
+    expect(LiveState.fromJson(dshFixture('liveIdle')).activity, isNull);
+  });
 
   test(
     'DeepSeek Harness models come from the managed settings route',

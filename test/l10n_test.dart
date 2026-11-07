@@ -83,4 +83,39 @@ void main() {
       expect(en.errorText(ApiException(code)), en.attachmentChanged);
     }
   });
+
+  test(
+    'DeepSeek Harness goal and command refusals say why in every locale',
+    () {
+      for (final locale in AppLocalizations.supportedLocales) {
+        final s = lookupAppLocalizations(locale);
+        final texts = {
+          'goal-changed': s.goalChanged,
+          'goal-action-unavailable': s.goalActionUnavailable,
+          'goal-rounds-exhausted': s.goalRoundsExhausted,
+          'goal-token-budget-unavailable': s.goalTokenBudgetUnavailable,
+          'dsh-goal-unavailable': s.dshGoalUnavailable,
+          'dsh-permissions-unavailable': s.dshPermissionsUnavailable,
+          'dsh-command-window-only': s.dshCommandWindowOnly,
+          'dsh-command-attachments': s.dshCommandAttachments,
+          'dsh-command-full-access': s.dshCommandFullAccess,
+          'dsh-command-unavailable': s.dshCommandUnavailable,
+          'dsh-command-failed': s.dshCommandFailed,
+        };
+        for (final MapEntry(key: code, value: text) in texts.entries) {
+          expect(
+            s.errorText(ApiException(code)),
+            text,
+            reason: '$locale $code',
+          );
+          expect(text, isNot(s.requestFailed), reason: '$locale $code');
+        }
+        expect(
+          texts.values.toSet(),
+          hasLength(texts.length),
+          reason: '$locale',
+        );
+      }
+    },
+  );
 }

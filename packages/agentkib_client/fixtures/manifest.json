@@ -24,7 +24,7 @@
     },
     {
       "fixture": "dsh_follower.json",
-      "sourceCommit": "c55b10ce3caf70860b6e88ef98bae67890aa5001",
+      "sourceCommit": "38185c1f4ba625f06828fa66ebf0504a8bafdbc6",
       "sourceFiles": [
         "packages/backend/src/dsh-bridge.ts",
         "apps/desktop/electron/main/web/service.ts",
@@ -33,9 +33,11 @@
       "optionalRoutes": [
         "managed/action queue-steer",
         "managed/options agent=deepseek-harness",
-        "managed/create agent=deepseek-harness"
+        "managed/create agent=deepseek-harness",
+        "managed/goals agent=deepseek-harness",
+        "subagents parent=deepseek-harness"
       ],
-      "status": "DeepSeek Harness branch dsh-images (phase 2b, image attachments) on desktop main 138e3c437; phases 1 and 2a are on desktop main"
+      "status": "DeepSeek Harness branch dsh-2c (phase 2c: goals, slash commands, compaction, permission presets, subagents) on desktop main 123d00422; phases 1, 2a and 2b are on desktop main"
     }
   ]
 }
