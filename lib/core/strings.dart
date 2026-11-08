@@ -14,6 +14,20 @@ extension LocalizedContext on BuildContext {
 /// Text for values that come from the computer or the client at run time.
 /// A value the app does not know is shown as it is.
 extension AppValueText on AppLocalizations {
+  /// A DeepSeek Harness Agent preset's name: DSH's own name for a preset it
+  /// ships, and the preset's own name, never translated, for one a user wrote.
+  String agentPresetName(AgentPreset preset) {
+    final own = preset.name;
+    if (own != null) return own;
+    return switch (preset.id) {
+      'standard' => agentPresetStandard,
+      'ptc' => agentPresetPtc,
+      'minimal' => agentPresetMinimal,
+      'cordis' => agentPresetCordis,
+      _ => preset.id,
+    };
+  }
+
   /// The message for a failed request. Error codes without their own message
   /// read as a generic failure.
   String errorText(Object error) {

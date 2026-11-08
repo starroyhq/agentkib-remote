@@ -704,6 +704,23 @@ class ManagedOptions extends WireModel {
       list('workspaces', (v) => WorkspaceSummary.fromJson(jsonObject(v)));
   List<NamedOption> get permissionModes =>
       list('permissionModes', (v) => NamedOption.fromJson(jsonObject(v)));
+
+  /// DeepSeek Harness's Agent presets, chosen only when a session starts.
+  List<AgentPreset> get agentPresets =>
+      list('agentPresets', (v) => AgentPreset.fromJson(jsonObject(v)));
+}
+
+/// One of DeepSeek Harness's Agent presets. A preset DSH ships has no [name];
+/// the app names it as DSH's own window does.
+class AgentPreset extends WireModel {
+  AgentPreset.fromJson(super.value);
+  String get id => string('id');
+  String? get name => optionalString('name');
+  String? get description => optionalString('description');
+  bool get isDefault => flag('isDefault');
+
+  /// Why DSH could not load the preset; it cannot be chosen.
+  String? get broken => optionalString('broken');
 }
 
 class ManagedInspection extends WireModel {

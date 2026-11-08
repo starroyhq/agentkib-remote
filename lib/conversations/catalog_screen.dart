@@ -174,6 +174,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           model: values.model,
           effort: values.effort,
           permissionMode: values.permission,
+          agentPreset: values.preset,
         ),
       );
       if (!mounted || host.generation != epoch) return;
@@ -537,9 +538,13 @@ class _NewConversation {
     this.model,
     this.effort,
     this.permission,
+    this.preset,
   });
   final String agent, workspace, message;
   final String? model, effort, permission;
+
+  /// A DeepSeek Harness Agent preset other than DSH's default.
+  final String? preset;
 }
 
 /// A new conversation: the computer, the workspace, the agent and an
@@ -577,7 +582,7 @@ String _createUnavailable(AppLocalizations s, String agent, String? reason) {
 class _CreateSheetState extends State<_CreateSheet> {
   static const _agents = ['codex', 'claude-code', 'deepseek-harness'];
   String agent = 'codex';
-  String? workspace, model, effort, permission;
+  String? workspace, model, effort, permission, preset;
   bool advanced = false;
   final message = TextEditingController();
   final _options = <String, Future<ManagedOptions>>{};
@@ -598,7 +603,7 @@ class _CreateSheetState extends State<_CreateSheet> {
 
   void _choose(String value) => setState(() {
     agent = value;
-    workspace = model = effort = permission = null;
+    workspace = model = effort = permission = preset = null;
   });
 
   @override
@@ -628,6 +633,11 @@ class _CreateSheetState extends State<_CreateSheet> {
       final permissions = (options?.permissionModes ?? const <NamedOption>[])
           .where((v) => {'default', 'plan', 'acceptEdits'}.contains(v.id))
           .toList();
+      // A preset DSH could not load cannot be chosen.
+      final presets = (options?.agentPresets ?? const <AgentPreset>[])
+          .where((v) => v.broken == null)
+          .toList();
+      final defaultPreset = presets.where((v) => v.isDefault).firstOrNull?.id;
       final summary = [
         if (model != null)
           options?.models.where((v) => v.id == model).firstOrNull?.name ??
@@ -659,6 +669,7 @@ class _CreateSheetState extends State<_CreateSheet> {
                       model: model,
                       effort: effort,
                       permission: permission,
+                      preset: preset == defaultPreset ? null : preset,
                     ),
                   ),
           ),
@@ -732,6 +743,26 @@ class _CreateSheetState extends State<_CreateSheet> {
             selected: agent,
             onChanged: _choose,
           ),
+          // As on DSH's new-session screen, the preset is chosen with the
+          // session; it cannot change once the session starts.
+          if (agent == 'deepseek-harness' &&
+              available &&
+              presets.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            AppGroup(
+              children: [
+                AppPickerRow<String>(
+                  key: const ValueKey('create-agent-preset'),
+                  label: s.agentPreset,
+                  value: preset ?? defaultPreset ?? presets.first.id,
+                  choices: {
+                    for (final v in presets) v.id: s.agentPresetName(v),
+                  },
+                  onChanged: (v) => setState(() => preset = v),
+                ),
+              ],
+            ),
+          ],
           if (reading)
             const Padding(
               padding: EdgeInsets.only(top: 12),

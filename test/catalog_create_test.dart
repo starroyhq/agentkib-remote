@@ -4,6 +4,7 @@ import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -89,6 +90,7 @@ class _CreateClient extends FakeHostClient {
     String? model,
     String? effort,
     String? permissionMode,
+    String? agentPreset,
     int? expectedRevision,
     bool? handoffConfirmed,
     String? handoffFingerprint,
@@ -98,6 +100,7 @@ class _CreateClient extends FakeHostClient {
       'agent': agent,
       'workspaceId': workspaceId,
       'model': model,
+      'agentPreset': agentPreset,
     });
     created = true;
     createdAgent = agent;
@@ -165,6 +168,7 @@ void main() {
           'agent': 'codex',
           'workspaceId': 'workspace-test',
           'model': null,
+          'agentPreset': null,
         },
       ]);
       final screen = tester.widget<ConversationScreen>(
@@ -216,6 +220,7 @@ void main() {
           'agent': 'deepseek-harness',
           'workspaceId': 'workspace-test',
           'model': null,
+          'agentPreset': null,
         },
       ]);
       final screen = tester.widget<ConversationScreen>(
@@ -227,4 +232,61 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'a DeepSeek Harness conversation starts with the Agent preset chosen for it',
+    (tester) async {
+      final client = await _openCreateSheet(tester);
+      client.dshOptions = {
+        'available': true,
+        'agentPresets': [
+          {'id': 'standard', 'isDefault': true},
+          {'id': 'ptc', 'isDefault': false},
+          {'id': 'minimal', 'isDefault': false, 'broken': 'missing plugin'},
+          {'id': 'mine', 'name': 'My preset', 'isDefault': false},
+        ],
+      };
+      await tester.tap(find.text('DeepSeek Harness'));
+      await tester.pumpAndSettle();
+      AppPickerRow<String> row() =>
+          tester.widget(find.byKey(const ValueKey('create-agent-preset')));
+      // DSH's own names for the presets it ships; one it could not load is
+      // not offered.
+      expect(row().value, 'standard');
+      expect(row().choices, {
+        'standard': 'Standard mode',
+        'ptc': 'PTC mode',
+        'mine': 'My preset',
+      });
+      row().onChanged!('ptc');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(client.creates.single['agentPreset'], 'ptc');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('the default Agent preset is left to DeepSeek Harness', (
+    tester,
+  ) async {
+    final client = await _openCreateSheet(tester);
+    client.dshOptions = {
+      'available': true,
+      'agentPresets': [
+        {'id': 'standard', 'isDefault': true},
+        {'id': 'ptc', 'isDefault': false},
+      ],
+    };
+    // Another agent offers no preset.
+    expect(find.byKey(const ValueKey('create-agent-preset')), findsNothing);
+    await tester.tap(find.text('DeepSeek Harness'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('create-agent-preset')), findsOneWidget);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(client.creates.single['agentPreset'], isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
