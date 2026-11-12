@@ -144,6 +144,46 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a DeepSeek Harness that AgentKib starts is neither missing nor elsewhere',
+    (tester) async {
+      await open(tester, _live('liveStartable'));
+      expect(find.text("DeepSeek Harness isn't connected"), findsNothing);
+      expect(
+        find.text('Running in DeepSeek Harness · Connected'),
+        findsNothing,
+      );
+      expect(find.textContaining('In use in'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, _live('liveBackgroundRunning'));
+      expect(find.text('Working…'), findsOneWidget);
+      expect(find.textContaining('In use in'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a DeepSeek Harness version AgentKib cannot start says what to do',
+    (tester) async {
+      await open(
+        tester,
+        LiveState.fromJson({
+          ..._fixture('liveOffline'),
+          'sessionId': 'session-test',
+          'reason': 'dsh-version-unsupported',
+        }),
+      );
+      expect(
+        find.text(
+          'AgentKib cannot start this DeepSeek Harness version yet. '
+          'Update AgentKib on the computer, or open DeepSeek Harness to continue',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('DeepSeek Harness approvals and questions can be answered here', () {
     expect(approvalRenderable(Approval.fromJson(_fixture('approval'))), isTrue);
     expect(

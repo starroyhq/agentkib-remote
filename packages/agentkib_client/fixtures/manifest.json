@@ -24,7 +24,7 @@
     },
     {
       "fixture": "dsh_follower.json",
-      "sourceCommit": "38185c1f4ba625f06828fa66ebf0504a8bafdbc6",
+      "sourceCommit": "c148eca5a4a2a72a473e5378e38e7ff3dd5bd278",
       "sourceFiles": [
         "packages/backend/src/dsh-bridge.ts",
         "apps/desktop/electron/main/web/service.ts",
@@ -37,7 +37,7 @@
         "managed/goals agent=deepseek-harness",
         "subagents parent=deepseek-harness"
       ],
-      "status": "DeepSeek Harness branch dsh-2c (phase 2c: goals, slash commands, compaction, permission presets, subagents) on desktop main 123d00422; phases 1, 2a and 2b are on desktop main"
+      "status": "DeepSeek Harness phase 3 (AgentKib starts DeepSeek Harness in the background: liveStartable, liveBackground, liveBackgroundRunning) on branch dsh-phase3 over desktop main bed199da0; phases 1 to 2d are on desktop main"
     }
   ]
 }

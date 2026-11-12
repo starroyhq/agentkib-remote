@@ -85,6 +85,31 @@ void main() {
   });
 
   test(
+    'a DeepSeek Harness AgentKib could not start says why in every locale',
+    () {
+      for (final locale in AppLocalizations.supportedLocales) {
+        final s = lookupAppLocalizations(locale);
+        final texts = {
+          'dsh-start-failed': s.dshStartFailed,
+          'dsh-version-unsupported': s.dshVersionUnsupported,
+          'dsh-launcher-unavailable': s.dshLauncherUnavailable,
+          'dsh-exited': s.dshExited,
+          'dsh-session-in-use': s.dshSessionInUse,
+        };
+        for (final MapEntry(key: code, value: text) in texts.entries) {
+          expect(
+            s.errorText(ApiException(code)),
+            text,
+            reason: '$locale $code',
+          );
+          expect(text, isNot(s.requestFailed), reason: '$locale $code');
+        }
+        expect(texts.values.toSet(), hasLength(texts.length));
+      }
+    },
+  );
+
+  test(
     'DeepSeek Harness goal and command refusals say why in every locale',
     () {
       for (final locale in AppLocalizations.supportedLocales) {

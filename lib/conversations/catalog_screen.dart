@@ -574,6 +574,11 @@ String _createUnavailable(AppLocalizations s, String agent, String? reason) {
       '${s.agentNotConnected(name)}\n${s.openAgentOnComputer(name)}',
     'dsh-create-ambiguous' =>
       '${s.agentAmbiguous(name)}\n${s.startInOneOfThem}',
+    // AgentKib tried to start DeepSeek Harness in the background.
+    'dsh-start-failed' => s.dshStartFailed,
+    'dsh-version-unsupported' => s.dshVersionUnsupported,
+    'dsh-launcher-unavailable' => s.dshLauncherUnavailable,
+    'dsh-exited' => s.dshExited,
     null || 'unsupported_host' => s.unsupported,
     final other => other,
   };

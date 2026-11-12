@@ -70,6 +70,13 @@ extension AppValueText on AppLocalizations {
       'dsh-command-full-access' => dshCommandFullAccess,
       'dsh-command-unavailable' => dshCommandUnavailable,
       'dsh-command-failed' => dshCommandFailed,
+      // A DeepSeek Harness AgentKib starts in the background could not take
+      // the request, or another DeepSeek Harness has the conversation open.
+      'dsh-start-failed' => dshStartFailed,
+      'dsh-version-unsupported' => dshVersionUnsupported,
+      'dsh-launcher-unavailable' => dshLauncherUnavailable,
+      'dsh-exited' => dshExited,
+      'dsh-session-in-use' => dshSessionInUse,
       _ => requestFailed,
     };
   }
