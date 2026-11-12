@@ -129,6 +129,12 @@ extension AppValueText on AppLocalizations {
       'model-images-unsupported' => modelImagesUnsupported,
       'attachment-invalid' || 'invalid_attachment_image' => attachmentInvalid,
       'attachment-changed' || 'attachment-unavailable' => attachmentChanged,
+      // The computer's limits for attachments. Photos the phone picks are
+      // scaled down to fit Claude Code's.
+      'attachment_too_large' => attachmentTooLarge,
+      'attachments_too_large' => attachmentsTooLarge,
+      'claude_images_too_large' => claudeImagesTooLarge,
+      'attachment_storage_full' => attachmentStorageFull,
       // DeepSeek Harness refused a goal change, or did not run a slash command.
       'goal-changed' => goalChanged,
       'goal-action-unavailable' => goalActionUnavailable,

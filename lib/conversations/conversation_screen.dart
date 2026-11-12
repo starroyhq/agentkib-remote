@@ -44,6 +44,7 @@ import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'message_images.dart';
+import 'photo_picking.dart';
 import 'subagents.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
@@ -866,26 +867,28 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         }
       case 'photo' || 'camera':
         if (!controller.canUpload) return;
-        final file = await perform(
+        final photos = await perform(
           context,
-          () => ImagePicker().pickImage(
-            source: choice == 'camera'
-                ? ImageSource.camera
-                : ImageSource.gallery,
-          ),
+          () => pickPhotos(ImagePicker(), camera: choice == 'camera'),
         );
-        if (!mounted || !controller.valid || file == null) return;
-        final length = await file.length();
-        if (!mounted || !controller.valid) return;
-        await perform(
-          context,
-          () => controller.upload(
-            file.name,
-            file.mimeType ?? attachmentMime(file.name),
-            file.openRead(),
-            length,
-          ),
-        );
+        if (!mounted || !controller.valid || photos == null) return;
+        // One upload runs at a time; the first that fails stops the rest.
+        for (final photo in photos) {
+          final compressed = await photoWasCompressed(photo);
+          final length = await photo.length();
+          if (!mounted || !controller.valid) return;
+          final uploaded = await perform(context, () async {
+            await controller.upload(
+              photo.name,
+              photo.mimeType ?? attachmentMime(photo.name),
+              photo.openRead(),
+              length,
+              compressed: compressed,
+            );
+            return true;
+          });
+          if (uploaded != true) return;
+        }
       case 'resources':
         await _resources();
       case 'history':
@@ -926,12 +929,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     for (final image in widget.firstImages) {
       if (!mounted || !controller.valid || composer.text != message) return;
       try {
+        final compressed = await photoWasCompressed(image);
         final length = await image.length();
         await controller.upload(
           image.name,
           image.mimeType ?? attachmentMime(image.name),
           image.openRead(),
           length,
+          compressed: compressed,
         );
       } catch (error) {
         if (!mounted) return;
@@ -1745,6 +1750,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           uploadedAttachment(
             s,
             item,
+            compressed: controller.compressedAttachmentIds.contains(item.id),
             onRemove: controller.acting
                 ? null
                 : () =>

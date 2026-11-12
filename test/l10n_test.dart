@@ -84,6 +84,26 @@ void main() {
     }
   });
 
+  test('attachments over the computer\'s limits are explained', () {
+    const codes = [
+      'attachment_too_large',
+      'attachments_too_large',
+      'claude_images_too_large',
+      'attachment_storage_full',
+    ];
+    for (final locale in AppLocalizations.supportedLocales) {
+      final s = lookupAppLocalizations(locale);
+      final texts = {for (final code in codes) s.errorText(ApiException(code))};
+      expect(texts, hasLength(codes.length), reason: '$locale');
+      expect(texts, isNot(contains(s.requestFailed)), reason: '$locale');
+    }
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(
+      en.errorText(const ApiException('claude_images_too_large')),
+      contains('4 MB'),
+    );
+  });
+
   test('the computer\'s reasons say what happened in every locale', () {
     const codes = [
       'session-busy',
