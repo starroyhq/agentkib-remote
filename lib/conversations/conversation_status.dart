@@ -468,6 +468,8 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     ),
     'dsh-runtime-ambiguous' => (s.agentAmbiguous(agent), s.openInOneOfThem),
     'dsh-session-controller-unavailable' => (s.agentViewOnly(agent), null),
+    // AgentKib would start DeepSeek Harness itself, but not this version.
+    'dsh-version-unsupported' => (s.dshVersionUnsupported, null),
     _ => null,
   };
 

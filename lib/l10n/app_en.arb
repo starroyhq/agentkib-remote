@@ -97,6 +97,26 @@
   "dshCommandFullAccess": "This command needs full access, so the message was not sent",
   "dshCommandUnavailable": "DeepSeek Harness no longer has this command, so the message was not sent",
   "dshCommandFailed": "DeepSeek Harness did not complete this; the conversation shows why",
+  "dshStartFailed": "DeepSeek Harness could not start in the background. Try again shortly, or open DeepSeek Harness on the computer to continue",
+  "@dshStartFailed": {
+    "description": "AgentKib tried to start DeepSeek Harness in the background for this request and it did not become ready."
+  },
+  "dshVersionUnsupported": "AgentKib cannot start this DeepSeek Harness version yet. Update AgentKib on the computer, or open DeepSeek Harness to continue",
+  "@dshVersionUnsupported": {
+    "description": "The DeepSeek Harness installed on the computer is a version AgentKib cannot start in the background."
+  },
+  "dshLauncherUnavailable": "DeepSeek Harness was not found on the computer. Install DeepSeek Harness Desktop to continue",
+  "@dshLauncherUnavailable": {
+    "description": "AgentKib found no DeepSeek Harness to start on the computer."
+  },
+  "dshExited": "DeepSeek Harness quit unexpectedly. Try again",
+  "@dshExited": {
+    "description": "The DeepSeek Harness AgentKib started in the background quit while starting or running."
+  },
+  "dshSessionInUse": "This conversation is in use in DeepSeek Harness Desktop. Continue there, or install the AgentKib plugin in Desktop to continue here",
+  "@dshSessionInUse": {
+    "description": "Another DeepSeek Harness (for example DeepSeek Harness Desktop without the AgentKib plugin) has this conversation open."
+  },
   "agentPreset": "Agent preset",
   "agentPresetStandard": "Standard mode",
   "agentPresetPtc": "PTC mode",

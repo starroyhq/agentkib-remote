@@ -39,6 +39,24 @@ void main() {
     );
   });
 
+  test('a DeepSeek Harness that AgentKib starts runs here, not elsewhere', () {
+    // No DSH runs yet: the next message starts one, so sending stays open.
+    final startable = LiveState.fromJson(dshFixture('liveStartable'));
+    expect(startable.executionLocation, isNull);
+    expect(startable.status, 'idle');
+    expect(startable.reason, isNull);
+    expect(startable.sendEnabled, isTrue);
+    for (final name in ['liveBackground', 'liveBackgroundRunning']) {
+      final background = LiveState.fromJson(dshFixture(name));
+      expect(background.executionLocation, 'agentkib', reason: name);
+      expect(background.followsExternalTurn, isFalse, reason: name);
+    }
+    expect(
+      LiveState.fromJson(dshFixture('liveBackgroundRunning')).stopEnabled,
+      isTrue,
+    );
+  });
+
   test('DeepSeek Harness sessions use the managed routes', () async {
     final h = Harness(
       live: dshFixture('live'),

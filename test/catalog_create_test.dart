@@ -268,6 +268,27 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a DeepSeek Harness AgentKib could not start says why, not its code',
+    (tester) async {
+      final client = await _openCreateSheet(tester);
+      client.dshOptions = {'available': false, 'reason': 'dsh-start-failed'};
+      await tester.tap(find.text('DeepSeek Harness'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'DeepSeek Harness could not start in the background. Try again '
+          'shortly, or open DeepSeek Harness on the computer to continue',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('dsh-start-failed'), findsNothing);
+      expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('the default Agent preset is left to DeepSeek Harness', (
     tester,
   ) async {
