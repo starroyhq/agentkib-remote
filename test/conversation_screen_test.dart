@@ -532,6 +532,59 @@ void main() {
     },
   );
   testWidgets(
+    'attachment menu keeps the editor and keyboard through open and dismissal',
+    (tester) async {
+      client.composerFeatures = true;
+      await chat(tester, size: const Size(393, 852));
+      final field = find.byType(TextField);
+      final button = find.byKey(const ValueKey('composer-attach'));
+      final surface = find.byKey(const ValueKey('composer-surface'));
+
+      // Opening from the compact composer must not start editing.
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).minLines, 1);
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      final editable = find.descendant(
+        of: field,
+        matching: find.byType(EditableText),
+      );
+      final editor = tester.state<EditableTextState>(editable);
+      final bounds = tester.getRect(surface);
+      for (final draft in [
+        const TextEditingValue(selection: TextSelection.collapsed(offset: 0)),
+        const TextEditingValue(
+          text: '你好 draft',
+          selection: TextSelection(baseOffset: 0, extentOffset: 2),
+          composing: TextRange(start: 0, end: 2),
+        ),
+      ]) {
+        tester.testTextInput.updateEditingValue(draft);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.text('Take photo'), findsOneWidget);
+        expect(editor.widget.focusNode.hasFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(tester.getRect(surface), bounds);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(tester.state(editable), same(editor));
+        expect(editor.widget.focusNode.hasFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(editor.widget.controller.value, draft);
+        expect(tester.widget<TextField>(field).minLines, greaterThan(1));
+      }
+      expect(client.sends, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
     'adjacent actions share one glass capsule and retain real navigation and attachment actions',
     (tester) async {
       client.composerFeatures = true;

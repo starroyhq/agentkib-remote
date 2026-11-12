@@ -23,8 +23,9 @@ import 'conversation_controls.dart';
 /// and reads them again behind the open sheet. Only a first visit waits.
 Future<void> showSessionSettings(
   BuildContext context,
-  ConversationController c,
-) async {
+  ConversationController c, {
+  bool preserveEditorFocus = false,
+}) async {
   final cached = c.host.cachedSessionSettings(c.session.id);
   final settings = cached?.sessionId == c.session.id
       ? cached
@@ -42,6 +43,7 @@ Future<void> showSessionSettings(
   await showAppSheet<void>(
     context,
     title: context.strings.settings,
+    preserveEditorFocus: preserveEditorFocus,
     builder: (_) => _SettingsSheet(
       controller: c,
       initial: settings,

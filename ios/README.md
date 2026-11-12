@@ -44,6 +44,16 @@ For local validation, create a dedicated simulator instead of using another proj
 
 Physical-device acceptance remains necessary for camera/photo selection, LAN permission denial/recovery, Keychain persistence and native account forms and recovery. Simulator compilation alone does not validate those flows.
 
+For the focused composer/accessory rendering regression, use a dedicated iOS 26+ simulator:
+
+```sh
+GLASS_APP_FLOW_OUTPUT=/tmp/agentkib-composer-popups flutter drive --debug \
+  --flavor dev --no-pub --driver=integration_test/glass_app_flow_driver.dart \
+  --target=integration_test/composer_popup_native_test.dart -d <dedicated-simulator-id>
+```
+
+The fixture uses the real composer and accessory presenters with synthetic data, an actual system keyboard and native glass on the source page. It checks focus, editor identity and non-overlap, and exports light/dark UIKit screenshots before, during and after attachment/model popups. It invokes the attachment button's callback directly to probe rendering; physical button gestures and the user's installed App still require device acceptance. No account or host connection is used.
+
 ## Archive debug symbols
 
 Device archives run **Collect Native Asset Symbols** after Flutter embeds its frameworks. Flutter 3.41.9 does not collect native-asset dSYMs, including the transitive `objective_c` library. This phase generates them while the build hook's object files still exist, then places them in Xcode's dSYM output directory for inclusion in the archive. It does not change signed application binaries, dependencies or the global Flutter installation.

@@ -2,6 +2,7 @@ import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/ui/tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -509,6 +510,35 @@ void main() {
     },
   );
 
+  testWidgets(
+    'composer accessory taps preserve focus for touch and mouse input',
+    (tester) async {
+      final config = await mount(tester, reportExpansion: true);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      final focus = tester.widget<EditableText>(editor).focusNode;
+      final bounds = tester.getRect(surface);
+      for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+        for (final button in [
+          find.byKey(const ValueKey('composer-attach')),
+          model,
+        ]) {
+          await tester.tap(button, kind: kind);
+          await tester.pumpAndSettle();
+          expect(focus.hasFocus, isTrue);
+          expect(tester.testTextInput.isVisible, isTrue);
+          expect(tester.getRect(surface), bounds);
+        }
+      }
+      expect(config.adds, 2);
+      expect(config.models, 2);
+      expect(config.expandedReports, [false, true]);
+      await tester.tap(elsewhere);
+      await tester.pumpAndSettle();
+      expectCompact(tester);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets(
     'compact and expanded action buttons keep their actual callbacks',
     (tester) async {

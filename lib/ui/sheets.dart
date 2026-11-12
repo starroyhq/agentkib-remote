@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'app_theme.dart';
+import 'editor_popup.dart';
 import 'tokens.dart';
 
 /// Opens [builder] in the shared glass sheet used for every form and detail
@@ -14,15 +15,22 @@ Future<T?> showAppSheet<T>(
   required WidgetBuilder builder,
   String? title,
   bool dismissible = true,
-}) => showLiquidGlassSheet<T>(
-  context: context,
-  semanticLabel: title,
-  fitContent: true,
-  barrierDismissible: dismissible,
-  enableDrag: dismissible,
-  showDragHandle: dismissible,
-  builder: builder,
-);
+  bool preserveEditorFocus = false,
+}) {
+  if (preserveEditorFocus) {
+    assert(dismissible, 'Editor accessory sheets must be dismissible.');
+    return showEditorPopup<T>(context, semanticLabel: title, builder: builder);
+  }
+  return showLiquidGlassSheet<T>(
+    context: context,
+    semanticLabel: title,
+    fitContent: true,
+    barrierDismissible: dismissible,
+    enableDrag: dismissible,
+    showDragHandle: dismissible,
+    builder: builder,
+  );
+}
 
 /// Layout of every app sheet: a title, scrolling content and a footer of
 /// [actions]. Put the confirming action last: it becomes the prominent button,

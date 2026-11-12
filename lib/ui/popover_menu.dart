@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'app_theme.dart';
+import 'editor_popup.dart';
 import 'tokens.dart';
 
 /// One row of a [showPopoverMenu].
@@ -15,6 +16,7 @@ class PopoverMenuItem<T> {
     this.enabled = true,
     this.reason,
     this.destructive = false,
+    this.selected = false,
     this.id,
   });
 
@@ -33,6 +35,7 @@ class PopoverMenuItem<T> {
   /// reason show it once, below the section.
   final String? reason;
   final bool destructive;
+  final bool selected;
 
   /// A stable key for tests and accessibility tooling.
   final String? id;
@@ -48,19 +51,32 @@ Future<T?> showPopoverMenu<T>(
   required List<List<PopoverMenuItem<T>>> sections,
   String? semanticLabel,
   double width = 300,
-}) => showLiquidGlassPopover<T>(
-  context: context,
-  anchorContext: anchorContext,
-  width: width,
-  fitContent: true,
-  semanticLabel: semanticLabel,
-  builder: (context) => _PopoverMenu<T>(
+  bool preserveEditorFocus = false,
+}) {
+  Widget menu(BuildContext context) => _PopoverMenu<T>(
     sections: [
       for (final section in sections)
         if (section.isNotEmpty) section,
     ],
-  ),
-);
+  );
+  if (preserveEditorFocus || EditorPopupScope.preservesFocusOf(context)) {
+    return showEditorPopup<T>(
+      context,
+      anchorContext: anchorContext,
+      semanticLabel: semanticLabel,
+      width: width,
+      builder: menu,
+    );
+  }
+  return showLiquidGlassPopover<T>(
+    context: context,
+    anchorContext: anchorContext,
+    width: width,
+    fitContent: true,
+    semanticLabel: semanticLabel,
+    builder: menu,
+  );
+}
 
 class _PopoverMenu<T> extends StatelessWidget {
   const _PopoverMenu({required this.sections});
@@ -135,6 +151,7 @@ class _PopoverMenuRow<T> extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: item.enabled,
+      selected: item.selected,
       excludeSemantics: true,
       label: [item.label, ?item.trailing].join(', '),
       hint: item.enabled ? item.subtitle : item.reason ?? item.subtitle,
@@ -183,6 +200,10 @@ class _PopoverMenuRow<T> extends StatelessWidget {
                       color: colors.textSecondary,
                     ),
                   ),
+                ],
+                if (item.selected) ...[
+                  const SizedBox(width: 12),
+                  Icon(Icons.check, size: AppIconSize.small, color: color),
                 ],
               ],
             ),

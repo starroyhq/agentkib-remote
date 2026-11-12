@@ -10,6 +10,7 @@ import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -545,6 +546,14 @@ void main() {
       expect(find.byKey(const ValueKey('composer-model')), findsNothing);
       await tester.tap(find.byType(TextField));
       await tester.pumpAndSettle();
+      final editable = find.descendant(
+        of: find.byType(TextField),
+        matching: find.byType(EditableText),
+      );
+      final editor = tester.state<EditableTextState>(editable);
+      final composerBounds = tester.getRect(
+        find.byKey(const ValueKey('composer-surface')),
+      );
       expect(
         find.text('effective-model · Medium · Pending application'),
         findsOneWidget,
@@ -553,6 +562,12 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await tester.pumpAndSettle();
       expect(find.byType(AppSheetPage), findsOneWidget);
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('composer-surface'))),
+        composerBounds,
+      );
       final firstDialogTitle = tester
           .widget<AppSheetPage>(find.byType(AppSheetPage))
           .title;
@@ -561,9 +576,21 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Next model').hitTestable(), findsOneWidget);
+      await tester.tap(find.byType(AppPickerRow<String>).first);
+      await tester.pumpAndSettle();
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.text('Effective model').hitTestable());
+      await tester.pumpAndSettle();
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
       // The sheet has no close action; the barrier dismisses it.
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
+      expect(tester.state(editable), same(editor));
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(tester.widget<TextField>(find.byType(TextField)).minLines, 2);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('menu-settings')));
