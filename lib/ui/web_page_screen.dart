@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show InternetAddress;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -8,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../core/strings.dart';
 import 'chrome.dart';
 import 'common.dart';
+import 'toast.dart';
 
 /// A web page a reply links to, opened in the app as the next page rather
 /// than in another app. The page may browse on; "Open in browser" hands the
@@ -22,6 +24,26 @@ class WebPageScreen extends StatefulWidget {
       ['https', 'http'].contains(uri.scheme) &&
       uri.host.isNotEmpty &&
       uri.userInfo.isEmpty;
+
+  /// Whether [uri] names the computer's own loopback address, such as a dev
+  /// server's `http://localhost:5173`. On the phone that address is the
+  /// phone itself, so such a page cannot open here. Addresses on the local
+  /// network are left alone: they open from a phone on the same network.
+  static bool onComputer(Uri uri) {
+    final host = uri.host.toLowerCase();
+    if (host == 'localhost' || host.endsWith('.localhost')) return true;
+    // A server listening on every interface prints 0.0.0.0.
+    if (host == '0.0.0.0') return true;
+    return InternetAddress.tryParse(host)?.isLoopback ?? false;
+  }
+
+  /// Says that a page on the computer's own address does not open here.
+  static void explainComputerAddress(BuildContext context) => showAppToast(
+    context,
+    context.strings.computerOnlyAddress,
+    icon: Icons.computer_outlined,
+    success: false,
+  );
 
   @override
   State<WebPageScreen> createState() => _WebPageScreenState();
@@ -47,6 +69,12 @@ class _WebPageScreenState extends State<WebPageScreen> {
         NavigationDelegate(
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
+            if (uri != null &&
+                WebPageScreen.opens(uri) &&
+                WebPageScreen.onComputer(uri)) {
+              if (mounted) WebPageScreen.explainComputerAddress(context);
+              return NavigationDecision.prevent;
+            }
             return request.url == 'about:blank' ||
                     (uri != null && WebPageScreen.opens(uri))
                 ? NavigationDecision.navigate

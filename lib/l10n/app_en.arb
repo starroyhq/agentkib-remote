@@ -115,6 +115,10 @@
   "@attachmentStorageFull": {
     "description": "Error attachment_storage_full."
   },
+  "computerOnlyAddress": "This address is on the computer itself, so it does not open on the phone",
+  "@computerOnlyAddress": {
+    "description": "Shown when a reply links to a page on the computer's own address, such as http://localhost:5173."
+  },
   "planChip": "Plan",
   "@planChip": {
     "description": "Shown in the composer while plan mode is on."

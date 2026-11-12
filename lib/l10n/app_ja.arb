@@ -56,6 +56,7 @@
   "attachmentsTooLarge": "このメッセージの添付ファイルは合計 100 MB を超えているため、メッセージは送信されていません。いくつか外してください",
   "claudeImagesTooLarge": "Claude Code に送れる画像は 1 枚 4 MB、1 メッセージ合計 12 MB までのため、メッセージは送信されていません。画像を減らすか、小さいものに替えてください",
   "attachmentStorageFull": "コンピュータの添付ファイル用の領域がいっぱいのため、この添付ファイルは追加していません",
+  "computerOnlyAddress": "これはコンピュータ自身のアドレスのため、スマートフォンでは開けません",
   "planChip": "計画",
   "planChipOff": "計画モードはオンです。タップするとオフになります",
   "slashPlanMode": "計画モードをオンにする",
