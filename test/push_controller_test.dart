@@ -301,6 +301,23 @@ void main() {
     },
   );
 
+  test('a relay without notifications is asked again a day later', () async {
+    final h = Harness();
+    await h.preferences.initialize();
+    h.registerFailure = const AccountException('not_found', status: 404);
+    await h.controller.start();
+    h.clock = h.clock.add(const Duration(hours: 6));
+    await h.controller.sync();
+    expect(h.registered, hasLength(1));
+    expect((h.controller.error as AccountException).status, 404);
+    h.clock = h.clock.add(const Duration(hours: 19));
+    h.registerFailure = null;
+    await h.controller.sync();
+    expect(h.registered, hasLength(2));
+    expect(h.controller.error, isNull);
+    h.controller.dispose();
+  });
+
   test(
     'signing out or into another account clears what the phone reported',
     () async {

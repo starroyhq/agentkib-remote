@@ -74,6 +74,10 @@ class PushController extends ChangeNotifier {
   /// connection change.
   static const retryAfter = Duration(minutes: 5);
 
+  /// A relay without notifications answers 404: it is asked again a day
+  /// later, or at the next launch.
+  static const unsupportedRetryAfter = Duration(days: 1);
+
   /// What iOS last reported; null where notifications are unavailable.
   PushDeviceState? device;
   Object? error;
@@ -92,8 +96,14 @@ class PushController extends ChangeNotifier {
   /// stands.
   Future<void> _attempt(String key, Future<void> Function() work) async {
     final failed = _failed[key];
-    if (failed != null && _now().difference(failed.$1) < retryAfter) {
-      throw failed.$2;
+    if (failed != null) {
+      final unsupported =
+          failed.$2 is AccountException &&
+          (failed.$2 as AccountException).status == 404;
+      if (_now().difference(failed.$1) <
+          (unsupported ? unsupportedRetryAfter : retryAfter)) {
+        throw failed.$2;
+      }
     }
     try {
       await work();
