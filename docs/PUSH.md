@@ -22,7 +22,7 @@
 
 ## 上线前（Apple Developer）
 
-代码里没有团队、证书或密钥。真机和上架前需要：
+代码里没有团队、证书或密钥。合并后，真机和 TestFlight 构建要先完成下面 1–2 两步才能签名：现有描述文件没有推送权限，也没有两个扩展的描述文件。模拟器构建不受影响。需要：
 
 1. 给 `ai.agentkib.remote` 和 `ai.agentkib.remote.dev` 的 App ID 打开 Push Notifications。自动签名会登记两个扩展的 App ID：`<App ID>.NotificationService`、`<App ID>.LiveActivity`。
 2. 钥匙串共享组：App 和通知服务扩展都声明 `$(AppIdentifierPrefix)<App ID>.push`（`Runner.entitlements`、`NotificationService.entitlements`），自动签名会写进描述文件。
