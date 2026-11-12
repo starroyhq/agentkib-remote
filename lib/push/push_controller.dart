@@ -1,0 +1,307 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart';
+
+import '../account/account_repository.dart' show AccountException;
+import '../core/preferences.dart';
+import 'push_platform.dart';
+
+/// The tokens this phone registers under its account login.
+@immutable
+class PushRegistration {
+  const PushRegistration({
+    required this.environment,
+    required this.bundleId,
+    required this.reportKey,
+    this.alertToken,
+    this.activityStartToken,
+  });
+  final String environment, bundleId, reportKey;
+  final String? alertToken, activityStartToken;
+}
+
+/// The connected computer, as far as notifications are concerned.
+class PushComputer {
+  PushComputer({
+    required this.address,
+    required this.access,
+    required this.subscribe,
+    required this.unsubscribe,
+  });
+  final String address;
+  final Access access;
+  final Future<void> Function({
+    required String publicKey,
+    required String ref,
+    required bool alerts,
+    required bool liveActivity,
+  })
+  subscribe;
+  final Future<void> Function() unsubscribe;
+
+  /// The computer's relay device ID: the phone's name for it in every alert.
+  String? get device => access.accountLogin?.deviceId;
+}
+
+/// Keeps what this phone asks for in step with iOS, the account and the
+/// connected computer: it registers the phone's tokens under the account
+/// login, and subscribes on each computer that offers notifications as the
+/// phone connects to it. Notifications reach a computer's sessions only after
+/// the phone has connected to that computer once.
+class PushController extends ChangeNotifier {
+  PushController({
+    required this.platform,
+    required this.preferences,
+    required this.accountId,
+    required this.register,
+    required this.unregister,
+    required this.computer,
+    required this.apiOrigin,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  final PushPlatform platform;
+  final Preferences preferences;
+  final String? Function() accountId;
+  final Future<String> Function(PushRegistration registration) register;
+  final Future<void> Function() unregister;
+  final PushComputer? Function() computer;
+  final Uri apiOrigin;
+  final DateTime Function() _now;
+
+  /// A refusal is not repeated for this long, as syncs follow every
+  /// connection change.
+  static const retryAfter = Duration(minutes: 5);
+
+  /// A relay without notifications answers 404: it is asked again a day
+  /// later, or at the next launch.
+  static const unsupportedRetryAfter = Duration(days: 1);
+
+  /// What iOS last reported; null where notifications are unavailable.
+  PushDeviceState? device;
+  Object? error;
+
+  /// Called with each notification the person tapped.
+  void Function(PushOpen open)? onOpen;
+
+  StreamSubscription<PushEvent>? _events;
+  Future<void>? _running;
+  bool _again = false, _disposed = false, _asked = false;
+  String? _account, _registered;
+  final _subscribed = <String, String>{};
+  final _failed = <String, (DateTime, Object)>{};
+
+  /// Runs [work] unless it failed within [retryAfter]; meanwhile its failure
+  /// stands.
+  Future<void> _attempt(String key, Future<void> Function() work) async {
+    final failed = _failed[key];
+    if (failed != null) {
+      final unsupported =
+          failed.$2 is AccountException &&
+          (failed.$2 as AccountException).status == 404;
+      if (_now().difference(failed.$1) <
+          (unsupported ? unsupportedRetryAfter : retryAfter)) {
+        throw failed.$2;
+      }
+    }
+    try {
+      await work();
+      _failed.remove(key);
+    } catch (failure) {
+      _failed[key] = (_now(), failure);
+      rethrow;
+    }
+  }
+
+  Future<void> start() async {
+    _events = platform.events.listen((event) {
+      switch (event) {
+        case PushTokensChanged():
+          unawaited(sync());
+        case PushOpened(:final open):
+          onOpen?.call(open);
+      }
+    });
+    final open = await platform.takeOpen();
+    if (open != null && !_disposed) onOpen?.call(open);
+    await sync();
+  }
+
+  /// The person turned alerts on: iOS asks now if it has not asked before.
+  Future<void> enableAlerts() async {
+    final state = await platform.state();
+    if (state?.permission == 'undetermined') {
+      _asked = true;
+      await platform.requestPermission();
+    }
+    await sync();
+  }
+
+  /// Brings registration and the connected computer's subscription up to
+  /// date. Calls that arrive while one runs are folded into one more run.
+  Future<void> sync() {
+    if (_disposed) return Future.value();
+    if (_running != null) {
+      _again = true;
+      return _running!;
+    }
+    final run = () async {
+      do {
+        _again = false;
+        await _sync();
+      } while (_again && !_disposed);
+    }();
+    _running = run.whenComplete(() => _running = null);
+    return _running!;
+  }
+
+  Future<void> _sync() async {
+    try {
+      var state = await platform.state();
+      if (_disposed || state == null) return;
+      final account = accountId();
+      if (account != _account) {
+        // Another account must not inherit this one's reports or activities.
+        if (_account != null) await platform.signedOut();
+        _account = account;
+        _registered = null;
+        _subscribed.clear();
+        _failed.clear();
+      }
+      if (account == null) {
+        _update(state, null);
+        return;
+      }
+      final current = computer();
+      final offered = current?.access.push != null && current?.device != null;
+      // Asked once, where it makes sense: a computer that can notify this
+      // phone is connected and the person wants alerts.
+      if (offered &&
+          preferences.pushAlerts &&
+          state.permission == 'undetermined' &&
+          !_asked) {
+        _asked = true;
+        await platform.requestPermission();
+        if (_disposed) return;
+        state = await platform.state() ?? state;
+      }
+      final alerts = preferences.pushAlerts && state.granted;
+      final live =
+          preferences.pushLiveActivity &&
+          state.liveActivitiesSupported &&
+          state.liveActivitiesEnabled;
+      Object? failure;
+      try {
+        await _attempt(
+          'register',
+          () => _register(account, state!, alerts, live),
+        );
+      } catch (error) {
+        failure = error;
+      }
+      if (offered && state.publicKey != null) {
+        try {
+          await _attempt(
+            'computer:${current!.address}',
+            () => _subscribe(current, state!.publicKey!, alerts, live),
+          );
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+      _update(state, failure);
+    } catch (failure) {
+      _update(device, failure);
+    }
+  }
+
+  Future<void> _register(
+    String account,
+    PushDeviceState state,
+    bool alerts,
+    bool live,
+  ) async {
+    if (!alerts && !live) {
+      // Also once per launch: tokens an earlier launch registered go.
+      if (_registered != 'none') {
+        try {
+          await unregister();
+        } on AccountException catch (failure) {
+          // An older relay without notifications has nothing to remove.
+          if (failure.status != 404) rethrow;
+        }
+      }
+      _registered = 'none';
+      return;
+    }
+    final alertToken = alerts ? state.alertToken : null;
+    final startToken = live ? state.activityStartToken : null;
+    final reportKey = state.reportKey;
+    // iOS hands tokens over shortly after launch; the registration stands
+    // until they come, as removing it would make computers back off.
+    if ((alertToken == null && startToken == null) || reportKey == null) return;
+    final fingerprint = [
+      account,
+      state.environment,
+      state.bundleId,
+      alertToken,
+      startToken,
+      reportKey,
+    ].join('|');
+    if (fingerprint == _registered) return;
+    final registration = await register(
+      PushRegistration(
+        environment: state.environment,
+        bundleId: state.bundleId,
+        reportKey: reportKey,
+        alertToken: alertToken,
+        activityStartToken: startToken,
+      ),
+    );
+    if (_disposed || accountId() != account) return;
+    await platform.configureReporter(
+      apiOrigin: apiOrigin,
+      registration: registration,
+    );
+    _registered = fingerprint;
+  }
+
+  /// Once per computer and launch: the computer ignores a repeat of the same
+  /// choices, and this also restores a subscription it lost.
+  Future<void> _subscribe(
+    PushComputer computer,
+    String publicKey,
+    bool alerts,
+    bool live,
+  ) async {
+    final wanted = alerts || live;
+    final fingerprint = wanted ? '$publicKey|$alerts|$live' : 'off';
+    if (_subscribed[computer.address] == fingerprint) return;
+    if (wanted) {
+      await computer.subscribe(
+        publicKey: publicKey,
+        ref: computer.device!,
+        alerts: alerts,
+        liveActivity: live,
+      );
+    } else if (computer.access.push!.subscribed) {
+      await computer.unsubscribe();
+    }
+    _subscribed[computer.address] = fingerprint;
+  }
+
+  void _update(PushDeviceState? state, Object? failure) {
+    if (_disposed) return;
+    device = state;
+    error = failure;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+}

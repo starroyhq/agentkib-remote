@@ -973,6 +973,40 @@ class AgentKibClient {
     );
   }
 
+  /// Asks this computer for notifications when [Access.push] offers them. The
+  /// relay delivers them to this phone's account login; alerts are encrypted
+  /// to [publicKey] (X25519, base64url), and [ref] comes back inside each one.
+  /// Subscribing again with the same choices changes nothing.
+  Future<void> subscribePush({
+    required String publicKey,
+    required String ref,
+    required bool alerts,
+    required bool liveActivity,
+  }) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(publicKey) ||
+        !RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(ref)) {
+      throw const ApiException(
+        'invalid_push_subscription',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    await _object(
+      'push/subscribe',
+      body: {
+        'publicKey': publicKey,
+        'ref': ref,
+        'alerts': alerts,
+        'liveActivity': liveActivity,
+      },
+      mutation: false,
+    );
+  }
+
+  /// Stops this computer's notifications to this phone.
+  Future<void> unsubscribePush() async {
+    await _object('push/unsubscribe', body: const {}, mutation: false);
+  }
+
   Future<void> logout() async {
     try {
       if (_access != null) await _request('logout', body: {});

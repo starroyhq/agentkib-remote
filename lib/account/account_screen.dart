@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +24,7 @@ import '../ui/computer_row.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
 import '../ui/popover_menu.dart';
+import '../push/push_settings.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/toast.dart';
@@ -324,6 +326,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
               },
               onChanged: (value) => preferences.update(sendWhileRunning: value),
             ),
+            // Notifications reach iOS only for now.
+            if (defaultTargetPlatform == TargetPlatform.iOS) ...const [
+              PushAlertsRow(),
+              PushLiveActivityRow(),
+            ],
           ],
         ),
         const SizedBox(height: AppSpace.section),

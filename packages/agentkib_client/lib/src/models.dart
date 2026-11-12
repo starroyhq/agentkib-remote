@@ -115,6 +115,33 @@ class Access extends WireModel {
   PairingPending? get pending => object('pending', PairingPending.fromJson);
   DirectConnectionInfo? get directConnection =>
       object('directConnection', DirectConnectionInfo.fromJson);
+
+  /// Notifications from this computer, present when this pairing can get
+  /// them: a phone paired over the relay and bound to the computer's account.
+  /// Older computers and other versions read as absent, not as an invalid
+  /// access.
+  PushAccess? get push {
+    try {
+      return object('push', PushAccess.fromJson);
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+/// What this phone asked the computer to send it, see [AgentKibClient.subscribePush].
+class PushAccess {
+  PushAccess.fromJson(JsonMap value) {
+    final subscribed = value['subscribed'];
+    if (value['version'] != 1 || subscribed is! bool) {
+      throw const FormatException('Unsupported push access');
+    }
+    this.subscribed = subscribed;
+    alerts = value['alerts'] == true;
+    liveActivity = value['liveActivity'] == true;
+  }
+
+  late final bool subscribed, alerts, liveActivity;
 }
 
 /// The computer's challenge for proving a cloud login. It grants no pairing

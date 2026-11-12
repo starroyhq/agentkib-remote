@@ -26,8 +26,9 @@
 | 搜索、全文历史、覆盖状态、相邻记录、上下文引用 | 标签栏搜索按钮打开 `SearchView`：搜索框停靠底部，范围「会话｜全文」，筛选弹层（工作区、Agent、消息类型、包含归档）与可移除的筛选标签，匹配的会话与匹配的消息（片段高亮），索引覆盖说明；「引用历史记录」用同一页面的全文模式（`HistorySearchScreen`）；`HistoryRecordScreen` 结果定位（第 i / N 条、上一条／下一条、前后记录、分享、在对话中查看、已选字数与 8 KiB 上限、引用到会话）；`HistoryController` | `search_result_test`、`inbox_search_test`、`files_history_screen_test`（筛选、撤销后关闭筛选弹层、引用校验）、`history_controller_test`：哈希、UTF-16边界、8KiB片段、server resolve、撤销与迟到搜索隔离 |
 | 四语言、深浅主题、大字号、减少动效/透明度、关于 | 「我的」偏好分组（外观分段、减少透明度、减少动态效果、语言）与支持分组（`DiagnosticsScreen` 诊断信息：构建信息、最近事件、导出、预览 JSON、清空；`AboutScreen` 关于与开源许可：按包列出 `LicenseRegistry` 条目与许可全文页）；空态、页内错误条、只读输入区与“电脑已断开或切换”共用组件（`EmptyState`、`ErrorNotice`、`ComposerNotice`、`HostChangedState`）；`Preferences`、`lib/l10n/*.arb`（gen-l10n 生成 `AppLocalizations`）、`flutter_adaptive_liquid_glass` | `l10n_test` 检查四语言键一致、语言选择、英文复数与错误码映射；四语言Widget及320宽1.8倍字、偏好持久化竞态；`account_computers_test`；`diagnostics_test`（事件行、预览、清空、四语言）、`about_screen_test`（按包分组、全文、四语言）、`system_states_test`（空态、错误条、只读说明条四语言 320 宽 1.8 倍字）；模拟器主题/弹窗实际操作 |
 | iOS26+原生tab及玻璃；旧iOS/Android拟玻璃 | pub.dev 包 `flutter_adaptive_liquid_glass: ^0.7.0`，锁文件固定实际版本 | 上游真实 `UITabBarController`；原生与fallback单独验收；原生选中图标回归 |
+| 通知与实时活动（iOS） | `PushController`（登记 APNs 令牌、连上提供通知的电脑时 `POST push/subscribe`、点按提醒打开会话）、`PushAlertsRow`／`PushLiveActivityRow`（「我的」偏好分组）、原生 `PushBridge.swift`（权限、令牌、后台报告实时活动令牌）、`ios/NotificationService`（解密提醒）、`ios/LiveActivity`（锁屏和灵动岛）；说明见 [PUSH.md](PUSH.md) | `push_controller_test`、`push_subscription_test`、`RunnerTests/PushEnvelopeTests`（与电脑共用的密文样本）；真实 APNs、真机后台唤醒和实时活动显示待验收 |
 | 前后台、断线、切换、系统返回 | App/Conversation lifecycle + router | 模拟器集成、订阅取消、身份与授权切换测试；实体系统键盘组合输入仍需验收 |
 
-下载/导出单文件上限为64MiB，超限明确报错；上传沿用主机100MiB限制。历史引用最多5条，引用与最终消息限制由主机协议校验。后台推送、商店发布、生产部署和公共组件发布不属于本轮范围。
+下载/导出单文件上限为64MiB，超限明确报错；上传沿用主机100MiB限制。历史引用最多5条，引用与最终消息限制由主机协议校验。商店发布、生产部署和公共组件发布不属于本轮范围；通知与实时活动见 [PUSH.md](PUSH.md)。
 
 后台刷新回归：`host_quiet_refresh_test` 覆盖静默读取、单次／连续网络失败、数据／存储错误、退避重试、线路恢复去重和迟到响应；`quiet_refresh_ui_test` 覆盖进度、布局、空收件箱、短暂／持续恢复、首次连接与撤销；`inbox_controller_test` 覆盖同身份保留内容但暂停操作、能力重核、前后台恢复及身份隔离。此项不改变协议、权限或控制重放规则。
