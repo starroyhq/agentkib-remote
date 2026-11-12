@@ -56,6 +56,7 @@
   "attachmentsTooLarge": "這則訊息的附件合計超過 100 MB，訊息尚未傳送。請移除部分附件",
   "claudeImagesTooLarge": "Claude Code 的圖片每張不能超過 4 MB，一則訊息合計不能超過 12 MB，訊息尚未傳送。請移除部分圖片或改用小一點的",
   "attachmentStorageFull": "電腦上存放附件的空間已滿，這個附件沒有加入",
+  "computerOnlyAddress": "這是電腦自己的位址，手機上打不開",
   "planChip": "計畫",
   "planChipOff": "計畫模式已開啟，點按關閉",
   "slashPlanMode": "開啟計畫模式",

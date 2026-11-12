@@ -2369,9 +2369,14 @@ class SafeMarkdown extends StatelessWidget {
         onOpenFile!(reference);
         return;
       }
-      // Web pages open as the next page here; it offers the browser.
+      // Web pages open as the next page here; it offers the browser. A page
+      // on the computer's own address, such as a dev server, cannot.
       final uri = Uri.tryParse(href ?? '');
       if (uri != null && WebPageScreen.opens(uri)) {
+        if (WebPageScreen.onComputer(uri)) {
+          WebPageScreen.explainComputerAddress(context);
+          return;
+        }
         await Navigator.push<void>(
           context,
           MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
