@@ -84,6 +84,44 @@ void main() {
     }
   });
 
+  test('the computer\'s reasons say what happened in every locale', () {
+    const codes = [
+      'session-busy',
+      'session-archived',
+      'session-compacting',
+      'codex-session-directory-missing',
+      'codex-cli-version-too-old',
+      'claude-cli-unavailable',
+      'interaction-answered-elsewhere',
+      'unsupported-model',
+      'control-disabled',
+      'platform-unsupported',
+      'provider-unsupported',
+    ];
+    for (final locale in AppLocalizations.supportedLocales) {
+      final s = lookupAppLocalizations(locale);
+      for (final code in codes) {
+        final text = s.hostReasonText(code);
+        expect(text, isNotNull, reason: '$locale $code');
+        // A failed request with one of these codes explains it too.
+        expect(s.errorText(ApiException(code)), text, reason: '$locale $code');
+        expect(text, isNot(s.requestFailed), reason: '$locale $code');
+      }
+      expect(
+        s.hostReasonText('platform-unsupported'),
+        s.hostReasonText('provider-unsupported'),
+      );
+      // Claude Code's stop codes carry a detail; the code is what is explained.
+      expect(
+        s.hostReasonText('claude-auth-failed: 401 invalid key'),
+        s.hostReasonText('claude-auth-failed'),
+      );
+      expect(s.hostReasonText('session-busy: anything'), isNull);
+      expect(s.hostReasonText('not-a-known-code'), isNull);
+      expect(s.hostReasonText(null), isNull);
+    }
+  });
+
   test(
     'a DeepSeek Harness AgentKib could not start says why in every locale',
     () {

@@ -826,4 +826,17 @@ void main() {
       expect(agentKibPanel(command: 'config', args: ''), isNull);
     });
   });
+
+  test('/plan typed after a space is offered anywhere in a draft', () {
+    expect(slashPlanQuery('Fix the bug /pl'), 'pl');
+    expect(slashPlanQuery('Fix the bug /PLAN'), 'plan');
+    expect(slashPlanQuery('Fix the bug /'), isNull);
+    expect(slashPlanQuery('Fix the bug /plans'), isNull);
+    expect(slashPlanQuery('Fix the bug /model'), isNull);
+    expect(slashPlanQuery('/pl'), isNull);
+    expect(slashPlanQuery('path/pl'), isNull);
+    expect(withoutPlanCommand('Fix the bug /pl'), 'Fix the bug');
+    expect(withoutPlanCommand('Fix the bug  \n/plan'), 'Fix the bug');
+    expect(withoutPlanCommand('/plan'), '');
+  });
 }

@@ -118,6 +118,9 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
                 launch is ConversationLaunch && launch.session.id == id
                 ? launch.firstMessage
                 : null,
+            firstImages: launch is ConversationLaunch && launch.session.id == id
+                ? launch.firstImages
+                : const [],
           );
           // A root replacement has no retained page underneath it. Keeping
           // an outgoing shell alive for its entrance animation would reuse

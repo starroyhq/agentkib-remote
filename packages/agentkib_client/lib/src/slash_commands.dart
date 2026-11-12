@@ -893,6 +893,22 @@ AgentKibPanel? agentKibPanel({
 // 草稿只是 `/` 加一个名字时，到目前为止输入的名字，否则为 null。
 final RegExp _slashQueryPattern = RegExp(r'^/([A-Za-z0-9_:.-]*)$');
 
+final RegExp _planQueryPattern = RegExp(r'\s/([A-Za-z]+)$');
+final RegExp _typedCommandPattern = RegExp(r'\s*/[A-Za-z]*$');
+
+/// The start of `/plan` typed after a space, as Codex's composer takes it
+/// anywhere in a draft, or null. At the start of a draft the whole menu
+/// answers (see [slashCommandQuery]).
+String? slashPlanQuery(String draft) {
+  final typed = _planQueryPattern.firstMatch(draft)?.group(1)?.toLowerCase();
+  return typed != null && 'plan'.startsWith(typed) ? typed : null;
+}
+
+/// The draft without the `/plan` being typed at its end, once plan mode is
+/// on for it.
+String withoutPlanCommand(String draft) =>
+    draft.replaceFirst(_typedCommandPattern, '');
+
 /// 草稿正好是 `/` 加一个名字时，返回已输入的名字（小写），否则为 null。
 String? slashCommandQuery(String draft) {
   final match = _slashQueryPattern.firstMatch(draft);

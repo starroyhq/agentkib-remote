@@ -13,6 +13,8 @@ const _names = <String, String>{
   'hermes': 'Hermes',
   'grok-build': 'Grok Build',
   'deepseek-harness': 'DeepSeek Harness',
+  // Read-only on the computer for now; named here so its conversations read well.
+  'devin': 'Devin',
 };
 
 String agentName(String? agent) {

@@ -1,4 +1,5 @@
-import 'dart:convert' show utf8;
+import 'dart:convert' show base64Decode, utf8;
+import 'dart:typed_data';
 import 'read_state.dart';
 
 import 'session_catalog.dart';
@@ -363,6 +364,28 @@ class ConversationItem extends WireModel {
   /// 每轮用时/结果元数据，由该轮任意一项携带；缺失时返回 null。
   ConversationTurnMeta? get turnMeta =>
       object('turn_meta', ConversationTurnMeta.fromJson);
+
+  /// The images the message carries. Event pages only name them; each is read
+  /// on its own through [AgentKibClient.sessionImage].
+  List<ConversationImage> get images =>
+      list('images', (value) => ConversationImage.fromJson(jsonObject(value)));
+}
+
+/// An image a message carries, by the computer's id for it.
+class ConversationImage extends WireModel {
+  ConversationImage.fromJson(super.value);
+  String get id => string('id');
+  String? get mimeType => optionalString('mimeType');
+  String? get name => optionalString('name');
+}
+
+/// The bytes of one message image, as the computer sends them.
+class ConversationImageData extends WireModel {
+  ConversationImageData.fromJson(super.value);
+  String get mimeType => string('mimeType');
+
+  /// Throws [FormatException] when the computer sent no valid image data.
+  Uint8List get bytes => base64Decode(string('base64'));
 }
 
 /// 工具详情里的一个显示位置：工作区内为相对路径，家目录下为 `~/…`。

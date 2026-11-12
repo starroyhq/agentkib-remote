@@ -7,7 +7,7 @@ import WebKit
 // to the Flutter widget, so these assets retain the source colors and alpha.
 let names = [
     "antigravity", "claude-code", "codex", "cursor", "deepseek-harness",
-    "grok-build", "hermes", "open-claw", "opencode",
+    "devin", "grok-build", "hermes", "open-claw", "opencode",
 ]
 let root = URL(fileURLWithPath: CommandLine.arguments[0])
     .standardizedFileURL.deletingLastPathComponent().deletingLastPathComponent()

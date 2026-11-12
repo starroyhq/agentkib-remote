@@ -43,6 +43,66 @@
   "cancel": "Cancel",
   "confirm": "Confirm",
   "close": "Close",
+  "messageImage": "Image",
+  "@messageImage": {
+    "description": "A message image without a file name."
+  },
+  "imageOpen": "Open {name}",
+  "@imageOpen": {
+    "description": "Spoken for a loaded message image.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "imageLoading": "Loading {name}",
+  "@imageLoading": {
+    "description": "Spoken while a message image loads.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "imageRetry": "{name} did not load. Tap to try again",
+  "@imageRetry": {
+    "description": "Spoken for a message image that did not load.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "imageRetryShort": "Retry",
+  "@imageRetryShort": {
+    "description": "Shown on a message image that did not load."
+  },
+  "addImages": "Add images",
+  "@addImages": {
+    "description": "Adds images to send with a new conversation's first message."
+  },
+  "removeImage": "Remove {name}",
+  "@removeImage": {
+    "description": "Removes an image chosen for a new conversation.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "planChip": "Plan",
+  "@planChip": {
+    "description": "Shown in the composer while plan mode is on."
+  },
+  "planChipOff": "Plan mode on, tap to turn off",
+  "@planChipOff": {
+    "description": "Spoken for the plan mode capsule in the composer."
+  },
+  "slashPlanMode": "Turn on Plan mode",
+  "@slashPlanMode": {
+    "description": "The `/plan` entry in the composer's command menu."
+  },
   "refresh": "Refresh",
   "save": "Save",
   "copy": "Copy",
@@ -116,6 +176,222 @@
   "dshSessionInUse": "This conversation is in use in DeepSeek Harness Desktop. Continue there, or install the AgentKib plugin in Desktop to continue here",
   "@dshSessionInUse": {
     "description": "Another DeepSeek Harness (for example DeepSeek Harness Desktop without the AgentKib plugin) has this conversation open."
+  },
+  "reasonClaudeAuthFailed": "Claude Code could not authenticate: it is not logged in, or the API key was rejected. Run claude in a terminal on the computer running AgentKib and log in with /login. For an API key, put it in the env block of ~/.claude/settings.json or configure apiKeyHelper. Variables exported in your shell profile usually do not reach AgentKib (for example when it is opened from the Dock). After fixing it, send again; AgentKib starts Claude Code with the new settings",
+  "@reasonClaudeAuthFailed": {
+    "description": "Why the computer will not take this now: reason `claude-auth-failed`."
+  },
+  "reasonClaudeBackgroundTask": "Claude started a background task. AgentKib cannot supervise background work, so AgentKib stopped it rather than leave processes running unattended. Claude Code keeps the conversation up to that point (the last messages may be missing). This conversation is read-only in AgentKib; continue it in the Claude Code terminal",
+  "@reasonClaudeBackgroundTask": {
+    "description": "Why the computer will not take this now: reason `claude-background-task`."
+  },
+  "reasonClaudeCliUnavailable": "Claude Code was not found. Install it to continue here",
+  "@reasonClaudeCliUnavailable": {
+    "description": "Why the computer will not take this now: reason `claude-cli-unavailable`."
+  },
+  "reasonClaudeDeleteFailed": "Claude Code's conversation file could not be deleted, so the conversation is unchanged. Check the permissions of the Claude config folder on the computer running AgentKib, then retry",
+  "@reasonClaudeDeleteFailed": {
+    "description": "Why the computer will not take this now: reason `claude-delete-failed`."
+  },
+  "reasonClaudeDesktopCheckUnavailable": "Claude Desktop's conversation records could not be read, so AgentKib could not confirm Desktop does not use this conversation. Nothing was deleted",
+  "@reasonClaudeDesktopCheckUnavailable": {
+    "description": "Why the computer will not take this now: reason `claude-desktop-check-unavailable`."
+  },
+  "reasonClaudeDesktopSession": "Claude Desktop also lists this conversation (perhaps among its archived ones). Delete it in Claude Desktop; AgentKib does not change Desktop's records",
+  "@reasonClaudeDesktopSession": {
+    "description": "Why the computer will not take this now: reason `claude-desktop-session`."
+  },
+  "reasonClaudeModelUnsupported": "Next-turn settings support only the models they list, and this one is not listed. The next-turn model was not changed. Use a listed model, by its name or full model ID",
+  "@reasonClaudeModelUnsupported": {
+    "description": "Why the computer will not take this now: reason `claude-model-unsupported`."
+  },
+  "reasonClaudeOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Claude Code. It remains view only. Refresh to retry",
+  "@reasonClaudeOwnerCheckUnavailable": {
+    "description": "Why the computer will not take this now: reason `claude-owner-check-unavailable`."
+  },
+  "reasonClaudeProtocolViolation": "AgentKib could not follow Claude Code's output and stopped the conversation to stay safe. Claude Code keeps the conversation up to that point (the last messages may be missing). This conversation is read-only in AgentKib; continue it in the Claude Code terminal. If this keeps happening, update AgentKib and report the Claude Code version",
+  "@reasonClaudeProtocolViolation": {
+    "description": "Why the computer will not take this now: reason `claude-protocol-violation`."
+  },
+  "reasonClaudeUnrequestedTurn": "Claude kept working after the turn AgentKib started had ended (for example a background sub-agent finished). AgentKib only follows turns it starts, so AgentKib stopped the conversation to keep this view consistent with the saved conversation. This conversation is read-only in AgentKib; continue it in the Claude Code terminal",
+  "@reasonClaudeUnrequestedTurn": {
+    "description": "Why the computer will not take this now: reason `claude-unrequested-turn`."
+  },
+  "reasonCodexCliUnavailable": "Codex CLI was not found. Install it to continue here",
+  "@reasonCodexCliUnavailable": {
+    "description": "Why the computer will not take this now: reason `codex-cli-unavailable`."
+  },
+  "reasonCodexCliVersionUnavailable": "The Codex version could not be confirmed. This conversation is view only. Check Codex CLI, then refresh to retry",
+  "@reasonCodexCliVersionUnavailable": {
+    "description": "Why the computer will not take this now: reason `codex-cli-version-unavailable`."
+  },
+  "reasonCodexConnectionFailed": "Codex could not be reached. Check the computer running AgentKib and retry",
+  "@reasonCodexConnectionFailed": {
+    "description": "Why the computer will not take this now: reason `codex-connection-failed`."
+  },
+  "reasonCodexContextOutsideWorkspace": "The conversation's folder is outside the registered workspace. This conversation is view only. Check the workspace and conversation's folder on the computer running AgentKib",
+  "@reasonCodexContextOutsideWorkspace": {
+    "description": "Why the computer will not take this now: reason `codex-context-outside-workspace`."
+  },
+  "reasonCodexOwnerChanged": "The Codex execution state changed. Checking it again",
+  "@reasonCodexOwnerChanged": {
+    "description": "Why the computer will not take this now: reason `codex-owner-changed`."
+  },
+  "reasonCodexOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Codex. It remains view only. Refresh to retry",
+  "@reasonCodexOwnerCheckUnavailable": {
+    "description": "Why the computer will not take this now: reason `codex-owner-check-unavailable`."
+  },
+  "reasonCodexProtocolIncompatible": "The Codex native protocol or conversation snapshot is incompatible. Update the client and retry",
+  "@reasonCodexProtocolIncompatible": {
+    "description": "Why the computer will not take this now: reason `codex-protocol-incompatible`."
+  },
+  "reasonCodexSandboxMismatch": "Codex returned a writable scope that differs from the conversation's folder. The operation was stopped. Check the conversation state, then retry",
+  "@reasonCodexSandboxMismatch": {
+    "description": "Why the computer will not take this now: reason `codex-sandbox-mismatch`."
+  },
+  "reasonCodexSessionDirectoryMissing": "The conversation's folder no longer exists. This conversation is view only. Restore the folder, then refresh to retry",
+  "@reasonCodexSessionDirectoryMissing": {
+    "description": "Why the computer will not take this now: reason `codex-session-directory-missing`."
+  },
+  "reasonCodexSessionDirectoryNotDirectory": "The conversation's path is not a folder. This conversation is view only. Check that path on the computer running AgentKib",
+  "@reasonCodexSessionDirectoryNotDirectory": {
+    "description": "Why the computer will not take this now: reason `codex-session-directory-not-directory`."
+  },
+  "reasonCodexSessionDirectoryUnavailable": "The conversation's folder could not be read. This conversation is view only. Check its permissions on the computer running AgentKib, then retry",
+  "@reasonCodexSessionDirectoryUnavailable": {
+    "description": "Why the computer will not take this now: reason `codex-session-directory-unavailable`."
+  },
+  "reasonCodexSessionDirectoryUnsafe": "The conversation's folder is the root of the file system or your home folder. This conversation is view only to protect your files. Start a new Codex conversation from a specific project folder",
+  "@reasonCodexSessionDirectoryUnsafe": {
+    "description": "Why the computer will not take this now: reason `codex-session-directory-unsafe`."
+  },
+  "reasonCodexSessionDirectoryUnverified": "The conversation's own folder could not be verified. This conversation is view only. Check the conversation in Codex, then refresh to retry",
+  "@reasonCodexSessionDirectoryUnverified": {
+    "description": "Why the computer will not take this now: reason `codex-session-directory-unverified`."
+  },
+  "reasonCodexWorkspaceMismatch": "Codex returned a working directory that differs from the conversation's folder. The operation was stopped. Check the conversation state, then retry",
+  "@reasonCodexWorkspaceMismatch": {
+    "description": "Why the computer will not take this now: reason `codex-workspace-mismatch`."
+  },
+  "reasonCollaborationModesUnavailable": "The computer has not provided a verified Codex collaboration mode list",
+  "@reasonCollaborationModesUnavailable": {
+    "description": "Why the computer will not take this now: reason `collaboration-modes-unavailable`."
+  },
+  "reasonControlDisabled": "Execution control is not enabled in AgentKib on your computer",
+  "@reasonControlDisabled": {
+    "description": "Why the computer will not take this now: reason `control-disabled`."
+  },
+  "reasonControlOutcomeUnconfirmed": "The previous outcome is unconfirmed. Refresh to check the saved request; do not resubmit. It will not be sent again automatically",
+  "@reasonControlOutcomeUnconfirmed": {
+    "description": "Why the computer will not take this now: reason `control-outcome-unconfirmed`."
+  },
+  "reasonDshAttachmentsUnavailable": "This DeepSeek Harness version cannot take images from here",
+  "@reasonDshAttachmentsUnavailable": {
+    "description": "Why the computer will not take this now: reason `dsh-attachments-unavailable`."
+  },
+  "reasonDshHandleInNativeUi": "Handle this request in DeepSeek Harness",
+  "@reasonDshHandleInNativeUi": {
+    "description": "Why the computer will not take this now: reason `dsh-handle-in-native-ui`."
+  },
+  "reasonFollowerOperationUnverified": "Use Codex for this action",
+  "@reasonFollowerOperationUnverified": {
+    "description": "Why the computer will not take this now: reason `follower-operation-unverified`."
+  },
+  "reasonInteractionAnsweredElsewhere": "This request was already handled in DeepSeek Harness",
+  "@reasonInteractionAnsweredElsewhere": {
+    "description": "Why the computer will not take this now: reason `interaction-answered-elsewhere`."
+  },
+  "reasonNativeEffortUnconfirmed": "The source conversation's reasoning effort could not be confirmed. No branch was created. Set the source conversation's model and reasoning effort in Codex, then refresh to retry",
+  "@reasonNativeEffortUnconfirmed": {
+    "description": "Why the computer will not take this now: reason `native-effort-unconfirmed`."
+  },
+  "reasonNativeModelUnconfirmed": "The source conversation's model could not be confirmed. No branch was created. Set the source conversation's model and reasoning effort in Codex, then refresh to retry",
+  "@reasonNativeModelUnconfirmed": {
+    "description": "Why the computer will not take this now: reason `native-model-unconfirmed`."
+  },
+  "reasonNativeOperationNotIntegrated": "This original-client operation is not available through remote access yet",
+  "@reasonNativeOperationNotIntegrated": {
+    "description": "Why the computer will not take this now: reason `native-operation-not-integrated`."
+  },
+  "reasonNativeSessionUnconfirmed": "This conversation's identity could not be confirmed. Refresh its state and retry",
+  "@reasonNativeSessionUnconfirmed": {
+    "description": "Why the computer will not take this now: reason `native-session-unconfirmed`."
+  },
+  "reasonNoActiveTurn": "There is no active turn to stop",
+  "@reasonNoActiveTurn": {
+    "description": "Why the computer will not take this now: reason `no-active-turn`."
+  },
+  "reasonRecoveryRequired": "This conversation cannot continue yet. Refresh its state and retry",
+  "@reasonRecoveryRequired": {
+    "description": "Why the computer will not take this now: reason `recovery-required`."
+  },
+  "reasonSessionAlreadyManaged": "This conversation is already available in AgentKib. No additional action is needed",
+  "@reasonSessionAlreadyManaged": {
+    "description": "Why the computer will not take this now: reason `session-already-managed`."
+  },
+  "reasonSessionArchived": "This conversation is archived. Unarchive it first",
+  "@reasonSessionArchived": {
+    "description": "Why the computer will not take this now: reason `session-archived`."
+  },
+  "reasonSessionBusy": "This operation requires an idle conversation. Wait for the current turn to finish",
+  "@reasonSessionBusy": {
+    "description": "Why the computer will not take this now: reason `session-busy`."
+  },
+  "reasonSessionCompacting": "Context is compacting. Wait for context compaction to finish before continuing",
+  "@reasonSessionCompacting": {
+    "description": "Why the computer will not take this now: reason `session-compacting`."
+  },
+  "reasonSessionDirectoryMissing": "The conversation's folder no longer exists. This conversation is view only. Restore the folder, then refresh to retry",
+  "@reasonSessionDirectoryMissing": {
+    "description": "Why the computer will not take this now: reason `session-directory-missing`."
+  },
+  "reasonSessionNotArchived": "This conversation is not archived, so there is nothing to unarchive",
+  "@reasonSessionNotArchived": {
+    "description": "Why the computer will not take this now: reason `session-not-archived`."
+  },
+  "reasonSessionReleased": "The background process ended. Refresh the conversation state and retry",
+  "@reasonSessionReleased": {
+    "description": "Why the computer will not take this now: reason `session-released`."
+  },
+  "reasonSessionRequiresRunningTurn": "This operation is only available while a turn is running",
+  "@reasonSessionRequiresRunningTurn": {
+    "description": "Why the computer will not take this now: reason `session-requires-running-turn`."
+  },
+  "reasonSessionStateUnavailable": "Conversation state is unavailable. Refresh and retry",
+  "@reasonSessionStateUnavailable": {
+    "description": "Why the computer will not take this now: reason `session-state-unavailable`."
+  },
+  "reasonSettingsNotApplied": "Codex has not confirmed these settings. Send a turn to apply them before starting or resuming the goal",
+  "@reasonSettingsNotApplied": {
+    "description": "Why the computer will not take this now: reason `settings-not-applied`."
+  },
+  "reasonUnsupportedCodexCliVersion": "This Codex version has not passed compatibility verification. This capability remains read-only",
+  "@reasonUnsupportedCodexCliVersion": {
+    "description": "Why the computer will not take this now: reason `unsupported-codex-cli-version`."
+  },
+  "reasonUnsupportedEffort": "The current model does not support the selected reasoning effort. This message was not sent. Adjust the next-turn model or reasoning effort before sending again",
+  "@reasonUnsupportedEffort": {
+    "description": "Why the computer will not take this now: reason `unsupported-effort`."
+  },
+  "reasonUnsupportedModel": "The current model is not in the model list verified on the computer running AgentKib. This message was not sent. Change the next-turn model before sending again",
+  "@reasonUnsupportedModel": {
+    "description": "Why the computer will not take this now: reason `unsupported-model`."
+  },
+  "reasonOpenInOriginalClient": "No execution client was found for this conversation. Open it in the original client (such as Codex or Claude Code), then refresh",
+  "@reasonOpenInOriginalClient": {
+    "description": "Why the computer will not take this now: reason `open-in-original-client`."
+  },
+  "reasonUnverifiedInstallation": "The Agent installation or version on the computer running AgentKib could not be verified. Control is disabled. Check the installation in AgentKib on that computer",
+  "@reasonUnverifiedInstallation": {
+    "description": "Why the computer will not take this now: reason `unverified-installation`."
+  },
+  "reasonControlUnsupported": "Live control is not supported for this platform or Agent. History remains readable",
+  "@reasonControlUnsupported": {
+    "description": "Why the computer will not take this now: reason `platform-unsupported`, `provider-unsupported`."
+  },
+  "reasonCodexCliVersionTooOld": "Your Codex version is too old. Update it to continue here",
+  "@reasonCodexCliVersionTooOld": {
+    "description": "Why the computer will not take this now: reason `codex-cli-version-too-old`."
   },
   "agentPreset": "Agent preset",
   "agentPresetStandard": "Standard mode",

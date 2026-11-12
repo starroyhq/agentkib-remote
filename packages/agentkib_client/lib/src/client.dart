@@ -1467,6 +1467,18 @@ class AgentKibClient {
       query: {'sessionId': sessionId, 'limit': '50', 'cursor': ?cursor},
     ),
   );
+
+  /// One image a message in the conversation carries.
+  Future<ConversationImageData> sessionImage(
+    String sessionId,
+    String imageId,
+  ) async => ConversationImageData.fromJson(
+    await _object(
+      'session-images',
+      query: {'sessionId': sessionId, 'imageId': imageId},
+    ),
+  );
+
   Future<LiveState> live(String sessionId) async {
     final publication = _livePublications[sessionId] ?? 0;
     final read = (_liveReadsIssued[sessionId] ?? 0) + 1;

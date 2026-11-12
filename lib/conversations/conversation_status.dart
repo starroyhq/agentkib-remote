@@ -321,8 +321,17 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
             _heldElsewhere.contains(live.ownershipReason));
     final terminalIdle =
         live?.executionLocation == 'terminal' && live?.status == 'idle';
+    // As on the Web: the live state's reason, else why sending is not offered.
+    final capabilities =
+        controller.capabilities?.sessionId == controller.session.id
+        ? controller.capabilities
+        : null;
+    final reason =
+        live?.reason ??
+        capabilities?.features['send']?.reason ??
+        capabilities?.reason;
     final hostReason = availability == ComposerAvailability.unavailable
-        ? _hostReason(s, agent, live?.reason)
+        ? _hostReason(s, agent, reason)
         : null;
     final readOnly = {
       ComposerAvailability.readOnlyProtocol,
@@ -455,8 +464,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     };
   }
 
-  /// Why a DeepSeek Harness conversation cannot take messages now, and what
-  /// to do about it.
+  /// Why the conversation cannot take messages now, and what to do about it.
   static (String, String?)? _hostReason(
     AppLocalizations s,
     String agent,
@@ -470,7 +478,11 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     'dsh-session-controller-unavailable' => (s.agentViewOnly(agent), null),
     // AgentKib would start DeepSeek Harness itself, but not this version.
     'dsh-version-unsupported' => (s.dshVersionUnsupported, null),
-    _ => null,
+    // Any other reason the computer explains says what happened and what to do.
+    _ => switch (s.hostReasonText(reason)) {
+      final text? => (text, null),
+      null => null,
+    },
   };
 
   @override

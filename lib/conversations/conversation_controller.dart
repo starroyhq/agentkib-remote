@@ -857,14 +857,16 @@ class ConversationController extends ChangeNotifier {
   /// Reads the settings again once the conversation is idle at a newer
   /// revision. A turn advances the revision without saying the settings
   /// changed, and an agent whose live state carries no settings (DeepSeek
-  /// Harness) would otherwise show no model until the page reopens. Web does
-  /// the same; streaming revisions never trigger a read.
+  /// Harness) would otherwise show no model until the page reopens. Managed
+  /// Codex and Claude Code sessions carry only the values in effect, without
+  /// what may change (plan mode needs that), so they are read again too. Web
+  /// does the same; streaming revisions never trigger a read.
   void _calibrateSettings() {
     final value = live;
     if (!loadHistory ||
         value == null ||
         value.status != 'idle' ||
-        value.settings != null ||
+        _carriesOwnSettings(value) ||
         settings?.revision == value.revision ||
         _settingsCalibration == value.revision ||
         capabilities?.features.containsKey('settings') != true) {
@@ -872,6 +874,18 @@ class ConversationController extends ChangeNotifier {
     }
     _settingsCalibration = value.revision;
     unawaited(refreshSettings());
+  }
+
+  /// Whether [value] carries this conversation's settings in full, as a
+  /// settings read does.
+  bool _carriesOwnSettings(LiveState value) {
+    try {
+      return value.settings?.sessionId == session.id;
+    } on FormatException {
+      return false;
+    } on TypeError {
+      return false;
+    }
   }
 
   Future<void> refreshSettings() async {

@@ -9,6 +9,7 @@ export 'src/slash_commands.dart';
 export 'src/conversation.dart';
 export 'src/conversation_tools.dart';
 export 'src/history.dart';
+export 'src/message_text.dart';
 export 'src/storage.dart';
 export 'src/subagents.dart';
 export 'src/sse.dart';
