@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'app_theme.dart';
+import 'editor_popup.dart';
+import 'popover_menu.dart';
 import 'tokens.dart';
 
 /// A form field that picks one of several values from a glass menu.
@@ -25,7 +27,7 @@ class AppPickerField<T extends Object> extends StatelessWidget {
     final theme = Theme.of(context), colors = theme.colorScheme;
     final shown = value == null ? null : choices[value];
     return LayoutBuilder(
-      builder: (context, constraints) => LiquidGlassMenuButton<T>(
+      builder: (context, constraints) => _PickerMenu<T>(
         semanticLabel: label,
         enabled: onChanged != null,
         onSelected: onChanged,
@@ -132,7 +134,7 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
     final colors = AppColors.of(context);
     final shown = value == null ? null : choices[value];
     return LayoutBuilder(
-      builder: (context, constraints) => LiquidGlassMenuButton<T>(
+      builder: (context, constraints) => _PickerMenu<T>(
         semanticLabel: label,
         enabled: onChanged != null,
         onSelected: onChanged,
@@ -210,6 +212,77 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Only editor accessory menus opt out of route autofocus. Normal form
+/// pickers keep the package's keyboard navigation and focus behavior.
+class _PickerMenu<T extends Object> extends StatefulWidget {
+  const _PickerMenu({
+    required this.semanticLabel,
+    required this.enabled,
+    required this.onSelected,
+    required this.width,
+    required this.items,
+    required this.builder,
+  });
+
+  final String semanticLabel;
+  final bool enabled;
+  final ValueChanged<T>? onSelected;
+  final double width;
+  final List<LiquidGlassMenuItem<T>> items;
+  final Widget Function(BuildContext, VoidCallback?) builder;
+
+  @override
+  State<_PickerMenu<T>> createState() => _PickerMenuState<T>();
+}
+
+class _PickerMenuState<T extends Object> extends State<_PickerMenu<T>> {
+  bool _opening = false;
+
+  Future<void> _open() async {
+    if (_opening || !widget.enabled || widget.items.isEmpty) return;
+    setState(() => _opening = true);
+    try {
+      final selected = await showPopoverMenu<T>(
+        context,
+        anchorContext: context,
+        semanticLabel: widget.semanticLabel,
+        width: widget.width,
+        sections: [
+          [
+            for (final item in widget.items)
+              PopoverMenuItem<T>(
+                value: item.value,
+                label: item.label,
+                enabled: item.enabled,
+                selected: item.selected,
+              ),
+          ],
+        ],
+      );
+      if (mounted && selected != null && widget.enabled) {
+        widget.onSelected?.call(selected);
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!EditorPopupScope.preservesFocusOf(context)) {
+      return LiquidGlassMenuButton<T>(
+        semanticLabel: widget.semanticLabel,
+        enabled: widget.enabled,
+        onSelected: widget.onSelected,
+        width: widget.width,
+        items: widget.items,
+        builder: widget.builder,
+      );
+    }
+    return widget.builder(context, widget.enabled && !_opening ? _open : null);
   }
 }
 

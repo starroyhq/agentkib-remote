@@ -293,8 +293,15 @@ class ConversationControls extends ChangeNotifier {
     if (context.mounted) await run(context, action);
   }
 
-  Future<void> openSettings(BuildContext context) async {
-    await showSessionSettings(context, c);
+  Future<void> openSettings(
+    BuildContext context, {
+    bool preserveEditorFocus = false,
+  }) async {
+    await showSessionSettings(
+      context,
+      c,
+      preserveEditorFocus: preserveEditorFocus,
+    );
     if (context.mounted) await load();
   }
 

@@ -76,6 +76,7 @@
 | 正文末尾状态 | `ConversationStatusStrip`：轻量文字随正文滚动，导航栏下不保留固定横条。明确运行时显示“正在工作…”，不把原生客户端占用视为运行；待审批、提问、核对、整理上下文和重连等必要状态保留。连接与加载持续超过一秒才显示，审批或提问可点开处理；错误重试和查看未读结果入口同样放在正文末尾 | `lib/conversations/conversation_status.dart` |
 | 工具活动 | `ToolActivityGroup`：连续两条以上工具调用折叠成一行“执行了 N 个命令 · 修改 M 个文件”，展开逐行显示命令或文件、非成功状态、耗时（电脑提供时），点行看详情；单条仍为一行 | `lib/ui/tool_activity.dart` |
 | 输入区 | `ChatComposer`：附件卡片、最多 6 行的输入框，以及＋、模型胶囊和末尾一个按钮的一行；按钮是发送或停止（`showStop`），进行中显示进度（`busy`）。决定由页面做，组件只报告点了哪个按钮 | `lib/conversations/chat_composer.dart` |
+| 输入区辅助弹层 | ＋菜单、模型设置与其嵌套选择器不主动抢走编辑焦点，保留键盘、草稿、选区与展开状态；从收起状态打开＋菜单不会唤起键盘。`EditorPopupAnchor` 标记整个输入框，弹层底边与其顶部保留 8 px，空间不足时弹层内部滚动。辅助弹层的 `LiquidGlassSurface` 使用 Flutter 玻璃材质，避免额外的原生合成层；无障碍不透明材质继续生效。`showEditorPopup` 禁用路由自动聚焦；其他表单沿用原弹层。正文向下拖动仍按现有阈值收起键盘 | `lib/ui/editor_popup.dart` |
 | 对话末尾卡片 | `TurnSummaryCard`：本轮完成或结束、用时、改动文件与 +/−、「归档」「查看变更」，每一项都只在有数据时显示；`FailureCard`：失败的一步、输出最后几行、「查看完整日志」与「让 Agent 修复」，没有重试 | `lib/ui/turn_cards.dart` |
 | 弹出菜单 | `showPopoverMenu`：玻璃浮层里的分组行，可带副标题、末尾数值；不可用行置灰，同组相同原因只在组下显示一次。用于更多菜单、＋菜单和运行中发送 | `lib/ui/popover_menu.dart` |
 | 选择行 | `AppPickerRow`：分组列表里的一行，可带前置图标，标签在前，当前值和展开标记在后，点开玻璃菜单；窄屏或大字号时当前值换到标签下方。与 `AppPickerField` 同一菜单 | `lib/ui/pickers.dart` |

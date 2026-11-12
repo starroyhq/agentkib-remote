@@ -777,6 +777,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       context,
       anchorContext: anchor,
       semanticLabel: s.attach,
+      preserveEditorFocus: true,
       sections: [
         [
           PopoverMenuItem(
@@ -1688,7 +1689,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? _modelLabel(context)
           : null,
       onModel: controller.valid && !controller.loading
-          ? () => controls.openSettings(context)
+          ? () => controls.openSettings(context, preserveEditorFocus: true)
           : null,
       showStop: showStop,
       onStop: controller.canStop ? _stop : null,

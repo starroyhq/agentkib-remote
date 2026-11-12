@@ -5,6 +5,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../core/strings.dart';
 import '../files/files_screen.dart' show formatBytes;
 import '../ui/app_theme.dart';
+import '../ui/editor_popup.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 
@@ -345,11 +346,15 @@ class _ChatComposerState extends State<ChatComposer> {
           width: constraints.hasBoundedWidth
               ? constraints.maxWidth * (_expanded ? 1 : .88)
               : null,
-          child: LiquidGlassSurface(
-            key: const ValueKey('composer-surface'),
-            radius: AppRadius.xl,
-            padding: EdgeInsets.all(_expanded ? 8 : 4),
-            child: editor,
+          child: EditorPopupAnchor(
+            child: TextFieldTapRegion(
+              child: LiquidGlassSurface(
+                key: const ValueKey('composer-surface'),
+                radius: AppRadius.xl,
+                padding: EdgeInsets.all(_expanded ? 8 : 4),
+                child: editor,
+              ),
+            ),
           ),
         ),
       ),
