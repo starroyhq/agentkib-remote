@@ -612,6 +612,46 @@ class AccountRepository extends ChangeNotifier {
     return cachedDevices;
   }
 
+  /// Registers this phone's APNs tokens under its account login, replacing
+  /// earlier ones; computers of the account can then notify it through the
+  /// relay. [reportKey] lets the app's native code report Live Activity tokens
+  /// without the account's tokens. Returns this login's registration.
+  Future<String> registerPush({
+    required String environment,
+    required String bundleId,
+    required String reportKey,
+    String? alertToken,
+    String? activityStartToken,
+  }) async {
+    final generation = _generation;
+    final data = await _request(
+      'POST',
+      '/v1/account/push',
+      body: {
+        'platform': 'ios',
+        'environment': environment,
+        'bundleId': bundleId,
+        'reportKey': reportKey,
+        'alertToken': ?alertToken,
+        'activityStartToken': ?activityStartToken,
+      },
+    );
+    _checkIdentity(generation);
+    final registration = data['registration'];
+    if (registration is! String ||
+        !RegExp(r'^[a-f0-9-]{36}$').hasMatch(registration)) {
+      throw const AccountException('invalid_response');
+    }
+    return registration;
+  }
+
+  /// Removes this login's notification tokens: computers no longer reach it.
+  Future<void> unregisterPush() async {
+    final generation = _generation;
+    await _request('DELETE', '/v1/account/push');
+    _checkIdentity(generation);
+  }
+
   Future<RelayUsage?> refreshRelayUsage() async {
     final generation = _generation, read = ++_usageRead;
     relayUsageLoading = true;

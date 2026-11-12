@@ -1,0 +1,188 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// What iOS reports about notifications on this phone.
+@immutable
+class PushDeviceState {
+  const PushDeviceState({
+    required this.permission,
+    required this.environment,
+    required this.bundleId,
+    this.publicKey,
+    this.reportKey,
+    this.alertToken,
+    this.activityStartToken,
+    this.liveActivitiesSupported = false,
+    this.liveActivitiesEnabled = false,
+  });
+
+  static PushDeviceState? fromMap(Object? value) {
+    if (value is! Map) return null;
+    String? text(String key) => switch (value[key]) {
+      final String text when text.isNotEmpty => text,
+      _ => null,
+    };
+    final permission = text('permission'), environment = text('environment');
+    final bundleId = text('bundleId');
+    if (permission == null || environment == null || bundleId == null) {
+      return null;
+    }
+    return PushDeviceState(
+      permission: permission,
+      environment: environment,
+      bundleId: bundleId,
+      publicKey: text('publicKey'),
+      reportKey: text('reportKey'),
+      alertToken: text('alertToken'),
+      activityStartToken: text('activityStartToken'),
+      liveActivitiesSupported: value['liveActivitiesSupported'] == true,
+      liveActivitiesEnabled: value['liveActivitiesEnabled'] == true,
+    );
+  }
+
+  /// `granted`, `denied` or `undetermined`.
+  final String permission;
+
+  /// The APNs gateway of this build: `development` or `production`.
+  final String environment;
+  final String bundleId;
+
+  /// The X25519 key computers encrypt alerts to.
+  final String? publicKey;
+  final String? reportKey;
+  final String? alertToken;
+  final String? activityStartToken;
+
+  /// Computers start Live Activities by push, which needs iOS 17.2.
+  final bool liveActivitiesSupported;
+
+  /// Live Activities are on for this app in iOS Settings.
+  final bool liveActivitiesEnabled;
+
+  bool get granted => permission == 'granted';
+}
+
+/// A notification the person tapped: the computer by its relay device ID,
+/// and the session when the alert could be opened.
+@immutable
+class PushOpen {
+  const PushOpen({required this.device, this.sessionId});
+  final String device;
+  final String? sessionId;
+}
+
+sealed class PushEvent {
+  const PushEvent();
+}
+
+/// iOS handed over a new token, or permission changed.
+class PushTokensChanged extends PushEvent {
+  const PushTokensChanged();
+}
+
+class PushOpened extends PushEvent {
+  const PushOpened(this.open);
+  final PushOpen open;
+}
+
+abstract class PushPlatform {
+  /// Null where notifications are not available (Android, tests).
+  Future<PushDeviceState?> state();
+  Future<bool> requestPermission();
+
+  /// Where the native code reports Live Activity tokens, and as which
+  /// registration.
+  Future<void> configureReporter({
+    required Uri apiOrigin,
+    required String registration,
+  });
+
+  /// The account signed out or changed: no more reports, and its computers'
+  /// Live Activities end.
+  Future<void> signedOut();
+
+  /// The session on screen, whose alerts are not shown as banners.
+  Future<void> setVisible({String? device, String? sessionId});
+
+  /// The notification that launched the app, once.
+  Future<PushOpen?> takeOpen();
+  Stream<PushEvent> get events;
+}
+
+class MethodChannelPushPlatform implements PushPlatform {
+  static const _methods = MethodChannel('ai.agentkib.remote/push');
+  static const _events = EventChannel('ai.agentkib.remote/push/events');
+
+  bool get _available => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  @override
+  Future<PushDeviceState?> state() async => _available
+      ? PushDeviceState.fromMap(await _methods.invokeMethod<Object?>('state'))
+      : null;
+
+  @override
+  Future<bool> requestPermission() async =>
+      _available &&
+      await _methods.invokeMethod<bool>('requestPermission') == true;
+
+  @override
+  Future<void> configureReporter({
+    required Uri apiOrigin,
+    required String registration,
+  }) async {
+    if (!_available) return;
+    await _methods.invokeMethod<void>('configureReporter', {
+      'apiOrigin': apiOrigin.origin,
+      'registration': registration,
+    });
+  }
+
+  @override
+  Future<void> signedOut() async {
+    if (_available) await _methods.invokeMethod<void>('signedOut');
+  }
+
+  @override
+  Future<void> setVisible({String? device, String? sessionId}) async {
+    if (!_available) return;
+    await _methods.invokeMethod<void>('setVisible', {
+      'device': ?device,
+      'sessionId': ?sessionId,
+    });
+  }
+
+  @override
+  Future<PushOpen?> takeOpen() async => _available
+      ? _open(await _methods.invokeMethod<Object?>('takeOpen'))
+      : null;
+
+  @override
+  Stream<PushEvent> get events => _available
+      ? _events.receiveBroadcastStream().map(_event).whereType<PushEvent>()
+      : const Stream.empty();
+
+  static PushEvent? _event(Object? value) {
+    if (value is! Map) return null;
+    if (value['type'] == 'tokens') return const PushTokensChanged();
+    final open = _open(value);
+    return open == null ? null : PushOpened(open);
+  }
+
+  static PushOpen? _open(Object? value) {
+    if (value is! Map) return null;
+    final device = value['device'], session = value['sessionId'];
+    if (device is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(device)) {
+      return null;
+    }
+    return PushOpen(
+      device: device,
+      sessionId: session is String && session.isNotEmpty ? session : null,
+    );
+  }
+}
+
+extension<T> on Stream<T> {
+  Stream<S> whereType<S>() => where((value) => value is S).cast<S>();
+}

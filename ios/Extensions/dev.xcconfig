@@ -1,0 +1,5 @@
+// Base settings of the notification service and Live Activity extensions, dev flavor.
+// Generated.xcconfig gives them the App's version; Signing.local.xcconfig its team.
+#include "../Flutter/Generated.xcconfig"
+#include? "../Flutter/Signing.local.xcconfig"
+AGENTKIB_APP_BUNDLE_ID = ai.agentkib.remote.dev

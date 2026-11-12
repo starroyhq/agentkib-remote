@@ -20,6 +20,12 @@ class Preferences extends ChangeNotifier {
   /// both.
   String sendWhileRunning = 'steer';
   static const sendModes = ['queue', 'steer'];
+
+  /// Notifications from computers (iOS): an alert when a session waits for
+  /// the person or ends, and a Live Activity while sessions work. iOS asks
+  /// for permission once; these only say what this phone asks computers for.
+  bool pushAlerts = true;
+  bool pushLiveActivity = true;
   Future<void> initialize() async {
     final revision = _revision;
     try {
@@ -36,6 +42,8 @@ class Preferences extends ChangeNotifier {
       reduceMotion = store.getBool('reduceMotion') ?? false;
       final mode = store.getString('sendWhileRunning');
       sendWhileRunning = sendModes.contains(mode) ? mode! : 'steer';
+      pushAlerts = store.getBool('pushAlerts') ?? true;
+      pushLiveActivity = store.getBool('pushLiveActivity') ?? true;
       notifyListeners();
     } catch (e) {
       if (!_disposed && revision == _revision) {
@@ -63,6 +71,8 @@ class Preferences extends ChangeNotifier {
     bool? opaque,
     bool? motion,
     String? sendWhileRunning,
+    bool? pushAlerts,
+    bool? pushLiveActivity,
   }) {
     if (_disposed) return Future<void>.value();
     final revision = ++_revision;
@@ -75,11 +85,14 @@ class Preferences extends ChangeNotifier {
     if (sendWhileRunning != null && sendModes.contains(sendWhileRunning)) {
       this.sendWhileRunning = sendWhileRunning;
     }
+    if (pushAlerts != null) this.pushAlerts = pushAlerts;
+    if (pushLiveActivity != null) this.pushLiveActivity = pushLiveActivity;
     error = null;
     notifyListeners();
     final themeValue = this.theme.name, languageValue = locale?.toLanguageTag();
     final opaqueValue = reduceTransparency, motionValue = reduceMotion;
     final sendValue = this.sendWhileRunning;
+    final alertsValue = this.pushAlerts, liveValue = this.pushLiveActivity;
     final operation = _writes
         .then((_) async {
           final store = await _loadStore();
@@ -92,6 +105,8 @@ class Preferences extends ChangeNotifier {
           await store.setBool('opaque', opaqueValue);
           await store.setBool('reduceMotion', motionValue);
           await store.setString('sendWhileRunning', sendValue);
+          await store.setBool('pushAlerts', alertsValue);
+          await store.setBool('pushLiveActivity', liveValue);
         })
         .catchError((Object e) {
           if (!_disposed && revision == _revision) {

@@ -1,0 +1,10 @@
+"ACTIVITY_RUNNING_COUNT" = "%d running";
+"ACTIVITY_WAITING_COUNT" = "%d waiting for you";
+"ACTIVITY_RUNNING" = "Running";
+"ACTIVITY_NEED_APPROVAL" = "Awaiting approval";
+"ACTIVITY_NEED_QUESTION" = "Awaiting answer";
+"ACTIVITY_NEED_VERIFY" = "Result needs checking";
+"ACTIVITY_NEEDS_YOU" = "Needs you";
+"ACTIVITY_DONE" = "All done";
+"ACTIVITY_STALE" = "May be out of date";
+"ACTIVITY_COMPUTER" = "Computer";

@@ -10,7 +10,26 @@ import Network
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    // Before Flutter runs: a background launch may only be iOS handing over a Live Activity token.
+    PushBridge.shared.start()
+    return launched
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    PushBridge.shared.didRegister(deviceToken: deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    PushBridge.shared.didFailToRegister()
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -20,6 +39,9 @@ import Network
         name: "ai.agentkib.remote/network", binaryMessenger: registrar.messenger())
       channel.setStreamHandler(networkMonitor)
       networkChannel = channel
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentKibPush") {
+      PushBridge.shared.register(with: registrar.messenger())
     }
   }
 }

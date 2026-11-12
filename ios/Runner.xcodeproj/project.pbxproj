@@ -19,6 +19,23 @@
 		9B85403229A7AE9A5CFAB651 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D4B11CF21A1B81BCAD972DC /* Pods_RunnerTests.framework */; };
 		B3DA089C27541D211ABB2434 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8AFAF0B8BA5839A00871F9C1 /* Pods_Runner.framework */; };
 		A63E00000000000000000001 /* GlassInteractionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63E00000000000000000002 /* GlassInteractionUITests.swift */; };
+		CF4E4DD5741FDE907738F674 /* PushKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */; };
+		DFB432EA4166258B3856B115 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AFC37D52F8D74DDDDF47EFC /* NotificationService.swift */; };
+		E09CA8F04001FB45503853F0 /* PushKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */; };
+		F264E9D5C10FE6B3F8B3F625 /* LiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 61389BD5A4C74317B8D37AC4 /* LiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B2A0249743328B21D63C46D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ECE3CD7350AAAC32E97C8C13 /* Foundation.framework */; };
+		A48EEB3BC02140B284C5DDD4 /* ComputerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */; };
+		7F0B29DABA577CBFA132C14A /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 75E782838C21514AF7819A5B /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5832839D29F1E42293CF6894 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 8B06344376D1BEDD26580E5B /* Localizable.strings */; };
+		6C56BE1C7F96781DD4FC2CF1 /* ComputerLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDE8D4BB442F5CB85DA8CBF7 /* ComputerLiveActivity.swift */; };
+		6E6178E55F7E2650FED570BB /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9078FA886AF773DC86DA862B /* Localizable.strings */; };
+		3989985DF74FBEEC8D0C409E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ECE3CD7350AAAC32E97C8C13 /* Foundation.framework */; };
+		30E9333D2D66211282761774 /* PushEnvelopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6436A59520ACF9F9FB630CAA /* PushEnvelopeTests.swift */; };
+		1CC5656B196A39389D7789F3 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
+		239C9456AF8B3A5BEDD84B9E /* PushBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48A6BD5235DF1D0A02058066 /* PushBridge.swift */; };
+		0D31355EC7ED01C74EF3ABF2 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
+		138D4D83EA67C646A46EE9FF /* ComputerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */; };
+		1480241A774EDA82259D9F8F /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB57A19CDCF61876D3FF7109 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,6 +53,20 @@
 			remoteGlobalIDString = 97C146ED1CF9000F007C117D;
 			remoteInfo = Runner;
 		};
+		E2884120F4C44DA7BF206F0E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 00BF3DA1D5430B9CEEB757C1;
+			remoteInfo = NotificationService;
+		};
+		6B50274F62C8F6FFB1DD22CA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 398A3D337EDC92EE3D56CB81;
+			remoteInfo = LiveActivity;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -47,6 +78,18 @@
 			files = (
 			);
 			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		628D4CF91278B8EAAF6D0567 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7F0B29DABA577CBFA132C14A /* NotificationService.appex in Embed Foundation Extensions */,
+				F264E9D5C10FE6B3F8B3F625 /* LiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -101,6 +144,33 @@
 		ED11CA6EC6A6EF10B1CE6918 /* Pods-RunnerTests.release-prod.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release-prod.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release-prod.xcconfig"; sourceTree = "<group>"; };
 		A63E00000000000000000002 /* GlassInteractionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassInteractionUITests.swift; sourceTree = "<group>"; };
 		A63E00000000000000000003 /* RunnerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F80B0D7718FA17FAD93E68D8 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		DD70126FBE19AA994D34CDC5 /* zh-Hant */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		DDE8D4BB442F5CB85DA8CBF7 /* ComputerLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ComputerLiveActivity.swift; sourceTree = "<group>"; };
+		EAC4DA5BE3931B8DF036CB48 /* ja */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
+		ECE3CD7350AAAC32E97C8C13 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushEnvelope.swift; sourceTree = "<group>"; };
+		B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ComputerActivityAttributes.swift; sourceTree = "<group>"; };
+		C022131C412C36A7D07C3E06 /* ja */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
+		AF57A9620D27F3A85C9F1107 /* dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = dev.xcconfig; sourceTree = "<group>"; };
+		B2B56B77FD2C0E41E6B7CE5A /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		B31B39D6D82A7DA6E8DA98DD /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		A857612D2235DB96EAE0E91D /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A8C964889C67285537A62D99 /* zh-Hant */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		75E782838C21514AF7819A5B /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushKeychain.swift; sourceTree = "<group>"; };
+		6436A59520ACF9F9FB630CAA /* PushEnvelopeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushEnvelopeTests.swift; sourceTree = "<group>"; };
+		5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = prod.xcconfig; sourceTree = "<group>"; };
+		6071C8B91B497B3BA10D6992 /* zh-Hant */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		61389BD5A4C74317B8D37AC4 /* LiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		48A6BD5235DF1D0A02058066 /* PushBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushBridge.swift; sourceTree = "<group>"; };
+		3E186A1847DFBB98B2A8E02F /* ja */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
+		2DBCB05A5AD5D8BDF27A839E /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A288348AAA1747BF59FA87D /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		207F8312EB55847FE8D75739 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		17026A96590C63F742E76564 /* NotificationService.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
+		0AFC37D52F8D74DDDDF47EFC /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		065E521E36108E8ECE6771A5 /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +196,22 @@
 			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		146AD8EF3DC78F95D89C7C5D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A0249743328B21D63C46D6 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5423EC81C63B45EAB5CF81D9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3989985DF74FBEEC8D0C409E /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -133,6 +219,7 @@
 			isa = PBXGroup;
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				6436A59520ACF9F9FB630CAA /* PushEnvelopeTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -190,6 +277,10 @@
 				331C8082294A63A400263BE5 /* RunnerTests */,
 				4D9B78142FC4BCD3343D55AB /* Pods */,
 				B5E2F886CADD4F89E630D371 /* Frameworks */,
+				9A0BAA481507C1B57A77DB9A /* Shared */,
+				AC1B69C1FC0A91441C99905C /* Extensions */,
+				DED0D177DC43671BE4A80025 /* NotificationService */,
+				7CD99EDF4ED45D36CF656B00 /* LiveActivity */,
 			);
 			sourceTree = "<group>";
 		};
@@ -199,6 +290,8 @@
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 				A63E00000000000000000003 /* RunnerUITests.xctest */,
+				75E782838C21514AF7819A5B /* NotificationService.appex */,
+				61389BD5A4C74317B8D37AC4 /* LiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -217,6 +310,8 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				2E315B4F1F32690725223020 /* Runner.entitlements */,
 				C2C0A6962F041C2C6C657CB2 /* InfoPlist.strings */,
+				48A6BD5235DF1D0A02058066 /* PushBridge.swift */,
+				9078FA886AF773DC86DA862B /* Localizable.strings */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -226,6 +321,7 @@
 			children = (
 				8AFAF0B8BA5839A00871F9C1 /* Pods_Runner.framework */,
 				6D4B11CF21A1B81BCAD972DC /* Pods_RunnerTests.framework */,
+				34F344AFB028A9C67AB6F296 /* iOS */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -236,6 +332,58 @@
 				A63E00000000000000000002 /* GlassInteractionUITests.swift */,
 			);
 			path = RunnerUITests;
+			sourceTree = "<group>";
+		};
+		DED0D177DC43671BE4A80025 /* NotificationService */ = {
+			isa = PBXGroup;
+			children = (
+				2DBCB05A5AD5D8BDF27A839E /* Info.plist */,
+				17026A96590C63F742E76564 /* NotificationService.entitlements */,
+				0AFC37D52F8D74DDDDF47EFC /* NotificationService.swift */,
+				8B06344376D1BEDD26580E5B /* Localizable.strings */,
+			);
+			name = NotificationService;
+			path = NotificationService;
+			sourceTree = "<group>";
+		};
+		AC1B69C1FC0A91441C99905C /* Extensions */ = {
+			isa = PBXGroup;
+			children = (
+				AF57A9620D27F3A85C9F1107 /* dev.xcconfig */,
+				5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */,
+			);
+			name = Extensions;
+			path = Extensions;
+			sourceTree = "<group>";
+		};
+		9A0BAA481507C1B57A77DB9A /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */,
+				6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */,
+				D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		7CD99EDF4ED45D36CF656B00 /* LiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				A857612D2235DB96EAE0E91D /* Info.plist */,
+				DDE8D4BB442F5CB85DA8CBF7 /* ComputerLiveActivity.swift */,
+				AB57A19CDCF61876D3FF7109 /* Localizable.strings */,
+			);
+			name = LiveActivity;
+			path = LiveActivity;
+			sourceTree = "<group>";
+		};
+		34F344AFB028A9C67AB6F296 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				ECE3CD7350AAAC32E97C8C13 /* Foundation.framework */,
+			);
+			name = iOS;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -270,6 +418,7 @@
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
+				628D4CF91278B8EAAF6D0567 /* Embed Foundation Extensions */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 				E64B73D40EED8FE35CEA5C31 /* [CP] Embed Pods Frameworks */,
 				A6F2BC1E8D5A409B8B08A371 /* Collect Native Asset Symbols */,
@@ -277,6 +426,8 @@
 			buildRules = (
 			);
 			dependencies = (
+				700FA9369972EBBBA179316F /* PBXTargetDependency */,
+				77E0E505B160DE2ECA0A52A4 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			productName = Runner;
@@ -299,6 +450,40 @@
 			productName = RunnerUITests;
 			productReference = A63E00000000000000000003 /* RunnerUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		398A3D337EDC92EE3D56CB81 /* LiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 20811DD9D809CD9661F10829 /* Build configuration list for PBXNativeTarget "LiveActivity" */;
+			buildPhases = (
+				2E5A607D0EAE2D1D3D11662A /* Sources */,
+				146AD8EF3DC78F95D89C7C5D /* Frameworks */,
+				D37F1A9C987CCE37BCEF6B26 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LiveActivity;
+			productName = LiveActivity;
+			productReference = 61389BD5A4C74317B8D37AC4 /* LiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		00BF3DA1D5430B9CEEB757C1 /* NotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E9835E4ABFA79CE17A312154 /* Build configuration list for PBXNativeTarget "NotificationService" */;
+			buildPhases = (
+				BC2779D53584F5A925324B17 /* Sources */,
+				5423EC81C63B45EAB5CF81D9 /* Frameworks */,
+				D477E9C9592C87980C3D1609 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NotificationService;
+			productName = NotificationService;
+			productReference = 75E782838C21514AF7819A5B /* NotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -343,6 +528,8 @@
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 				A63E00000000000000000010 /* RunnerUITests */,
+				00BF3DA1D5430B9CEEB757C1 /* NotificationService */,
+				398A3D337EDC92EE3D56CB81 /* LiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -364,6 +551,7 @@
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 				2EEB12C845A070CA7A9BD48C /* InfoPlist.strings in Resources */,
+				6E6178E55F7E2650FED570BB /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -371,6 +559,22 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D37F1A9C987CCE37BCEF6B26 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1480241A774EDA82259D9F8F /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D477E9C9592C87980C3D1609 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5832839D29F1E42293CF6894 /* Localizable.strings in Resources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -494,6 +698,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				30E9333D2D66211282761774 /* PushEnvelopeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -504,6 +709,10 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+				239C9456AF8B3A5BEDD84B9E /* PushBridge.swift in Sources */,
+				138D4D83EA67C646A46EE9FF /* ComputerActivityAttributes.swift in Sources */,
+				E09CA8F04001FB45503853F0 /* PushKeychain.swift in Sources */,
+				1CC5656B196A39389D7789F3 /* PushEnvelope.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -512,6 +721,25 @@
 			buildActionMask = 2147483647;
 			files = (
 				A63E00000000000000000001 /* GlassInteractionUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BC2779D53584F5A925324B17 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DFB432EA4166258B3856B115 /* NotificationService.swift in Sources */,
+				CF4E4DD5741FDE907738F674 /* PushKeychain.swift in Sources */,
+				0D31355EC7ED01C74EF3ABF2 /* PushEnvelope.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2E5A607D0EAE2D1D3D11662A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6C56BE1C7F96781DD4FC2CF1 /* ComputerLiveActivity.swift in Sources */,
+				A48EEB3BC02140B284C5DDD4 /* ComputerActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -527,6 +755,18 @@
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = A63E00000000000000000004 /* PBXContainerItemProxy */;
+		};
+		700FA9369972EBBBA179316F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = NotificationService;
+			target = 00BF3DA1D5430B9CEEB757C1 /* NotificationService */;
+			targetProxy = E2884120F4C44DA7BF206F0E /* PBXContainerItemProxy */;
+		};
+		77E0E505B160DE2ECA0A52A4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LiveActivity;
+			target = 398A3D337EDC92EE3D56CB81 /* LiveActivity */;
+			targetProxy = 6B50274F62C8F6FFB1DD22CA /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -556,6 +796,39 @@
 				DB651B6EEAC35D9A1723C04D /* ja */,
 			);
 			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		AB57A19CDCF61876D3FF7109 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				1A288348AAA1747BF59FA87D /* en */,
+				065E521E36108E8ECE6771A5 /* zh-Hans */,
+				DD70126FBE19AA994D34CDC5 /* zh-Hant */,
+				3E186A1847DFBB98B2A8E02F /* ja */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		8B06344376D1BEDD26580E5B /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				207F8312EB55847FE8D75739 /* en */,
+				B2B56B77FD2C0E41E6B7CE5A /* zh-Hans */,
+				A8C964889C67285537A62D99 /* zh-Hant */,
+				C022131C412C36A7D07C3E06 /* ja */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		9078FA886AF773DC86DA862B /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				F80B0D7718FA17FAD93E68D8 /* en */,
+				B31B39D6D82A7DA6E8DA98DD /* zh-Hans */,
+				6071C8B91B497B3BA10D6992 /* zh-Hant */,
+				EAC4DA5BE3931B8DF036CB48 /* ja */,
+			);
+			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
@@ -1572,6 +1845,513 @@
 			};
 			name = "Release-prod";
 		};
+		DEDFB28DB7DB3E810E9B2DB0 /* Release-dev */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AF57A9620D27F3A85C9F1107 /* dev.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Release-dev";
+		};
+		ED869FC8FFE2A7B0B0234470 /* Release-prod */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Release-prod";
+		};
+		F8ADC456BE37F6F91030D092 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		B0923E460E99BBE518E411FC /* Debug-dev */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AF57A9620D27F3A85C9F1107 /* dev.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Debug-dev";
+		};
+		B74410BCD31648B6D073BB1D /* Debug-prod */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Debug-prod";
+		};
+		A74AC69404F3F0C195316FD7 /* Debug-dev */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AF57A9620D27F3A85C9F1107 /* dev.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Debug-dev";
+		};
+		9DCEF07E3AA5E6A7072295E7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		86A2352D60FC3A260261281D /* Profile-prod */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Profile-prod";
+		};
+		8C3A943A13F2F1AA38BE5BF7 /* Profile-prod */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Profile-prod";
+		};
+		84462D173F1A018885CA6465 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		68762AB26130BFBAFD61C73B /* Profile-dev */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AF57A9620D27F3A85C9F1107 /* dev.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Profile-dev";
+		};
+		73A0C82F260A985AE6F98D1C /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Profile;
+		};
+		73D45A794F876A038C604DDA /* Debug-prod */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Debug-prod";
+		};
+		73DA799D8B5A1BC7CA48B61C /* Release-dev */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AF57A9620D27F3A85C9F1107 /* dev.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Release-dev";
+		};
+		4091F1C445B7ADE69DB46881 /* Profile-dev */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AF57A9620D27F3A85C9F1107 /* dev.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Profile-dev";
+		};
+		5875A7E7C2EFCF80E5862175 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		074B9CDF72B7E7B6454AE83B /* Release-prod */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).LiveActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Release-prod";
+		};
+		09E8C012163AAEBC99CA858B /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_LANGUAGE = en;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AGENTKIB_APP_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1638,6 +2418,38 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = "Debug-dev";
+		};
+		E9835E4ABFA79CE17A312154 /* Build configuration list for PBXNativeTarget "NotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5875A7E7C2EFCF80E5862175 /* Release */,
+				84462D173F1A018885CA6465 /* Debug */,
+				09E8C012163AAEBC99CA858B /* Profile */,
+				A74AC69404F3F0C195316FD7 /* Debug-dev */,
+				68762AB26130BFBAFD61C73B /* Profile-dev */,
+				73DA799D8B5A1BC7CA48B61C /* Release-dev */,
+				B74410BCD31648B6D073BB1D /* Debug-prod */,
+				86A2352D60FC3A260261281D /* Profile-prod */,
+				ED869FC8FFE2A7B0B0234470 /* Release-prod */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		20811DD9D809CD9661F10829 /* Build configuration list for PBXNativeTarget "LiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F8ADC456BE37F6F91030D092 /* Release */,
+				9DCEF07E3AA5E6A7072295E7 /* Debug */,
+				73A0C82F260A985AE6F98D1C /* Profile */,
+				B0923E460E99BBE518E411FC /* Debug-dev */,
+				4091F1C445B7ADE69DB46881 /* Profile-dev */,
+				DEDFB28DB7DB3E810E9B2DB0 /* Release-dev */,
+				73D45A794F876A038C604DDA /* Debug-prod */,
+				8C3A943A13F2F1AA38BE5BF7 /* Profile-prod */,
+				074B9CDF72B7E7B6454AE83B /* Release-prod */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};

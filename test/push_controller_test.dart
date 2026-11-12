@@ -1,0 +1,360 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/push/push_controller.dart';
+import 'package:agentkib_remote/push/push_platform.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _key = 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw';
+const _computer = '0123456789abcdef0123456789abcdef';
+const _registration = '11111111-1111-4111-8111-111111111111';
+
+class FakePlatform implements PushPlatform {
+  PushDeviceState state_ = const PushDeviceState(
+    permission: 'granted',
+    environment: 'production',
+    bundleId: 'ai.agentkib.remote',
+    publicKey: _key,
+    reportKey: 'r',
+    alertToken: 'aa',
+    activityStartToken: 'bb',
+    liveActivitiesSupported: true,
+    liveActivitiesEnabled: true,
+  );
+  final calls = <String>[];
+  final events_ = StreamController<PushEvent>.broadcast();
+  PushOpen? launchOpen;
+  String afterPrompt = 'granted';
+
+  @override
+  Future<PushDeviceState?> state() async => state_;
+  @override
+  Future<bool> requestPermission() async {
+    calls.add('requestPermission');
+    state_ = PushDeviceState(
+      permission: afterPrompt,
+      environment: state_.environment,
+      bundleId: state_.bundleId,
+      publicKey: state_.publicKey,
+      reportKey: state_.reportKey,
+      alertToken: afterPrompt == 'granted' ? 'aa' : null,
+      activityStartToken: state_.activityStartToken,
+      liveActivitiesSupported: state_.liveActivitiesSupported,
+      liveActivitiesEnabled: state_.liveActivitiesEnabled,
+    );
+    return afterPrompt == 'granted';
+  }
+
+  @override
+  Future<void> configureReporter({
+    required Uri apiOrigin,
+    required String registration,
+  }) async => calls.add('configureReporter ${apiOrigin.origin} $registration');
+  @override
+  Future<void> signedOut() async => calls.add('signedOut');
+  @override
+  Future<void> setVisible({String? device, String? sessionId}) async {}
+  @override
+  Future<PushOpen?> takeOpen() async {
+    final open = launchOpen;
+    launchOpen = null;
+    return open;
+  }
+
+  @override
+  Stream<PushEvent> get events => events_.stream;
+}
+
+Access _access({Object? push = const {'version': 1, 'subscribed': false}}) =>
+    Access.fromJson({
+      'status': 'approved',
+      'csrfToken': 'csrf',
+      'bootId': 'boot',
+      'protocolVersion': 2,
+      'experimentalEnabled': true,
+      'device': {'id': 'phone', 'name': 'Phone', 'send': true, 'approve': true},
+      'accountLogin': {
+        'required': true,
+        'proofVersion': 1,
+        'deviceId': _computer,
+        'challenge': 'c' * 43,
+        'bound': true,
+        'accountId': 'owner',
+      },
+      'push': ?push,
+    });
+
+class Harness {
+  Harness({String? account = 'owner'}) : accountId = account {
+    controller = PushController(
+      platform: platform,
+      preferences: preferences,
+      apiOrigin: Uri.parse('https://api.example.test'),
+      accountId: () => accountId,
+      register: (registration) async {
+        registered.add(registration);
+        if (registerFailure != null) throw registerFailure!;
+        return _registration;
+      },
+      unregister: () async {
+        unregistered++;
+        if (unregisterFailure != null) throw unregisterFailure!;
+      },
+      computer: () => connected,
+      now: () => clock,
+    );
+  }
+
+  final platform = FakePlatform();
+  final preferences = Preferences(loadStore: SharedPreferences.getInstance);
+  late final PushController controller;
+  String? accountId;
+  final registered = <PushRegistration>[];
+  int unregistered = 0;
+  Object? registerFailure, unregisterFailure;
+  final subscriptions = <String>[];
+  DateTime clock = DateTime(2026, 11, 12, 10);
+  PushComputer? connected;
+
+  PushComputer computer({
+    Access? access,
+    String address = 'https://$_computer.control.remote.agentkib.com',
+  }) => PushComputer(
+    address: address,
+    access: access ?? _access(),
+    subscribe:
+        ({
+          required String publicKey,
+          required String ref,
+          required bool alerts,
+          required bool liveActivity,
+        }) async {
+          subscriptions.add('subscribe $publicKey $ref $alerts $liveActivity');
+        },
+    unsubscribe: () async => subscriptions.add('unsubscribe'),
+  );
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    "registers the phone's tokens once and subscribes on the connected computer",
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      await h.controller.start();
+      expect(h.registered, hasLength(1));
+      final registration = h.registered.single;
+      expect(
+        (
+          registration.environment,
+          registration.bundleId,
+          registration.alertToken,
+          registration.activityStartToken,
+          registration.reportKey,
+        ),
+        ('production', 'ai.agentkib.remote', 'aa', 'bb', 'r'),
+      );
+      expect(h.platform.calls, [
+        'configureReporter https://api.example.test $_registration',
+      ]);
+      expect(h.subscriptions, isEmpty);
+
+      h.connected = h.computer();
+      await h.controller.sync();
+      await h.controller.sync();
+      expect(h.subscriptions, ['subscribe $_key $_computer true true']);
+      // Nothing changed: no new registration.
+      expect(h.registered, hasLength(1));
+
+      // A new device token is registered again.
+      h.platform.state_ = PushDeviceState(
+        permission: 'granted',
+        environment: 'production',
+        bundleId: 'ai.agentkib.remote',
+        publicKey: _key,
+        reportKey: 'r',
+        alertToken: 'cc',
+        activityStartToken: 'bb',
+        liveActivitiesSupported: true,
+        liveActivitiesEnabled: true,
+      );
+      h.platform.events_.add(const PushTokensChanged());
+      await pumpEventQueue();
+      await h.controller.sync();
+      expect(h.registered.map((value) => value.alertToken), ['aa', 'cc']);
+      h.controller.dispose();
+    },
+  );
+
+  test('follows the preferences on the relay and on the computer', () async {
+    final h = Harness();
+    await h.preferences.initialize();
+    h.connected = h.computer();
+    await h.controller.start();
+    await h.preferences.update(pushLiveActivity: false);
+    await h.controller.sync();
+    expect(h.registered.last.activityStartToken, isNull);
+    expect(h.subscriptions.last, 'subscribe $_key $_computer true false');
+
+    await h.preferences.update(pushAlerts: false);
+    h.connected = h.computer(
+      access: _access(
+        push: const {
+          'version': 1,
+          'subscribed': true,
+          'alerts': true,
+          'liveActivity': false,
+        },
+      ),
+    );
+    await h.controller.sync();
+    expect(h.unregistered, 1);
+    expect(h.subscriptions.last, 'unsubscribe');
+    h.controller.dispose();
+  });
+
+  test('asks iOS once, when a computer that can notify is connected', () async {
+    final h = Harness();
+    await h.preferences.initialize();
+    h.platform.state_ = const PushDeviceState(
+      permission: 'undetermined',
+      environment: 'production',
+      bundleId: 'ai.agentkib.remote',
+      publicKey: _key,
+      reportKey: 'r',
+    );
+    h.platform.afterPrompt = 'denied';
+    await h.controller.start();
+    expect(h.platform.calls, isEmpty);
+    // A computer without notifications does not prompt either.
+    h.connected = h.computer(access: _access(push: null));
+    await h.controller.sync();
+    expect(h.platform.calls, isEmpty);
+
+    h.connected = h.computer();
+    await h.controller.sync();
+    await h.controller.sync();
+    expect(h.platform.calls, ['requestPermission']);
+    // Denied, and no Live Activities on this phone: nothing is asked for.
+    expect(h.registered, isEmpty);
+    expect(h.subscriptions, isEmpty);
+    expect(h.controller.device?.permission, 'denied');
+    h.controller.dispose();
+  });
+
+  test(
+    'waits for tokens iOS has not handed over yet, without unregistering',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      h.platform.state_ = const PushDeviceState(
+        permission: 'granted',
+        environment: 'production',
+        bundleId: 'ai.agentkib.remote',
+        publicKey: _key,
+        reportKey: 'r',
+      );
+      await h.controller.start();
+      expect(h.unregistered, 0);
+      expect(h.registered, isEmpty);
+      h.platform.state_ = const PushDeviceState(
+        permission: 'granted',
+        environment: 'production',
+        bundleId: 'ai.agentkib.remote',
+        publicKey: _key,
+        reportKey: 'r',
+        alertToken: 'aa',
+      );
+      h.platform.events_.add(const PushTokensChanged());
+      await pumpEventQueue();
+      await h.controller.sync();
+      expect(h.registered.single.alertToken, 'aa');
+      expect(h.unregistered, 0);
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'a refusal waits five minutes instead of repeating on every change',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      h.registerFailure = const AccountException(
+        'push_unavailable',
+        status: 503,
+      );
+      await h.controller.start();
+      await h.controller.sync();
+      expect(h.registered, hasLength(1));
+      expect((h.controller.error as AccountException).code, 'push_unavailable');
+      h.clock = h.clock.add(const Duration(minutes: 6));
+      h.registerFailure = null;
+      await h.controller.sync();
+      expect(h.registered, hasLength(2));
+      expect(h.controller.error, isNull);
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'signing out or into another account clears what the phone reported',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      h.connected = h.computer();
+      await h.controller.start();
+      expect(h.subscriptions, hasLength(1));
+      h.accountId = 'another';
+      await h.controller.sync();
+      expect(h.platform.calls, contains('signedOut'));
+      // The new account registers and subscribes again.
+      expect(h.registered, hasLength(2));
+      expect(h.subscriptions, hasLength(2));
+      h.accountId = null;
+      h.platform.calls.clear();
+      await h.controller.sync();
+      expect(h.platform.calls, ['signedOut']);
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'a tapped notification reaches the app, also one that launched it',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      final opened = <(String, String?)>[];
+      h.controller.onOpen = (open) => opened.add((open.device, open.sessionId));
+      h.platform.launchOpen = const PushOpen(
+        device: _computer,
+        sessionId: 's1',
+      );
+      await h.controller.start();
+      h.platform.events_.add(const PushOpened(PushOpen(device: _computer)));
+      await pumpEventQueue();
+      expect(opened, [(_computer, 's1'), (_computer, null)]);
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'an older relay without notifications has nothing to unregister',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      await h.preferences.update(pushAlerts: false, pushLiveActivity: false);
+      h.unregisterFailure = const AccountException('not_found', status: 404);
+      await h.controller.start();
+      expect(h.unregistered, 1);
+      expect(h.controller.error, isNull);
+      await h.controller.sync();
+      expect(h.unregistered, 1);
+      h.controller.dispose();
+    },
+  );
+}

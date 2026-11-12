@@ -1,0 +1,10 @@
+"ACTIVITY_RUNNING_COUNT" = "%d 件実行中";
+"ACTIVITY_WAITING_COUNT" = "%d 件対応が必要";
+"ACTIVITY_RUNNING" = "実行中";
+"ACTIVITY_NEED_APPROVAL" = "承認待ち";
+"ACTIVITY_NEED_QUESTION" = "回答待ち";
+"ACTIVITY_NEED_VERIFY" = "結果の確認待ち";
+"ACTIVITY_NEEDS_YOU" = "対応が必要";
+"ACTIVITY_DONE" = "すべて終了";
+"ACTIVITY_STALE" = "最新でない可能性があります";
+"ACTIVITY_COMPUTER" = "コンピューター";

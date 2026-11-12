@@ -20,6 +20,8 @@ import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
 import 'inbox/inbox_controller.dart';
 import 'inbox/inbox_screen.dart';
+import 'push/push_platform.dart';
+import 'push/push_provider.dart';
 import 'search/search_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
@@ -221,6 +223,59 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    router.routerDelegate.addListener(_reportVisibleSession);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final push = ref.read(pushProvider)..onOpen = _openNotification;
+      unawaited(push.start());
+    });
+  }
+
+  /// A tapped notification opens its session on its computer, switching to
+  /// that computer first; without a session it opens the computer's inbox.
+  Future<void> _openNotification(PushOpen open) async {
+    final host = ref.read(hostProvider);
+    final computer = host.saved
+        .where(
+          (saved) =>
+              Uri.tryParse(saved.address)?.host.startsWith('${open.device}.') ==
+              true,
+        )
+        .firstOrNull;
+    router.go('/inbox');
+    if (computer == null) return;
+    if (host.current?.address != computer.address) {
+      try {
+        await host.connect(computer.address, name: computer.name);
+      } catch (_) {
+        // The repository keeps the chosen computer and shows its error.
+        return;
+      }
+    }
+    final session = open.sessionId;
+    if (!mounted || session == null) return;
+    unawaited(router.push('/conversation/${Uri.encodeComponent(session)}'));
+  }
+
+  /// Alerts about the session on screen are not shown as banners.
+  void _reportVisibleSession() {
+    final path = router.routeInformationProvider.value.uri.pathSegments;
+    final session = path.length == 2 && path.first == 'conversation'
+        ? path.last
+        : null;
+    final device = session == null
+        ? null
+        : ref.read(hostProvider).access?.accountLogin?.deviceId;
+    unawaited(
+      ref
+          .read(pushProvider)
+          .platform
+          .setVisible(
+            device: device,
+            sessionId: device == null ? null : session,
+          )
+          .catchError((Object _) {}),
+    );
   }
 
   @override
@@ -247,12 +302,15 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         account.refresh(includeDevices: true).catchError((Object _) {
           /* AccountRepository exposes the error. */
         }),
+      // Permission or Live Activities may have changed in Settings.
+      ref.read(pushProvider).sync(),
     ]);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    router.routerDelegate.removeListener(_reportVisibleSession);
     router.dispose();
     rootObserver.dispose();
     shellObserver.dispose();
@@ -307,6 +365,27 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           });
         }
       },
+    );
+    // What this phone asks computers for follows the account, the connected
+    // computer and the notification preferences.
+    ref.listen(
+      accountProvider.select(
+        (account) => (account.sessionGeneration, account.profile?.id),
+      ),
+      (_, _) => unawaited(ref.read(pushProvider).sync()),
+    );
+    ref.listen(
+      hostProvider.select((host) => (host.current?.address, host.access)),
+      (_, _) {
+        unawaited(ref.read(pushProvider).sync());
+        _reportVisibleSession();
+      },
+    );
+    ref.listen(
+      preferencesProvider.select(
+        (preferences) => (preferences.pushAlerts, preferences.pushLiveActivity),
+      ),
+      (_, _) => unawaited(ref.read(pushProvider).sync()),
     );
     ref.listen(accountProvider.select((account) => account.error), (
       previous,
