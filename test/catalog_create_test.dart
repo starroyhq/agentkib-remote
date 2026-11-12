@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/preferences.dart';
@@ -6,6 +8,7 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -284,6 +287,58 @@ void main() {
       );
       expect(find.text('dsh-start-failed'), findsNothing);
       expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'images chosen for a new conversation show in the sheet and can be removed',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('create-images');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final paths = [
+        for (final name in ['first.png', 'second.png'])
+          (File(
+            '${folder.path}/$name',
+          )..writeAsBytesSync(const [0x89, 0x50])).path,
+      ];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/image_picker'),
+        (call) async => call.method == 'pickMultiImage' ? paths : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/image_picker'),
+          null,
+        ),
+      );
+      await _openCreateSheet(tester);
+      final add = find.byKey(const ValueKey('create-add-images'));
+      await tester.ensureVisible(add);
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-photo')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('create-remove-first.png')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('create-remove-second.png')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('create-remove-first.png')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('create-remove-second.png')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

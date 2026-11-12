@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import '../core/providers.dart';
@@ -16,6 +17,7 @@ import '../ui/common.dart';
 import '../ui/fold_transition.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
+import '../ui/popover_menu.dart';
 import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
@@ -196,9 +198,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       final message = values.message.trim();
       context.push(
         '/conversation/${Uri.encodeComponent(session.id)}',
-        extra: message.isEmpty
+        extra: message.isEmpty && values.images.isEmpty
             ? session
-            : ConversationLaunch(session, firstMessage: message),
+            : ConversationLaunch(
+                session,
+                firstMessage: message,
+                firstImages: values.images,
+              ),
       );
     } finally {
       if (mounted && host.generation == epoch) {
@@ -539,9 +545,13 @@ class _NewConversation {
     this.effort,
     this.permission,
     this.preset,
+    this.images = const [],
   });
   final String agent, workspace, message;
   final String? model, effort, permission;
+
+  /// Sent with [message] once the conversation exists.
+  final List<XFile> images;
 
   /// A DeepSeek Harness Agent preset other than DSH's default.
   final String? preset;
@@ -604,6 +614,45 @@ class _CreateSheetState extends State<_CreateSheet> {
   void dispose() {
     message.dispose();
     super.dispose();
+  }
+
+  /// Images to send with the first message, as the composer takes them.
+  final images = <XFile>[];
+  static const _maxImages = 10;
+
+  Future<void> _addImages(BuildContext anchor) async {
+    final s = context.strings;
+    final choice = await showPopoverMenu<String>(
+      context,
+      anchorContext: anchor,
+      semanticLabel: s.addImages,
+      sections: [
+        [
+          PopoverMenuItem(
+            id: 'create-photo',
+            value: 'photo',
+            label: s.photo,
+            icon: Icons.image_outlined,
+          ),
+          PopoverMenuItem(
+            id: 'create-camera',
+            value: 'camera',
+            label: s.takePhoto,
+            icon: Icons.photo_camera_outlined,
+          ),
+        ],
+      ],
+    );
+    if (!mounted || choice == null) return;
+    final picker = ImagePicker();
+    final picked = await perform(
+      context,
+      () async => choice == 'camera'
+          ? [?await picker.pickImage(source: ImageSource.camera)]
+          : await picker.pickMultiImage(),
+    );
+    if (!mounted || picked == null || picked.isEmpty) return;
+    setState(() => images.addAll(picked.take(_maxImages - images.length)));
   }
 
   void _choose(String value) => setState(() {
@@ -675,6 +724,7 @@ class _CreateSheetState extends State<_CreateSheet> {
                       effort: effort,
                       permission: permission,
                       preset: preset == defaultPreset ? null : preset,
+                      images: List.unmodifiable(images),
                     ),
                   ),
           ),
@@ -824,6 +874,16 @@ class _CreateSheetState extends State<_CreateSheet> {
                       focusedBorder: InputBorder.none,
                     ),
                   ),
+                  if (widget.host.access?.device?.attachments == true)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _ChosenImages(
+                        images: images,
+                        onAdd: images.length < _maxImages ? _addImages : null,
+                        onRemove: (image) =>
+                            setState(() => images.remove(image)),
+                      ),
+                    ),
                   if (summary.isNotEmpty)
                     Text(
                       summary.join(' · '),
@@ -897,4 +957,113 @@ class _CreateSheetState extends State<_CreateSheet> {
       );
     },
   );
+}
+
+/// The images chosen for a new conversation's first message, each removable,
+/// and the button that adds more.
+class _ChosenImages extends StatelessWidget {
+  const _ChosenImages({
+    required this.images,
+    required this.onAdd,
+    required this.onRemove,
+  });
+
+  final List<XFile> images;
+  final void Function(BuildContext anchor)? onAdd;
+  final ValueChanged<XFile> onRemove;
+
+  static const _size = 56.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final radius = BorderRadius.circular(AppRadius.sm + 4);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final image in images)
+          SizedBox.square(
+            dimension: _size,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: FutureBuilder(
+                      future: image.readAsBytes(),
+                      builder: (context, snapshot) => snapshot.data == null
+                          ? ColoredBox(color: colors.surface2)
+                          : Image.memory(
+                              snapshot.data!,
+                              fit: BoxFit.cover,
+                              cacheWidth:
+                                  (_size *
+                                          MediaQuery.devicePixelRatioOf(
+                                            context,
+                                          ))
+                                      .round(),
+                              errorBuilder: (_, _, _) =>
+                                  const Icon(Icons.broken_image_outlined),
+                            ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: Semantics(
+                    button: true,
+                    label: s.removeImage(image.name),
+                    excludeSemantics: true,
+                    child: GestureDetector(
+                      key: ValueKey('create-remove-${image.name}'),
+                      onTap: () => onRemove(image),
+                      child: Container(
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        padding: const EdgeInsets.all(3),
+                        child: const Icon(
+                          Icons.close,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Builder(
+          builder: (anchor) => Semantics(
+            button: true,
+            label: s.addImages,
+            excludeSemantics: true,
+            child: Material(
+              color: colors.surface2,
+              borderRadius: radius,
+              child: InkWell(
+                key: const ValueKey('create-add-images'),
+                borderRadius: radius,
+                onTap: onAdd == null ? null : () => onAdd!(anchor),
+                child: SizedBox.square(
+                  dimension: _size,
+                  child: Icon(
+                    Icons.add_photo_alternate_outlined,
+                    color: onAdd == null
+                        ? colors.textTertiary
+                        : colors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

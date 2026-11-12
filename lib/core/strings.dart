@@ -28,6 +28,77 @@ extension AppValueText on AppLocalizations {
     };
   }
 
+  /// What the computer means by reason [code], as the Web client explains it,
+  /// or null for a code without its own explanation. Claude Code's stop codes
+  /// may carry `: <detail>` after the code; the explanation covers the code.
+  String? hostReasonText(String? code) {
+    if (code == null) return null;
+    final separator = code.indexOf(': ');
+    final base = separator > 0 ? code.substring(0, separator) : code;
+    if (base != code && !_claudeStopCodes.contains(base)) return null;
+    return switch (base) {
+      'claude-auth-failed' => reasonClaudeAuthFailed,
+      'claude-background-task' => reasonClaudeBackgroundTask,
+      'claude-cli-unavailable' => reasonClaudeCliUnavailable,
+      'claude-delete-failed' => reasonClaudeDeleteFailed,
+      'claude-desktop-check-unavailable' => reasonClaudeDesktopCheckUnavailable,
+      'claude-desktop-session' => reasonClaudeDesktopSession,
+      'claude-model-unsupported' => reasonClaudeModelUnsupported,
+      'claude-owner-check-unavailable' => reasonClaudeOwnerCheckUnavailable,
+      'claude-protocol-violation' => reasonClaudeProtocolViolation,
+      'claude-unrequested-turn' => reasonClaudeUnrequestedTurn,
+      'codex-cli-unavailable' => reasonCodexCliUnavailable,
+      'codex-cli-version-unavailable' => reasonCodexCliVersionUnavailable,
+      'codex-connection-failed' => reasonCodexConnectionFailed,
+      'codex-context-outside-workspace' => reasonCodexContextOutsideWorkspace,
+      'codex-owner-changed' => reasonCodexOwnerChanged,
+      'codex-owner-check-unavailable' => reasonCodexOwnerCheckUnavailable,
+      'codex-protocol-incompatible' => reasonCodexProtocolIncompatible,
+      'codex-sandbox-mismatch' => reasonCodexSandboxMismatch,
+      'codex-session-directory-missing' => reasonCodexSessionDirectoryMissing,
+      'codex-session-directory-not-directory' =>
+        reasonCodexSessionDirectoryNotDirectory,
+      'codex-session-directory-unavailable' =>
+        reasonCodexSessionDirectoryUnavailable,
+      'codex-session-directory-unsafe' => reasonCodexSessionDirectoryUnsafe,
+      'codex-session-directory-unverified' =>
+        reasonCodexSessionDirectoryUnverified,
+      'codex-workspace-mismatch' => reasonCodexWorkspaceMismatch,
+      'collaboration-modes-unavailable' => reasonCollaborationModesUnavailable,
+      'control-disabled' => reasonControlDisabled,
+      'control-outcome-unconfirmed' => reasonControlOutcomeUnconfirmed,
+      'dsh-attachments-unavailable' => reasonDshAttachmentsUnavailable,
+      'dsh-handle-in-native-ui' => reasonDshHandleInNativeUi,
+      'follower-operation-unverified' => reasonFollowerOperationUnverified,
+      'interaction-answered-elsewhere' => reasonInteractionAnsweredElsewhere,
+      'native-effort-unconfirmed' => reasonNativeEffortUnconfirmed,
+      'native-model-unconfirmed' => reasonNativeModelUnconfirmed,
+      'native-operation-not-integrated' => reasonNativeOperationNotIntegrated,
+      'native-session-unconfirmed' => reasonNativeSessionUnconfirmed,
+      'no-active-turn' => reasonNoActiveTurn,
+      'recovery-required' => reasonRecoveryRequired,
+      'session-already-managed' => reasonSessionAlreadyManaged,
+      'session-archived' => reasonSessionArchived,
+      'session-busy' => reasonSessionBusy,
+      'session-compacting' => reasonSessionCompacting,
+      'session-directory-missing' => reasonSessionDirectoryMissing,
+      'session-not-archived' => reasonSessionNotArchived,
+      'session-released' => reasonSessionReleased,
+      'session-requires-running-turn' => reasonSessionRequiresRunningTurn,
+      'session-state-unavailable' => reasonSessionStateUnavailable,
+      'settings-not-applied' => reasonSettingsNotApplied,
+      'unsupported-codex-cli-version' => reasonUnsupportedCodexCliVersion,
+      'unsupported-effort' => reasonUnsupportedEffort,
+      'unsupported-model' => reasonUnsupportedModel,
+      'open-in-original-client' => reasonOpenInOriginalClient,
+      'unverified-installation' => reasonUnverifiedInstallation,
+      'platform-unsupported' => reasonControlUnsupported,
+      'provider-unsupported' => reasonControlUnsupported,
+      'codex-cli-version-too-old' => reasonCodexCliVersionTooOld,
+      _ => null,
+    };
+  }
+
   /// The message for a failed request. Error codes without their own message
   /// read as a generic failure.
   String errorText(Object error) {
@@ -77,7 +148,7 @@ extension AppValueText on AppLocalizations {
       'dsh-launcher-unavailable' => dshLauncherUnavailable,
       'dsh-exited' => dshExited,
       'dsh-session-in-use' => dshSessionInUse,
-      _ => requestFailed,
+      _ => hostReasonText(code) ?? requestFailed,
     };
   }
 
@@ -121,3 +192,11 @@ extension AppValueText on AppLocalizations {
     _ => status,
   };
 }
+
+/// Claude Code's stop codes, which come as `<code>: <detail>`.
+const _claudeStopCodes = {
+  'claude-background-task',
+  'claude-unrequested-turn',
+  'claude-protocol-violation',
+  'claude-auth-failed',
+};

@@ -160,6 +160,8 @@ class SlashCommandMenu extends StatelessWidget {
     required this.catalogKnown,
     required this.onChoose,
     this.label,
+    this.planOption,
+    this.onPlan,
   });
 
   final List<SlashCommandOption> options;
@@ -176,11 +178,31 @@ class SlashCommandMenu extends StatelessWidget {
   /// 列表的可访问名称，默认是 Claude Code 的命令。
   final String? label;
 
+  /// Plan mode's entry where the agent's own list has none, as Codex's
+  /// composer offers it; it also answers `/plan` typed after a space.
+  final SlashCommandOption? planOption;
+
+  /// Turns plan mode on in place of inserting `/plan`; null where the
+  /// conversation cannot switch it.
+  final VoidCallback? onPlan;
+
   @override
   Widget build(BuildContext context) {
-    final query = slashCommandQuery(draft);
+    final full = slashCommandQuery(draft);
+    final plan = onPlan == null ? null : planOption;
+    final planQuery = plan != null && full == null
+        ? slashPlanQuery(draft)
+        : null;
+    final query = full ?? planQuery;
     if (query == null) return const SizedBox.shrink();
-    final matches = matchSlashCommands(options, query);
+    final matches = matchSlashCommands(
+      full == null
+          ? [?plan]
+          : plan != null && !options.any((option) => option.name == 'plan')
+          ? [plan, ...options]
+          : options,
+      query,
+    );
     // 目录已知却无匹配时什么都不显示；目录未知时用空态提示填补。
     if (matches.isEmpty && catalogKnown) return const SizedBox.shrink();
     final s = context.strings, colors = AppColors.of(context);
@@ -207,7 +229,13 @@ class SlashCommandMenu extends StatelessWidget {
                     shrinkWrap: true,
                     padding: EdgeInsets.zero,
                     children: [
-                      for (final option in matches) _SlashCommandRow(option, onChoose),
+                      for (final option in matches)
+                        _SlashCommandRow(
+                          option,
+                          option.name == 'plan' && onPlan != null
+                              ? (_) => onPlan!()
+                              : onChoose,
+                        ),
                     ],
                   ),
                 ),

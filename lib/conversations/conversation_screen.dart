@@ -43,6 +43,7 @@ import 'file_references.dart';
 import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
+import 'message_images.dart';
 import 'subagents.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
@@ -50,11 +51,16 @@ import '../inbox/inbox_review.dart' show resultLabel;
 export 'interaction_screen.dart';
 
 /// Opens a conversation created a moment ago together with the message the
-/// person wrote for it.
+/// person wrote for it and the images they chose to send with it.
 class ConversationLaunch {
-  const ConversationLaunch(this.session, {required this.firstMessage});
+  const ConversationLaunch(
+    this.session, {
+    required this.firstMessage,
+    this.firstImages = const [],
+  });
   final SessionSummary session;
   final String firstMessage;
+  final List<XFile> firstImages;
 }
 
 class ConversationScreen extends ConsumerStatefulWidget {
@@ -62,6 +68,7 @@ class ConversationScreen extends ConsumerStatefulWidget {
     super.key,
     required this.session,
     this.firstMessage,
+    this.firstImages = const [],
     this.reviewState,
   });
   final SessionSummary session;
@@ -69,6 +76,11 @@ class ConversationScreen extends ConsumerStatefulWidget {
   /// Sent once, as soon as the new conversation can send, unless the person
   /// edits it first. It stays in the composer as the draft otherwise.
   final String? firstMessage;
+
+  /// Uploaded as soon as the new conversation takes files, then sent with
+  /// [firstMessage]. If one does not upload, nothing is sent: the message and
+  /// the images that did upload stay in the composer.
+  final List<XFile> firstImages;
   final ConversationReadState? reviewState;
   @override
   ConsumerState<ConversationScreen> createState() => _ConversationScreenState();
@@ -191,7 +203,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           (_) => mounted ? controls.load(capabilities: false) : null,
         ),
       );
-      if (first.isNotEmpty) _sendFirstMessage(first);
+      if (widget.firstImages.isNotEmpty) {
+        unawaited(_uploadFirstImages(first));
+      } else if (first.isNotEmpty) {
+        _sendFirstMessage(first);
+      }
     });
   }
 
@@ -903,6 +919,71 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   VoidCallback? _firstMessageListener;
 
+  /// Uploads the images chosen with the new conversation, then sends the
+  /// first message with them, unless the person changed the draft meanwhile.
+  Future<void> _uploadFirstImages(String message) async {
+    if (!await _whenUploadable()) return;
+    for (final image in widget.firstImages) {
+      if (!mounted || !controller.valid || composer.text != message) return;
+      try {
+        final length = await image.length();
+        await controller.upload(
+          image.name,
+          image.mimeType ?? attachmentMime(image.name),
+          image.openRead(),
+          length,
+        );
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.strings.errorText(error))),
+        );
+        return;
+      }
+    }
+    if (mounted && controller.valid && composer.text == message) {
+      _sendFirstMessage(message);
+    }
+  }
+
+  VoidCallback? _uploadableListener;
+  Completer<bool>? _uploadable;
+  Timer? _uploadableDeadline;
+
+  /// Whether the new conversation takes files within the time a first
+  /// message waits for it to become ready.
+  Future<bool> _whenUploadable() {
+    if (controller.canUpload) return Future.value(true);
+    final ready = _uploadable = Completer<bool>();
+    _uploadableDeadline = Timer(
+      const Duration(seconds: 30),
+      () => _stopWaitingToUpload(false),
+    );
+    void check() {
+      if (!mounted || !controller.valid) {
+        _stopWaitingToUpload(false);
+      } else if (controller.canUpload) {
+        _stopWaitingToUpload(true);
+      }
+    }
+
+    _uploadableListener = check;
+    controller.addListener(check);
+    return ready.future;
+  }
+
+  void _stopWaitingToUpload(bool ready) {
+    _uploadableDeadline?.cancel();
+    _uploadableDeadline = null;
+    if (_uploadableListener case final listener?) {
+      controller.removeListener(listener);
+      _uploadableListener = null;
+    }
+    final waiting = _uploadable;
+    _uploadable = null;
+    if (waiting != null && !waiting.isCompleted) waiting.complete(ready);
+  }
+
   /// Sends the new conversation's first message once it can send. Nothing is
   /// sent if the person changes the draft first or the conversation does not
   /// become ready in time; the message then simply stays as the draft.
@@ -938,6 +1019,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     if (_firstMessageListener != null) {
       controller.removeListener(_firstMessageListener!);
     }
+    _stopWaitingToUpload(false);
     _captureReading();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_changed);
@@ -1650,8 +1732,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         !sendBusy &&
         (stopBusy ||
             !sendable && (controller.canStop || running && !_hasDraftContent));
+    final plan = _plan;
     final composerWidget = ChatComposer(
       onExpandedChanged: _composerExpansionChanged,
+      planOn: plan.on,
+      onPlanOff: plan.available ? () => unawaited(_setPlan(false)) : null,
       text: composer,
       hint: s.composerHint,
       enabled: controller.valid && !controller.acting,
@@ -1719,13 +1804,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             commands: commands,
             fullAccess: controller.host.access?.device?.accessMode == 'full',
           );
-    final matches = query == null
-        ? const <SlashCommandOption>[]
-        : matchSlashCommands(options, query);
+    // Plan mode, where this conversation can switch it: first in the list
+    // when the agent's own commands have none, and for `/plan` typed after a
+    // space anywhere in the draft.
+    final planOption = enabled && plan.available
+        ? SlashCommandOption(name: 'plan', description: s.slashPlanMode)
+        : null;
+    final planQuery = planOption != null && query == null
+        ? slashPlanQuery(draft)
+        : null;
+    final matches = query != null
+        ? matchSlashCommands(
+            planOption != null && !options.any((o) => o.name == 'plan')
+                ? [planOption, ...options]
+                : options,
+            query,
+          )
+        : planQuery != null
+        ? [planOption!]
+        : const <SlashCommandOption>[];
     final menuOpen =
-        query != null &&
+        (query != null || planQuery != null) &&
         _slashDismissed != draft &&
-        (matches.isNotEmpty || !catalogKnown);
+        (matches.isNotEmpty || query != null && !catalogKnown);
     final noticeReason =
         _commandNoticeReason != null && _commandNoticeDraft == draft
         ? _commandNoticeReason
@@ -1747,6 +1848,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 : agent == 'deepseek-harness'
                 ? s.slashMenuDshLabel
                 : s.slashMenuLabel,
+            planOption: planOption,
+            onPlan: planOption == null ? null : () => _enterPlan(draft),
             onChoose: (text) {
               composer.value = TextEditingValue(
                 text: text,
@@ -2120,6 +2223,80 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       controller.references.isNotEmpty ||
       controller.resourceIds.isNotEmpty;
 
+  /// Plan mode as Codex's and DeepSeek Harness's own composers show and
+  /// switch it: their collaboration mode, and Claude Code's permission mode,
+  /// for the next turn.
+  ({bool on, bool available}) get _plan {
+    try {
+      final embedded = controller.live?.settings;
+      return _planIn(
+        embedded?.sessionId == controller.session.id
+            ? embedded
+            : controller.host.cachedSessionSettings(controller.session.id),
+      );
+    } on FormatException {
+      return (on: false, available: false);
+    } on TypeError {
+      return (on: false, available: false);
+    }
+  }
+
+  /// Plan mode in a full settings read, as on the desktop: a managed
+  /// session's live state carries only the values in effect, and the model
+  /// label's projection leaves the modes out. A read from an earlier
+  /// revision still shows plan mode, but switching it waits for a new read.
+  ({bool on, bool available}) _planIn(SessionSettings? settings) {
+    if (settings == null || settings.sessionId != controller.session.id) {
+      return (on: false, available: false);
+    }
+    final revision = controller.live?.revision;
+    final current = revision == null || settings.revision == revision;
+    final claude = controller.session.agent == 'claude-code';
+    final selection = settings.selected ?? settings.current;
+    final on = claude
+        ? (settings.selected?.permissionMode ??
+                  settings.current.permissionMode) ==
+              'plan'
+        : selection.mode == 'plan' || selection.permissionMode == 'plan';
+    final available =
+        current &&
+        settings.available &&
+        controller.valid &&
+        !controller.acting &&
+        controls.allowed('settings') &&
+        (claude
+            ? settings.writable['permissionMode']?.available == true &&
+                  settings.options.permissionModes.any((m) => m.id == 'plan')
+            : settings.writable['mode']?.available == true &&
+                  settings.options.collaborationModes.any(
+                    (m) => m.id == 'plan',
+                  ));
+    return (on: on, available: available);
+  }
+
+  Future<void> _setPlan(bool on) async {
+    await controls.run(
+      context,
+      'settings',
+      parameters: controller.session.agent == 'claude-code'
+          ? {'permissionMode': on ? 'plan' : 'default'}
+          : {'mode': on ? 'plan' : 'default'},
+    );
+  }
+
+  /// Turns plan mode on from the `/` menu: the `/plan` typed for it leaves
+  /// the draft, as in Codex's composer.
+  void _enterPlan(String draft) {
+    final rest = withoutPlanCommand(draft);
+    composer.value = TextEditingValue(
+      text: rest,
+      selection: TextSelection.collapsed(offset: rest.length),
+    );
+    _slashDismissed = null;
+    setState(() {});
+    unawaited(_setPlan(true));
+  }
+
   String _modelLabel(BuildContext context) {
     final s = context.strings;
     final settings = controller.effectiveSettings;
@@ -2284,6 +2461,22 @@ class MessageCard extends StatelessWidget {
         ),
       );
     }
+    // As on the desktop: a message's images show above it, read from the
+    // computer; the bubble keeps the text without Codex's envelopes for them
+    // and counts only the other attachments.
+    final images = conversation == null
+        ? const <ConversationImage>[]
+        : item.images;
+    final text = user
+        ? displayUserMessageText(item.content, item.images)
+        : item.content;
+    final otherAttachments =
+        math.max(item.attachmentCount, item.images.length) - images.length;
+    final bubble =
+        !user ||
+        text.trim().isNotEmpty ||
+        otherAttachments > 0 ||
+        item.truncated;
     return Padding(
       padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? 14 : 16),
       child: Align(
@@ -2292,56 +2485,78 @@ class MessageCard extends StatelessWidget {
           constraints: BoxConstraints(
             maxWidth: MediaQuery.sizeOf(context).width * (user ? .83 : 1),
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: user ? colors.surfaceContainerHigh : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(user ? 16 : 4),
-              child: Column(
-                key: item.content.trim().isEmpty ? contentKey : null,
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SafeMarkdown(
-                    key: item.content.trim().isEmpty ? null : contentKey,
-                    item.content.length > 40000
-                        ? String.fromCharCodes(item.content.runes.take(40000))
-                        : item.content,
-                    // Only a device that may read the computer's files gets
-                    // file links; the open flow checks the grant again.
-                    onOpenFile:
-                        conversation == null ||
-                            conversation.host.access?.device?.files != true
-                        ? null
-                        : (reference) => openFileReference(
-                            context,
-                            conversation,
-                            reference,
-                          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: user
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              if (images.isNotEmpty)
+                MessageImages(
+                  key: bubble ? null : contentKey,
+                  client: conversation!.client,
+                  sessionId: conversation.session.id,
+                  images: images,
+                  alignEnd: user,
+                ),
+              if (images.isNotEmpty && bubble) const SizedBox(height: 8),
+              if (bubble)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: user
+                        ? colors.surfaceContainerHigh
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
-                  if (item.content.length > 40000)
-                    TextButton(
-                      onPressed: () => _details(context),
-                      child: Text(context.strings.details),
+                  child: Padding(
+                    padding: EdgeInsets.all(user ? 16 : 4),
+                    child: Column(
+                      key: text.trim().isEmpty ? contentKey : null,
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SafeMarkdown(
+                          key: text.trim().isEmpty ? null : contentKey,
+                          text.length > 40000
+                              ? String.fromCharCodes(text.runes.take(40000))
+                              : text,
+                          // Only a device that may read the computer's files
+                          // gets file links; the open flow checks the grant
+                          // again.
+                          onOpenFile:
+                              conversation == null ||
+                                  conversation.host.access?.device?.files !=
+                                      true
+                              ? null
+                              : (reference) => openFileReference(
+                                  context,
+                                  conversation,
+                                  reference,
+                                ),
+                        ),
+                        if (text.length > 40000)
+                          TextButton(
+                            onPressed: () => _details(context),
+                            child: Text(context.strings.details),
+                          ),
+                        if (otherAttachments > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              '📎 $otherAttachments',
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                        if (item.truncated)
+                          Text(
+                            context.strings.truncated,
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                      ],
                     ),
-                  if (item.attachmentCount > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        '📎 ${item.attachmentCount}',
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                    ),
-                  if (item.truncated)
-                    Text(
-                      context.strings.truncated,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                ],
-              ),
-            ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),

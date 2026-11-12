@@ -16,6 +16,7 @@ const _agents = {
   'hermes': 'Hermes',
   'grok-build': 'Grok Build',
   'deepseek-harness': 'DeepSeek Harness',
+  'devin': 'Devin',
 };
 
 void main() {

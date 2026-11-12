@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 
 import '../core/providers.dart';
 import '../account/computer_names.dart';
@@ -22,12 +23,14 @@ class ConversationConnectionGate extends ConsumerStatefulWidget {
     required this.sessionId,
     this.initialSession,
     this.firstMessage,
+    this.firstImages = const [],
     this.reviewState,
   });
 
   final String sessionId;
   final SessionSummary? initialSession;
   final String? firstMessage;
+  final List<XFile> firstImages;
   final ConversationReadState? reviewState;
 
   @override
@@ -45,6 +48,7 @@ class _ConversationConnectionGateState
   GoRouter? _router;
   SessionSummary? _session;
   String? _firstMessage;
+  List<XFile> _firstImages = const [];
   bool _connecting = false, _retired = false, _missing = false;
   bool _returnScheduled = false, _foreground = true;
   int _attemptSerial = 0;
@@ -90,6 +94,7 @@ class _ConversationConnectionGateState
       // A first message belongs only to a new conversation launched online.
       // Recovering an old cached route never sends or retries a message.
       _firstMessage = widget.firstMessage;
+      _firstImages = widget.firstImages;
     } else if (!_host.requiresAuthorization && _address != null) {
       _connecting = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -234,6 +239,7 @@ class _ConversationConnectionGateState
         key: ValueKey('$_hostGeneration:${widget.sessionId}'),
         session: _session!,
         firstMessage: _firstMessage,
+        firstImages: _firstImages,
         reviewState: widget.reviewState,
       );
     }

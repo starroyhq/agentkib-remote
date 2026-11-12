@@ -46,6 +46,8 @@ class ChatComposer extends StatefulWidget {
     this.onSendLongPress,
     this.busy = false,
     this.onExpandedChanged,
+    this.planOn = false,
+    this.onPlanOff,
   });
 
   final TextEditingController text;
@@ -84,6 +86,11 @@ class ChatComposer extends StatefulWidget {
   /// page can adjust its bottom spacing without rebuilding an active editor.
   final ValueChanged<bool>? onExpandedChanged;
 
+  /// Plan mode is on for the next turn. As in Codex's and DeepSeek Harness's
+  /// own composers it shows here, and [onPlanOff] turns it off here.
+  final bool planOn;
+  final VoidCallback? onPlanOff;
+
   @override
   State<ChatComposer> createState() => _ChatComposerState();
 }
@@ -100,7 +107,8 @@ class _ChatComposerState extends State<ChatComposer> {
   bool get _needsExpansion =>
       _focus.hasFocus ||
       widget.text.text.isNotEmpty ||
-      widget.attachments.isNotEmpty;
+      widget.attachments.isNotEmpty ||
+      widget.planOn;
 
   @override
   void initState() {
@@ -250,6 +258,12 @@ class _ChatComposerState extends State<ChatComposer> {
                           ],
                         ),
                       ),
+                    if (composer.planOn) ...[
+                      const SizedBox(width: 8),
+                      _PlanCapsule(
+                        onPressed: composer.enabled ? composer.onPlanOff : null,
+                      ),
+                    ],
                     // The capsule may use all the free width and shrinks to its
                     // label; stop and send keep their place at the end.
                     if (_expanded && composer.model != null) ...[
@@ -400,6 +414,60 @@ class _ModelCapsule extends StatelessWidget {
                 const SizedBox(width: 4),
                 Icon(Icons.expand_more, size: AppIconSize.tiny, color: color),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plan mode, on for the next turn; a tap turns it off.
+class _PlanCapsule extends StatelessWidget {
+  const _PlanCapsule({this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final color = onPressed == null ? colors.textTertiary : colors.textPrimary;
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: s.planChipOff,
+      excludeSemantics: true,
+      child: Material(
+        color: colors.surface2,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('composer-plan'),
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.lightbulb_outline,
+                    size: AppIconSize.tiny,
+                    color: color,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    s.planChip,
+                    style: AppText.rowSubtitle.copyWith(
+                      fontSize: 15,
+                      color: color,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.close, size: AppIconSize.tiny, color: color),
+                ],
+              ),
             ),
           ),
         ),
