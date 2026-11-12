@@ -1488,12 +1488,19 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  /// Uploaded photos the phone scaled down before sending, so the composer
+  /// can say so.
+  final compressedAttachmentIds = <String>{};
+
+  /// Uploads a file for the next message. [compressed] marks a photo the
+  /// phone scaled down first.
   Future<void> upload(
     String name,
     String mime,
     Stream<List<int>> data,
-    int size,
-  ) async {
+    int size, {
+    bool compressed = false,
+  }) async {
     if (!canUpload) {
       throw const ApiException(
         'operation_unavailable',
@@ -1523,6 +1530,7 @@ class ConversationController extends ChangeNotifier {
           !token.isCancelled &&
           host.access?.device?.attachments == true) {
         attachments = [...attachments, result];
+        if (compressed) compressedAttachmentIds.add(result.id);
         _changed();
       } else {
         await _cleanupAttachments([result]);
@@ -1547,6 +1555,7 @@ class ConversationController extends ChangeNotifier {
     }
     if (valid) {
       invalidAttachmentIds.remove(value.id);
+      compressedAttachmentIds.remove(value.id);
       attachments = attachments.where((item) => item.id != value.id).toList();
       _changed();
     }

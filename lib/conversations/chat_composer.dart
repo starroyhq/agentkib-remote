@@ -546,18 +546,24 @@ class _AttachmentCard extends StatelessWidget {
   }
 }
 
-/// The card of an uploaded file: a photo or the file's size.
+/// The card of an uploaded file: a photo or the file's size. A photo the
+/// phone scaled down before sending ([compressed]) says so.
 ComposerAttachment uploadedAttachment(
   AppLocalizations s,
   UploadedAttachment item, {
   VoidCallback? onRemove,
+  bool compressed = false,
 }) {
   final image = item.mime.startsWith('image/');
   return ComposerAttachment(
     label: item.name,
     icon: image ? Icons.image_outlined : Icons.insert_drive_file_outlined,
     detail: image
-        ? '${s.photo} · ${formatBytes(item.size)}'
+        ? [
+            s.photo,
+            if (compressed) s.photoCompressed,
+            formatBytes(item.size),
+          ].join(' · ')
         : formatBytes(item.size),
     onRemove: onRemove,
   );

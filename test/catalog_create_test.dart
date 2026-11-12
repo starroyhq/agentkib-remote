@@ -14,6 +14,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/images.dart';
+import 'support/real_io.dart';
 import 'support/sheet_actions.dart';
 
 class _CreateClient extends FakeHostClient {
@@ -293,19 +295,27 @@ void main() {
   );
 
   testWidgets(
-    'images chosen for a new conversation show in the sheet and can be removed',
+    'images chosen for a new conversation show in the sheet and can be removed; '
+    'the sheet says when large ones were compressed',
     (tester) async {
       final folder = Directory.systemTemp.createTempSync('create-images');
       addTearDown(() => folder.deleteSync(recursive: true));
+      // The picker scaled the first down to the limit; the second was small.
       final paths = [
-        for (final name in ['first.png', 'second.png'])
-          (File(
-            '${folder.path}/$name',
-          )..writeAsBytesSync(const [0x89, 0x50])).path,
+        (File(
+          '${folder.path}/first.png',
+        )..writeAsBytesSync(png(2048, 1536))).path,
+        (File(
+          '${folder.path}/second.png',
+        )..writeAsBytesSync(png(800, 600))).path,
       ];
+      final calls = <MethodCall>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/image_picker'),
-        (call) async => call.method == 'pickMultiImage' ? paths : null,
+        (call) async {
+          calls.add(call);
+          return call.method == 'pickMultiImage' ? paths : null;
+        },
       );
       addTearDown(
         () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -320,15 +330,27 @@ void main() {
       await tester.tap(add);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('create-photo')));
-      await tester.pumpAndSettle();
+      final compressed = find.byKey(const ValueKey('create-images-compressed'));
+      await settleRealIo(
+        tester,
+        () => find
+            .byKey(const ValueKey('create-remove-second.png'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(
+        calls.single.arguments,
+        allOf(
+          containsPair('maxWidth', 2048.0),
+          containsPair('imageQuality', 85),
+          containsPair('limit', 10),
+        ),
+      );
       expect(
         find.byKey(const ValueKey('create-remove-first.png')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('create-remove-second.png')),
-        findsOneWidget,
-      );
+      expect(find.text('Large photos were compressed'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
       await tester.pumpAndSettle();
       expect(
@@ -339,6 +361,8 @@ void main() {
         find.byKey(const ValueKey('create-remove-second.png')),
         findsOneWidget,
       );
+      // Only the small one is left.
+      expect(compressed, findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

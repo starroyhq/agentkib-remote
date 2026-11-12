@@ -26,6 +26,7 @@ import '../ui/agent_identity.dart';
 import '../ui/verify_card.dart';
 import 'catalog_folds.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
+import 'photo_picking.dart';
 import 'session_activity.dart';
 import 'session_row_menu.dart';
 
@@ -618,7 +619,10 @@ class _CreateSheetState extends State<_CreateSheet> {
 
   /// Images to send with the first message, as the composer takes them.
   final images = <XFile>[];
-  static const _maxImages = 10;
+
+  /// The [images] the phone scaled down because they were large.
+  final compressed = <XFile>{};
+  static const _maxImages = photoPickLimit;
 
   Future<void> _addImages(BuildContext anchor) async {
     final s = context.strings;
@@ -644,15 +648,23 @@ class _CreateSheetState extends State<_CreateSheet> {
       ],
     );
     if (!mounted || choice == null) return;
-    final picker = ImagePicker();
-    final picked = await perform(
-      context,
-      () async => choice == 'camera'
-          ? [?await picker.pickImage(source: ImageSource.camera)]
-          : await picker.pickMultiImage(),
-    );
+    final picked = await perform(context, () async {
+      final photos = await pickPhotos(
+        ImagePicker(),
+        camera: choice == 'camera',
+        limit: _maxImages - images.length,
+      );
+      return [
+        for (final photo in photos) (photo, await photoWasCompressed(photo)),
+      ];
+    });
     if (!mounted || picked == null || picked.isEmpty) return;
-    setState(() => images.addAll(picked.take(_maxImages - images.length)));
+    setState(() {
+      for (final (photo, scaled) in picked.take(_maxImages - images.length)) {
+        images.add(photo);
+        if (scaled) compressed.add(photo);
+      }
+    });
   }
 
   void _choose(String value) => setState(() {
@@ -879,9 +891,12 @@ class _CreateSheetState extends State<_CreateSheet> {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: _ChosenImages(
                         images: images,
+                        compressed: images.any(compressed.contains),
                         onAdd: images.length < _maxImages ? _addImages : null,
-                        onRemove: (image) =>
-                            setState(() => images.remove(image)),
+                        onRemove: (image) => setState(() {
+                          images.remove(image);
+                          compressed.remove(image);
+                        }),
                       ),
                     ),
                   if (summary.isNotEmpty)
@@ -964,11 +979,15 @@ class _CreateSheetState extends State<_CreateSheet> {
 class _ChosenImages extends StatelessWidget {
   const _ChosenImages({
     required this.images,
+    required this.compressed,
     required this.onAdd,
     required this.onRemove,
   });
 
   final List<XFile> images;
+
+  /// Some of [images] were large and are sent scaled down.
+  final bool compressed;
   final void Function(BuildContext anchor)? onAdd;
   final ValueChanged<XFile> onRemove;
 
@@ -976,6 +995,26 @@ class _ChosenImages extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!compressed) return _strip(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _strip(context),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            context.strings.largePhotosCompressed,
+            key: const ValueKey('create-images-compressed'),
+            style: AppText.meta.copyWith(
+              color: AppColors.of(context).textSecondary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _strip(BuildContext context) {
     final s = context.strings;
     final colors = AppColors.of(context);
     final radius = BorderRadius.circular(AppRadius.sm + 4);

@@ -91,6 +91,30 @@
       }
     }
   },
+  "photoCompressed": "Compressed",
+  "@photoCompressed": {
+    "description": "Shown with a photo the phone scaled down before sending."
+  },
+  "largePhotosCompressed": "Large photos were compressed",
+  "@largePhotosCompressed": {
+    "description": "Under the images chosen for a new conversation when some were scaled down."
+  },
+  "attachmentTooLarge": "This file is larger than 25 MB, the most the computer takes",
+  "@attachmentTooLarge": {
+    "description": "Error attachment_too_large: one attachment is over the computer's limit."
+  },
+  "attachmentsTooLarge": "This message's attachments add up to more than 100 MB, so it was not sent. Remove some of them",
+  "@attachmentsTooLarge": {
+    "description": "Error attachments_too_large: one message's attachments together are over the limit."
+  },
+  "claudeImagesTooLarge": "Claude Code takes images of up to 4 MB each and 12 MB per message, so the message was not sent. Remove some images or use smaller ones",
+  "@claudeImagesTooLarge": {
+    "description": "Error claude_images_too_large."
+  },
+  "attachmentStorageFull": "The computer has no room left for attachments, so this one was not added",
+  "@attachmentStorageFull": {
+    "description": "Error attachment_storage_full."
+  },
   "planChip": "Plan",
   "@planChip": {
     "description": "Shown in the composer while plan mode is on."
