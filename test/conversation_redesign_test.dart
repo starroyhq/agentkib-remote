@@ -351,6 +351,17 @@ void main() {
     expect(client.sends, 0);
   });
 
+  testWidgets('a Codex conversation offers to be a Project Agent', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('menus explain what the computer has not granted', (
     tester,
   ) async {

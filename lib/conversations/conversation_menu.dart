@@ -130,9 +130,10 @@ Future<void> showConversationMenu(
           reason: reason(manage),
         ),
       ],
-      // A Claude Code conversation may direct Codex workers as a Project
-      // Agent; the page asks the computer whether, and what this device may do.
-      if (controls.session.agent == 'claude-code')
+      // A Claude Code or Codex conversation may direct Codex workers as a
+      // Project Agent; the page asks the computer whether, and what this
+      // device may do.
+      if (const {'claude-code', 'codex'}.contains(controls.session.agent))
         [
           PopoverMenuItem(
             id: 'menu-project-agent',
