@@ -1867,6 +1867,14 @@
   "@projectAgentFailed": {
     "description": "A Project Agent request failed."
   },
+  "projectAgentLan": "Project Agents are not available over a local network direct connection. Use the computer, or connect through the public relay.",
+  "@projectAgentLan": {
+    "description": "The Project Agent page over a local network connection, which the computer refuses."
+  },
+  "projectAgentHostUpdate": "Update AgentKib on the computer to use Project Agents.",
+  "@projectAgentHostUpdate": {
+    "description": "The Project Agent page on a computer whose AgentKib predates Project Agents."
+  },
   "delegationPaused": "Delegation paused",
   "@delegationPaused": {
     "description": "A Project Agent paused until the user looks at it."

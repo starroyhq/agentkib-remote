@@ -36,6 +36,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   @override
   void initState() {
     super.initState();
+    // The computer refuses Project Agent requests over a local network
+    // connection: setting one up takes full access, which it never has.
+    if (_lan) return;
     unawaited(_read());
     // Workers change by themselves; the page is open only for a while.
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _read());
@@ -57,9 +60,19 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         });
       }
     } catch (error) {
+      // Asking a computer from before Project Agents again changes nothing.
+      if (_olderComputer(error)) _timer?.cancel();
       if (mounted && _status == null) setState(() => _error = error);
     }
   }
+
+  bool get _lan => c.client.connection.isLan;
+
+  /// A computer whose AgentKib predates Project Agents answers 404 `not_found`.
+  static bool _olderComputer(Object? error) =>
+      error is ApiException &&
+      error.statusCode == 404 &&
+      error.code == 'not_found';
 
   /// Runs one change; a refusal stays on the page with the computer's reason.
   Future<bool> _run(String operation, {Map<String, Object?>? scope}) async {
@@ -98,8 +111,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           32,
         ),
         children: [
-          if (status == null && _error == null)
+          if (_lan)
+            Text(s.projectAgentLan)
+          else if (status == null && _error == null)
             const Center(child: CircularProgressIndicator.adaptive())
+          else if (status == null && _olderComputer(_error))
+            Text(s.projectAgentHostUpdate)
           else if (status == null)
             ErrorNotice(_error!, retry: _read)
           else if (status.lead case final lead?)

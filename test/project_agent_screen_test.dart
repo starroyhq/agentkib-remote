@@ -5,6 +5,7 @@ import 'package:agentkib_remote/conversations/project_agent_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_delegation.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/session_row.dart';
 import 'package:agentkib_remote/ui/settings_row.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -83,6 +84,9 @@ void main() {
       (_) => Access.fromJson({'status': 'approved', 'device': device}),
     );
     when(() => host.catalog).thenReturn(_catalog([]));
+    when(() => client.connection).thenReturn(
+      HostConnection.https(Uri.parse('https://synthetic.example.test')),
+    );
     when(() => controller.host).thenReturn(host);
     when(() => controller.client).thenReturn(client);
     when(() => controller.session).thenReturn(
@@ -200,6 +204,40 @@ void main() {
     expect(find.text('Make Project Agent…'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'asks for a newer AgentKib on a computer from before Project Agents, once',
+    (tester) async {
+      when(() => client.projectAgent('s')).thenAnswer(
+        (_) async => throw const ApiException('not_found', statusCode: 404),
+      );
+      await pump(tester);
+      expect(
+        find.text('Update AgentKib on the computer to use Project Agents.'),
+        findsOneWidget,
+      );
+      expect(find.byType(ErrorNotice), findsNothing);
+      await tester.pump(const Duration(seconds: 12));
+      verify(() => client.projectAgent('s')).called(1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'says why a local network connection offers no Project Agent, without asking',
+    (tester) async {
+      when(
+        () => client.connection,
+      ).thenReturn(HostConnection.lan(Uri.parse('http://192.168.1.20:8787')));
+      await pump(tester);
+      expect(
+        find.textContaining('not available over a local network'),
+        findsOneWidget,
+      );
+      verifyNever(() => client.projectAgent(any()));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'marks a Worker with its Project Agent in lists, and lists a paused one under Needs you',

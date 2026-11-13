@@ -942,6 +942,8 @@
   "projectAgentUnavailable": "この会話はプロジェクト Agent にできません。AgentKib で実行するか、ターミナルを接続してください。",
   "projectAgentNotAllowed": "このデバイスではプロジェクト Agent を設定できません。フルアクセスのデバイスかコンピュータで設定してください。",
   "projectAgentFailed": "完了できませんでした。もう一度お試しください。",
+  "projectAgentLan": "ローカルネットワーク接続ではプロジェクト Agent を利用できません。コンピュータで確認するか、インターネット中継で接続してください。",
+  "projectAgentHostUpdate": "プロジェクト Agent を使うにはコンピュータの AgentKib を更新してください。",
   "delegationPaused": "委任を一時停止中",
   "workerMark": "ワーカー {name}",
   "workerOf": "ワーカー {name} · 委任元 {lead}"

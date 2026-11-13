@@ -942,6 +942,8 @@
   "projectAgentUnavailable": "這個對話不能作為專案 Agent：要由 AgentKib 執行，或在終端裡經外掛連線。",
   "projectAgentNotAllowed": "這台裝置不能設定專案 Agent。請用完全存取的裝置，或在電腦上設定。",
   "projectAgentFailed": "沒能完成，請再試一次。",
+  "projectAgentLan": "區域網路直連時不能使用專案 Agent。請在電腦上查看，或經公網中繼連線。",
+  "projectAgentHostUpdate": "請更新電腦端 AgentKib 後使用專案 Agent。",
   "delegationPaused": "委派已暫停",
   "workerMark": "Worker {name}",
   "workerOf": "Worker {name} · 委派自 {lead}"

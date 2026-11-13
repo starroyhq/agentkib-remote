@@ -942,6 +942,8 @@
   "projectAgentUnavailable": "这个会话不能作为项目 Agent：要由 AgentKib 运行，或在终端里经插件连接。",
   "projectAgentNotAllowed": "这台设备不能设定项目 Agent。请用完全访问的设备，或在电脑上设定。",
   "projectAgentFailed": "没能完成，请再试一次。",
+  "projectAgentLan": "局域网直连时不能使用项目 Agent。请在电脑上查看，或经公网中继连接。",
+  "projectAgentHostUpdate": "请更新电脑端 AgentKib 后使用项目 Agent。",
   "delegationPaused": "委派已暂停",
   "workerMark": "Worker {name}",
   "workerOf": "Worker {name} · 委派自 {lead}"
