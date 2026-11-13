@@ -34,6 +34,7 @@ import 'chat_composer.dart';
 import 'composer_strings.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
+import 'delegation.dart';
 import 'slash_command_menu.dart';
 import 'tool_details.dart';
 import 'conversation_status.dart';
@@ -1035,6 +1036,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     super.dispose();
   }
 
+  /// This conversation as the host's catalog lists it now, if it does.
+  SessionSummary? _catalogEntry() {
+    for (final item in controller.host.catalog?.sessions ?? const []) {
+      if (item.id == widget.session.id) return item;
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.strings,
@@ -1064,6 +1073,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               detail: [
                 agentName(widget.session.agent),
                 if (computer != null && computer.isNotEmpty) computer,
+                // A Project Agent, or a Worker and the Project Agent it
+                // works for, as the catalog reports it now.
+                ?delegationMark(
+                  _catalogEntry()?.orchestration ??
+                      widget.session.orchestration,
+                  s,
+                  catalog: controller.host.catalog,
+                )?.label,
               ].join(' · '),
               actions: (anchor) => [
                 if (access?.files == true)

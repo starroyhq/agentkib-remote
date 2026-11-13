@@ -1,6 +1,7 @@
 "AGENTKIB_PUSH_APPROVAL" = "Awaiting approval";
 "AGENTKIB_PUSH_QUESTION" = "Awaiting answer";
 "AGENTKIB_PUSH_VERIFY" = "Result needs checking";
+"AGENTKIB_PUSH_DELEGATION" = "Delegation paused";
 "AGENTKIB_PUSH_COMPLETED" = "Completed";
 "AGENTKIB_PUSH_FAILED" = "Failed";
 "AGENTKIB_PUSH_OTHER" = "Needs you";

@@ -26,6 +26,7 @@ import '../ui/agent_identity.dart';
 import '../ui/verify_card.dart';
 import 'catalog_folds.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
+import 'delegation.dart';
 import 'photo_picking.dart';
 import 'session_activity.dart';
 import 'session_row_menu.dart';
@@ -315,6 +316,16 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
             ? sessionActivity(item, waiting: waiting)
             : null,
     };
+    // Project Agents and the Workers they direct; a Worker names its Project
+    // Agent as this catalog titles it.
+    final marks = {
+      for (final item in sessions)
+        item.id: delegationMark(
+          item.orchestration,
+          context.strings,
+          catalog: host.catalog,
+        ),
+    };
     // Folded groups are remembered per computer; they start unfolded.
     final folds = ref.watch(catalogFoldsProvider);
     final computer = host.current?.address;
@@ -512,6 +523,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                           worktreeLabel: item.worktree == null
                               ? null
                               : worktreeLabel(item.worktree!, s),
+                          delegation: marks[item.id]?.text,
+                          delegationLabel: marks[item.id]?.label,
+                          delegationLead: marks[item.id]?.lead ?? false,
                           meta: [
                             ?activities[item.id]?.place(s, item),
                             if (item.gitBranch?.isNotEmpty == true)

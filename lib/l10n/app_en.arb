@@ -1735,5 +1735,161 @@
   "loginVerificationExpired": "Verification expired. Enter your username and password again",
   "totpRejected": "The verification code is incorrect or was already used. Enter a new code",
   "accountRestoring": "Restoring sign-in…",
-  "accountRefreshSignInRequired": "The previous refresh could not be confirmed by this account service. Sign in again; paired computers stay saved."
+  "accountRefreshSignInRequired": "The previous refresh could not be confirmed by this account service. Sign in again; paired computers stay saved.",
+  "projectAgent": "Project Agent",
+  "@projectAgent": {
+    "description": "A Claude Code conversation that directs Codex workers (docs/development/ui-terminology.md)."
+  },
+  "projectAgentMenu": "Project Agent…",
+  "@projectAgentMenu": {
+    "description": "Conversation menu row that opens the Project Agent page."
+  },
+  "projectAgentHint": "Lets this conversation open workers (Codex conversations) in the workspaces you allow and give them tasks; their results come back here as reports. By default you answer the workers' approvals and questions.",
+  "@projectAgentHint": {
+    "description": "What making a conversation a Project Agent does."
+  },
+  "projectAgentDesignate": "Make Project Agent",
+  "@projectAgentDesignate": {
+    "description": "Button that makes the conversation a Project Agent."
+  },
+  "projectAgentWorkspaces": "Workspaces workers may use",
+  "@projectAgentWorkspaces": {
+    "description": "Heading of the workspaces a Project Agent may open workers in."
+  },
+  "projectAgentAutoReview": "Let workers use Codex auto-review",
+  "@projectAgentAutoReview": {
+    "description": "Switch: workers may run with Codex's auto-review preset."
+  },
+  "projectAgentDecides": "The Project Agent may decide",
+  "@projectAgentDecides": {
+    "description": "Heading of what the Project Agent may decide for its workers."
+  },
+  "projectAgentApproveFiles": "Workers' file change approvals",
+  "@projectAgentApproveFiles": {
+    "description": "Switch: the Project Agent may decide workers' file change approvals."
+  },
+  "projectAgentApproveCommands": "Workers' approvals to run commands outside the sandbox",
+  "@projectAgentApproveCommands": {
+    "description": "Switch: the Project Agent may decide workers' command approvals."
+  },
+  "projectAgentAnswers": "Workers' questions",
+  "@projectAgentAnswers": {
+    "description": "Switch: the Project Agent may answer workers' questions."
+  },
+  "projectAgentDecidesNote": "Only plain approvals: allow once, or decline. Approvals that ask for network access, more permissions or a rule change still come to you.",
+  "@projectAgentDecidesNote": {
+    "description": "What the Project Agent may and may not approve."
+  },
+  "projectAgentMaxWorkers": "Most workers",
+  "@projectAgentMaxWorkers": {
+    "description": "Limit of workers a Project Agent may open."
+  },
+  "projectAgentMaxAutoTurns": "Most automatic turns in a row",
+  "@projectAgentMaxAutoTurns": {
+    "description": "Limit of turns a Project Agent may be started without the user."
+  },
+  "projectAgentWorkers": "{count, plural, =1{1 worker} other{{count} workers}}",
+  "@projectAgentWorkers": {
+    "description": "How many workers a Project Agent has.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentPendingReports": "{count, plural, =1{1 report waiting} other{{count} reports waiting}}",
+  "@projectAgentPendingReports": {
+    "description": "Reports held for a paused Project Agent.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNone": "No workers yet. Ask this conversation to open one.",
+  "@projectAgentNone": {
+    "description": "A Project Agent without workers."
+  },
+  "projectAgentPause": "Pause delegation",
+  "@projectAgentPause": {
+    "description": "Button that pauses delegation."
+  },
+  "projectAgentResume": "Resume delegation",
+  "@projectAgentResume": {
+    "description": "Button that resumes delegation."
+  },
+  "projectAgentRelease": "Stop being a Project Agent",
+  "@projectAgentRelease": {
+    "description": "Button that ends the Project Agent role."
+  },
+  "projectAgentReleaseConfirm": "Stop being a Project Agent? The workers stay as ordinary conversations.",
+  "@projectAgentReleaseConfirm": {
+    "description": "Confirmation before ending the Project Agent role."
+  },
+  "projectAgentDecided": "Decides for you: {items}",
+  "@projectAgentDecided": {
+    "description": "What a Project Agent decides for the user, listed.",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAgentPausedUser": "Delegation is paused.",
+  "@projectAgentPausedUser": {
+    "description": "Paused by the user."
+  },
+  "projectAgentPausedRestart": "Delegation paused when AgentKib restarted. Resume it, or send this conversation a message, to go on.",
+  "@projectAgentPausedRestart": {
+    "description": "Paused by a restart."
+  },
+  "projectAgentPausedAuthorization": "Delegation paused: the device that set it up has changed access.",
+  "@projectAgentPausedAuthorization": {
+    "description": "Paused over a device's access."
+  },
+  "projectAgentPausedLimit": "Delegation paused at the limit of automatic turns. Send this conversation a message to go on.",
+  "@projectAgentPausedLimit": {
+    "description": "Paused at the turn limit."
+  },
+  "projectAgentPausedUndelivered": "Delegation paused: a report could not be delivered.",
+  "@projectAgentPausedUndelivered": {
+    "description": "Paused over an undelivered report."
+  },
+  "projectAgentUnavailable": "This conversation cannot be a Project Agent. AgentKib must run it, or its terminal must be connected.",
+  "@projectAgentUnavailable": {
+    "description": "A conversation that cannot lead."
+  },
+  "projectAgentNotAllowed": "This device cannot set up a Project Agent. Use a device with full access, or the computer.",
+  "@projectAgentNotAllowed": {
+    "description": "A device without the access to set one up."
+  },
+  "projectAgentFailed": "Couldn't do that. Try again.",
+  "@projectAgentFailed": {
+    "description": "A Project Agent request failed."
+  },
+  "delegationPaused": "Delegation paused",
+  "@delegationPaused": {
+    "description": "A Project Agent paused until the user looks at it."
+  },
+  "workerMark": "Worker {name}",
+  "@workerMark": {
+    "description": "A worker's mark in lists.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workerOf": "Worker {name} · Delegated by {lead}",
+  "@workerOf": {
+    "description": "A worker and the Project Agent it works for.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "lead": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -25,6 +25,9 @@ class SessionRow extends StatelessWidget {
     this.worktreeName,
     this.worktreeDeleted = false,
     this.worktreeLabel,
+    this.delegation,
+    this.delegationLabel,
+    this.delegationLead = false,
   });
   final String title;
 
@@ -59,6 +62,17 @@ class SessionRow extends StatelessWidget {
   /// The worktree mark's tooltip and accessible name; the status is spelled
   /// out here, never conveyed by colour alone.
   final String? worktreeLabel;
+
+  /// A Project Agent, or a Worker one directs: the mark's short text, shown
+  /// before the meta line. Null for other conversations.
+  final String? delegation;
+
+  /// The delegation mark's tooltip and accessible name, such as the Project
+  /// Agent a Worker works for.
+  final String? delegationLabel;
+
+  /// Whether [delegation] marks a Project Agent rather than a Worker.
+  final bool delegationLead;
 
   /// Separator indent of an `AppGroup` of these rows: the text's start.
   static const double textInset = 16 + 32 + 12;
@@ -137,7 +151,8 @@ class SessionRow extends StatelessWidget {
                         ),
                       if (meta != null ||
                           percent != null ||
-                          worktreeName != null)
+                          worktreeName != null ||
+                          delegation != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 5),
                           child: Wrap(
@@ -145,6 +160,12 @@ class SessionRow extends StatelessWidget {
                             runSpacing: 2,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
+                              if (delegation != null)
+                                _DelegationMark(
+                                  text: delegation!,
+                                  label: delegationLabel,
+                                  lead: delegationLead,
+                                ),
                               if (worktreeName != null)
                                 _WorktreeMark(
                                   name: worktreeName!,
@@ -215,6 +236,44 @@ class _WorktreeMark extends StatelessWidget {
     );
     return Semantics(
       label: label ?? name,
+      excludeSemantics: true,
+      child: label == null ? mark : Tooltip(message: label!, child: mark),
+    );
+  }
+}
+
+/// A Project Agent, or a Worker one directs: a small mark and a short text,
+/// with the fuller [label] read by screen readers and shown on hover.
+class _DelegationMark extends StatelessWidget {
+  const _DelegationMark({required this.text, required this.lead, this.label});
+  final String text;
+  final String? label;
+  final bool lead;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = AppColors.of(context).textSecondary;
+    final mark = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          lead ? Icons.hub_outlined : Icons.subdirectory_arrow_right,
+          size: AppIconSize.tiny,
+          color: color,
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.meta.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+    return Semantics(
+      label: label ?? text,
       excludeSemantics: true,
       child: label == null ? mark : Tooltip(message: label!, child: mark),
     );

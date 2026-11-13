@@ -27,7 +27,7 @@ final class NotificationService: UNNotificationServiceExtension {
     content.title = message.title ?? text("AGENTKIB_PUSH_UNTITLED")
     content.subtitle = message.computer ?? ""
     content.body = text(
-      ["approval", "question", "verify", "completed", "failed"].contains(message.kind)
+      ["approval", "question", "verify", "delegation", "completed", "failed"].contains(message.kind)
         ? "AGENTKIB_PUSH_\(message.kind.uppercased())" : "AGENTKIB_PUSH_OTHER")
     content.threadIdentifier = message.ref
     // The envelope is not kept; a tap opens the session on that computer.

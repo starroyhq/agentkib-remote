@@ -325,6 +325,93 @@ class SessionSummary extends WireModel {
 
   /// 会话运行所在的链接 git 工作树；旧 host 不带该字段时返回 null。
   CatalogWorktree? get worktree => object('worktree', CatalogWorktree.fromJson);
+
+  /// A Project Agent, or a Worker one directs. Null for other conversations
+  /// and from computers before it.
+  SessionOrchestration? get orchestration =>
+      object('orchestration', SessionOrchestration.fromJson);
+}
+
+/// A conversation's part in delegation: a Project Agent (a Claude Code
+/// conversation that directs Codex workers) or one of its Workers. For
+/// display; what may be done follows the computer's answers.
+class SessionOrchestration extends WireModel {
+  SessionOrchestration.fromJson(super.value);
+  String get role => string('role');
+  bool get isLead => role == 'lead';
+  bool get isWorker => role == 'worker';
+
+  /// A Project Agent's workers.
+  int get workers => optionalInt('workers') ?? 0;
+  bool get paused => flag('paused');
+
+  /// Why delegation is paused, such as `auto-turn-limit`.
+  String? get reason => optionalString('reason');
+
+  /// Reports on their way into the Project Agent's next turn.
+  int get reports => optionalInt('reports') ?? 0;
+
+  /// A Worker's Project Agent.
+  String? get leadId => optionalString('leadId');
+
+  /// A Worker's name.
+  String? get name => optionalString('name');
+
+  /// Paused until the person looks at it: at the limit of automatic turns,
+  /// with a report's delivery unknown, or after the computer restarted. A
+  /// pause the person chose is not one.
+  bool get needsPerson =>
+      isLead &&
+      paused &&
+      const {
+        'auto-turn-limit',
+        'report-undelivered',
+        'restart-confirmation-required',
+      }.contains(reason);
+}
+
+/// What a Project Agent may use and decide for its workers.
+class ProjectAgentScope extends WireModel {
+  ProjectAgentScope.fromJson(super.value);
+  List<String> get workspaceIds => strings('workspaceIds');
+  List<String> get policies => strings('policies');
+  int get maxLanes => optionalInt('maxLanes') ?? 4;
+  int get maxAutoTurns => optionalInt('maxAutoTurns') ?? 25;
+
+  /// `file-change` and `command`: approvals it may decide.
+  List<String> get approvals => strings('approvals');
+  bool get answers => flag('answers');
+}
+
+class ProjectAgentWorker extends WireModel {
+  ProjectAgentWorker.fromJson(super.value);
+  String get name => string('name');
+  String get sessionId => string('sessionId');
+  String get status => string('status', 'unavailable');
+  String? get title => optionalString('title');
+  DateTime? get lastReportAt => dateValue(json['lastReportAt']);
+}
+
+class ProjectAgent extends WireModel {
+  ProjectAgent.fromJson(super.value);
+  String get sessionId => string('sessionId');
+  bool get paused => flag('paused');
+  String? get reason => optionalString('reason');
+  ProjectAgentScope get scope =>
+      object('scope', ProjectAgentScope.fromJson) ??
+      ProjectAgentScope.fromJson(const {});
+  int get pendingReports => optionalInt('pendingReports') ?? 0;
+  List<ProjectAgentWorker> get workers =>
+      list('workers', (v) => ProjectAgentWorker.fromJson(jsonObject(v)));
+}
+
+/// `GET /managed/project-agent`: the Project Agent a conversation is, or
+/// null, and whether it could be one. Older computers do not say; it is
+/// then offered.
+class ProjectAgentStatus extends WireModel {
+  ProjectAgentStatus.fromJson(super.value);
+  ProjectAgent? get lead => object('lead', ProjectAgent.fromJson);
+  bool get capable => json['capable'] != false;
 }
 
 /// The catalog's view of a conversation's execution: its status, such as

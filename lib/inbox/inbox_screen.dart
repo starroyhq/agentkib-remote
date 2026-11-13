@@ -15,6 +15,7 @@ import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/tokens.dart';
 import 'inbox_controller.dart';
+import 'inbox_delegation.dart';
 import 'inbox_items.dart';
 import 'inbox_running.dart';
 import 'inbox_review.dart';
@@ -106,6 +107,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             currentComputerSection(host)
           else if (connected) ...[
             InboxItems(inbox: inbox),
+            InboxDelegation(catalog: host.catalog),
             InboxReview(
               repository: reading,
               running: {
