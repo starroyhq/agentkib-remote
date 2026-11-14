@@ -1738,13 +1738,13 @@
   "accountRefreshSignInRequired": "The previous refresh could not be confirmed by this account service. Sign in again; paired computers stay saved.",
   "projectAgent": "Project Agent",
   "@projectAgent": {
-    "description": "A Claude Code conversation that directs Codex workers (docs/development/ui-terminology.md)."
+    "description": "A Claude Code or Codex conversation that directs Codex or DeepSeek Harness workers (docs/development/ui-terminology.md)."
   },
   "projectAgentMenu": "Project Agent…",
   "@projectAgentMenu": {
     "description": "Conversation menu row that opens the Project Agent page."
   },
-  "projectAgentHint": "Lets this conversation open workers (Codex conversations) in the workspaces you allow and give them tasks; their results come back here as reports. By default you answer the workers' approvals and questions.",
+  "projectAgentHint": "Lets this conversation open workers (Codex or DeepSeek Harness conversations) in the workspaces you allow and give them tasks; their results come back here as reports. By default you answer the workers' approvals and questions.",
   "@projectAgentHint": {
     "description": "What making a conversation a Project Agent does."
   },

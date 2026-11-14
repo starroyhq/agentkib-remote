@@ -915,7 +915,7 @@
   "accountRefreshSignInRequired": "このアカウントサービスでは前回の更新結果を確認できません。再度ログインしてください。ペアリング済みのコンピュータは保持されます。",
   "projectAgent": "プロジェクト Agent",
   "projectAgentMenu": "プロジェクト Agent…",
-  "projectAgentHint": "この会話が、許可したワークスペースでワーカー（Codex の会話）を開いてタスクを任せ、その結果を報告として受け取ります。ワーカーの承認と質問への回答は、既定ではあなたが行います。",
+  "projectAgentHint": "この会話が、許可したワークスペースでワーカー（Codex または DeepSeek Harness の会話）を開いてタスクを任せ、その結果を報告として受け取ります。ワーカーの承認と質問への回答は、既定ではあなたが行います。",
   "projectAgentDesignate": "プロジェクト Agent にする",
   "projectAgentWorkspaces": "ワーカーが使えるワークスペース",
   "projectAgentAutoReview": "ワーカーに Codex の自動レビューを許可",
