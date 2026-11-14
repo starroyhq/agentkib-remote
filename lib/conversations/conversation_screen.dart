@@ -162,7 +162,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     stateStore = ref.read(conversationStateProvider);
-    controller = stateStore.acquire(widget.session);
+    // The conversation this one replaces may still be on screen. Its page
+    // hears that its stream closed after this frame, not while this page is
+    // being built.
+    controller = stateStore.acquire(widget.session, exclusive: false);
     _reviewTarget = widget.reviewState;
     if (widget.reviewState != null) controller.readingPosition.reset();
     _reading = ref.read(readStateProvider);
@@ -197,6 +200,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      stateStore.releaseOthers(controller);
       _restoreReading(initial: true);
       // The queue's length shows in the "More" menu; the capabilities it
       // depends on arrive with the conversation.
@@ -1071,16 +1075,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               title: title,
               actionsKey: const ValueKey('conversation-actions'),
               detail: [
-                agentName(widget.session.agent),
-                if (computer != null && computer.isNotEmpty) computer,
                 // A Project Agent, or a Worker and the Project Agent it
-                // works for, as the catalog reports it now.
+                // works for, as the catalog reports it now. It comes first:
+                // the line is one line, cut short on a phone.
                 ?delegationMark(
                   _catalogEntry()?.orchestration ??
                       widget.session.orchestration,
                   s,
                   catalog: controller.host.catalog,
                 )?.label,
+                agentName(widget.session.agent),
+                if (computer != null && computer.isNotEmpty) computer,
               ].join(' · '),
               actions: (anchor) => [
                 if (access?.files == true)

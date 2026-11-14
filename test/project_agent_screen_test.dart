@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/delegation.dart';
@@ -11,6 +13,7 @@ import 'package:agentkib_remote/ui/settings_row.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _Host extends Mock implements HostRepository {}
@@ -238,6 +241,58 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets("opens a Worker in place of the Project Agent's conversation", (
+    tester,
+  ) async {
+    when(() => client.projectAgent('s')).thenAnswer(
+      (_) async =>
+          ProjectAgentStatus.fromJson({'lead': _lead, 'capable': true}),
+    );
+    final router = GoRouter(
+      initialLocation: '/list',
+      routes: [
+        GoRoute(path: '/list', builder: (_, _) => const Text('list')),
+        GoRoute(
+          path: '/conversation/:id',
+          builder: (_, state) => Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProjectAgentScreen(controller: controller),
+                ),
+              ),
+              child: Text('conversation ${state.pathParameters['id']}'),
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        routerConfig: router,
+      ),
+    );
+    unawaited(router.push('/conversation/s'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('conversation s'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('api'));
+    await tester.pumpAndSettle();
+    // One conversation is on screen at a time: the Worker's took the place of
+    // the Project Agent's, and of this page over it.
+    expect(find.text('conversation codex-1'), findsOneWidget);
+    expect(find.byType(ProjectAgentScreen), findsNothing);
+    expect(find.text('conversation s', skipOffstage: false), findsNothing);
+    // Back leads to where the Project Agent's conversation was opened from.
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('list'), findsOneWidget);
+    expect(find.text('conversation codex-1'), findsNothing);
+  });
 
   testWidgets(
     'marks a Worker with its Project Agent in lists, and lists a paused one under Needs you',

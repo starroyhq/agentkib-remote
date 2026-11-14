@@ -60,7 +60,10 @@ class _Store extends ConversationStateStore {
   final _Controller controller;
 
   @override
-  ConversationController acquire(SessionSummary session) => controller;
+  ConversationController acquire(
+    SessionSummary session, {
+    bool exclusive = true,
+  }) => controller;
 
   @override
   void release(ConversationController controller) => controller.suspend();

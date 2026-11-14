@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/popover_menu.dart';
@@ -373,6 +376,37 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'a conversation opened over one still on screen takes the stream after the frame',
+    (tester) async {
+      await open(tester);
+      final under = tester.element(find.byType(ConversationScreen));
+      final first = ProviderScope.containerOf(
+        under,
+      ).read(conversationStateProvider).acquire(testSession());
+      expect(first.suspended, isFalse);
+      unawaited(
+        Navigator.of(under).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ConversationScreen(
+              session: SessionSummary.fromJson({
+                ...testSession().json,
+                'id': 'session-over',
+              }),
+            ),
+          ),
+        ),
+      );
+      // The page under it is still mounted while the new one is built: told
+      // then that its stream closed, it would rebuild during that build.
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(first.suspended, isTrue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('menus explain what the computer has not granted', (
     tester,

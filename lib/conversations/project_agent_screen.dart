@@ -291,7 +291,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                     displayTime(context, at.toIso8601String()),
                 ].join(' · '),
                 chevron: true,
-                onTap: () => context.push(
+                // In place of this conversation and its page: one
+                // conversation is on screen at a time and owns the stream.
+                onTap: () => context.pushReplacement(
                   '/conversation/${Uri.encodeComponent(worker.sessionId)}',
                 ),
               ),
