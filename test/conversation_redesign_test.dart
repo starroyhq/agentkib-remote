@@ -110,6 +110,7 @@ void main() {
     double textScale = 1,
     String? firstMessage,
     bool ready = true,
+    String agent = 'codex',
   }) async {
     host = HostRepository(
       MemorySecrets(),
@@ -146,7 +147,7 @@ void main() {
             child: child!,
           ),
           home: ConversationScreen(
-            session: testSession(),
+            session: testSession(agent: agent),
             firstMessage: firstMessage,
           ),
         ),
@@ -355,6 +356,17 @@ void main() {
     tester,
   ) async {
     await open(tester);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a DeepSeek Harness conversation offers to be one too', (
+    tester,
+  ) async {
+    await open(tester, agent: 'deepseek-harness');
     await tester.tap(find.byKey(const ValueKey('conversation-controls')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
