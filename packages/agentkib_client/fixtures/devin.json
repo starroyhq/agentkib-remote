@@ -223,5 +223,20 @@
         }
       ]
     }
+  },
+  "subagents": {
+    "version": 1,
+    "sessionId": "s1",
+    "truncated": false,
+    "agents": [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "Find where the config is read",
+        "agent": "devin",
+        "status": "unknown",
+        "updatedAt": "2026-11-15T10:00:00.000Z",
+        "readable": true
+      }
+    ]
   }
 }
