@@ -180,6 +180,129 @@ void main() {
     },
   );
 
+  testWidgets(
+    "stops a worker's turn, lets a worker go, and changes the settings",
+    (tester) async {
+      final running = {
+        ..._lead,
+        'workers': [
+          {
+            'name': 'api',
+            'sessionId': 'codex-1',
+            'status': 'running',
+            'stopEnabled': true,
+            'title': 'Fix login',
+            'lastReportAt': null,
+          },
+        ],
+      };
+      final answer = ProjectAgentStatus.fromJson({
+        'lead': running,
+        'capable': true,
+      });
+      when(() => client.projectAgent('s')).thenAnswer((_) async => answer);
+      when(
+        () => client.manageProjectAgent(
+          's',
+          any(),
+          scope: any(named: 'scope'),
+          worker: any(named: 'worker'),
+        ),
+      ).thenAnswer((_) async => answer);
+      await pump(tester);
+      final actions = find.byKey(const ValueKey('worker-actions-codex-1'));
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stop'));
+      await tester.pumpAndSettle();
+      verify(
+        () => client.manageProjectAgent('s', 'stop-worker', worker: 'codex-1'),
+      ).called(1);
+      // Letting one go asks first, and says what stays.
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Its conversation stays'), findsOneWidget);
+      await tester.tap(find.text('Remove').last);
+      await tester.pumpAndSettle();
+      verify(
+        () =>
+            client.manageProjectAgent('s', 'remove-worker', worker: 'codex-1'),
+      ).called(1);
+      // Its settings: the setup form again, with what it may do now.
+      final edit = find.byKey(const ValueKey('project-agent-edit'));
+      await tester.scrollUntilVisible(
+        edit,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Save');
+      await tester.scrollUntilVisible(
+        save,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final scope =
+          verify(
+                () => client.manageProjectAgent(
+                  's',
+                  'update',
+                  scope: captureAny(named: 'scope'),
+                ),
+              ).captured.single
+              as Map<String, Object?>;
+      expect(scope, {
+        'workspaceIds': ['w1'],
+        'policies': ['workspace-write-on-request'],
+        'maxLanes': 4,
+        'maxAutoTurns': 25,
+        'approvals': ['command'],
+        'answers': false,
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('offers a device only what it may do with a worker', (
+    tester,
+  ) async {
+    // It may stop a turn but neither let a worker go nor change the settings.
+    device = {
+      'id': 'phone',
+      'name': 'Phone',
+      'accessMode': 'full',
+      'send': true,
+    };
+    when(() => client.projectAgent('s')).thenAnswer(
+      (_) async => ProjectAgentStatus.fromJson({
+        'lead': {
+          ..._lead,
+          'workers': [
+            {
+              'name': 'api',
+              'sessionId': 'codex-1',
+              'status': 'idle',
+              'stopEnabled': false,
+              'title': null,
+              'lastReportAt': null,
+            },
+          ],
+        },
+        'capable': true,
+      }),
+    );
+    await pump(tester);
+    // An idle worker has no turn to stop, and nothing else is this device's.
+    expect(find.byKey(const ValueKey('worker-actions-codex-1')), findsNothing);
+    expect(find.byKey(const ValueKey('project-agent-edit')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('shows a device without full access the state, and no controls', (
     tester,
   ) async {
@@ -192,6 +315,8 @@ void main() {
     expect(find.text('1 worker'), findsOneWidget);
     expect(find.text('Pause delegation'), findsNothing);
     expect(find.text('Stop being a Project Agent'), findsNothing);
+    expect(find.byKey(const ValueKey('worker-actions-codex-1')), findsNothing);
+    expect(find.byKey(const ValueKey('project-agent-edit')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
