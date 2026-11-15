@@ -362,6 +362,17 @@
     "description": "Why the computer will not take this now: reason `session-archived`."
   },
   "reasonSessionBusy": "This operation requires an idle conversation. Wait for the current turn to finish",
+  "devinPermissionAcceptEdits": "Accept edits",
+  "devinPermissionAuto": "Read-only auto",
+  "devinPermissionSmart": "Smart",
+  "devinPermissionDangerous": "Approve all",
+  "reasonDevinLoginRequired": "Devin CLI is not logged in (Devin Desktop's login is not shared with the CLI). Run devin auth login once on the computer, then send again",
+  "reasonDevinWorkspaceUntrusted": "Devin does not trust this workspace yet. On the computer, run devin once in this folder and choose to trust it, then send again",
+  "reasonDevinCliUnavailable": "Devin CLI was not found on the computer. Install Devin CLI or Devin Desktop to continue",
+  "reasonDevinRunFailed": "Devin could not finish this turn. Try again later, or run devin on the computer to see why",
+  "reasonDevinSessionNotFound": "Devin finished the turn, but the session it saved was not found",
+  "reasonSessionOpenElsewhere": "This conversation is open in Devin Desktop or a terminal on the computer. Close it there, then send from here",
+  "reasonAttachmentsUnsupported": "Devin takes only text from here, without images or files",
   "@reasonSessionBusy": {
     "description": "Why the computer will not take this now: reason `session-busy`."
   },

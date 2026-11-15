@@ -25,7 +25,9 @@ extension AdvancedText on AppLocalizations {
     'codex-follower' || 'claude-follower' => executionModeFollower,
     'codex-managed' ||
     'claude-managed' ||
-    'acp-managed' => executionModeManaged,
+    'acp-managed' ||
+    // AgentKib runs each Devin turn with `devin -p`.
+    'devin-print' => executionModeManaged,
     'managed-resume' => executionModeResume,
     _ => mode,
   };

@@ -179,6 +179,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           effort: values.effort,
           permissionMode: values.permission,
           agentPreset: values.preset,
+          // Devin starts a session with its first message; it is not sent again.
+          prompt: values.agent == 'devin' ? values.message.trim() : null,
         ),
       );
       if (!mounted || host.generation != epoch) return;
@@ -200,7 +202,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       final message = values.message.trim();
       context.push(
         '/conversation/${Uri.encodeComponent(session.id)}',
-        extra: message.isEmpty && values.images.isEmpty
+        extra:
+            values.agent == 'devin' || message.isEmpty && values.images.isEmpty
             ? session
             : ConversationLaunch(
                 session,
@@ -610,7 +613,14 @@ String _createUnavailable(AppLocalizations s, String agent, String? reason) {
 }
 
 class _CreateSheetState extends State<_CreateSheet> {
-  static const _agents = ['codex', 'claude-code', 'deepseek-harness'];
+  static const _agents = ['codex', 'claude-code', 'deepseek-harness', 'devin'];
+  // Devin CLI's own modes, each for a whole turn: it cannot ask mid-turn.
+  static const _devinPermissions = [
+    'accept-edits',
+    'auto',
+    'smart',
+    'dangerous',
+  ];
   String agent = 'codex';
   String? workspace, model, effort, permission, preset;
   bool advanced = false;
@@ -710,9 +720,18 @@ class _CreateSheetState extends State<_CreateSheet> {
       final efforts =
           options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
           const <String>[];
+      final devin = agent == 'devin';
       final permissions = (options?.permissionModes ?? const <NamedOption>[])
-          .where((v) => {'default', 'plan', 'acceptEdits'}.contains(v.id))
+          .where(
+            (v) =>
+                (devin
+                        ? _devinPermissions
+                        : const ['default', 'plan', 'acceptEdits'])
+                    .contains(v.id),
+          )
           .toList();
+      String permissionName(NamedOption v) =>
+          devin ? s.devinPermissionName(v.id) : v.name;
       // A preset DSH could not load cannot be chosen.
       final presets = (options?.agentPresets ?? const <AgentPreset>[])
           .where((v) => v.broken == null)
@@ -724,7 +743,10 @@ class _CreateSheetState extends State<_CreateSheet> {
               model!,
         if (effort != null) s.effortLabel(effort!),
         if (permission != null)
-          permissions.where((v) => v.id == permission).firstOrNull?.name ??
+          permissions
+                  .where((v) => v.id == permission)
+                  .map(permissionName)
+                  .firstOrNull ??
               permission!,
       ];
       return AppSheetPage(
@@ -900,7 +922,9 @@ class _CreateSheetState extends State<_CreateSheet> {
                       focusedBorder: InputBorder.none,
                     ),
                   ),
-                  if (widget.host.access?.device?.attachments == true)
+                  // Devin takes text only; its sessions get no attachments.
+                  if (widget.host.access?.device?.attachments == true &&
+                      agent != 'devin')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: _ChosenImages(
@@ -972,7 +996,7 @@ class _CreateSheetState extends State<_CreateSheet> {
                       value: permission ?? '',
                       choices: {
                         '': s.inherit,
-                        for (final v in permissions) v.id: v.name,
+                        for (final v in permissions) v.id: permissionName(v),
                       },
                       onChanged: (v) =>
                           setState(() => permission = v.isEmpty ? null : v),

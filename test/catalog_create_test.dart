@@ -96,6 +96,7 @@ class _CreateClient extends FakeHostClient {
     String? effort,
     String? permissionMode,
     String? agentPreset,
+    String? prompt,
     int? expectedRevision,
     bool? handoffConfirmed,
     String? handoffFingerprint,
@@ -106,6 +107,7 @@ class _CreateClient extends FakeHostClient {
       'workspaceId': workspaceId,
       'model': model,
       'agentPreset': agentPreset,
+      'prompt': ?prompt,
     });
     created = true;
     createdAgent = agent;
@@ -185,6 +187,43 @@ void main() {
       client.readyFor('new-session');
       await tester.pumpAndSettle();
       expect(client.sends, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a new Devin conversation starts with its first message, sent once',
+    (tester) async {
+      final client = await _openCreateSheet(tester);
+      await tester.tap(find.text('Devin'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Fix the build',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(client.creates, [
+        {
+          'operation': 'create',
+          'agent': 'devin',
+          'workspaceId': 'workspace-test',
+          'model': null,
+          'agentPreset': null,
+          'prompt': 'Fix the build',
+        },
+      ]);
+      final screen = tester.widget<ConversationScreen>(
+        find.byType(ConversationScreen),
+      );
+      expect(screen.session.agent, 'devin');
+      // The message went with the create; it is not sent again.
+      expect(screen.firstMessage, anyOf(isNull, isEmpty));
+      client.readyFor('new-session');
+      await tester.pumpAndSettle();
+      expect(client.sends, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

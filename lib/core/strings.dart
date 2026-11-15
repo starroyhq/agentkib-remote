@@ -28,6 +28,16 @@ extension AppValueText on AppLocalizations {
     };
   }
 
+  /// Devin CLI's own name for permission mode [id], as AgentKib's composer
+  /// shows it; a mode the app does not know is shown as it is.
+  String devinPermissionName(String id) => switch (id) {
+    'accept-edits' => devinPermissionAcceptEdits,
+    'auto' => devinPermissionAuto,
+    'smart' => devinPermissionSmart,
+    'dangerous' => devinPermissionDangerous,
+    _ => id,
+  };
+
   /// What the computer means by reason [code], as the Web client explains it,
   /// or null for a code without its own explanation. Claude Code's stop codes
   /// may carry `: <detail>` after the code; the explanation covers the code.
@@ -80,6 +90,14 @@ extension AppValueText on AppLocalizations {
       'session-already-managed' => reasonSessionAlreadyManaged,
       'session-archived' => reasonSessionArchived,
       'session-busy' => reasonSessionBusy,
+      // Devin CLI's own refusals; AgentKib does not work around them.
+      'devin-login-required' => reasonDevinLoginRequired,
+      'devin-workspace-untrusted' => reasonDevinWorkspaceUntrusted,
+      'devin-cli-unavailable' => reasonDevinCliUnavailable,
+      'devin-run-failed' => reasonDevinRunFailed,
+      'devin-session-not-found' => reasonDevinSessionNotFound,
+      'session-open-elsewhere' => reasonSessionOpenElsewhere,
+      'attachments-unsupported' => reasonAttachmentsUnsupported,
       'session-compacting' => reasonSessionCompacting,
       'session-directory-missing' => reasonSessionDirectoryMissing,
       'session-not-archived' => reasonSessionNotArchived,

@@ -475,7 +475,11 @@ class _UnavailableActionsState extends State<_UnavailableActions> {
 /// A draft sends only writable fields the user actually changed. Claude's
 /// empty effort means inherit (null); Codex has no equivalent wire operation.
 class AdvancedSettingsDraft {
-  AdvancedSettingsDraft(this.settings, {required this.claude}) {
+  AdvancedSettingsDraft(
+    this.settings, {
+    required this.claude,
+    this.devin = false,
+  }) {
     final selected = settings.selected;
     final current = settings.current;
     model = selected?.modelId ?? current.modelId ?? '';
@@ -493,6 +497,14 @@ class AdvancedSettingsDraft {
   }
   final SessionSettings settings;
   final bool claude;
+  // Devin's settings are a model and one of its own permission modes.
+  final bool devin;
+  static const devinPermissions = [
+    'accept-edits',
+    'auto',
+    'smart',
+    'dangerous',
+  ];
   late String model, effort, mode, policy, tier, permission;
   final edited = <String>{};
   bool writable(String key) => settings.writable[key]?.available == true;
@@ -519,24 +531,27 @@ class AdvancedSettingsDraft {
         (claude || effort.isNotEmpty))
       'effort': effort.isEmpty ? null : effort,
     if (!claude &&
+        !devin &&
         edited.contains('mode') &&
         writable('mode') &&
         mode.isNotEmpty)
       'mode': mode,
     if (!claude &&
+        !devin &&
         edited.contains('policy') &&
         writable('policy') &&
         policy.isNotEmpty)
       'policyId': policy,
     if (!claude &&
+        !devin &&
         edited.contains('serviceTier') &&
         writable('serviceTier') &&
         tier.isNotEmpty)
       'serviceTierId': tier,
-    if (claude &&
-        edited.contains('permissionMode') &&
+    if (edited.contains('permissionMode') &&
         writable('permissionMode') &&
-        {'default', 'plan', 'acceptEdits'}.contains(permission))
+        (claude && {'default', 'plan', 'acceptEdits'}.contains(permission) ||
+            devin && devinPermissions.contains(permission)))
       'permissionMode': permission,
   };
 }
@@ -561,6 +576,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   late AdvancedSettingsDraft draft = AdvancedSettingsDraft(
     widget.initial,
     claude: c.session.agent == 'claude-code',
+    devin: c.session.agent == 'devin',
   );
   bool loading = false;
   Object? error;
@@ -907,7 +923,24 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               const SizedBox(height: 14),
               AppGroup(
                 children: [
-                  if (draft.claude)
+                  if (draft.devin)
+                    _select(
+                      'permissionMode',
+                      s.permission,
+                      draft.permission,
+                      [
+                        for (final v in options.permissionModes)
+                          if (AdvancedSettingsDraft.devinPermissions.contains(
+                            v.id,
+                          ))
+                            NamedOption.fromJson({
+                              'id': v.id,
+                              'name': s.devinPermissionName(v.id),
+                            }),
+                      ],
+                      (v) => draft.permission = v,
+                    )
+                  else if (draft.claude)
                     _select(
                       'permissionMode',
                       s.permission,

@@ -1915,7 +1915,12 @@ class AgentKibClient {
 
   /// Agents whose sessions the host controls through the managed routes. What
   /// each session may do still comes from the capabilities the host reports.
-  static const controlledAgents = {'codex', 'claude-code', 'deepseek-harness'};
+  static const controlledAgents = {
+    'codex',
+    'claude-code',
+    'deepseek-harness',
+    'devin',
+  };
   String _agent(String agent) {
     if (!controlledAgents.contains(agent)) {
       throw const ApiException(
@@ -2104,6 +2109,8 @@ class AgentKibClient {
     String? effort,
     String? permissionMode,
     String? agentPreset,
+    // Devin starts a session with its first message, so the create carries it.
+    String? prompt,
     int? expectedRevision,
     bool? handoffConfirmed,
     String? handoffFingerprint,
@@ -2129,6 +2136,14 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
+    if (operation == 'create' &&
+        agent == 'devin' &&
+        (prompt == null || prompt.trim().isEmpty)) {
+      throw const ApiException(
+        'missing_prompt',
+        controlOutcome: 'not-dispatched',
+      );
+    }
     if (operation == 'adopt' &&
         (handoffConfirmed != true ||
             agent == 'claude-code' &&
@@ -2148,6 +2163,7 @@ class AgentKibClient {
       'effort': ?effort,
       'permissionMode': ?permissionMode,
       'agentPreset': ?agentPreset,
+      'prompt': ?prompt,
       'expectedRevision': ?expectedRevision,
       'handoffConfirmed': ?handoffConfirmed,
       'handoffFingerprint': ?handoffFingerprint,
