@@ -8,14 +8,15 @@ import '../core/strings.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
+import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 
-/// A Claude Code conversation as a Project Agent: its workers, and pausing,
-/// resuming or ending it; or setting it up. The computer decides what this
-/// device may do; the page offers only that (AgentKib's
-/// docs/agents/project-agent.md).
+/// A conversation as a Project Agent: its workers, stopping one's turn or
+/// letting one go, and changing its settings, pausing, resuming or ending it;
+/// or setting it up. The computer decides what this device may do; the page
+/// offers only that (AgentKib's docs/agents/project-agent.md).
 class ProjectAgentScreen extends StatefulWidget {
   const ProjectAgentScreen({super.key, required this.controller});
   final ConversationController controller;
@@ -75,11 +76,21 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       error.code == 'not_found';
 
   /// Runs one change; a refusal stays on the page with the computer's reason.
-  Future<bool> _run(String operation, {Map<String, Object?>? scope}) async {
+  /// [worker] is the session of the worker a change is about.
+  Future<bool> _run(
+    String operation, {
+    Map<String, Object?>? scope,
+    String? worker,
+  }) async {
     setState(() => _busy = true);
     final status = await perform(
       context,
-      () => c.client.manageProjectAgent(c.session.id, operation, scope: scope),
+      () => c.client.manageProjectAgent(
+        c.session.id,
+        operation,
+        scope: scope,
+        worker: worker,
+      ),
     );
     if (!mounted) return false;
     setState(() {
@@ -120,7 +131,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           else if (status == null)
             ErrorNotice(_error!, retry: _read)
           else if (status.lead case final lead?)
-            ..._lead(context, lead)
+            ...(_form == null ? _lead(context, lead) : _formView(_form!))
           else
             ..._setUp(context, status),
         ],
@@ -147,6 +158,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         ),
       ];
     }
+    return _formView(form);
+  }
+
+  /// Setting one up, or changing the settings of the one there is: what it
+  /// may use and decide.
+  List<Widget> _formView(_Form form) {
+    final s = context.strings;
     final workspaces = c.host.catalog?.workspaces ?? const <WorkspaceSummary>[];
     final approve = _device?.approve == true;
     return [
@@ -218,11 +236,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         onPressed: _busy || form.workspaces.isEmpty
             ? null
             : () async {
-                if (await _run('designate', scope: form.scope()) && mounted) {
+                final operation = form.update ? 'update' : 'designate';
+                if (await _run(operation, scope: form.scope()) && mounted) {
                   setState(() => _form = null);
                 }
               },
-        child: Text(s.projectAgentDesignate),
+        child: Text(form.update ? s.save : s.projectAgentDesignate),
       ),
       TextButton(
         onPressed: () => setState(() => _form = null),
@@ -247,7 +266,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       'report-undelivered' => s.projectAgentPausedUndelivered,
       _ => s.projectAgentPausedUser,
     };
-    // Resuming answers for all the Project Agent then does, as setting it up.
+    // Resuming answers for all the Project Agent then does, as setting it up;
+    // so does changing its settings.
     final mayResume =
         _mayLead && (lead.scope.approvals.isEmpty || _device!.approve);
     final mayPause = _full && _device!.send;
@@ -291,6 +311,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                     displayTime(context, at.toIso8601String()),
                 ].join(' · '),
                 chevron: true,
+                trailing: _workerActions(
+                  worker,
+                  // Stopping a turn is a stop like any other; letting a
+                  // worker go is as ending the Project Agent is.
+                  mayStop: mayPause,
+                  mayRemove: mayRelease,
+                ),
                 // In place of this conversation and its page: one
                 // conversation is on screen at a time and owns the stream.
                 onTap: () => context.pushReplacement(
@@ -306,6 +333,14 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               ? null
               : () => _run(lead.paused ? 'resume' : 'pause'),
           child: Text(lead.paused ? s.projectAgentResume : s.projectAgentPause),
+        ),
+      if (mayResume)
+        OutlinedButton(
+          key: const ValueKey('project-agent-edit'),
+          onPressed: _busy
+              ? null
+              : () => setState(() => _form = _Form.of(lead.scope)),
+          child: Text(s.projectAgentEdit),
         ),
       if (mayRelease)
         TextButton(
@@ -327,6 +362,65 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     ];
   }
 
+  /// What this device may do with one worker besides opening it: stop the
+  /// turn it runs, or let it go. Nothing when it may do neither.
+  Widget? _workerActions(
+    ProjectAgentWorker worker, {
+    required bool mayStop,
+    required bool mayRemove,
+  }) {
+    final stop = mayStop && worker.stopEnabled;
+    if (!stop && !mayRemove) return null;
+    final s = context.strings;
+    return Builder(
+      builder: (anchor) => IconButton(
+        key: ValueKey('worker-actions-${worker.sessionId}'),
+        tooltip: s.moreOptions,
+        icon: const Icon(Icons.more_horiz),
+        onPressed: _busy
+            ? null
+            : () async {
+                final choice = await showPopoverMenu<String>(
+                  context,
+                  anchorContext: anchor,
+                  semanticLabel: worker.name,
+                  sections: [
+                    [
+                      if (stop)
+                        PopoverMenuItem(
+                          id: 'worker-stop',
+                          value: 'stop',
+                          label: s.projectAgentStopWorker,
+                          icon: Icons.stop_circle_outlined,
+                        ),
+                      if (mayRemove)
+                        PopoverMenuItem(
+                          id: 'worker-remove',
+                          value: 'remove',
+                          label: s.projectAgentRemoveWorker,
+                          icon: Icons.person_remove_outlined,
+                          destructive: true,
+                        ),
+                    ],
+                  ],
+                );
+                if (!mounted || choice == null) return;
+                if (choice == 'stop') {
+                  await _run('stop-worker', worker: worker.sessionId);
+                } else if (await confirmAction(
+                  context,
+                  s.projectAgentRemoveWorker,
+                  s.projectAgentRemoveConfirm(worker.name),
+                  destructive: true,
+                  confirmLabel: s.projectAgentRemoveWorker,
+                )) {
+                  await _run('remove-worker', worker: worker.sessionId);
+                }
+              },
+      ),
+    );
+  }
+
   String _workerStatus(AppLocalizations s, String status) => switch (status) {
     'running' || 'starting' => s.running,
     'idle' => s.idle,
@@ -336,10 +430,25 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   };
 }
 
-/// The setup form: what a new Project Agent may use and decide.
+/// The setup form: what a new Project Agent may use and decide, or what the
+/// one there is may ([update]).
 class _Form {
-  _Form(this.workspaces);
+  _Form(this.workspaces) : update = false;
+
+  /// A Project Agent's settings as they are, to change.
+  _Form.of(ProjectAgentScope scope)
+    : workspaces = scope.workspaceIds.toSet(),
+      update = true {
+    autoReview = scope.policies.contains('workspace-write-auto-review');
+    files = scope.approvals.contains('file-change');
+    commands = scope.approvals.contains('command');
+    answers = scope.answers;
+    maxLanes = scope.maxLanes;
+    maxAutoTurns = scope.maxAutoTurns;
+  }
+
   final Set<String> workspaces;
+  final bool update;
   bool autoReview = false, files = false, commands = false, answers = false;
   int maxLanes = 4, maxAutoTurns = 25;
 

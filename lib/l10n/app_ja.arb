@@ -946,5 +946,9 @@
   "projectAgentHostUpdate": "プロジェクト Agent を使うにはコンピュータの AgentKib を更新してください。",
   "delegationPaused": "委任を一時停止中",
   "workerMark": "ワーカー {name}",
-  "workerOf": "ワーカー {name} · 委任元 {lead}"
+  "workerOf": "ワーカー {name} · 委任元 {lead}",
+  "projectAgentEdit": "設定を変更…",
+  "projectAgentStopWorker": "停止",
+  "projectAgentRemoveWorker": "外す",
+  "projectAgentRemoveConfirm": "{name} を外しますか？会話は通常の会話として残り、プロジェクト Agent に報告しなくなります。枠も空きます。"
 }

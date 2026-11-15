@@ -1899,5 +1899,26 @@
         "type": "String"
       }
     }
+  },
+  "projectAgentEdit": "Change settings…",
+  "@projectAgentEdit": {
+    "description": "Opens the setup form again, with a Project Agent's current settings."
+  },
+  "projectAgentStopWorker": "Stop",
+  "@projectAgentStopWorker": {
+    "description": "Stops the turn a worker runs, from the Project Agent page."
+  },
+  "projectAgentRemoveWorker": "Remove",
+  "@projectAgentRemoveWorker": {
+    "description": "Takes a worker off a Project Agent; its conversation stays."
+  },
+  "projectAgentRemoveConfirm": "Remove {name} from this Project Agent? Its conversation stays as an ordinary conversation, it no longer reports here, and its place is free.",
+  "@projectAgentRemoveConfirm": {
+    "description": "Asks before taking a worker off a Project Agent.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
   }
 }

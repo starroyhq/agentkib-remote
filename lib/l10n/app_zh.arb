@@ -946,5 +946,9 @@
   "projectAgentHostUpdate": "请更新电脑端 AgentKib 后使用项目 Agent。",
   "delegationPaused": "委派已暂停",
   "workerMark": "Worker {name}",
-  "workerOf": "Worker {name} · 委派自 {lead}"
+  "workerOf": "Worker {name} · 委派自 {lead}",
+  "projectAgentEdit": "修改设定…",
+  "projectAgentStopWorker": "停止",
+  "projectAgentRemoveWorker": "移出",
+  "projectAgentRemoveConfirm": "移出 {name}？它的会话保留为普通会话，不再向项目 Agent 汇报，也不再占名额。"
 }

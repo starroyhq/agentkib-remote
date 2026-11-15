@@ -388,6 +388,10 @@ class ProjectAgentWorker extends WireModel {
   String get name => string('name');
   String get sessionId => string('sessionId');
   String get status => string('status', 'unavailable');
+
+  /// Whether a turn runs that this phone can stop from the Project Agent
+  /// page. Computers before it do not say: it is then not offered.
+  bool get stopEnabled => flag('stopEnabled');
   String? get title => optionalString('title');
   DateTime? get lastReportAt => dateValue(json['lastReportAt']);
 }
