@@ -147,6 +147,7 @@ class PendingControl {
               'codex',
               'claude-code',
               'deepseek-harness',
+              'devin',
             }.contains(result.agent)) ||
         !{
           'send',

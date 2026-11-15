@@ -38,6 +38,24 @@
         "subagents parent=deepseek-harness"
       ],
       "status": "DeepSeek Harness phase 3 (AgentKib starts DeepSeek Harness in the background: liveStartable, liveBackground, liveBackgroundRunning) on branch dsh-phase3 over desktop main bed199da0; phases 1 to 2d are on desktop main"
+    },
+    {
+      "fixture": "devin.json",
+      "sourceCommit": "3d5b7daeb96040cc5c11479b48d798f4256378dd",
+      "sourceFiles": [
+        "packages/backend/src/web-read.ts",
+        "packages/backend/src/devin-managed-runner.ts",
+        "apps/desktop/electron/main/web/service.ts",
+        "packages/web-client/src/index.ts"
+      ],
+      "optionalRoutes": [
+        "managed/options agent=devin",
+        "managed/create agent=devin",
+        "managed/capabilities agent=devin",
+        "managed/settings agent=devin",
+        "managed/action settings agent=devin"
+      ],
+      "status": "Devin run with devin -p on branch devin-phase2 (starroyhq/agentkib#231) over desktop main 9a0b04965"
     }
   ]
 }

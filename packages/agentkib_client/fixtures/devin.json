@@ -1,0 +1,227 @@
+{
+  "live": {
+    "sessionId": "s1",
+    "runtimeBootId": "boot-1",
+    "executionMode": "devin-print",
+    "status": "idle",
+    "revision": 2,
+    "turnId": null,
+    "completedTurnId": "t1",
+    "sendEnabled": true,
+    "stopEnabled": false,
+    "cancelling": false,
+    "approvals": [],
+    "questions": [],
+    "reason": null,
+    "usage": {
+      "available": false
+    }
+  },
+  "liveRunning": {
+    "sessionId": "s1",
+    "runtimeBootId": "boot-1",
+    "executionMode": "devin-print",
+    "status": "running",
+    "revision": 3,
+    "turnId": "t2",
+    "completedTurnId": "t1",
+    "sendEnabled": false,
+    "stopEnabled": true,
+    "cancelling": false,
+    "approvals": [],
+    "questions": [],
+    "reason": null,
+    "usage": {
+      "available": false
+    }
+  },
+  "liveUntrusted": {
+    "sessionId": "s1",
+    "runtimeBootId": "boot-1",
+    "executionMode": "devin-print",
+    "status": "idle",
+    "revision": 4,
+    "turnId": null,
+    "completedTurnId": "t2",
+    "sendEnabled": true,
+    "stopEnabled": false,
+    "cancelling": false,
+    "approvals": [],
+    "questions": [],
+    "reason": "devin-workspace-untrusted",
+    "usage": {
+      "available": false
+    }
+  },
+  "capabilities": {
+    "sessionId": "s1",
+    "executionMode": "devin-print",
+    "runtimeBootId": "boot-1",
+    "status": "idle",
+    "reason": null,
+    "features": {
+      "send": {
+        "available": true
+      },
+      "stop": {
+        "available": false,
+        "reason": "session-not-running"
+      },
+      "settings-state": {
+        "available": true
+      },
+      "settings": {
+        "available": true
+      },
+      "approve": {
+        "available": false,
+        "reason": "unsupported-operation"
+      },
+      "answer": {
+        "available": false,
+        "reason": "unsupported-operation"
+      },
+      "inspect": {
+        "available": true
+      },
+      "resume": {
+        "available": false,
+        "reason": "unsupported-operation"
+      },
+      "usage": {
+        "available": false,
+        "reason": "usage-not-reported"
+      }
+    }
+  },
+  "createOptions": {
+    "available": true,
+    "permissionModes": [
+      {
+        "id": "auto"
+      },
+      {
+        "id": "accept-edits"
+      },
+      {
+        "id": "smart"
+      },
+      {
+        "id": "dangerous"
+      }
+    ],
+    "models": [
+      {
+        "id": "swe-2",
+        "name": "SWE-2"
+      },
+      {
+        "id": "claude-opus-5.5",
+        "name": "Claude Opus 5.5"
+      }
+    ],
+    "workspaces": [
+      {
+        "id": "w1",
+        "name": "Workspace",
+        "path": "/workspace"
+      }
+    ]
+  },
+  "createResult": {
+    "accepted": true,
+    "completed": true,
+    "requestId": "00000000-0000-4000-8000-000000000001",
+    "runtimeBootId": "boot-1",
+    "executionMode": "devin-print",
+    "controlOutcome": "accepted",
+    "sessionId": "s1"
+  },
+  "createRefused": {
+    "accepted": false,
+    "completed": false,
+    "requestId": "00000000-0000-4000-8000-000000000002",
+    "runtimeBootId": "boot-1",
+    "executionMode": "devin-print",
+    "controlOutcome": "not-dispatched",
+    "reason": "devin-login-required"
+  },
+  "settings": {
+    "available": true,
+    "executionMode": "devin-print",
+    "revision": 2,
+    "current": {
+      "modelId": "swe-2",
+      "permissionMode": "accept-edits"
+    },
+    "selected": {
+      "modelId": "swe-2",
+      "permissionMode": "accept-edits"
+    },
+    "defaults": {
+      "permissionMode": "accept-edits"
+    },
+    "applicationStatus": "confirmed",
+    "writable": {
+      "model": {
+        "available": true
+      },
+      "effort": {
+        "available": false,
+        "reason": "unsupported-operation"
+      },
+      "mode": {
+        "available": false
+      },
+      "policy": {
+        "available": false
+      },
+      "serviceTier": {
+        "available": false
+      },
+      "permissionMode": {
+        "available": true
+      },
+      "restoreDefaults": {
+        "available": true
+      }
+    },
+    "options": {
+      "models": [
+        {
+          "id": "swe-2",
+          "name": "SWE-2",
+          "efforts": [],
+          "serviceTierIds": []
+        },
+        {
+          "id": "claude-opus-5.5",
+          "name": "Claude Opus 5.5",
+          "efforts": [],
+          "serviceTierIds": []
+        }
+      ],
+      "policies": [],
+      "serviceTiers": [],
+      "collaborationModes": [],
+      "permissionModes": [
+        {
+          "id": "auto",
+          "name": "auto"
+        },
+        {
+          "id": "accept-edits",
+          "name": "accept-edits"
+        },
+        {
+          "id": "smart",
+          "name": "smart"
+        },
+        {
+          "id": "dangerous",
+          "name": "dangerous"
+        }
+      ]
+    }
+  }
+}

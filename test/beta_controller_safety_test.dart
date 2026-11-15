@@ -110,6 +110,7 @@ class _SafetyClient extends FakeHostClient {
     String? effort,
     String? permissionMode,
     String? agentPreset,
+    String? prompt,
     int? expectedRevision,
     bool? handoffConfirmed,
     String? handoffFingerprint,
