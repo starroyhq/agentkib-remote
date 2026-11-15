@@ -2041,6 +2041,31 @@ class AgentKibClient {
     );
   }
 
+  /// Whether a Claude Code conversation is a Project Agent, its workers, and
+  /// whether it could be one. Computers before it answer `not_found`.
+  Future<ProjectAgentStatus> projectAgent(String sessionId) async =>
+      ProjectAgentStatus.fromJson(
+        await _object('managed/project-agent', query: {'sessionId': sessionId}),
+      );
+
+  /// Sets a Project Agent up (`designate`, with [scope]), or pauses,
+  /// resumes or ends it, in this phone's name. The computer checks this
+  /// device's access for each.
+  Future<ProjectAgentStatus> manageProjectAgent(
+    String sessionId,
+    String operation, {
+    Map<String, Object?>? scope,
+  }) async {
+    if (connection.isLan) throw const ApiException('operation_unavailable');
+    return ProjectAgentStatus.fromJson(
+      await _object(
+        'managed/project-agent',
+        body: {'sessionId': sessionId, 'operation': operation, 'scope': ?scope},
+        mutation: false,
+      ),
+    );
+  }
+
   Future<SessionQueue> sessionQueue(
     String sessionId, {
     String agent = 'codex',

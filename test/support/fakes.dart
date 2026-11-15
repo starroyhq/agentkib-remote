@@ -21,7 +21,7 @@ Access approvedAccess([String id = 'phone']) => Access.fromJson({
 LiveState idleLive([int revision = 1]) => LiveState.fromJson({
   'sessionId': 'session-test', 'revision': revision, 'status': 'idle', 'sendEnabled': true, 'stopEnabled': false,
 });
-SessionSummary testSession() => SessionSummary.fromJson({'id': 'session-test', 'workspace_id': 'workspace-test', 'agent': 'codex', 'title': 'Synthetic conversation', 'availability': 'readable'});
+SessionSummary testSession({String agent = 'codex'}) => SessionSummary.fromJson({'id': 'session-test', 'workspace_id': 'workspace-test', 'agent': agent, 'title': 'Synthetic conversation', 'availability': 'readable'});
 
 class FakeHostClient extends AgentKibClient {
   FakeHostClient(HostConnection connection) : super(connection: connection);

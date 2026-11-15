@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +40,46 @@ void main() {
     );
     expect(computers(const Locale('ja')), 'コンピュータ');
   });
+
+  test(
+    'Chinese for Taiwan, Hong Kong and Macau reads Traditional, script or not',
+    () {
+      String? script(Locale locale) => Preferences.resolveLocale([
+        locale,
+      ], Preferences.supportedLocales).scriptCode;
+      for (final country in ['TW', 'HK', 'MO']) {
+        expect(script(Locale('zh', country)), 'Hant', reason: country);
+      }
+      expect(
+        script(
+          const Locale.fromSubtags(
+            languageCode: 'zh',
+            scriptCode: 'Hant',
+            countryCode: 'TW',
+          ),
+        ),
+        'Hant',
+      );
+      expect(
+        script(
+          const Locale.fromSubtags(
+            languageCode: 'zh',
+            scriptCode: 'Hans',
+            countryCode: 'HK',
+          ),
+        ),
+        'Hans',
+      );
+      expect(script(const Locale('zh', 'CN')), 'Hans');
+      expect(script(const Locale('zh')), 'Hans');
+      expect(
+        Preferences.resolveLocale([
+          const Locale('fr'),
+        ], Preferences.supportedLocales),
+        const Locale('en'),
+      );
+    },
+  );
 
   test('English counts read in the singular for one', () {
     final en = lookupAppLocalizations(const Locale('en'));

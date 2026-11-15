@@ -5,6 +5,7 @@ import '../ui/popover_menu.dart';
 import 'advanced_screen.dart';
 import 'conversation_controls.dart';
 import 'conversation_status.dart';
+import 'project_agent_screen.dart';
 import 'queue_sheet.dart';
 
 enum _MenuAction {
@@ -17,6 +18,7 @@ enum _MenuAction {
   manage,
   context,
   controls,
+  projectAgent,
 }
 
 /// The conversation's "More" menu next to [anchorContext]: settings, goal
@@ -128,6 +130,24 @@ Future<void> showConversationMenu(
           reason: reason(manage),
         ),
       ],
+      // A Claude Code, Codex or DeepSeek Harness conversation may direct
+      // workers as a Project Agent; the page asks the computer whether, and
+      // what this device may do.
+      if (const {
+        'claude-code',
+        'codex',
+        'deepseek-harness',
+      }.contains(controls.session.agent))
+        [
+          PopoverMenuItem(
+            id: 'menu-project-agent',
+            value: _MenuAction.projectAgent,
+            label: s.projectAgentMenu,
+            icon: Icons.hub_outlined,
+            enabled: c.valid && !readOnly,
+            reason: readOnly ? s.readOnly : null,
+          ),
+        ],
       [
         if (usage != null)
           PopoverMenuItem(
@@ -166,6 +186,11 @@ Future<void> showConversationMenu(
       await controls.manage(context);
     case _MenuAction.context:
       await showContextUsage(context, c, usage!);
+    case _MenuAction.projectAgent:
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => ProjectAgentScreen(controller: c)),
+      );
     case _MenuAction.controls:
       await Navigator.push<void>(
         context,

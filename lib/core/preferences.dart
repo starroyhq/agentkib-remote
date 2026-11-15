@@ -65,6 +65,38 @@ class Preferences extends ChangeNotifier {
     'ja' => const Locale('ja'),
     _ => const Locale('en'),
   };
+
+  /// The languages the app speaks, in the order a bare `zh` falls to.
+  static const supportedLocales = [
+    Locale('en'),
+    Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+    Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+    Locale('ja'),
+  ];
+
+  /// The app's language for the system's preferred [locales]. Chinese as
+  /// Taiwan, Hong Kong or Macau write it is Traditional (zh-Hant) even when
+  /// the system names no script, as on AgentKib's computers.
+  static Locale resolveLocale(
+    List<Locale>? locales,
+    Iterable<Locale> supported,
+  ) => basicLocaleListResolution(
+    locales
+        ?.map(
+          (locale) =>
+              locale.languageCode == 'zh' &&
+                  locale.scriptCode == null &&
+                  const {'TW', 'HK', 'MO'}.contains(locale.countryCode)
+              ? Locale.fromSubtags(
+                  languageCode: 'zh',
+                  scriptCode: 'Hant',
+                  countryCode: locale.countryCode,
+                )
+              : locale,
+        )
+        .toList(),
+    supported,
+  );
   Future<void> update({
     ThemeMode? theme,
     String? language,

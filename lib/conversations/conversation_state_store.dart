@@ -28,7 +28,15 @@ class ConversationStateStore {
   final _attached = <ConversationController>{};
   bool _disposed = false;
 
-  ConversationController acquire(SessionSummary session) {
+  /// [session]'s state for the page that shows it. Only a visible
+  /// conversation owns a stream, so the others give theirs up: here, or, with
+  /// [exclusive] false, when the page calls [releaseOthers]. A page takes its
+  /// state while it is built, and a page still on screen cannot be told then
+  /// that its stream closed.
+  ConversationController acquire(
+    SessionSummary session, {
+    bool exclusive = true,
+  }) {
     _hostChanged();
     final key = '${session.agent}:${session.id}';
     final controller = _states.putIfAbsent(
@@ -40,12 +48,17 @@ class ConversationStateStore {
       ..remove(key)
       ..add(key);
     _attached.add(controller);
-    // Only a visible conversation owns a stream.
+    if (exclusive) releaseOthers(controller);
+    _trimHistory();
+    return controller;
+  }
+
+  /// Closes every other conversation's stream, before [controller] opens its
+  /// own.
+  void releaseOthers(ConversationController controller) {
     for (final previous in _attached.toList()) {
       if (!identical(previous, controller)) release(previous);
     }
-    _trimHistory();
-    return controller;
   }
 
   void release(ConversationController controller) {

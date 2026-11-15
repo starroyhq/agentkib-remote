@@ -11,6 +11,7 @@ import 'conversations/catalog_screen.dart';
 import 'conversations/conversation_connection_gate.dart';
 import 'conversations/conversation_screen.dart';
 import 'conversations/read_state_repository.dart';
+import 'core/preferences.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
 import 'account/account_repository.dart';
@@ -407,12 +408,8 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       routerConfig: router,
       themeMode: preferences.theme,
       locale: preferences.locale,
-      supportedLocales: const [
-        Locale('en'),
-        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
-        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
-        Locale('ja'),
-      ],
+      supportedLocales: Preferences.supportedLocales,
+      localeListResolutionCallback: Preferences.resolveLocale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),

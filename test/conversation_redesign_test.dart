@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/popover_menu.dart';
@@ -110,6 +113,7 @@ void main() {
     double textScale = 1,
     String? firstMessage,
     bool ready = true,
+    String agent = 'codex',
   }) async {
     host = HostRepository(
       MemorySecrets(),
@@ -146,7 +150,7 @@ void main() {
             child: child!,
           ),
           home: ConversationScreen(
-            session: testSession(),
+            session: testSession(agent: agent),
             firstMessage: firstMessage,
           ),
         ),
@@ -350,6 +354,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.sends, 0);
   });
+
+  testWidgets('a Codex conversation offers to be a Project Agent', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a DeepSeek Harness conversation offers to be one too', (
+    tester,
+  ) async {
+    await open(tester, agent: 'deepseek-harness');
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'a conversation opened over one still on screen takes the stream after the frame',
+    (tester) async {
+      await open(tester);
+      final under = tester.element(find.byType(ConversationScreen));
+      final first = ProviderScope.containerOf(
+        under,
+      ).read(conversationStateProvider).acquire(testSession());
+      expect(first.suspended, isFalse);
+      unawaited(
+        Navigator.of(under).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ConversationScreen(
+              session: SessionSummary.fromJson({
+                ...testSession().json,
+                'id': 'session-over',
+              }),
+            ),
+          ),
+        ),
+      );
+      // The page under it is still mounted while the new one is built: told
+      // then that its stream closed, it would rebuild during that build.
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(first.suspended, isTrue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('menus explain what the computer has not granted', (
     tester,
