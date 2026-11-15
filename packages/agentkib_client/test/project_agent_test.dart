@@ -81,6 +81,7 @@ void main() {
                   'name': 'api',
                   'sessionId': 'codex-1',
                   'status': 'running',
+                  'stopEnabled': true,
                   'title': 'Fix login',
                   'lastReportAt': '2026-11-13T08:00:00.000Z',
                 },
@@ -99,6 +100,7 @@ void main() {
       expect(lead.scope.answers, isTrue);
       expect(lead.workers.single.name, 'api');
       expect(lead.workers.single.lastReportAt, isNotNull);
+      expect(lead.workers.single.stopEnabled, isTrue);
       expect(sent.last.$1, 'GET');
       expect(sent.last.$2, contains('managed/project-agent?sessionId=s1'));
       await h.client.manageProjectAgent(
@@ -118,6 +120,17 @@ void main() {
       });
       await h.client.manageProjectAgent('s1', 'pause');
       expect(sent.last.$3, {'sessionId': 's1', 'operation': 'pause'});
+      // One worker, by its session.
+      await h.client.manageProjectAgent(
+        's1',
+        'remove-worker',
+        worker: 'codex-1',
+      );
+      expect(sent.last.$3, {
+        'sessionId': 's1',
+        'operation': 'remove-worker',
+        'worker': 'codex-1',
+      });
     },
   );
 

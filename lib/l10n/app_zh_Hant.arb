@@ -946,5 +946,9 @@
   "projectAgentHostUpdate": "請更新電腦端 AgentKib 後使用專案 Agent。",
   "delegationPaused": "委派已暫停",
   "workerMark": "Worker {name}",
-  "workerOf": "Worker {name} · 委派自 {lead}"
+  "workerOf": "Worker {name} · 委派自 {lead}",
+  "projectAgentEdit": "修改設定…",
+  "projectAgentStopWorker": "停止",
+  "projectAgentRemoveWorker": "移出",
+  "projectAgentRemoveConfirm": "移出 {name}？它的對話保留為一般對話，不再向專案 Agent 回報，也不再佔名額。"
 }

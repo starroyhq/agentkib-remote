@@ -2048,19 +2048,27 @@ class AgentKibClient {
         await _object('managed/project-agent', query: {'sessionId': sessionId}),
       );
 
-  /// Sets a Project Agent up (`designate`, with [scope]), or pauses,
-  /// resumes or ends it, in this phone's name. The computer checks this
+  /// Sets a Project Agent up (`designate`, with [scope]), changes its
+  /// settings (`update`, with [scope]), pauses, resumes or ends it, or stops
+  /// one worker's turn or lets it go (`stop-worker`, `remove-worker`, with
+  /// [worker], its session), in this phone's name. The computer checks this
   /// device's access for each.
   Future<ProjectAgentStatus> manageProjectAgent(
     String sessionId,
     String operation, {
     Map<String, Object?>? scope,
+    String? worker,
   }) async {
     if (connection.isLan) throw const ApiException('operation_unavailable');
     return ProjectAgentStatus.fromJson(
       await _object(
         'managed/project-agent',
-        body: {'sessionId': sessionId, 'operation': operation, 'scope': ?scope},
+        body: {
+          'sessionId': sessionId,
+          'operation': operation,
+          'scope': ?scope,
+          'worker': ?worker,
+        },
         mutation: false,
       ),
     );
