@@ -15,6 +15,7 @@ void main() {
       'devin-cli-unavailable',
       'devin-run-failed',
       'devin-session-not-found',
+      'devin-run-stopped',
       'session-open-elsewhere',
       'attachments-unsupported',
     ];

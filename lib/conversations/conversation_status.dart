@@ -432,6 +432,20 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         false,
         usageTap,
       ),
+      // A Devin turn that ended without running leaves the session idle and
+      // sendable, so the composer is not the place that says why; as on the
+      // desktop the band shows the reason.
+      ComposerAvailability.ready
+          when live?.executionMode == 'devin-print' &&
+              live?.status == 'idle' &&
+              s.hostReasonText(live?.reason) != null =>
+        (
+          StatusTone.neutral,
+          s.hostReasonText(live?.reason)!,
+          null,
+          false,
+          null,
+        ),
       // Idle, running here, or sending: the composer's button shows it.
       ComposerAvailability.ready ||
       ComposerAvailability.running ||

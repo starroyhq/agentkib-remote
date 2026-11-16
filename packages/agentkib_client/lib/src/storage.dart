@@ -1,3 +1,4 @@
+import 'client.dart' show AgentKibClient;
 import 'models.dart';
 
 /// Implement this using OS secure storage. Values must never be logged.
@@ -149,44 +150,26 @@ class PendingControl {
               'deepseek-harness',
               'devin',
             }.contains(result.agent)) ||
-        !{
-          'send',
-          'stop',
-          'approve',
-          'answer',
-          'create',
-          'adopt',
-          'release',
-          'reconcile',
-          'resume',
-          'inspect',
-          'steer',
-          'queue-add',
-          'queue-update',
-          'queue-delete',
-          'queue-steer',
-          'queue-reorder',
-          'queue-start',
-          'queue-pause',
-          'queue-resume',
-          'rename',
-          'archive',
-          'unarchive',
-          'fork',
-          'settings',
-          'goal-set',
-          'goal-pause',
-          'goal-resume',
-          'goal-clear',
-          'compact',
-          'terminals-clean',
-          'usage-limit-cancel',
-          'usage-limit-continue',
-        }.contains(result.kind)) {
+        !kinds.contains(result.kind)) {
       throw const FormatException('Invalid pending identity');
     }
     return result;
   }
+
+  /// Every control kind a pending record may carry: the non-session actions
+  /// plus every AgentKibClient.sessionActions entry (a test keeps them in
+  /// step). A kind missing here makes the record unreadable.
+  static const kinds = {
+    'send',
+    'stop',
+    'approve',
+    'answer',
+    'create',
+    'adopt',
+    'release',
+    'reconcile',
+    ...AgentKibClient.sessionActions,
+  };
   final String requestId, kind;
   final String? sessionId, workspaceId, agent;
   JsonMap toJson() => {

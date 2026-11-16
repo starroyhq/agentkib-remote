@@ -121,6 +121,38 @@ void main() {
     expect(find.byType(StatusStrip), findsNothing);
   }
 
+  testWidgets(
+    'an idle Devin turn that did not run says why above the composer',
+    (tester) async {
+      await open(
+        tester,
+        live: LiveState.fromJson({
+          ...idleLive().json,
+          'executionMode': 'devin-print',
+          'reason': 'devin-workspace-untrusted',
+        }),
+      );
+      expect(
+        find.textContaining('does not trust this workspace'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('the Devin reason is not shown for another agent', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      live: LiveState.fromJson({
+        ...idleLive().json,
+        'executionMode': 'codex-managed',
+        'reason': 'devin-workspace-untrusted',
+      }),
+    );
+    expect(find.textContaining('does not trust this workspace'), findsNothing);
+  });
+
   testWidgets('working is an inline transcript tail after the last reply', (
     tester,
   ) async {
