@@ -478,6 +478,25 @@ void main() {
       expect(endpoint(h.requests.last), 'codex/compact');
       await h.client.sessionAction('terminals-clean', ctx);
       expect(endpoint(h.requests.last), 'codex/terminals-clean');
+      await h.client.sessionAction('usage-limit-cancel', ctx);
+      expect(endpoint(h.requests.last), 'codex/usage-limit-cancel');
+      await h.client.sessionAction(
+        'usage-limit-cancel',
+        ctx,
+        agent: 'claude-code',
+      );
+      expect(endpoint(h.requests.last), 'managed/action');
+      expect(requestBody(h.requests.last)['operation'], 'usage-limit-cancel');
+      expect(requestBody(h.requests.last)['agent'], 'claude-code');
+      await h.client.sessionAction('usage-limit-continue', ctx);
+      expect(endpoint(h.requests.last), 'codex/usage-limit-continue');
+      await h.client.sessionAction(
+        'usage-limit-continue',
+        ctx,
+        agent: 'claude-code',
+      );
+      expect(endpoint(h.requests.last), 'managed/action');
+      expect(requestBody(h.requests.last)['operation'], 'usage-limit-continue');
       await expectLater(
         h.client.sessionAction(
           'settings',

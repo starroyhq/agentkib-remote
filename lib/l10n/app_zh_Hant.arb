@@ -961,5 +961,19 @@
   "projectAgentEdit": "修改設定…",
   "projectAgentStopWorker": "停止",
   "projectAgentRemoveWorker": "移出",
-  "projectAgentRemoveConfirm": "移出 {name}？它的對話保留為一般對話，不再向專案 Agent 回報，也不再佔名額。"
+  "projectAgentRemoveConfirm": "移出 {name}？它的對話保留為一般對話，不再向專案 Agent 回報，也不再佔名額。",
+  "usageLimitFiveHour": "已達到 5 小時使用上限",
+  "usageLimitWeekly": "已達到每週使用上限",
+  "usageLimitModel": "已達到 {scope} 使用上限",
+  "usageLimitCredits": "使用額度已用完",
+  "usageLimitQuota": "目前請求的額度已用盡",
+  "usageLimitDefault": "你已達到使用上限",
+  "usageLimitResets": "，{time} 重置",
+  "usageLimitContinues": "，重置後自動繼續。",
+  "usageLimitLater": "。請稍後再試。",
+  "usageLimitAfterReset": "。重置後傳送訊息即可繼續。",
+  "usageLimitRepeated": "。連續多次達到上限，已停止自動繼續。",
+  "usageLimitReset": "使用上限已重置，傳送訊息即可繼續。",
+  "usageLimitCancel": "不自動繼續",
+  "usageLimitArm": "重置後自動繼續"
 }

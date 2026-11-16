@@ -732,7 +732,57 @@ class LiveState extends WireModel {
   SessionSettings? get settings => object('settings', SessionSettings.fromJson);
   ContextUsage? get usage => object('usage', ContextUsage.fromJson);
   SessionGoal? get goal => object('goal', SessionGoal.fromJson);
+
+  /// The agent's account met a usage limit; absent when nothing applies and
+  /// from older computers.
+  UsageLimit? get usageLimit => json['usageLimit'] is Map
+      ? UsageLimit.fromJson(jsonObject(json['usageLimit']))
+      : null;
   LiveState merge(JsonMap patch) => LiveState.fromJson({...json, ...patch});
+}
+
+/// A usage limit the session's agent met (`LiveState.usageLimit`). Unknown
+/// [kind] and [manual] values read as null so a newer computer cannot break
+/// the page.
+class UsageLimit extends WireModel {
+  UsageLimit.fromJson(super.value);
+  static const kinds = {'five-hour', 'weekly', 'model', 'credits', 'quota'};
+  static const manualReasons = {
+    'reset-unknown',
+    'reset-too-far',
+    'repeated',
+    'cancelled',
+    'off',
+    'stale',
+    'restarted',
+  };
+
+  String? _known(String key, Set<String> values) {
+    final value = json[key];
+    return value is String && values.contains(value) ? value : null;
+  }
+
+  int? _time(String key) {
+    final value = json[key];
+    return value is num && value.isFinite ? value.toInt() : null;
+  }
+
+  String? get agent => json['agent'] is String ? json['agent'] as String : null;
+
+  /// When the limit resets, in epoch milliseconds.
+  int? get resetsAt => _time('resetsAt');
+  String? get kind => _known('kind', kinds);
+  String? get scope => json['scope'] is String ? json['scope'] as String : null;
+  String get message =>
+      json['message'] is String ? json['message'] as String : '';
+
+  /// When AgentKib continues the session by itself; null when it will not.
+  int? get continueAt => _time('continueAt');
+
+  /// Why AgentKib does not continue by itself; `off` is the desktop setting
+  /// that turns the automatic continue off.
+  String? get manual => _known('manual', manualReasons);
+  int get autoContinues => _time('autoContinues') ?? 0;
 }
 
 class ControlContext {

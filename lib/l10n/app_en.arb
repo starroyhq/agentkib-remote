@@ -1931,5 +1931,71 @@
         "type": "String"
       }
     }
+  },
+  "usageLimitFiveHour": "You've hit your 5-hour limit",
+  "@usageLimitFiveHour": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitWeekly": "You've hit your weekly limit",
+  "@usageLimitWeekly": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitModel": "You've hit your {scope} limit",
+  "@usageLimitModel": {
+    "description": "A usage-limit notice above the composer.",
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitCredits": "You're out of usage credits",
+  "@usageLimitCredits": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitQuota": "Request quota exhausted",
+  "@usageLimitQuota": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitDefault": "You've hit your usage limit",
+  "@usageLimitDefault": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitResets": " · resets {time}",
+  "@usageLimitResets": {
+    "description": "A usage-limit notice above the composer.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitContinues": " · continues automatically after the reset.",
+  "@usageLimitContinues": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitLater": ". Try again later.",
+  "@usageLimitLater": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitAfterReset": ". Send a message after the reset to continue.",
+  "@usageLimitAfterReset": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitRepeated": ". Stopped continuing automatically after repeated limit hits.",
+  "@usageLimitRepeated": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitReset": "Your usage limit has reset. Send a message to continue.",
+  "@usageLimitReset": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitCancel": "Don't continue automatically",
+  "@usageLimitCancel": {
+    "description": "A usage-limit notice above the composer."
+  },
+  "usageLimitArm": "Continue automatically after the reset",
+  "@usageLimitArm": {
+    "description": "A usage-limit notice above the composer."
   }
 }
