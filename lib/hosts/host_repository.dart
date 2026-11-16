@@ -40,11 +40,19 @@ class SecurePendingControls implements PendingControlStore {
   @override
   Future<List<PendingControl>> read(String scope) async {
     final value = await store.read(_key(scope));
-    return value == null
-        ? []
-        : (jsonDecode(value) as List<Object?>)
-              .map((v) => PendingControl.fromJson(jsonObject(v)))
-              .toList();
+    if (value == null) return [];
+    // A record this version cannot parse (such as a kind a later or earlier
+    // build wrote) is dropped: left in place it would fail every read and
+    // block all controls on the computer.
+    final entries = <PendingControl>[];
+    for (final v in jsonDecode(value) as List<Object?>) {
+      try {
+        entries.add(PendingControl.fromJson(jsonObject(v)));
+      } on Object {
+        continue;
+      }
+    }
+    return entries;
   }
 
   @override
