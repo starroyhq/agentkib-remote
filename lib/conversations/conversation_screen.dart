@@ -1232,6 +1232,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               'codex',
                               'claude-code',
                               'deepseek-harness',
+                              'devin',
                             }.contains(widget.session.agent))
                               SubagentPanel(
                                 key: ValueKey('subagents:${widget.session.id}'),

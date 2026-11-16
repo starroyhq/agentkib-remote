@@ -29,6 +29,16 @@ void main() {
     expect(refused.sendEnabled, isTrue);
   });
 
+  test("a Devin session's subagents read like any other agent's", () {
+    final catalog = SubagentCatalog.fromJson(devinFixture('subagents'));
+    final agent = catalog.agents.single;
+    expect(agent.agent, 'devin');
+    expect(agent.name, 'Find where the config is read');
+    // Devin does not record whether a subagent still runs.
+    expect(agent.status, 'unknown');
+    expect(agent.readable, isTrue);
+  });
+
   test('Devin offers sending, stopping and settings, nothing mid-turn', () {
     final capabilities = SessionCapabilities.fromJson(
       devinFixture('capabilities'),
