@@ -961,5 +961,19 @@
   "projectAgentEdit": "設定を変更…",
   "projectAgentStopWorker": "停止",
   "projectAgentRemoveWorker": "外す",
-  "projectAgentRemoveConfirm": "{name} を外しますか？会話は通常の会話として残り、プロジェクト Agent に報告しなくなります。枠も空きます。"
+  "projectAgentRemoveConfirm": "{name} を外しますか？会話は通常の会話として残り、プロジェクト Agent に報告しなくなります。枠も空きます。",
+  "usageLimitFiveHour": "5 時間の利用制限に達しました",
+  "usageLimitWeekly": "週間の利用制限に達しました",
+  "usageLimitModel": "{scope} の利用制限に達しました",
+  "usageLimitCredits": "利用クレジットを使い切りました",
+  "usageLimitQuota": "リクエストのクォータを使い切りました",
+  "usageLimitDefault": "利用制限に達しました",
+  "usageLimitResets": "。{time}にリセットされます",
+  "usageLimitContinues": "。リセット後に自動で続行します。",
+  "usageLimitLater": "。後でもう一度お試しください。",
+  "usageLimitAfterReset": "。リセット後にメッセージを送ると続行できます。",
+  "usageLimitRepeated": "。続けて制限に達したため、自動での続行を停止しました。",
+  "usageLimitReset": "利用制限がリセットされました。メッセージを送ると続行できます。",
+  "usageLimitCancel": "自動で続行しない",
+  "usageLimitArm": "リセット後に自動で続行"
 }

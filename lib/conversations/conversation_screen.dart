@@ -47,6 +47,7 @@ import 'interaction_screen.dart';
 import 'message_images.dart';
 import 'photo_picking.dart';
 import 'subagents.dart';
+import 'usage_limit_notice.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
 import '../inbox/inbox_review.dart' show resultLabel;
@@ -1237,6 +1238,28 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               SubagentPanel(
                                 key: ValueKey('subagents:${widget.session.id}'),
                                 parent: controller,
+                              ),
+                            if (controller.live?.status == 'idle' &&
+                                controller.live?.usageLimit != null)
+                              UsageLimitNotice(
+                                limit: controller.live!.usageLimit!,
+                                onCancel:
+                                    controller.canControl &&
+                                        controller.host.access?.device?.send ==
+                                            true
+                                    ? () => controller
+                                          .commandAction('usage-limit-cancel')
+                                          // The controller keeps the error for the page.
+                                          .ignore()
+                                    : null,
+                                onArm:
+                                    controller.canControl &&
+                                        controller.host.access?.device?.send ==
+                                            true
+                                    ? () => controller
+                                          .commandAction('usage-limit-continue')
+                                          .ignore()
+                                    : null,
                               ),
                             AnimatedPadding(
                               duration: reduceMotionOf(context)

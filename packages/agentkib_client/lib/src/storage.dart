@@ -178,6 +178,10 @@ class PendingControl {
           'goal-pause',
           'goal-resume',
           'goal-clear',
+          'compact',
+          'terminals-clean',
+          'usage-limit-cancel',
+          'usage-limit-continue',
         }.contains(result.kind)) {
       throw const FormatException('Invalid pending identity');
     }

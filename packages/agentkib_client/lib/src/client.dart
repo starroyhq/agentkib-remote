@@ -2203,6 +2203,10 @@ class AgentKibClient {
     'goal-clear',
     'compact',
     'terminals-clean',
+    // Turns off the automatic continue after a usage limit.
+    'usage-limit-cancel',
+    // Arms the automatic continue again after a stop or the desktop setting.
+    'usage-limit-continue',
   };
   static const actionParameters = {
     'handoffConfirmed',

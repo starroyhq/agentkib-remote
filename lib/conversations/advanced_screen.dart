@@ -16,6 +16,7 @@ import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
+import 'policy_labels.dart';
 import 'conversation_controller.dart';
 import 'conversation_controls.dart';
 
@@ -707,6 +708,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return choices;
   }
 
+  /// The host names Codex and DeepSeek Harness policies in English; the app
+  /// shows them in its own language by id.
+  List<NamedOption> _policies(List<NamedOption> options) =>
+      localizedPolicies(options, Localizations.localeOf(context));
+
   /// A field the person picks from a menu, when the computer lets it change.
   Widget _select(
     String field,
@@ -913,7 +919,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     'policy',
                     s.permission,
                     draft.policy,
-                    options.policies,
+                    _policies(options.policies),
                     (v) => draft.policy = v,
                   ),
                 ],
@@ -961,7 +967,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       'policy',
                       s.permission,
                       draft.policy,
-                      options.policies,
+                      _policies(options.policies),
                       (v) => draft.policy = v,
                     ),
                     _select(
