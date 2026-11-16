@@ -96,6 +96,7 @@ extension AppValueText on AppLocalizations {
       'devin-cli-unavailable' => reasonDevinCliUnavailable,
       'devin-run-failed' => reasonDevinRunFailed,
       'devin-session-not-found' => reasonDevinSessionNotFound,
+      'devin-run-stopped' => reasonDevinRunStopped,
       'session-open-elsewhere' => reasonSessionOpenElsewhere,
       'attachments-unsupported' => reasonAttachmentsUnsupported,
       'session-compacting' => reasonSessionCompacting,

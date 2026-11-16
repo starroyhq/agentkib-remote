@@ -168,6 +168,7 @@
   "reasonDevinCliUnavailable": "コンピューターに Devin CLI が見つかりません。Devin CLI または Devin Desktop をインストールすると続行できます",
   "reasonDevinRunFailed": "Devin はこのターンを完了できませんでした。後でもう一度試すか、コンピューターで devin を実行して原因を確認してください",
   "reasonDevinSessionNotFound": "Devin はターンを終えましたが、保存したセッションが見つかりません",
+  "reasonDevinRunStopped": "Devin のこのターンは AgentKib の外で終了されました",
   "reasonSessionOpenElsewhere": "この会話はコンピューターの Devin Desktop またはターミナルで開かれています。そちらを閉じてから、ここから送信してください",
   "reasonAttachmentsUnsupported": "Devin はここからテキストのみを受け取れます。画像やファイルは添付できません",
   "reasonSessionCompacting": "コンテキストを圧縮中です。圧縮が完了するまでお待ちください",

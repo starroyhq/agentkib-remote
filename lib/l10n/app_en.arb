@@ -371,6 +371,7 @@
   "reasonDevinCliUnavailable": "Devin CLI was not found on the computer. Install Devin CLI or Devin Desktop to continue",
   "reasonDevinRunFailed": "Devin could not finish this turn. Try again later, or run devin on the computer to see why",
   "reasonDevinSessionNotFound": "Devin finished the turn, but the session it saved was not found",
+  "reasonDevinRunStopped": "Devin's turn was ended outside AgentKib",
   "reasonSessionOpenElsewhere": "This conversation is open in Devin Desktop or a terminal on the computer. Close it there, then send from here",
   "reasonAttachmentsUnsupported": "Devin takes only text from here, without images or files",
   "@reasonSessionBusy": {

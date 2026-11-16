@@ -168,6 +168,7 @@
   "reasonDevinCliUnavailable": "电脑上没有找到 Devin CLI。安装 Devin CLI 或 Devin Desktop 后可以继续",
   "reasonDevinRunFailed": "Devin 没能完成这一轮。可以稍后重试，或在电脑上运行 devin 查看原因",
   "reasonDevinSessionNotFound": "Devin 结束了这一轮，但没有找到它保存的会话",
+  "reasonDevinRunStopped": "Devin 这一轮在 AgentKib 之外被结束了",
   "reasonSessionOpenElsewhere": "这条会话正在电脑上的 Devin Desktop 或终端里打开，关掉那边后再从这里发送",
   "reasonAttachmentsUnsupported": "Devin 只能从这里接收文字，不能带图片或文件",
   "reasonSessionCompacting": "上下文正在压缩，请等待上下文压缩完成后继续",
