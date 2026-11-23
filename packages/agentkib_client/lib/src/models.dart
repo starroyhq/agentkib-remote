@@ -1119,6 +1119,15 @@ class ArtifactTicket extends WireModel {
         );
 }
 
+/// A short-lived URL that shows a web page served on one of the computer's
+/// loopback ports, such as a development server, through the preview origin.
+class LivePreviewTicket extends WireModel {
+  LivePreviewTicket.fromJson(super.value);
+  Uri get url => Uri.parse(string('url'));
+  DateTime get expiresAt =>
+      DateTime.fromMillisecondsSinceEpoch(integer('expiresAt'), isUtc: true);
+}
+
 class ArtifactManifestEntry extends WireModel {
   ArtifactManifestEntry.fromJson(super.value);
   String get path => string('path');

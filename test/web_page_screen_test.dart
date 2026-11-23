@@ -4,6 +4,7 @@ import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/ui/web_page_screen.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Taps the link labelled [label] in the rendered Markdown.
@@ -70,14 +71,18 @@ void main() {
   testWidgets(
     "a link to the computer's own address says why it does not open",
     (tester) async {
+      // Without full control of a connected computer there is no live
+      // preview, so the link explains itself.
       await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          supportedLocales: AppLocalizations.supportedLocales,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: const Scaffold(
-            body: SafeMarkdown(
-              'Open [the dev server](http://localhost:5173/) to check it',
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: const Scaffold(
+              body: SafeMarkdown(
+                'Open [the dev server](http://localhost:5173/) to check it',
+              ),
             ),
           ),
         ),

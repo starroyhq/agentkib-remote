@@ -2369,11 +2369,12 @@ class SafeMarkdown extends StatelessWidget {
         return;
       }
       // Web pages open as the next page here; it offers the browser. A page
-      // on the computer's own address, such as a dev server, cannot.
+      // on the computer's own address, such as a dev server, opens through
+      // the computer's live preview.
       final uri = Uri.tryParse(href ?? '');
       if (uri != null && WebPageScreen.opens(uri)) {
         if (WebPageScreen.onComputer(uri)) {
-          WebPageScreen.explainComputerAddress(context);
+          await WebPageScreen.openOnComputer(context, uri);
           return;
         }
         await Navigator.push<void>(

@@ -3,10 +3,12 @@ import 'dart:io' show InternetAddress;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import 'chrome.dart';
 import 'common.dart';
 import 'toast.dart';
@@ -44,6 +46,36 @@ class WebPageScreen extends StatefulWidget {
     icon: Icons.computer_outlined,
     success: false,
   );
+
+  /// Opens a page served on the computer's own address, such as a dev
+  /// server, through a live preview ticket from the computer. It opens in the
+  /// in-app Safari view: the preview relies on a service worker, which an
+  /// embedded web view does not run. A device without full control, or a
+  /// computer that refuses, says why instead.
+  static Future<void> openOnComputer(BuildContext context, Uri uri) async {
+    final host = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(hostProvider);
+    final client = host.client;
+    if (client == null || host.access?.device?.accessMode != 'full') {
+      explainComputerAddress(context);
+      return;
+    }
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final s = context.strings;
+    final secure = uri.scheme == 'https';
+    try {
+      final ticket = await client.livePreviewTicket(
+        uri.hasPort ? uri.port : (secure ? 443 : 80),
+        path: uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path,
+        secure: secure,
+      );
+      await launchUrl(ticket.url, mode: LaunchMode.inAppBrowserView);
+    } catch (e) {
+      showAppToastOn(overlay, s.errorText(e), success: false);
+    }
+  }
 
   @override
   State<WebPageScreen> createState() => _WebPageScreenState();

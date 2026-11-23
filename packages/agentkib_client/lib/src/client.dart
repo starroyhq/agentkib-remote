@@ -2519,6 +2519,30 @@ class AgentKibClient {
     return ticket;
   }
 
+  /// A ticket that shows the page served on the computer's loopback [port],
+  /// at [path], through the preview origin. Only a fully authorized device
+  /// gets one; [secure] is for an HTTPS development server.
+  Future<LivePreviewTicket> livePreviewTicket(
+    int port, {
+    String? path,
+    bool secure = false,
+  }) async {
+    final ticket = LivePreviewTicket.fromJson(
+      await _object(
+        'live-preview-tickets',
+        body: {
+          'port': port,
+          if (path != null && path.isNotEmpty) 'path': path,
+          if (secure) 'secure': true,
+        },
+      ),
+    );
+    if (ticket.url.scheme != 'https' || ticket.url.userInfo.isNotEmpty) {
+      throw const ApiException('invalid_preview_url');
+    }
+    return ticket;
+  }
+
   Future<GitDiff?> diff(
     String workspaceId, {
     String kind = 'worktree',
