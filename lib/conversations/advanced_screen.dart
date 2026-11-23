@@ -594,6 +594,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     antigravity: c.session.agent == 'antigravity',
   );
   bool loading = false;
+
+  /// A change is being written; fields wait for it, as each change is
+  /// written when it is made, as on the desktop.
+  bool saving = false;
   Object? error;
 
   @override
@@ -665,39 +669,48 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   Future<void> _save({bool restore = false}) async {
     final settings = draft.settings;
-    if (!advancedActionAvailable(
-      c,
-      'settings',
-      readRevision: settings.revision,
-    )) {
+    if (saving ||
+        !advancedActionAvailable(
+          c,
+          'settings',
+          readRevision: settings.revision,
+        )) {
       return;
     }
     final params = restore
         ? <String, Object?>{'restoreDefaults': true}
         : draft.parameters();
     if (params.isEmpty || restore && !draft.writable('restoreDefaults')) return;
-    final result = await perform(
-      context,
-      () => c.run((ctx) {
-        if (ctx.expectedRevision != settings.revision) {
-          throw const ApiException(
-            'stale_revision',
-            controlOutcome: 'not-dispatched',
+    setState(() => saving = true);
+    try {
+      await perform(
+        context,
+        () => c.run((ctx) {
+          if (ctx.expectedRevision != settings.revision) {
+            throw const ApiException(
+              'stale_revision',
+              controlOutcome: 'not-dispatched',
+            );
+          }
+          return c.client.sessionAction(
+            'settings',
+            ctx,
+            agent: c.session.agent,
+            parameters: params,
           );
-        }
-        return c.client.sessionAction(
-          'settings',
-          ctx,
-          agent: c.session.agent,
-          parameters: params,
-        );
-      }),
-    );
-    if (mounted && c.valid && result != null) await _reload();
+        }),
+      );
+      // Whether the change was written, failed or has no known outcome, the
+      // form shows what the computer now reports.
+      if (mounted && c.valid) await _reload();
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   bool get _editable =>
       !loading &&
+      !saving &&
       advancedActionAvailable(
         c,
         'settings',
@@ -741,10 +754,13 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     value: value,
     choices: _choices(options, value, allowDefault: allowDefault),
     onChanged: _editable && draft.writable(field)
-        ? (value) => setState(() {
-            draft.edited.add(field);
-            change(value);
-          })
+        ? (value) {
+            setState(() {
+              draft.edited.add(field);
+              change(value);
+            });
+            _save();
+          }
         : null,
   );
 
@@ -756,10 +772,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       for (final v in draft.modelOption?.efforts ?? <String>[])
         NamedOption.fromJson({'id': v}),
     ];
-    void change(String value) => setState(() {
-      draft.edited.add('effort');
-      draft.effort = value;
-    });
+    void change(String value) {
+      setState(() {
+        draft.edited.add('effort');
+        draft.effort = value;
+      });
+      _save();
+    }
+
     final choices = _choices(
       efforts,
       draft.effort,
@@ -817,6 +837,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       final stale = settings.revision != c.live?.revision;
       final canSave =
           !loading &&
+          !saving &&
           settings.available &&
           advancedActionAvailable(
             c,
@@ -867,10 +888,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               label: s.restoreDefaults,
               onPressed: canSave ? () => _save(restore: true) : null,
             ),
+          // Each change is written when it is made; this only closes.
           LiquidGlassAction(
-            id: 'settings-save',
-            label: s.save,
-            onPressed: canSave && draft.parameters().isNotEmpty ? _save : null,
+            id: 'settings-done',
+            label: s.done,
+            onPressed: () => Navigator.of(context).maybePop(),
           ),
         ],
         children: [

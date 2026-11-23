@@ -420,12 +420,31 @@ void main() {
   testWidgets('a model that offers no reasoning effort shows no effort row', (
     tester,
   ) async {
+    // A choice is written at once; the form then shows what the computer
+    // reports, here the model just chosen.
+    var current = 'm0';
+    when(() => controller.run(any())).thenAnswer(
+      (invocation) =>
+          (invocation.positionalArguments.single
+              as Future<ControlResult> Function(ControlContext))(_ctx),
+    );
+    when(
+      () => client.sessionAction(
+        'settings',
+        any(),
+        agent: 'codex',
+        parameters: any(named: 'parameters'),
+      ),
+    ).thenAnswer((_) async {
+      current = 'm1';
+      return ControlResult.fromJson({'accepted': true});
+    });
     when(() => client.sessionSettings('s', agent: 'codex')).thenAnswer(
       (_) async => SessionSettings.fromJson({
         'sessionId': 's',
         'available': true,
         'revision': 1,
-        'current': {'modelId': 'm0'},
+        'current': {'modelId': current},
         'writable': {
           'model': {'available': true},
           'effort': {'available': true},
@@ -468,7 +487,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
-    'an open settings draft becomes unsendable after live state changes',
+    'an open settings sheet locks its choices after live state changes',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -485,11 +504,13 @@ void main() {
       );
       await tester.tap(find.text('Open settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Model One'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Model Two').last);
-      await tester.pumpAndSettle();
-      expect(sheetActionEnabled(tester, 'settings-save'), isTrue);
+      AppPickerRow<String> model() => tester.widget(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is AppPickerRow && '${widget.key}'.contains("'model:"),
+        ),
+      );
+      expect(model().onChanged, isNotNull);
       live = live.merge({'revision': 2});
       controller.changes.notifyListeners();
       await tester.pump();
@@ -499,7 +520,9 @@ void main() {
         ),
         findsWidgets,
       );
-      expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
+      // Each choice is written when made: a changed conversation locks them.
+      expect(model().onChanged, isNull);
+      expect(find.byKey(const ValueKey('settings-save')), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

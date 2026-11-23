@@ -479,12 +479,18 @@ void main() {
         streamText: 'New assistant text while reading earlier messages',
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('conversation-jump-latest')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('conversation-jump-latest')),
+        findsOneWidget,
+      );
       expect(tester.getTopLeft(anchor).dy, closeTo(before, 2));
       await tester.tap(find.byKey(const ValueKey('conversation-jump-latest')));
       await tester.pumpAndSettle();
       expect(_position(tester).extentAfter, lessThan(2));
-      expect(find.byKey(const ValueKey('conversation-jump-latest')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('conversation-jump-latest')),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -584,7 +590,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(editor.widget.focusNode.hasFocus, isTrue);
       expect(tester.testTextInput.isVisible, isTrue);
-      // The sheet has no close action; the barrier dismisses it.
+      // The barrier dismisses the sheet, as its Done action does.
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
       expect(tester.state(editable), same(editor));
@@ -603,7 +609,8 @@ void main() {
         find.text('The host has accepted the settings; application is pending'),
         findsOneWidget,
       );
-      expect(client.actions, isEmpty);
+      // Picking a model writes it at once, as on the desktop.
+      expect([for (final action in client.actions) action.$1], ['settings']);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
