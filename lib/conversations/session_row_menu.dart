@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/toast.dart';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -216,7 +217,8 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     final client = host.client;
     if (client == null) return;
     setState(() => _busy = true);
-    final messenger = ScaffoldMessenger.of(context);
+    // The row may be gone when the result arrives; the app's overlay is not.
+    final overlay = Overlay.of(context, rootOverlay: true);
     final s = context.strings;
     try {
       await client.runSessionManagement(
@@ -233,9 +235,9 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           : e.outcomeUnknown
           ? s.uncertain
           : s.errorText(e);
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      showAppToastOn(overlay, message, success: false);
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(s.errorText(e))));
+      showAppToastOn(overlay, s.errorText(e), success: false);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

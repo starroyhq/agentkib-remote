@@ -156,7 +156,7 @@ class _QueueSheetState extends State<_QueueSheet> {
             trailing: control,
           ),
           const SizedBox(height: 16),
-          if (controls.loading || c.acting)
+          if (c.acting)
             const Padding(
               padding: EdgeInsets.only(bottom: 12),
               child: LinearProgressIndicator(minHeight: 2),

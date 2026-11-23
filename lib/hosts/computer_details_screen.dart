@@ -53,7 +53,6 @@ class ComputerDetailsScreen extends ConsumerWidget {
                   ),
               ],
             ),
-            if (host.busy) const LinearProgressIndicator(minHeight: 2),
             Expanded(
               child: current == null
                   ? EmptyState(icon: Icons.computer, message: s.noComputer)

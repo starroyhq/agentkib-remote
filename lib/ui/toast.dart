@@ -21,6 +21,25 @@ void showAppToast(
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
+  showAppToastOn(
+    overlay,
+    message,
+    icon: icon,
+    success: success,
+    duration: duration,
+  );
+}
+
+/// Shows a toast in [overlay], which a caller looks up before an await whose
+/// result it reports, as its own context may be gone by then.
+void showAppToastOn(
+  OverlayState overlay,
+  String message, {
+  IconData icon = Icons.check_circle_outline,
+  bool success = true,
+  Duration duration = const Duration(milliseconds: 2400),
+}) {
+  if (!overlay.mounted) return;
   // A toast whose overlay went away is no longer mounted; leave it.
   if (_shown case final previous? when previous.mounted) previous.remove();
   late final OverlayEntry entry;

@@ -329,7 +329,6 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
             ? const HostChangedState()
             : Column(
                 children: [
-                  if (model.busy) const LinearProgressIndicator(minHeight: 2),
                   if (model.exporting)
                     LinearProgressIndicator(
                       minHeight: 2,

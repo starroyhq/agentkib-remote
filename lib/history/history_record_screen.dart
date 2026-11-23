@@ -246,7 +246,6 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
                 ),
               ],
             ),
-            if (history.busy) const LinearProgressIndicator(minHeight: 2),
             if (error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(

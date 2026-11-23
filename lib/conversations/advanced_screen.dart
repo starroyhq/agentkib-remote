@@ -884,7 +884,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           if (!c.valid)
             Text(s.hostChanged)
           else ...[
-            if (loading || c.acting)
+            // Feedback for a change being applied, not for loading.
+            if (c.acting)
               const Padding(
                 padding: EdgeInsets.only(bottom: 10),
                 child: LinearProgressIndicator(),
@@ -1211,7 +1212,7 @@ class _GoalSheetState extends State<_GoalSheet> {
             trailing: status == null ? null : goalStatusTag(s, status),
           ),
           const SizedBox(height: 16),
-          if (loading || c.acting)
+          if (c.acting)
             const Padding(
               padding: EdgeInsets.only(bottom: 12),
               child: LinearProgressIndicator(minHeight: 2),

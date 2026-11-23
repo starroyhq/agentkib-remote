@@ -36,8 +36,6 @@ class RelayUsagePanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (account.relayUsageLoading)
-                  const LinearProgressIndicator(minHeight: 2),
                 if (usage != null) ...[
                   Text(
                     s.relayUsageAmounts(

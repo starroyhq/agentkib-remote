@@ -106,7 +106,6 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
                     24,
                   ),
                   children: [
-                    if (model.busy) const LinearProgressIndicator(minHeight: 2),
                     if (model.error != null)
                       ErrorNotice(model.error!, retry: model.load),
                     if (model.workspaces.isNotEmpty)
@@ -382,7 +381,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                     },
                   ),
                 ),
-                if (model.busy) const LinearProgressIndicator(minHeight: 2),
                 Expanded(
                   child: tab == 'changes'
                       ? _changes(context)
