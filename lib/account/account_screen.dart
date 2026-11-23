@@ -204,7 +204,17 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           ),
         if (preferences.error != null) ErrorNotice(preferences.error!),
         if (account.uncertain) ErrorNotice(s.uncertain),
-        _ProfileHeader(account: account, onScan: connectByScan),
+        _ProfileHeader(
+          account: account,
+          onScan: connectByScan,
+          onTap: profile == null
+              ? null
+              : () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AccountDetailScreen(identity: identity),
+                  ),
+                ),
+        ),
         if (account.needsReauthentication) ...[
           const SizedBox(height: 12),
           Text(s.accountRefreshSignInRequired),
@@ -240,22 +250,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         ),
         if (profile != null) RelayUsagePanel(account: account),
         const SizedBox(height: AppSpace.section),
-        // Me holds what is yours; the account's pages and the app's settings
-        // each have their own page.
+        // Me holds what is yours; the profile card opens the account's page,
+        // and the app's settings have their own.
         AppGroup(
           separatorIndent: SettingsRow.textInset,
           children: [
-            if (profile != null)
-              SettingsRow(
-                key: const ValueKey('account-details'),
-                icon: Icons.person_outline,
-                label: s.accountGroup,
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => AccountDetailScreen(identity: identity),
-                  ),
-                ),
-              ),
             SettingsRow(
               key: const ValueKey('account-settings'),
               icon: Icons.settings_outlined,
@@ -475,9 +474,13 @@ class _ProfileHeader extends StatelessWidget {
     required this.account,
     this.showComputers = true,
     this.onScan,
+    this.onTap,
   });
   final AccountRepository account;
   final bool showComputers;
+
+  /// Opens the account's page; signed in, the header is then a card.
+  final VoidCallback? onTap;
 
   /// Starts pairing a computer by its QR code, when sign-in is left for it.
   final VoidCallback? onScan;
@@ -552,7 +555,7 @@ class _ProfileHeader extends StatelessWidget {
         ],
       );
     }
-    return Row(
+    final row = Row(
       children: [
         ExcludeSemantics(child: avatar),
         const SizedBox(width: 14),
@@ -574,24 +577,53 @@ class _ProfileHeader extends StatelessWidget {
         ),
         if (showComputers) ...[
           const SizedBox(width: 12),
-          MergeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '${profile.deviceCount}',
-                  style: AppText.sectionTitle.copyWith(
-                    color: colors.textPrimary,
+          // With large text on a narrow screen the count yields its room.
+          Flexible(
+            child: MergeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${profile.deviceCount}',
+                    style: AppText.sectionTitle.copyWith(
+                      color: colors.textPrimary,
+                    ),
                   ),
-                ),
-                Text(
-                  s.computers,
-                  style: AppText.meta.copyWith(color: colors.textSecondary),
-                ),
-              ],
+                  Text(
+                    s.computers,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.meta.copyWith(color: colors.textSecondary),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
+        if (onTap != null) ...[
+          const SizedBox(width: 6),
+          Icon(
+            Icons.chevron_right,
+            size: AppIconSize.tiny,
+            color: colors.textTertiary,
+          ),
+        ],
+      ],
+    );
+    if (onTap == null) return row;
+    // Signed in, the header is the card that opens the account's page.
+    return AppGroup(
+      children: [
+        MergeSemantics(
+          child: Semantics(
+            button: true,
+            child: InkWell(
+              key: const ValueKey('account-profile'),
+              onTap: onTap,
+              child: Padding(padding: const EdgeInsets.all(14), child: row),
+            ),
+          ),
+        ),
       ],
     );
   }

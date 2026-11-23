@@ -76,8 +76,7 @@ Future<({HostRepository host, _Client? client})> _mount(
       totpEnabled: true,
     );
   }
-  final preferences = Preferences()
-    ..locale = const Locale('en');
+  final preferences = Preferences()..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -289,12 +288,8 @@ void main() {
     expect(find.text('Online · Current'), findsOneWidget);
     // Settings and the account's pages are their own pages now.
     expect(find.text('Preferences'), findsNothing);
-    await _scrollTo(
-      tester,
-      find.byKey(const ValueKey('account-details')),
-      AccountScreen,
-    );
-    await tester.tap(find.byKey(const ValueKey('account-details')));
+    // The profile card opens the account's page.
+    await tester.tap(find.byKey(const ValueKey('account-profile')));
     await tester.pumpAndSettle();
     expect(find.byType(AccountDetailScreen), findsOneWidget);
     expect(find.text('Two-step verification on'), findsOneWidget);
@@ -325,14 +320,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('signed out, Me offers sign-in and the settings', (
-    tester,
-  ) async {
+  testWidgets('signed out, Me offers sign-in and the settings', (tester) async {
     await _mount(tester, signedIn: false, connected: false);
     expect(find.text('Not signed in'), findsOneWidget);
     expect(find.text('Sign in / Create account'), findsOneWidget);
     expect(find.byKey(const ValueKey('account-no-computer')), findsOneWidget);
-    expect(find.byKey(const ValueKey('account-details')), findsNothing);
+    expect(find.byKey(const ValueKey('account-profile')), findsNothing);
     expect(find.byKey(const ValueKey('account-logout')), findsNothing);
     await _scrollTo(
       tester,
