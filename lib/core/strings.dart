@@ -38,6 +38,16 @@ extension AppValueText on AppLocalizations {
     _ => id,
   };
 
+  /// Antigravity's own name for session mode [id]; a mode the app does not
+  /// know is shown as it is.
+  String antigravityPermissionName(String id) => switch (id) {
+    'default' => antigravityPermissionDefault,
+    'accept-edits' => antigravityPermissionAcceptEdits,
+    'auto' => antigravityPermissionAuto,
+    'plan' => antigravityPermissionPlan,
+    _ => id,
+  };
+
   /// What the computer means by reason [code], as the Web client explains it,
   /// or null for a code without its own explanation. Claude Code's stop codes
   /// may carry `: <detail>` after the code; the explanation covers the code.
@@ -98,6 +108,10 @@ extension AppValueText on AppLocalizations {
       'devin-run-failed' => reasonDevinRunFailed,
       'devin-session-not-found' => reasonDevinSessionNotFound,
       'devin-run-stopped' => reasonDevinRunStopped,
+      'antigravity-cli-unavailable' => reasonAntigravityCliUnavailable,
+      'antigravity-login-required' => reasonAntigravityLoginRequired,
+      'antigravity-usage-limited' => reasonAntigravityUsageLimited,
+      'antigravity-run-failed' => reasonAntigravityRunFailed,
       'session-open-elsewhere' => reasonSessionOpenElsewhere,
       'attachments-unsupported' => reasonAttachmentsUnsupported,
       'session-compacting' => reasonSessionCompacting,

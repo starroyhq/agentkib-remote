@@ -1,0 +1,211 @@
+{
+  "live": {
+    "sessionId": "s1",
+    "executionMode": "acp-managed",
+    "runtimeBootId": "boot-1",
+    "workspaceId": "w1",
+    "status": "idle",
+    "revision": 3,
+    "turnId": null,
+    "completedTurnId": null,
+    "sendEnabled": true,
+    "stopEnabled": false,
+    "approvals": [],
+    "questions": [],
+    "reason": null
+  },
+  "liveFailed": {
+    "sessionId": "s1",
+    "executionMode": "acp-managed",
+    "runtimeBootId": "boot-1",
+    "workspaceId": "w1",
+    "status": "idle",
+    "revision": 5,
+    "turnId": null,
+    "completedTurnId": "7",
+    "sendEnabled": true,
+    "stopEnabled": false,
+    "approvals": [],
+    "questions": [],
+    "reason": "antigravity-usage-limited"
+  },
+  "capabilities": {
+    "sessionId": "s1",
+    "executionMode": "acp-managed",
+    "runtimeBootId": "boot-1",
+    "status": "idle",
+    "reason": null,
+    "features": {
+      "send": {
+        "available": true
+      },
+      "stop": {
+        "available": false,
+        "reason": "session-not-running"
+      },
+      "approve": {
+        "available": false,
+        "reason": "no-supported-approval"
+      },
+      "answer": {
+        "available": false,
+        "reason": "unsupported-operation"
+      },
+      "settings-state": {
+        "available": true
+      },
+      "settings": {
+        "available": true
+      },
+      "inspect": {
+        "available": true
+      },
+      "resume": {
+        "available": false,
+        "reason": "unsupported-operation"
+      },
+      "usage": {
+        "available": true
+      }
+    }
+  },
+  "createOptions": {
+    "available": true,
+    "models": [
+      {
+        "id": "gemini-3.8-flash",
+        "name": "Gemini 3.8 Flash",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "serviceTierIds": []
+      },
+      {
+        "id": "claude-sonnet-4-6",
+        "name": "Claude Sonnet 4.6",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "serviceTierIds": []
+      }
+    ],
+    "permissionModes": [
+      {
+        "id": "default",
+        "name": "Default"
+      },
+      {
+        "id": "accept-edits",
+        "name": "Accept edits"
+      },
+      {
+        "id": "auto",
+        "name": "Auto"
+      },
+      {
+        "id": "plan",
+        "name": "Plan"
+      }
+    ],
+    "defaults": {
+      "model": "gemini-3.8-flash",
+      "effort": "high",
+      "permissionMode": "default"
+    },
+    "workspaces": [
+      {
+        "id": "w1",
+        "name": "Workspace",
+        "path": "/workspace"
+      }
+    ]
+  },
+  "createResult": {
+    "accepted": true,
+    "completed": true,
+    "requestId": "00000000-0000-4000-8000-000000000001",
+    "runtimeBootId": "boot-1",
+    "executionMode": "acp-managed",
+    "controlOutcome": "accepted",
+    "sessionId": "s1"
+  },
+  "settings": {
+    "available": true,
+    "executionMode": "acp-managed",
+    "revision": 3,
+    "current": {
+      "modelId": "gemini-3.8-flash",
+      "effort": "low",
+      "permissionMode": "accept-edits"
+    },
+    "selected": {
+      "modelId": "gemini-3.8-flash",
+      "effort": "low",
+      "permissionMode": "accept-edits"
+    },
+    "defaults": {
+      "permissionMode": "default"
+    },
+    "applicationStatus": "confirmed",
+    "writable": {
+      "model": {
+        "available": true
+      },
+      "effort": {
+        "available": true
+      },
+      "mode": {
+        "available": false
+      },
+      "policy": {
+        "available": false
+      },
+      "serviceTier": {
+        "available": false
+      },
+      "permissionMode": {
+        "available": true
+      },
+      "restoreDefaults": {
+        "available": false
+      }
+    },
+    "options": {
+      "models": [
+        {
+          "id": "gemini-3.8-flash",
+          "name": "Gemini 3.8 Flash",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "serviceTierIds": []
+        }
+      ],
+      "serviceTiers": [],
+      "permissionModes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "accept-edits",
+          "name": "Accept edits"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        }
+      ]
+    }
+  }
+}

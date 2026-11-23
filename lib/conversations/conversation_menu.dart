@@ -130,7 +130,7 @@ Future<void> showConversationMenu(
           reason: reason(manage),
         ),
       ],
-      // A Claude Code, Codex, DeepSeek Harness or Devin conversation may direct
+      // A Claude Code, Codex, DeepSeek Harness, Devin or Antigravity conversation may direct
       // workers as a Project Agent; the page asks the computer whether, and
       // what this device may do.
       if (const {
@@ -138,6 +138,7 @@ Future<void> showConversationMenu(
         'codex',
         'deepseek-harness',
         'devin',
+        'antigravity',
       }.contains(controls.session.agent))
         [
           PopoverMenuItem(

@@ -109,7 +109,7 @@ void main() {
     // Unknown agents are still refused before anything is sent.
     final sent = h.requests.length;
     await expectLater(
-      h.client.sessionAction('queue-steer', ctx, agent: 'antigravity'),
+      h.client.sessionAction('queue-steer', ctx, agent: 'cursor'),
       throwsA(apiError('unsupported_agent', outcome: 'not-dispatched')),
     );
     expect(h.requests.length, sent);
