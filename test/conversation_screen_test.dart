@@ -654,6 +654,8 @@ void main() {
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
       }
+      // Taking over is gone, as on the desktop.
+      expect(find.byKey(const ValueKey('menu-manage')), findsNothing);
       await tester.ensureVisible(find.byKey(const ValueKey('menu-controls')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('menu-controls')));

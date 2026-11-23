@@ -52,7 +52,7 @@ App 将系统网络事件传给 `networkChanged()`（内置 250ms 防抖），�
 
 `ConversationHistory` 移植原 Web 的有序分页合并、native coverage、ephemeral 替换、截断前缀保留、删除墓碑和 history cache epoch。页面请求先捕获 `generation`，再通过 `mergePage(..., generation: captured)` 防止过期页复活内容；`older: true` 用于较早分页。应用应在同一分页方向串行读取，取消已失效主机/会话的请求。
 
-覆盖的 API 包括配对/撤销、catalog/history/live、send/stop/approve/answer、托管会话 create/adopt/release/reconcile、Codex/Claude settings/queue/goals/resources、高级会话操作、附件流式上传/取消/删除、文件/产物/预览票据/git diff、全文检索/定位/引用。`historyConfigure`/`historyClear`/`historyRebuild` 保留服务端 owner-only 边界，配对设备不应显示为已获授权的操作。
+覆盖的 API 包括配对/撤销、catalog/history/live、send/stop/approve/answer、托管会话 create/release/reconcile（接管 adopt 已随桌面端移除）、Codex/Claude settings/queue/goals/resources、高级会话操作、附件流式上传/取消/删除、文件/产物/预览票据/git diff、全文检索/定位/引用。`historyConfigure`/`historyClear`/`historyRebuild` 保留服务端 owner-only 边界，配对设备不应显示为已获授权的操作。
 
 验证：
 

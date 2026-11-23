@@ -508,38 +508,31 @@ void main() {
     },
   );
 
-  test(
-    'managed adoption requires reviewed handoff fingerprint for Claude',
-    () async {
-      final h = Harness();
-      addTearDown(h.client.close);
-      await h.ready();
-      expect(
-        () => h.client.managedAction(
-          'adopt',
-          sessionId: 's1',
-          agent: 'claude-code',
-          handoffConfirmed: true,
-        ),
-        throwsA(
-          apiError('handoff_confirmation_required', outcome: 'not-dispatched'),
-        ),
-      );
-      await h.client.managedAction(
+  test('taking over a conversation is no longer an operation', () async {
+    final h = Harness();
+    addTearDown(h.client.close);
+    final ctx = await h.ready();
+    final sent = h.requests.length;
+    expect(
+      () => h.client.managedAction(
         'adopt',
         sessionId: 's1',
         agent: 'claude-code',
-        handoffConfirmed: true,
-        handoffFingerprint: 'reviewed-fixture',
-        expectedRevision: 7,
-      );
-      expect(endpoint(h.requests.last), 'managed/adopt');
-      expect(
-        requestBody(h.requests.last)['handoffFingerprint'],
-        'reviewed-fixture',
-      );
-    },
-  );
+      ),
+      throwsA(apiError('invalid_operation', outcome: 'not-dispatched')),
+    );
+    // Nor does any action carry a handoff confirmation: the desktop's own
+    // client no longer sends one.
+    await expectLater(
+      h.client.sessionAction(
+        'resume',
+        ctx,
+        parameters: {'handoffConfirmed': true},
+      ),
+      throwsA(apiError('invalid_operation', outcome: 'not-dispatched')),
+    );
+    expect(h.requests.length, sent);
+  });
 
   test(
     'capabilities, settings, queue, goal and resources deserialize typed contracts',

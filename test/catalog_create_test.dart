@@ -98,8 +98,6 @@ class _CreateClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
-    bool? handoffConfirmed,
-    String? handoffFingerprint,
   }) async {
     creates.add({
       'operation': operation,

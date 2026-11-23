@@ -919,7 +919,6 @@ class ManagedInspection extends WireModel {
   String get sessionId => string('sessionId');
   bool get available => flag('available');
   String? get reason => optionalString('reason');
-  String? get handoffFingerprint => optionalString('handoffFingerprint');
 }
 
 class SettingValues extends WireModel {

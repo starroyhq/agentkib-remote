@@ -2121,11 +2121,11 @@ class AgentKibClient {
     // Devin starts a session with its first message, so the create carries it.
     String? prompt,
     int? expectedRevision,
-    bool? handoffConfirmed,
-    String? handoffFingerprint,
   }) {
     _agent(agent);
-    if (!{'create', 'adopt', 'release', 'reconcile'}.contains(operation)) {
+    // Taking over a conversation from its own client is gone from the
+    // desktop; only creating, releasing and reconciling remain.
+    if (!{'create', 'release', 'reconcile'}.contains(operation)) {
       throw const ApiException(
         'invalid_operation',
         controlOutcome: 'not-dispatched',
@@ -2154,15 +2154,6 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
-    if (operation == 'adopt' &&
-        (handoffConfirmed != true ||
-            agent == 'claude-code' &&
-                (handoffFingerprint == null || handoffFingerprint.isEmpty))) {
-      throw const ApiException(
-        'handoff_confirmation_required',
-        controlOutcome: 'not-dispatched',
-      );
-    }
     return _control('managed/$operation', operation, {
       'agent': agent,
       'bootId': _access!.bootId,
@@ -2175,8 +2166,6 @@ class AgentKibClient {
       'agentPreset': ?agentPreset,
       'prompt': ?prompt,
       'expectedRevision': ?expectedRevision,
-      'handoffConfirmed': ?handoffConfirmed,
-      'handoffFingerprint': ?handoffFingerprint,
     }, agent: agent);
   }
 
@@ -2211,7 +2200,6 @@ class AgentKibClient {
     'usage-limit-continue',
   };
   static const actionParameters = {
-    'handoffConfirmed',
     'turnId',
     'name',
     'text',

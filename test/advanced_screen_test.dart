@@ -881,65 +881,52 @@ void main() {
     },
   );
 
-  testWidgets('taking control waits until the handoff is ticked', (
+  testWidgets('details offer no taking over or releasing, as on the desktop', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(400, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    when(
-      () => client.managedOptions(agent: 'codex'),
-    ).thenAnswer((_) async => ManagedOptions.fromJson({'available': true}));
-    when(() => controller.run(any())).thenAnswer(
-      (invocation) =>
-          (invocation.positionalArguments.single
-              as Future<ControlResult> Function(ControlContext))(_ctx),
+    // A host may still list them; the app has none of these actions.
+    when(() => controller.capabilities).thenReturn(
+      SessionCapabilities.fromJson({
+        'sessionId': 's',
+        'features': {
+          for (final action in ['adopt', 'release', 'resume'])
+            action: {'available': false, 'reason': 'session-already-managed'},
+          'fork': {'available': false, 'reason': 'Turn this on first'},
+        },
+      }),
     );
-    when(
+    for (final mode in ['codex-follower', 'codex-managed']) {
+      live = live.merge({'executionMode': mode});
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: AdvancedScreen(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('unavailable-actions')));
+      await tester.pumpAndSettle();
+      expect(find.text('Turn this on first'), findsOneWidget, reason: mode);
+      expect(find.text('session-already-managed'), findsNothing, reason: mode);
+      // What remains is verifying an execution AgentKib runs.
+      expect(
+        find.byKey(const ValueKey('managed-reconcile')),
+        mode == 'codex-managed' ? findsOneWidget : findsNothing,
+        reason: mode,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+    verifyNever(
       () => client.managedAction(
         any(),
         agent: any(named: 'agent'),
         sessionId: any(named: 'sessionId'),
         expectedRevision: any(named: 'expectedRevision'),
-        handoffConfirmed: any(named: 'handoffConfirmed'),
-        handoffFingerprint: any(named: 'handoffFingerprint'),
-      ),
-    ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
-    when(() => controller.initialize()).thenAnswer((_) async {});
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        home: AdvancedScreen(controller: controller),
       ),
     );
-    await tester.pumpAndSettle();
-    expect(find.text('The original client controls execution'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('managed-adopt')));
-    await tester.pumpAndSettle();
-    expect(sheetActionEnabled(tester, 'takeover-confirm'), isFalse);
-    expect(
-      find.text(
-        'I have ended the current turn, handled approvals and background commands, and closed the original execution client',
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('takeover-check')));
-    await tester.pumpAndSettle();
-    expect(sheetActionEnabled(tester, 'takeover-confirm'), isTrue);
-    await tapSheetAction(tester, 'takeover-confirm');
-    await tester.pumpAndSettle();
-    final confirmed = verify(
-      () => client.managedAction(
-        'adopt',
-        agent: 'codex',
-        sessionId: 's',
-        expectedRevision: 1,
-        handoffConfirmed: captureAny(named: 'handoffConfirmed'),
-        handoffFingerprint: any(named: 'handoffFingerprint'),
-      ),
-    ).captured.single;
-    expect(confirmed, isTrue);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('a paused Claude queue resumes from its header and adds text', (
@@ -1162,7 +1149,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('managed-release')), findsOneWidget);
+        expect(find.byKey(const ValueKey('managed-reconcile')), findsOneWidget);
         // The mode reads as who runs the conversation, not the host's value.
         expect(
           find.text(

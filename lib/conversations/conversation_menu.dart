@@ -14,18 +14,16 @@ enum _MenuAction {
   rename,
   archive,
   fork,
-  manage,
   context,
   controls,
   projectAgent,
 }
 
-/// The conversation's "More" menu next to [anchorContext]: settings, goal
-/// and queue open sheets; rename asks for the name; archive, fork and taking
-/// over or releasing execution confirm first. Rows the computer has not
-/// granted are disabled with the reason. With [usage], a row shows the
-/// context usage and opens its report. The last row opens the remaining
-/// controls: verification, execution ownership and the host's capabilities.
+/// The conversation's "More" menu next to [anchorContext]: settings and
+/// queue open sheets; rename asks for the name; archiving confirms first.
+/// Rows the computer has not granted are disabled with the reason. With
+/// [usage], a row shows the context usage and opens its report. The last row
+/// opens the details: verification and the host's capabilities.
 Future<void> showConversationMenu(
   BuildContext context, {
   required BuildContext anchorContext,
@@ -36,15 +34,12 @@ Future<void> showConversationMenu(
   final readOnly = !controls.supported || !c.client.supportsControl;
   String? reason(String action) => readOnly
       ? s.readOnly
-      : controls.has(action) ||
-            {'adopt', 'release'}.contains(action) &&
-                c.host.access?.experimentalEnabled == true
+      : controls.has(action)
       ? controls.unavailableReason(s, action)
       : s.unsupported;
   bool ready(String action) => !readOnly && controls.allowed(action);
   final archived = controls.session.archived;
   final archive = archived ? 'unarchive' : 'archive';
-  final manage = controls.managed ? 'release' : 'adopt';
   final pending = controls.queue == null ? null : controls.pendingQueue.length;
   final open = c.valid && !c.loading && !readOnly;
   usage?.observe(c);
@@ -108,14 +103,6 @@ Future<void> showConversationMenu(
           enabled: ready('fork'),
           reason: reason('fork'),
         ),
-        PopoverMenuItem(
-          id: 'menu-manage',
-          value: _MenuAction.manage,
-          label: controls.managed ? s.release : s.adopt,
-          icon: Icons.back_hand_outlined,
-          enabled: !readOnly && controls.manageReady,
-          reason: reason(manage),
-        ),
       ],
       // A Claude Code, Codex, DeepSeek Harness, Devin or Antigravity conversation may direct
       // workers as a Project Agent; the page asks the computer whether, and
@@ -171,8 +158,6 @@ Future<void> showConversationMenu(
       await controls.toggleArchive(context);
     case _MenuAction.fork:
       await controls.run(context, 'fork');
-    case _MenuAction.manage:
-      await controls.manage(context);
     case _MenuAction.context:
       await showContextUsage(context, c, usage!);
     case _MenuAction.projectAgent:

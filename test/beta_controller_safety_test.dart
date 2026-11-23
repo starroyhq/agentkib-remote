@@ -112,8 +112,6 @@ class _SafetyClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
-    bool? handoffConfirmed,
-    String? handoffFingerprint,
   }) async {
     managedActions++;
     return ControlResult.fromJson({'accepted': true, 'reconciled': true});

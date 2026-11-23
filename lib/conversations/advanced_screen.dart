@@ -128,8 +128,8 @@ Future<void> showGoalSheet(
 }
 
 /// What the conversation's "More" menu does not cover: operations to
-/// verify, execution ownership and its verification, a Codex handoff
-/// resume, and the host's capabilities with an inspection.
+/// verify, and the host's capabilities with the execution mode, verifying an
+/// execution AgentKib runs, and an inspection.
 class AdvancedScreen extends StatefulWidget {
   const AdvancedScreen({super.key, required this.controller, this.controls});
   final ConversationController controller;
@@ -171,46 +171,13 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
         for (final entry
             in capabilities?.features.entries ??
                 <MapEntry<String, FeatureAvailability>>[])
-          if (!entry.value.available) entry,
+          // Taking over, releasing and resuming a released conversation are
+          // gone, as on the desktop: listed as unavailable, they would name
+          // actions the app does not have.
+          if (!entry.value.available &&
+              !const {'adopt', 'release', 'resume'}.contains(entry.key))
+            entry,
       ];
-      Widget ownershipButtons() {
-        if (!managed) {
-          return LiquidGlassButton(
-            key: const ValueKey('managed-adopt'),
-            id: 'managed-adopt',
-            icon: Icons.pan_tool_outlined,
-            sfSymbol: 'hand.raised',
-            label: s.adopt,
-            onPressed: controls.manageReady
-                ? () => controls.manage(context)
-                : null,
-          );
-        }
-        final release = LiquidGlassButton(
-          key: const ValueKey('managed-release'),
-          id: 'managed-release',
-          icon: Icons.undo,
-          sfSymbol: 'arrow.uturn.backward',
-          label: s.release,
-          onPressed: controls.manageReady
-              ? () => controls.manage(context)
-              : null,
-        );
-        final reconcile = LiquidGlassButton(
-          key: const ValueKey('managed-reconcile'),
-          id: 'managed-reconcile',
-          icon: Icons.sync,
-          sfSymbol: 'arrow.triangle.2.circlepath',
-          label: s.reconcileManaged,
-          onPressed: c.acting ? null : () => controls.reconcileManaged(context),
-        );
-        // Stacked: "Verify execution state" does not fit half the width in
-        // any language, and a cut-off action label is ambiguous.
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [release, const SizedBox(height: 8), reconcile],
-        );
-      }
 
       return Scaffold(
         appBar: appNavigationBar(
@@ -263,48 +230,31 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       const SizedBox(height: AppSpace.section),
                     ],
                     AppGroup(
-                      header: s.ownership,
-                      footer: managed || !canManage ? null : s.adoptHint,
+                      header: s.advancedDiagnostics,
                       separatorIndent: SettingsRow.textInset,
                       children: [
                         SettingsRow(
-                          key: const ValueKey('ownership-state'),
-                          icon: managed
-                              ? Icons.phone_iphone
-                              : Icons.laptop_mac_outlined,
-                          label: managed ? s.managed : s.externalControl,
+                          icon: Icons.memory,
+                          label: s.executionModeLabel,
+                          subtitle: s.advancedStatus(
+                            capabilities?.status ?? 'unknown',
+                          ),
+                          value: capabilities == null
+                              ? '—'
+                              : s.executionModeName(capabilities.executionMode),
                         ),
-                        if (canManage)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-                            child: ownershipButtons(),
-                          ),
-                        if (c.session.agent == 'codex' &&
-                            controls.has('resume'))
+                        if (managed && canManage)
                           SettingsRow(
-                            key: const ValueKey('handoff-resume'),
-                            icon: Icons.restart_alt,
-                            label: s.resume,
+                            key: const ValueKey('managed-reconcile'),
+                            icon: Icons.sync,
+                            label: s.reconcileManaged,
                             chevron: false,
-                            onTap: controls.allowed('resume')
-                                ? () async {
-                                    final revision = c.live?.revision;
-                                    if (await confirmAction(
-                                          context,
-                                          s.resume,
-                                          s.handoffConfirm,
-                                        ) &&
-                                        context.mounted) {
-                                      await controls.run(
-                                        context,
-                                        'resume',
-                                        revision: revision,
-                                        parameters: {'handoffConfirmed': true},
-                                      );
-                                    }
-                                  }
-                                : null,
+                            onTap: c.acting
+                                ? null
+                                : () => controls.reconcileManaged(context),
                           ),
+                        if (unavailable.isNotEmpty)
+                          _UnavailableActions(entries: unavailable),
                       ],
                     ),
                     if (controls.managedReconciled != null) ...[
@@ -320,25 +270,6 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                               message: s.managedUnconfirmed,
                             ),
                     ],
-                    const SizedBox(height: AppSpace.section),
-                    AppGroup(
-                      header: s.advancedDiagnostics,
-                      separatorIndent: SettingsRow.textInset,
-                      children: [
-                        SettingsRow(
-                          icon: Icons.memory,
-                          label: s.executionModeLabel,
-                          subtitle: s.advancedStatus(
-                            capabilities?.status ?? 'unknown',
-                          ),
-                          value: capabilities == null
-                              ? '—'
-                              : s.executionModeName(capabilities.executionMode),
-                        ),
-                        if (unavailable.isNotEmpty)
-                          _UnavailableActions(entries: unavailable),
-                      ],
-                    ),
                     if (controls.has('inspect')) ...[
                       const SizedBox(height: AppSpace.section),
                       OverflowBar(

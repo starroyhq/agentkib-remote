@@ -102,6 +102,6 @@ AGENTKIB_BACKEND_SOURCE=/absolute/path/to/agentkib-backend AGENTKIB_DESKTOP_SOUR
 
 发送与控制带 `requestId`、`bootId` 和预期 `revision`。请求送达后响应丢失会保存为待核对操作；先查回执，不自动重复执行。HTTP 接收成功与 Agent 完成工作是不同状态。断开 App 不会停止电脑上已运行的任务。
 
-只在主机公开相应能力和权限时提供操作。旧主机保留已支持的历史阅读；未知版本、审批格式或能力不能推断执行。Codex 与 Claude 的设置、队列、目标和接管规则分别由主机决定。
+只在主机公开相应能力和权限时提供操作。旧主机保留已支持的历史阅读；未知版本、审批格式或能力不能推断执行。Codex 与 Claude 的设置、队列和目标规则分别由主机决定。
 
 远程账号适配位于相邻 `agentkib-backend` 仓库；生产部署及回滚以该仓库的部署记录为准。本仓库不包含生产密钥、签名证书或真实会话数据。

@@ -54,10 +54,7 @@ extension AdvancedText on AppLocalizations {
     'queue-start' ||
     'queue-pause' ||
     'queue-resume' => queue,
-    'adopt' => adopt,
-    'release' => release,
     'inspect' => inspect,
-    'resume' => resume,
     _ => key,
   };
 }

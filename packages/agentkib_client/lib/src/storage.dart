@@ -166,6 +166,7 @@ class PendingControl {
     'approve',
     'answer',
     'create',
+    // Taking over is gone; a record an earlier version saved stays readable.
     'adopt',
     'release',
     'reconcile',
