@@ -168,7 +168,7 @@ void main() {
     expect(client.sends, 0);
     await tester.tap(
       find.byWidgetPredicate(
-        (widget) => widget is LiquidGlassButton && widget.id == 'page-back',
+        (widget) => widget is LiquidGlassButton && widget.id == 'back',
       ),
     );
     await tester.pumpAndSettle();

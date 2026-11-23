@@ -30,10 +30,18 @@ index 0000000..3333333
 Binary files /dev/null and b/assets/logo.png differ
 ''';
 
-LiquidGlassAction _action(WidgetTester tester, String id) => tester
-    .widgetList<LiquidGlassButtonGroup>(find.byType(LiquidGlassButtonGroup))
-    .expand((group) => group.actions)
-    .singleWhere((action) => action.id == id);
+// A header action sits in the navigation bar, and in its Flutter rendering
+// in a button group when there are several.
+LiquidGlassAction _action(WidgetTester tester, String id) => [
+  for (final group in tester.widgetList<LiquidGlassButtonGroup>(
+    find.byType(LiquidGlassButtonGroup),
+  ))
+    ...group.actions,
+  for (final bar in tester.widgetList<LiquidGlassNavigationBar>(
+    find.byType(LiquidGlassNavigationBar),
+  ))
+    ...bar.actions,
+].firstWhere((action) => action.id == id);
 
 Future<HostRepositoryAndClient> _mount(
   WidgetTester tester, {

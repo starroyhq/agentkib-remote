@@ -74,9 +74,10 @@ LiquidGlassNavigationBar appNavigationBar(
 );
 
 /// The header of a pushed page that names what it shows, such as a
-/// conversation: a glass back button, a centred title of at most two lines
-/// with a [detail] line below it, and trailing glass actions in one capsule.
-/// [actions] receives the capsule's context to anchor menus to it.
+/// conversation: the navigation bar with the system Back button, the title
+/// with a [detail] line below it, and the trailing actions. On iOS 26 and
+/// later it is UIKit's navigation bar. [actions] receives the bar's context to
+/// anchor menus to it; a system menu opens from the bar button pressed.
 class AppPageHeader extends StatelessWidget {
   const AppPageHeader({
     super.key,
@@ -88,68 +89,20 @@ class AppPageHeader extends StatelessWidget {
   final String title;
   final String? detail;
   final List<LiquidGlassAction> Function(BuildContext anchor) actions;
+
+  /// Identifies the navigation bar, as it holds the actions.
   final Key? actionsKey;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Row(
-        children: [
-          LiquidGlassButton(
-            id: 'page-back',
-            semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
-            sfSymbol: 'chevron.left',
-            icon: Icons.arrow_back_ios_new,
-            onPressed: () => Navigator.maybePop(context),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (detail != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    detail!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Builder(
-            builder: (anchor) {
-              final items = actions(anchor);
-              // Without actions, the same width keeps the title centred.
-              return items.isEmpty
-                  ? const SizedBox(width: 48)
-                  : LiquidGlassButtonGroup(key: actionsKey, actions: items);
-            },
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Builder(
+    builder: (anchor) => LiquidGlassNavigationBar(
+      key: actionsKey,
+      title: title,
+      subtitle: detail,
+      onBack: () => Navigator.maybePop(context),
+      actions: actions(anchor),
+    ),
+  );
 }
 
 /// A row of glass controls at the bottom of a page: [leading] at the start

@@ -8,7 +8,6 @@ import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
@@ -592,18 +591,18 @@ void main() {
       final header = find.byKey(const ValueKey('conversation-actions'));
       expect(
         tester
-            .widget<LiquidGlassButtonGroup>(header)
+            .widget<LiquidGlassNavigationBar>(header)
             .actions
             .map((action) => action.id),
         ['conversation-files', 'conversation-controls'],
       );
+      // Beside the Back button, the actions share one capsule.
       expect(
-        find.descendant(of: header, matching: find.byType(LiquidGlassSurface)),
+        find.descendant(
+          of: header,
+          matching: find.byType(LiquidGlassButtonGroup),
+        ),
         findsOneWidget,
-      );
-      expect(
-        find.descendant(of: header, matching: find.byType(LiquidGlassButton)),
-        findsNothing,
       );
       expect(find.bySemanticsLabel('Attach files'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('composer-attach')));
@@ -671,7 +670,7 @@ void main() {
       host.synchronizeAccess();
       await tester.pumpAndSettle();
       final actions = tester
-          .widget<LiquidGlassButtonGroup>(
+          .widget<LiquidGlassNavigationBar>(
             find.byKey(const ValueKey('conversation-actions')),
           )
           .actions;
@@ -976,24 +975,18 @@ void main() {
 
   SessionSummary titled(String title) =>
       SessionSummary.fromJson({...testSession().json, 'title': title});
-  testWidgets('a title longer than one line wraps instead of being cut', (
-    tester,
-  ) async {
-    // The test font draws every character 16 wide, so this needs two lines in
-    // the room the header's actions leave but never three.
+  // The title is the navigation bar's: one line, ending with an ellipsis.
+  testWidgets('a longer title stays on one line', (tester) async {
     const title = 'Fix login bug now';
     await chat(tester, size: const Size(393, 852), session: titled(title));
-    final text = find.text(title);
-    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, false);
-    expect(tester.getSize(text).height, greaterThan(40));
+    expect(tester.getSize(find.text(title)).height, lessThan(30));
     expect(tester.takeException(), isNull);
   });
-  testWidgets('a very long title stops at two lines', (tester) async {
+  testWidgets('a very long title still takes one line', (tester) async {
     final title = List.filled(12, 'Synthetic').join(' ');
     await chat(tester, size: const Size(393, 852), session: titled(title));
-    final text = find.text(title);
-    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, true);
-    expect(tester.getSize(text).height, lessThan(60));
+    expect(tester.getSize(find.text(title)).height, lessThan(30));
+    expect(tester.takeException(), isNull);
   });
   testWidgets(
     'the header fits a narrow screen with large text and keeps its actions',
