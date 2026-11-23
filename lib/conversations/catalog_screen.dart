@@ -785,11 +785,6 @@ class _CreateSheetState extends State<_CreateSheet> {
           ),
         ],
         children: [
-          Text(
-            s.newSessionHint,
-            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: 14),
           AppGroup(
             children: [
               ConstrainedBox(

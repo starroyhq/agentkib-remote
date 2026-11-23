@@ -61,7 +61,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Result 1 of 2 · Codex'), findsOneWidget);
     expect(find.text('Hello first'), findsOneWidget);
-    await tester.tap(find.text('Next'));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
     await tester.pumpAndSettle();
     expect(find.text('Result 2 of 2 · Codex'), findsOneWidget);
     expect(find.text('Hello second'), findsOneWidget);
@@ -73,12 +73,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Earlier context'), findsOneWidget);
     expect(find.textContaining('Result'), findsNothing);
-    await tester.tap(find.text('Previous'));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
     await tester.pumpAndSettle();
     expect(find.text('Result 2 of 2 · Codex'), findsOneWidget);
     expect(find.text('Hello second'), findsOneWidget);
 
-    await tester.tap(find.text('Previous'));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
     await tester.pumpAndSettle();
     expect(find.text('Hello first'), findsOneWidget);
     // Not choosing a passage to quote: the conversation is not linked.
@@ -114,7 +114,7 @@ void main() {
     expect(find.text('13 characters selected, up to 8 KiB'), findsOneWidget);
     expect(tester.widget<LiquidGlassButton>(quote).onPressed, isNotNull);
 
-    await tester.tap(find.text('Next'));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('record-select-all')));
     await tester.pump();

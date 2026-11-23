@@ -188,19 +188,17 @@ class _Details extends StatelessWidget {
         AppGroup(
           header: s.connectionInfo,
           children: [
-            SettingsRow(
-              icon: Icons.computer,
-              label: s.computerName,
-              value: context.computerName(computer),
-              onTap:
-                  account != null &&
-                      accountDevice != null &&
-                      accountDevice.renamable &&
-                      !account.busy &&
-                      !account.uncertain
-                  ? () => renameAccountDevice(context, account, accountDevice)
-                  : null,
-            ),
+            // The title names the computer; this row only renames it.
+            if (account != null &&
+                accountDevice != null &&
+                accountDevice.renamable)
+              SettingsRow(
+                icon: Icons.edit_outlined,
+                label: s.renameComputer,
+                onTap: !account.busy && !account.uncertain
+                    ? () => renameAccountDevice(context, account, accountDevice)
+                    : null,
+              ),
             _InfoRow(
               label: s.address,
               value: computer.address,

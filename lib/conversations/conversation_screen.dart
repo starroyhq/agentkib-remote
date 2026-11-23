@@ -1696,7 +1696,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           )
         : null;
     if (card == null) return null;
-    final theme = Theme.of(context);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: SingleChildScrollView(
@@ -1705,29 +1704,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             card,
-            if (verifying)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.lock_outline,
-                      size: AppIconSize.tiny,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        s.verifying,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.labelSmall,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (count > 1)
+            // The verify card says a result is being checked.
+            if (!verifying && count > 1)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton(

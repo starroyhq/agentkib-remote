@@ -259,8 +259,8 @@ void main() {
     expect(patches, 3);
     await tester.tap(find.byKey(const ValueKey('account-current-computer')));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Computer name'));
-    await tester.tap(find.text('Computer name'));
+    await tester.ensureVisible(find.text('Rename computer'));
+    await tester.tap(find.text('Rename computer'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Desk');
     await tester.tap(find.text('Confirm').last);

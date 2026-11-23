@@ -365,12 +365,6 @@ class _Welcome extends StatelessWidget {
                 ],
               ),
             ),
-          Center(
-            child: Text(
-              s.noSignInNeeded,
-              style: AppText.meta.copyWith(color: colors.textTertiary),
-            ),
-          ),
         ],
       ),
     );

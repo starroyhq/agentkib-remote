@@ -12,7 +12,6 @@ import '../ui/computer_row.dart';
 import '../ui/computer_switcher.dart';
 import '../ui/group.dart';
 import '../ui/sheets.dart';
-import '../ui/tokens.dart';
 import 'host_repository.dart';
 
 /// What the person chose in the computer switcher. The page that opened it
@@ -126,7 +125,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
+    final s = context.strings;
     final host = widget.host;
     final current = host.current;
     final others = host.saved
@@ -220,14 +219,6 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                   const Padding(
                     padding: EdgeInsets.all(16),
                     child: Center(child: CircularProgressIndicator.adaptive()),
-                  ),
-                if (widget.account.profile case final profile?)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
-                    child: Text(
-                      '${s.computers} · ${profile.deviceCount}',
-                      style: AppText.meta.copyWith(color: colors.textSecondary),
-                    ),
                   ),
               ],
             );

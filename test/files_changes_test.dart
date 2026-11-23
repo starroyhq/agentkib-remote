@@ -138,7 +138,12 @@ void main() {
     await _mount(tester, diff: (_, _) async => result);
     expect(find.text('This workspace is not a Git repository'), findsOneWidget);
     result = GitDiff.fromJson({'patch': ''});
-    await tester.tap(find.byIcon(Icons.refresh));
+    // Pull to refresh reloads; the bar has no refresh button.
+    await tester.fling(
+      find.byType(Scrollable).first,
+      const Offset(0, 400),
+      1000,
+    );
     await tester.pumpAndSettle();
     expect(find.text('No changes'), findsOneWidget);
     expect(tester.takeException(), isNull);

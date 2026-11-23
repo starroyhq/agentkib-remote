@@ -59,12 +59,12 @@ class InboxReview extends StatelessWidget {
                     _ => null,
                   },
                   statusLabel: resultLabel(s, repository.state(session.id)!),
-                  subtitle: [
-                    resultLabel(s, repository.state(session.id)!),
-                    if (!repository.current ||
-                        !repository.state(session.id)!.current)
-                      s.reviewStale,
-                  ].join(' · '),
+                  // The status label already says the result.
+                  subtitle:
+                      !repository.current ||
+                          !repository.state(session.id)!.current
+                      ? s.reviewStale
+                      : null,
                   onTap: session.readable
                       ? () => context.push(
                           '/conversation/${Uri.encodeComponent(session.id)}',

@@ -158,10 +158,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       ),
                       onTap: host.busy ? null : connectByAddress,
                     ),
-                    Text(
-                      o.independent,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
                   ],
                 ),
               ),
@@ -201,13 +197,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${s.computers} · ${account.profile?.deviceCount ?? 0}',
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
                       if (snapshot.data!.isEmpty) ...[
                         Text(
                           o.noAccountDevices,

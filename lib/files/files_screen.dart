@@ -80,19 +80,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
     builder: (context, _) {
       final s = context.strings;
       return Scaffold(
-        appBar: appNavigationBar(
-          context,
-          title: s.files,
-          actions: [
-            LiquidGlassAction(
-              id: 'files-refresh',
-              onPressed: model.busy || !model.current ? null : model.load,
-              label: s.refresh,
-              icon: Icons.refresh,
-              sfSymbol: 'arrow.clockwise',
-            ),
-          ],
-        ),
+        appBar: appNavigationBar(context, title: s.files, actions: []),
         body: !model.current
             ? const HostChangedState()
             : RefreshIndicator.adaptive(
@@ -337,13 +325,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                     label: s.switchWorkspace,
                     icon: Icons.drive_file_move_outline,
                     sfSymbol: 'folder',
-                  ),
-                  LiquidGlassAction(
-                    id: 'files-refresh',
-                    onPressed: model.busy || !model.current ? null : _load,
-                    label: s.refresh,
-                    icon: Icons.refresh,
-                    sfSymbol: 'arrow.clockwise',
                   ),
                 ],
               ),
@@ -593,7 +574,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 key: ValueKey(entry.id),
                 icon: Icons.folder_outlined,
                 name: entry.name,
-                detail: s.folder,
                 chevron: true,
                 onTap: model.busy ? null : () => _open(entry),
               )

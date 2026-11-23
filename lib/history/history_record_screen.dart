@@ -518,11 +518,15 @@ class _RecordToolbar extends StatelessWidget {
                 LiquidGlassAction(
                   id: 'record-previous',
                   label: s.previousResult,
+                  icon: Icons.keyboard_arrow_up,
+                  sfSymbol: 'chevron.up',
                   onPressed: onPrevious,
                 ),
                 LiquidGlassAction(
                   id: 'record-next',
                   label: s.nextResult,
+                  icon: Icons.keyboard_arrow_down,
+                  sfSymbol: 'chevron.down',
                   onPressed: onNext,
                 ),
               ],

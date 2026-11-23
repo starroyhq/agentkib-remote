@@ -282,9 +282,10 @@ void main() {
         find.text('The last message’s outcome is unknown'),
         findsOneWidget,
       );
+      // The verify card says it; no separate line repeats it.
       expect(
         find.text('Verify the previous result before sending again'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(inStrip('Unverified'), findsOneWidget);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
