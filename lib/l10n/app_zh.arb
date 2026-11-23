@@ -936,7 +936,7 @@
   "accountRefreshSignInRequired": "此账号服务无法确认上次登录续期的结果。请重新登录，已配对的电脑会保留。",
   "projectAgent": "项目 Agent",
   "projectAgentMenu": "项目 Agent…",
-  "projectAgentHint": "让这个会话在你允许的工作区里开 Worker（Codex 或 DeepSeek Harness 会话）、派任务，Worker 的结果会作为汇报送回这里。Worker 的审批和提问默认由你处理。",
+  "projectAgentHint": "让这个会话在你允许的工作区里开 Worker（Codex、Claude、DeepSeek Harness、Devin 或 Antigravity 会话）、派任务，Worker 的结果会作为汇报送回这里。Worker 的审批和提问默认由你处理。",
   "projectAgentDesignate": "设为项目 Agent",
   "projectAgentWorkspaces": "Worker 可以使用的工作区",
   "projectAgentAutoReview": "允许 Worker 使用 Codex 自动审核",

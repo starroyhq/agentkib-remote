@@ -936,7 +936,7 @@
   "accountRefreshSignInRequired": "此帳號服務無法確認上次登入續期的結果。請重新登入，已配對的電腦會保留。",
   "projectAgent": "專案 Agent",
   "projectAgentMenu": "專案 Agent…",
-  "projectAgentHint": "讓這個對話在你允許的工作區裡開 Worker（Codex 或 DeepSeek Harness 對話）、派任務，Worker 的結果會作為回報送回這裡。Worker 的核准和提問預設由你處理。",
+  "projectAgentHint": "讓這個對話在你允許的工作區裡開 Worker（Codex、Claude、DeepSeek Harness、Devin 或 Antigravity 對話）、派任務，Worker 的結果會作為回報送回這裡。Worker 的核准和提問預設由你處理。",
   "projectAgentDesignate": "設為專案 Agent",
   "projectAgentWorkspaces": "Worker 可以使用的工作區",
   "projectAgentAutoReview": "允許 Worker 使用 Codex 自動審核",

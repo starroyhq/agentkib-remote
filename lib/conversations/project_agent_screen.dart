@@ -220,7 +220,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           _Stepper(
             label: s.projectAgentMaxWorkers,
             value: form.maxLanes,
-            max: 8,
+            // The computer runs at most 10 Workers per project Agent.
+            max: 10,
             onChanged: (value) => setState(() => form.maxLanes = value),
           ),
           _Stepper(

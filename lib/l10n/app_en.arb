@@ -1765,7 +1765,7 @@
   "@projectAgentMenu": {
     "description": "Conversation menu row that opens the Project Agent page."
   },
-  "projectAgentHint": "Lets this conversation open workers (Codex or DeepSeek Harness conversations) in the workspaces you allow and give them tasks; their results come back here as reports. By default you answer the workers' approvals and questions.",
+  "projectAgentHint": "Lets this conversation open workers (Codex, Claude, DeepSeek Harness, Devin or Antigravity conversations) in the workspaces you allow and give them tasks; their results come back here as reports. By default you answer the workers' approvals and questions.",
   "@projectAgentHint": {
     "description": "What making a conversation a Project Agent does."
   },
