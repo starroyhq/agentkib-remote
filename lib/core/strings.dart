@@ -94,6 +94,7 @@ extension AppValueText on AppLocalizations {
       'devin-login-required' => reasonDevinLoginRequired,
       'devin-workspace-untrusted' => reasonDevinWorkspaceUntrusted,
       'devin-cli-unavailable' => reasonDevinCliUnavailable,
+      'devin-cli-update-required' => reasonDevinCliUpdateRequired,
       'devin-run-failed' => reasonDevinRunFailed,
       'devin-session-not-found' => reasonDevinSessionNotFound,
       'devin-run-stopped' => reasonDevinRunStopped,

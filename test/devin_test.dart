@@ -13,6 +13,7 @@ void main() {
       'devin-login-required',
       'devin-workspace-untrusted',
       'devin-cli-unavailable',
+      'devin-cli-update-required',
       'devin-run-failed',
       'devin-session-not-found',
       'devin-run-stopped',
@@ -38,7 +39,7 @@ void main() {
 
   test("Devin's permission modes are named in Devin's words", () {
     expect(en.devinPermissionName('accept-edits'), 'Accept edits');
-    expect(zh.devinPermissionName('auto'), '只读自动');
+    expect(zh.devinPermissionName('auto'), '只读');
     // A mode the app does not know stays as the host names it.
     expect(en.devinPermissionName('yolo'), 'yolo');
   });
