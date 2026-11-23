@@ -290,7 +290,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
             SettingsRow.toggle(
               icon: Icons.blur_off,
               label: s.opaque,
-              subtitle: s.opaqueHint,
               selected: preferences.reduceTransparency,
               onChanged: (value) => preferences.update(opaque: value),
             ),
@@ -489,12 +488,6 @@ class _ProfileHeader extends StatelessWidget {
                 style: AppText.largeTitle.copyWith(
                   fontSize: 24,
                   color: colors.textPrimary,
-                ),
-              ),
-              Text(
-                s.accountSignedIn,
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textSecondary,
                 ),
               ),
             ],

@@ -145,7 +145,7 @@ void main() {
     await _mount(tester, host);
     expect(find.text('Cached conversation'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);
-    expect(find.byKey(const ValueKey('catalog-cached')), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-cached')), findsNothing);
     expect(find.byType(ErrorNotice), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
@@ -194,7 +194,7 @@ void main() {
       expect(find.byKey(const ValueKey('computer-switcher')), findsOneWidget);
       expect(
         find.text('This computer is currently unreachable'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.byKey(const ValueKey('onboarding-scan')), findsNothing);
       expect(find.text('Needs pairing'), findsNothing);
@@ -205,7 +205,7 @@ void main() {
       expect(host.connectionAttempts, 1);
       expect(
         find.text('This computer is currently unreachable'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.byType(SnackBar), findsNothing);
       expect(tester.takeException(), isNull);
@@ -290,7 +290,7 @@ void main() {
       expect(find.byType(InboxScreen), findsNothing);
       expect(find.text('· Online'), findsOneWidget);
       expect(find.text('Cached conversation'), findsOneWidget);
-      expect(find.byKey(const ValueKey('catalog-cached')), findsOneWidget);
+      expect(find.byKey(const ValueKey('catalog-cached')), findsNothing);
       // 缓存行的等待标记要等新读到的目录。
       expect(
         tester

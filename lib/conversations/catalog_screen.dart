@@ -362,23 +362,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     onChoice: handleComputerChoice,
                   ),
                 ),
-                // 缓存目录在新读到的目录替换它之前，照旧注明更新时间。
-                if ((host.catalogIsStale || host.catalogIsCached) &&
-                    host.catalogFetchedAt != null)
-                  Text(
-                    s.cachedCatalogUpdated(
-                      displayTime(
-                        context,
-                        host.catalogFetchedAt!.toIso8601String(),
-                      ),
-                    ),
-                    key: const ValueKey('catalog-cached'),
-                    style: AppText.meta.copyWith(
-                      color: AppColors.of(context).textSecondary,
-                    ),
-                  )
-                else if (live)
-                  ConnectionRouteLabel(host: host),
+                if (live) ConnectionRouteLabel(host: host),
                 const SizedBox(height: 12),
                 Builder(
                   builder: (context) {
@@ -388,14 +372,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     // Collapses every group while one is open, else expands
                     // them all.
                     final anyOpen = groups.any(unfolded);
-                    final foldAll = LiquidGlassButton(
+                    final foldAll = LiquidGlassButton.icon(
                       key: const ValueKey('catalog-fold-all'),
                       id: 'catalog-fold-all',
                       icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
                       sfSymbol: anyOpen
                           ? 'rectangle.compress.vertical'
                           : 'rectangle.expand.vertical',
-                      label: anyOpen ? s.collapseAll : s.expandAll,
+                      semanticLabel: anyOpen ? s.collapseAll : s.expandAll,
                       onPressed: computer == null
                           ? null
                           : () => folds.setFoldedAll(computer, [
@@ -406,9 +390,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                         ? null
                         : LiquidGlassMenuButton<String>(
                             key: const ValueKey('catalog-agent'),
-                            label: agent.isEmpty
-                                ? s.allAgents
-                                : agentName(agent),
+                            // Unfiltered, the filter icon says enough.
+                            label: agent.isEmpty ? null : agentName(agent),
                             icon: Icons.filter_list,
                             sfSymbol: 'line.3.horizontal.decrease',
                             semanticLabel: s.filterConversations,

@@ -353,17 +353,17 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                 child: ConnectionRouteLabel(host: host),
               )
             else ...[
-              const SizedBox(height: 12),
-              Text(
-                host.connecting
-                    ? s.connectingComputer(context.computerName(computer))
-                    : relayExhausted
-                    ? s.relayUsageExhausted
-                    : s.computerConnectionUnavailable,
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textSecondary,
+              // The row already says the computer is offline and the button
+              // shows a retry under way; only an exhausted relay needs words.
+              if (relayExhausted && !host.connecting) ...[
+                const SizedBox(height: 12),
+                Text(
+                  s.relayUsageExhausted,
+                  style: AppText.rowSubtitle.copyWith(
+                    color: colors.textSecondary,
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 12),
               Align(
                 alignment: AlignmentDirectional.centerStart,

@@ -114,7 +114,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('diff-source')));
     await tester.pumpAndSettle();
-    expect(find.text('Changes not yet staged'), findsOneWidget);
+    expect(find.text('Changes not yet staged'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('source-staged')));
     await tester.pumpAndSettle();
     expect(requests.last, ('staged', null));

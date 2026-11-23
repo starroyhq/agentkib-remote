@@ -284,7 +284,7 @@ void main() {
   ) async {
     await _mount(tester);
     expect(find.text('tester'), findsOneWidget);
-    expect(find.text('AgentKib account · Signed in'), findsOneWidget);
+    expect(find.text('AgentKib account · Signed in'), findsNothing);
     expect(find.text('1 / 5'), findsNothing);
     expect(find.text('1'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);

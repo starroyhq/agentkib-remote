@@ -235,10 +235,11 @@ void main() {
         expect(host.hasCatalogSnapshot, isTrue);
         expect(host.catalogIsStale, isTrue);
         expect(host.catalog!.sessions.single.title, 'Cached title');
-        // connect() 返回之前，收件箱照旧显示正在连接。
-        expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
+        // connect() 返回之前，收件箱不再用文字说正在连接。
+        expect(find.text('Connecting to Synthetic computer'), findsNothing);
         if (!openWhileCached) {
           await _open(tester, router);
+          // 会话的连接页仍说明正在连接。
           expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
           expect(find.byType(ConversationScreen), findsNothing);
           expect(client.connections, 1);
