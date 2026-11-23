@@ -259,7 +259,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpace.gutter,
                     ),
-                    children: [currentComputerSection(host)],
+                    children: [currentComputerSection(host, compact: true)],
                   )
                 : EmptyState(
                     icon: Icons.computer,

@@ -271,7 +271,12 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
   /// The current computer on a page: once approved, a row that opens its
   /// details; before that, where pairing stands, with the way back into the
   /// pairing sheet, cancelling a pending request or disconnecting.
-  Widget currentComputerSection(HostRepository host) {
+  ///
+  /// [compact] is for a page under the computer capsule, which already names
+  /// the computer and its connection, and whose pull to refresh retries it:
+  /// a paired computer that is offline or connecting then adds nothing but an
+  /// exhausted relay.
+  Widget currentComputerSection(HostRepository host, {bool compact = false}) {
     final s = context.strings;
     final colors = AppColors.of(context);
     final computer = host.current!;
@@ -316,6 +321,16 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                 : s.retryConnection,
             onPressed: host.busy ? null : () => retryCurrentComputer(host),
           ),
+        ),
+      );
+    }
+    if (!host.requiresAuthorization && compact) {
+      if (!relayExhausted || host.connecting) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Text(
+          s.relayUsageExhausted,
+          style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
         ),
       );
     }

@@ -187,11 +187,15 @@ void main() {
   });
 
   testWidgets(
-    'selected unreachable inbox offers retry without pairing or all clear',
+    'selected unreachable inbox retries on pull without pairing or all clear',
     (tester) async {
       final host = _CatalogUiHost(snapshot: false);
       await _mount(tester, host, page: '/inbox');
       expect(find.byKey(const ValueKey('computer-switcher')), findsOneWidget);
+      // The capsule names the computer and its state; the page repeats
+      // neither, and pull to refresh is the retry.
+      expect(find.byKey(const ValueKey('current-computer')), findsNothing);
+      expect(find.byKey(const ValueKey('computer-retry')), findsNothing);
       expect(
         find.text('This computer is currently unreachable'),
         findsNothing,
@@ -200,7 +204,11 @@ void main() {
       expect(find.text('Needs pairing'), findsNothing);
       expect(find.text('All caught up'), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('computer-retry')));
+      await tester.fling(
+        find.byType(Scrollable).first,
+        const Offset(0, 400),
+        1000,
+      );
       await tester.pumpAndSettle();
       expect(host.connectionAttempts, 1);
       expect(

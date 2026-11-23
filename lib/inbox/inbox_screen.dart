@@ -99,7 +99,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
               onAddress: connectByAddress,
             )
           else if (host.current != null && !connected)
-            currentComputerSection(host)
+            currentComputerSection(host, compact: true)
           else if (connected) ...[
             InboxItems(inbox: inbox),
             InboxDelegation(catalog: host.catalog),
