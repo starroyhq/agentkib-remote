@@ -69,7 +69,20 @@ class _Client extends FakeHostClient {
   }
 
   Map<String, Object?> features = {};
+  SessionSummary? declaredSession;
   final approvals = <(Object?, bool)>[];
+
+  @override
+  Future<ConversationCatalog> catalog() async {
+    final catalog = await super.catalog();
+    final declared = declaredSession;
+    return declared == null
+        ? catalog
+        : ConversationCatalog.fromJson({
+            ...catalog.json,
+            'sessions': [declared.json],
+          });
+  }
 
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -114,12 +127,18 @@ void main() {
     String? firstMessage,
     bool ready = true,
     String agent = 'codex',
+    Map<String, Object?>? projectAgent,
   }) async {
+    final session = SessionSummary.fromJson({
+      ...testSession(agent: agent).json,
+      'projectAgent': ?projectAgent,
+    });
     host = HostRepository(
       MemorySecrets(),
       clientFactory: (connection, _, _) {
         client = _Client(connection, device: device)
           ..features = features
+          ..declaredSession = projectAgent == null ? null : session
           ..page = ConversationEventPage.fromJson({
             'events': [
               {'id': 'question', 'kind': 'user-message', 'content': 'Build it'},
@@ -150,7 +169,7 @@ void main() {
             child: child!,
           ),
           home: ConversationScreen(
-            session: testSession(agent: agent),
+            session: session,
             firstMessage: firstMessage,
           ),
         ),
@@ -376,6 +395,32 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
   });
+
+  for (final agent in ['devin', 'antigravity']) {
+    testWidgets('$agent reads Project Agent eligibility from the host', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        agent: agent,
+        projectAgent: {'lead': false, 'worker': true},
+      );
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('menu-project-agent')), findsNothing);
+    });
+
+    testWidgets('$agent shows a declared Project Agent entry', (tester) async {
+      await open(
+        tester,
+        agent: agent,
+        projectAgent: {'lead': true, 'worker': true},
+      );
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
+    });
+  }
 
   testWidgets(
     'a conversation opened over one still on screen takes the stream after the frame',

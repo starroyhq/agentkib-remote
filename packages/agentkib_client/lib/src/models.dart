@@ -330,6 +330,16 @@ class SessionSummary extends WireModel {
   /// and from computers before it.
   SessionOrchestration? get orchestration =>
       object('orchestration', SessionOrchestration.fromJson);
+
+  /// The host's Provider declaration. Older hosts omit it.
+  SessionProjectAgentCapabilities? get projectAgent =>
+      object('projectAgent', SessionProjectAgentCapabilities.fromJson);
+}
+
+class SessionProjectAgentCapabilities extends WireModel {
+  SessionProjectAgentCapabilities.fromJson(super.value);
+  bool get lead => flag('lead');
+  bool get worker => flag('worker');
 }
 
 /// A conversation's part in delegation: a Project Agent (a Claude Code
