@@ -283,7 +283,9 @@ void main() {
     expect(find.text('tester'), findsOneWidget);
     expect(find.text('AgentKib account · Signed in'), findsNothing);
     expect(find.text('1 / 5'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    // The computers are listed below the profile card, which does not count
+    // them again.
+    expect(find.text('1'), findsNothing);
     expect(find.text('Studio'), findsOneWidget);
     expect(find.text('Online · Current'), findsOneWidget);
     // Settings and the account's pages are their own pages now.

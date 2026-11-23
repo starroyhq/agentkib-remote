@@ -466,18 +466,11 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-/// Who is signed in and how many of the account's computer slots are used,
-/// or how to sign in. Without [showComputers] it names the account only, as
-/// at the top of Security.
+/// Who is signed in, or how to sign in. The computers are listed below it on
+/// Me, so it does not count them.
 class _ProfileHeader extends StatelessWidget {
-  const _ProfileHeader({
-    required this.account,
-    this.showComputers = true,
-    this.onScan,
-    this.onTap,
-  });
+  const _ProfileHeader({required this.account, this.onScan, this.onTap});
   final AccountRepository account;
-  final bool showComputers;
 
   /// Opens the account's page; signed in, the header is then a card.
   final VoidCallback? onTap;
@@ -575,31 +568,6 @@ class _ProfileHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (showComputers) ...[
-          const SizedBox(width: 12),
-          // With large text on a narrow screen the count yields its room.
-          Flexible(
-            child: MergeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '${profile.deviceCount}',
-                    style: AppText.sectionTitle.copyWith(
-                      color: colors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    s.computers,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.meta.copyWith(color: colors.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
         if (onTap != null) ...[
           const SizedBox(width: 6),
           Icon(
@@ -1140,7 +1108,7 @@ class SecurityScreen extends ConsumerWidget {
                 'outcome_unconfirmed',
                 retry: () => perform(context, account.refresh),
               ),
-            _ProfileHeader(account: account, showComputers: false),
+            _ProfileHeader(account: account),
             const SizedBox(height: AppSpace.section),
             AppGroup(
               header: s.password,

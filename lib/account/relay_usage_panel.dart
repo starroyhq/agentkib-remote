@@ -23,6 +23,10 @@ class RelayUsagePanel extends StatelessWidget {
     final usage = account.relayUsage, s = context.strings;
     final colors = AppColors.of(context);
     final failed = account.relayUsageError != null;
+    // Until the first reading arrives there is nothing to show.
+    if (usage == null && !failed && account.relayUsageLoading) {
+      return const SizedBox.shrink();
+    }
     final warning = usage != null && usage.fraction >= .8;
     final critical = usage != null && usage.fraction >= .95;
     return Padding(
@@ -57,7 +61,6 @@ class RelayUsagePanel extends StatelessWidget {
                     backgroundColor: colors.surface2,
                   ),
                   const SizedBox(height: 8),
-                  Text(s.relayUsageRemaining(_amount(usage.remainingBytes))),
                   Text(
                     s.relayUsageReset(
                       '${DateFormat.yMd(Localizations.localeOf(context).toLanguageTag()).add_Hm().format(usage.periodEnd)} UTC',
@@ -80,11 +83,6 @@ class RelayUsagePanel extends StatelessWidget {
                 ],
                 if (failed || usage == null && !account.relayUsageLoading)
                   Text(s.relayUsageUnavailable),
-                const SizedBox(height: 8),
-                Text(
-                  s.relayUsageHint,
-                  style: AppText.meta.copyWith(color: colors.textSecondary),
-                ),
                 if (failed)
                   Align(
                     alignment: AlignmentDirectional.centerStart,
