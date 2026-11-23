@@ -29,6 +29,7 @@ import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
 import '../ui/turn_cards.dart';
 import '../ui/verify_card.dart';
+import 'advanced_screen.dart';
 import 'conversation_controller.dart';
 import 'chat_composer.dart';
 import 'composer_strings.dart';
@@ -1815,6 +1816,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       onModel: controller.valid && !controller.loading
           ? () => controls.openSettings(context, preserveEditorFocus: true)
           : null,
+      permission:
+          controller.capabilities?.features.containsKey('settings') == true
+          ? _permissionLabel(context)
+          : null,
+      onPermission: controller.valid && !controller.loading
+          ? (anchor) => chooseSessionPermission(context, anchor, controller)
+          : null,
       showStop: showStop,
       onStop: controller.canStop ? _stop : null,
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
@@ -2324,6 +2332,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _slashDismissed = null;
     setState(() {});
     unawaited(_setPlan(true));
+  }
+
+  /// The permission the conversation runs with, named as its menu names
+  /// it; null when there is none to choose.
+  String? _permissionLabel(BuildContext context) {
+    final settings = controller.effectiveSettings;
+    if (settings == null) return null;
+    final permission = sessionPermission(
+      context,
+      sessionSettingsDraft(controller, settings),
+      controller.session.agent,
+    );
+    if (permission == null) return null;
+    return permission.options
+            .where((option) => option.id == permission.value)
+            .firstOrNull
+            ?.name ??
+        context.strings.unknown;
   }
 
   String _modelLabel(BuildContext context) {

@@ -417,6 +417,65 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('the permission menu writes the chosen permission at once', (
+    tester,
+  ) async {
+    when(() => controller.session).thenReturn(
+      SessionSummary.fromJson({
+        'id': 's',
+        'agent': 'claude-code',
+        'title': 'Fixture',
+      }),
+    );
+    when(
+      () => client.sessionSettings('s', agent: 'claude-code'),
+    ).thenAnswer((_) async => settings());
+    when(() => controller.refreshSettings()).thenAnswer((_) async {});
+    when(() => controller.run(any())).thenAnswer(
+      (invocation) =>
+          (invocation.positionalArguments.single
+              as Future<ControlResult> Function(ControlContext))(_ctx),
+    );
+    when(
+      () => client.sessionAction(
+        'settings',
+        any(),
+        agent: 'claude-code',
+        parameters: any(named: 'parameters'),
+      ),
+    ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  chooseSessionPermission(context, context, controller),
+              child: const Text('Permission'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Permission'));
+    await tester.pumpAndSettle();
+    // Claude's modes as in the settings sheet; bypassing is not offered.
+    expect(find.text('bypassPermissions'), findsNothing);
+    await tester.tap(find.text('plan').last);
+    await tester.pumpAndSettle();
+    verify(
+      () => client.sessionAction(
+        'settings',
+        any(),
+        agent: 'claude-code',
+        parameters: {'permissionMode': 'plan'},
+      ),
+    ).called(1);
+    verify(() => controller.refreshSettings()).called(1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('a model that offers no reasoning effort shows no effort row', (
     tester,
   ) async {

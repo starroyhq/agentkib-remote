@@ -40,6 +40,8 @@ class ChatComposer extends StatefulWidget {
     this.onAdd,
     this.model,
     this.onModel,
+    this.permission,
+    this.onPermission,
     this.onStop,
     this.showStop = false,
     this.onSend,
@@ -64,6 +66,11 @@ class ChatComposer extends StatefulWidget {
   /// The model and effort of the conversation, null when it has none.
   final String? model;
   final VoidCallback? onModel;
+
+  /// The permission the conversation runs with, null when it has none to
+  /// choose; [onPermission] opens its menu next to the given capsule.
+  final String? permission;
+  final ValueChanged<BuildContext>? onPermission;
   final VoidCallback? onStop;
 
   /// Shows stop in the place of send: the agent is running and there is
@@ -258,6 +265,19 @@ class _ChatComposerState extends State<ChatComposer> {
                           ],
                         ),
                       ),
+                    // The permission, after the add button as on the desktop.
+                    if (_expanded && composer.permission != null) ...[
+                      const SizedBox(width: 8),
+                      Builder(
+                        builder: (anchor) => _PermissionCapsule(
+                          label: composer.permission!,
+                          onPressed:
+                              composer.enabled && composer.onPermission != null
+                              ? () => composer.onPermission!(anchor)
+                              : null,
+                        ),
+                      ),
+                    ],
                     if (composer.planOn) ...[
                       const SizedBox(width: 8),
                       _PlanCapsule(
@@ -348,6 +368,62 @@ class _ChatComposerState extends State<ChatComposer> {
                 radius: AppRadius.xl,
                 padding: EdgeInsets.all(_expanded ? 8 : 4),
                 child: editor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The current permission; opens a menu of the others.
+class _PermissionCapsule extends StatelessWidget {
+  const _PermissionCapsule({required this.label, this.onPressed});
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final color = onPressed == null ? colors.textTertiary : colors.textPrimary;
+    return Semantics(
+      button: true,
+      label: '${context.strings.permission}: $label',
+      excludeSemantics: true,
+      child: Material(
+        color: colors.surface2,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('composer-permission'),
+          onTap: onPressed,
+          child: ConstrainedBox(
+            // A long permission name gives way to the model capsule.
+            constraints: const BoxConstraints(minHeight: 48, maxWidth: 132),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.shield_outlined,
+                    size: AppIconSize.small,
+                    color: color,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.rowSubtitle.copyWith(
+                        fontSize: 15,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

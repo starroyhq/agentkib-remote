@@ -12,6 +12,7 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
 import '../ui/pickers.dart';
+import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
@@ -475,6 +476,155 @@ class _UnavailableActionsState extends State<_UnavailableActions> {
 
 /// A draft sends only writable fields the user actually changed. Claude's
 /// empty effort means inherit (null); Codex has no equivalent wire operation.
+/// The permission a conversation runs with, as the composer's capsule shows
+/// and changes it: the field written, its value and the choices offered, the
+/// same as in the settings sheet. Null when there is nothing to choose from.
+({String field, String value, List<NamedOption> options})? sessionPermission(
+  BuildContext context,
+  AdvancedSettingsDraft draft,
+  String agent,
+) {
+  final s = context.strings, options = draft.settings.options;
+  List<NamedOption> policies() =>
+      localizedPolicies(options.policies, Localizations.localeOf(context));
+  final permission = agent == 'deepseek-harness'
+      ? (field: 'policy', value: draft.policy, options: policies())
+      : draft.devin
+      ? (
+          field: 'permissionMode',
+          value: draft.permission,
+          options: [
+            for (final v in options.permissionModes)
+              if (AdvancedSettingsDraft.devinPermissions.contains(v.id))
+                NamedOption.fromJson({
+                  'id': v.id,
+                  'name': s.devinPermissionName(v.id),
+                }),
+          ],
+        )
+      : draft.antigravity
+      ? (
+          field: 'permissionMode',
+          value: draft.permission,
+          options: [
+            for (final v in options.permissionModes)
+              if (AdvancedSettingsDraft.antigravityPermissions.contains(v.id))
+                NamedOption.fromJson({
+                  'id': v.id,
+                  'name': s.antigravityPermissionName(v.id),
+                }),
+          ],
+        )
+      : draft.claude
+      ? (
+          field: 'permissionMode',
+          value: draft.permission,
+          options: options.permissionModes
+              .where((v) => {'default', 'plan', 'acceptEdits'}.contains(v.id))
+              .toList(),
+        )
+      : (field: 'policy', value: draft.policy, options: policies());
+  return permission.options.isEmpty ? null : permission;
+}
+
+/// The settings draft for [c]'s conversation from [settings].
+AdvancedSettingsDraft sessionSettingsDraft(
+  ConversationController c,
+  SessionSettings settings,
+) => AdvancedSettingsDraft(
+  settings,
+  claude: c.session.agent == 'claude-code',
+  devin: c.session.agent == 'devin',
+  antigravity: c.session.agent == 'antigravity',
+);
+
+/// Opens the permission menu from [anchor] and writes the choice at once, as
+/// the desktop's permission capsule does; the revision read with the
+/// settings must still be the conversation's.
+Future<void> chooseSessionPermission(
+  BuildContext context,
+  BuildContext anchor,
+  ConversationController c,
+) async {
+  final s = context.strings;
+  final cached = c.host.cachedSessionSettings(c.session.id);
+  final settings = cached?.sessionId == c.session.id
+      ? cached
+      : await perform(
+          context,
+          () => c.client.sessionSettings(c.session.id, agent: c.session.agent),
+        );
+  if (!context.mounted ||
+      !anchor.mounted ||
+      !c.valid ||
+      settings == null ||
+      settings.sessionId != c.session.id) {
+    return;
+  }
+  c.host.rememberSessionSettings(settings);
+  final draft = sessionSettingsDraft(c, settings);
+  final permission = sessionPermission(context, draft, c.session.agent);
+  if (permission == null) return;
+  final writable =
+      draft.writable(permission.field) &&
+      advancedActionAvailable(c, 'settings', readRevision: settings.revision);
+  final choice = await showPopoverMenu<String>(
+    context,
+    anchorContext: anchor,
+    semanticLabel: s.permission,
+    preserveEditorFocus: true,
+    sections: [
+      [
+        for (final option in permission.options)
+          PopoverMenuItem(
+            id: 'permission-${option.id}',
+            value: option.id,
+            label: option.name,
+            selected: option.id == permission.value,
+            enabled: writable,
+          ),
+      ],
+    ],
+  );
+  if (choice == null ||
+      choice == permission.value ||
+      !context.mounted ||
+      !c.valid ||
+      !advancedActionAvailable(
+        c,
+        'settings',
+        readRevision: settings.revision,
+      )) {
+    return;
+  }
+  draft.edited.add(permission.field);
+  if (permission.field == 'policy') {
+    draft.policy = choice;
+  } else {
+    draft.permission = choice;
+  }
+  final params = draft.parameters();
+  if (params.isEmpty) return;
+  await perform(
+    context,
+    () => c.run((ctx) {
+      if (ctx.expectedRevision != settings.revision) {
+        throw const ApiException(
+          'stale_revision',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      return c.client.sessionAction(
+        'settings',
+        ctx,
+        agent: c.session.agent,
+        parameters: params,
+      );
+    }),
+  );
+  if (c.valid) await c.refreshSettings();
+}
+
 class AdvancedSettingsDraft {
   AdvancedSettingsDraft(
     this.settings, {
