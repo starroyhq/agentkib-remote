@@ -1378,10 +1378,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         completed ? s.turnCompleted : s.turnEnded,
         if (duration != null) s.turnTook(turnDuration(s, duration)),
       ].join(' · '),
-      subtitle: [
-        agentName(widget.session.agent),
-        ?time(facts.endedAt),
-      ].join(' · '),
+      // The page header already names the Agent.
+      subtitle: time(facts.endedAt),
       changes: facts.fileChanges > 0 ? s.toolFiles(facts.fileChanges) : null,
       additions: facts.additions,
       deletions: facts.deletions,

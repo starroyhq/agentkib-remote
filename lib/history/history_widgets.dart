@@ -563,6 +563,8 @@ class _HistoryCoverageNoteState extends State<HistoryCoverageNote> {
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
     final status = widget.status, coverage = status.coverage;
+    // A complete index needs no note; only a gap is worth a line.
+    if (coverage.ready >= coverage.total) return const SizedBox.shrink();
     final style = AppText.meta.copyWith(color: colors.textTertiary);
     final summary = coverage.ready >= coverage.total
         ? s.indexCoverage(coverage.ready, coverage.total)

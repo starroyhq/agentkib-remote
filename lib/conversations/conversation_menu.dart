@@ -163,7 +163,9 @@ Future<void> showConversationMenu(
         PopoverMenuItem(
           id: 'menu-controls',
           value: _MenuAction.controls,
-          label: s.controls,
+          // Not "Controls" again: the menu itself is the conversation's
+          // controls; this opens its details.
+          label: s.details,
           icon: Icons.info_outline,
           enabled: c.valid,
         ),

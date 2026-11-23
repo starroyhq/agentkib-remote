@@ -189,11 +189,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
             ),
           if (grants.length > 1 && selected != null) ...[
-            Text(
-              s.grantScope,
-              style: AppText.meta.copyWith(color: colors.textSecondary),
-            ),
-            const SizedBox(height: 8),
             LiquidGlassSegmentedControl<String>(
               segments: [
                 for (final grant in grants)

@@ -649,7 +649,7 @@ void main() {
         'Rename',
         'Archive',
         'Fork conversation',
-        'Conversation controls',
+        'Details',
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
       }

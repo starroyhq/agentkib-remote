@@ -59,11 +59,11 @@ void main() {
     expect(find.text('Matching messages  2'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('search-hit:0')));
     await tester.pumpAndSettle();
-    expect(find.text('Result 1 of 2 · Codex'), findsOneWidget);
+    expect(find.text('Result 1 of 2'), findsOneWidget);
     expect(find.text('Hello first'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
     await tester.pumpAndSettle();
-    expect(find.text('Result 2 of 2 · Codex'), findsOneWidget);
+    expect(find.text('Result 2 of 2'), findsOneWidget);
     expect(find.text('Hello second'), findsOneWidget);
 
     // A nearby record leaves the results; "Previous" returns to the result.
@@ -75,7 +75,7 @@ void main() {
     expect(find.textContaining('Result'), findsNothing);
     await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
     await tester.pumpAndSettle();
-    expect(find.text('Result 2 of 2 · Codex'), findsOneWidget);
+    expect(find.text('Result 2 of 2'), findsOneWidget);
     expect(find.text('Hello second'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.keyboard_arrow_up));

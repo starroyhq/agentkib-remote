@@ -8,6 +8,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart'
 import 'package:agentkib_remote/conversations/queue_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -606,7 +607,7 @@ void main() {
     );
     await tester.tap(find.text('Open queue'));
     await tester.pumpAndSettle();
-    expect(find.text('Queue · 1'), findsOneWidget);
+    expect(find.widgetWithText(AppSheetHeader, '1'), findsOneWidget);
     // The agent reports the removal after the action returned: the revision
     // moves past the one this queue was read at.
     live = live.merge({'revision': 2});
@@ -617,7 +618,7 @@ void main() {
     queueChanges++;
     controller.changes.notifyListeners();
     await tester.pumpAndSettle();
-    expect(find.text('Queue · 0'), findsOneWidget);
+    expect(find.widgetWithText(AppSheetHeader, '0'), findsOneWidget);
     expect(find.byKey(const ValueKey('queue-stale')), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -909,7 +910,7 @@ void main() {
     );
     await tester.tap(find.text('Open queue'));
     await tester.pumpAndSettle();
-    expect(find.text('Queue · 1'), findsOneWidget);
+    expect(find.widgetWithText(AppSheetHeader, '1'), findsOneWidget);
     expect(find.byKey(const ValueKey('queue-paused')), findsOneWidget);
     expect(find.byKey(const ValueKey('queue-resume')), findsOneWidget);
     expect(find.byKey(const ValueKey('queue-start')), findsNothing);

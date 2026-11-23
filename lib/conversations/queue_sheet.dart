@@ -148,7 +148,8 @@ class _QueueSheetState extends State<_QueueSheet> {
         ],
         children: [
           AppSheetHeader(
-            title: q == null ? s.queue : '${s.queue} · ${items.length}',
+            // The sheet is titled Queue; its header counts the items.
+            title: q == null ? s.queue : '${items.length}',
             subtitle: [
               if (c.title.trim().isNotEmpty) c.title.trim(),
               agentName(c.session.agent),

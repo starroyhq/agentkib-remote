@@ -214,7 +214,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
       return Scaffold(
         appBar: appNavigationBar(
           context,
-          title: s.controls,
+          title: s.details,
           subtitle: c.valid
               ? [
                   if (c.title.trim().isNotEmpty) c.title.trim(),

@@ -223,9 +223,8 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
           children: [
             AppPageHeader(
               title: title.isEmpty ? agentName(agent) : title,
-              detail: onResult
-                  ? '${s.resultPosition(index + 1, total)} · ${agentName(agent)}'
-                  : agentName(agent),
+              // The record below names its Agent.
+              detail: onResult ? s.resultPosition(index + 1, total) : null,
               actionsKey: const ValueKey('record-actions'),
               actions: (anchor) => [
                 if (value != null &&
