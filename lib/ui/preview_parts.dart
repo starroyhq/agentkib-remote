@@ -87,7 +87,6 @@ class FileActionBar extends StatelessWidget {
             label: label,
             icon: Icons.open_in_new,
             sfSymbol: 'eye',
-            showLabel: true,
             onPressed: onOpen,
           ),
         LiquidGlassAction(
@@ -95,7 +94,6 @@ class FileActionBar extends StatelessWidget {
           label: saveLabel,
           icon: Icons.download_outlined,
           sfSymbol: 'square.and.arrow.down',
-          showLabel: true,
           onPressed: onSave,
         ),
         LiquidGlassAction(
@@ -103,7 +101,6 @@ class FileActionBar extends StatelessWidget {
           label: shareLabel,
           icon: Icons.ios_share,
           sfSymbol: 'square.and.arrow.up',
-          showLabel: true,
           onPressed: onShare,
         ),
       ],

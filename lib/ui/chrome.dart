@@ -53,7 +53,7 @@ class AppLargeTitle extends StatelessWidget {
   );
 }
 
-/// The navigation bar of every pushed page: a glass back action, the title
+/// The navigation bar of every pushed page: the system Back button, the title
 /// with an optional [subtitle] line, and optional trailing glass actions.
 /// Replaces Material's AppBar so pages share one header whatever they
 /// contain.
@@ -66,16 +66,10 @@ LiquidGlassNavigationBar appNavigationBar(
 }) => LiquidGlassNavigationBar(
   title: title,
   subtitle: subtitle,
-  leading: [
-    if (back && Navigator.canPop(context))
-      LiquidGlassAction(
-        id: 'back',
-        label: MaterialLocalizations.of(context).backButtonTooltip,
-        icon: Icons.arrow_back_ios_new,
-        sfSymbol: 'chevron.left',
-        onPressed: () => Navigator.maybePop(context),
-      ),
-  ],
+  // The system Back button on iOS 26 and later.
+  onBack: back && Navigator.canPop(context)
+      ? () => Navigator.maybePop(context)
+      : null,
   actions: actions,
 );
 

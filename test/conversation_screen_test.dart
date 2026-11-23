@@ -77,7 +77,7 @@ void main() {
       await chat(tester);
       await tester.enterText(find.byType(TextField), '你好 👩🏽‍💻\n下一行');
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(client.sends, 1);
       expect(
@@ -104,7 +104,7 @@ void main() {
       };
       await tester.enterText(find.byType(TextField), 'Only once');
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(client.sends, 1);
       expect(
@@ -308,7 +308,7 @@ void main() {
         };
         await tester.enterText(find.byType(TextField), 'original');
         await tester.pump();
-        await tester.tap(find.byTooltip('Send'));
+        await tester.tap(find.byKey(const ValueKey('composer-send')));
         await tester.pumpAndSettle();
         if (edited) {
           await tester.enterText(find.byType(TextField), 'new thought');
@@ -1009,7 +1009,7 @@ void main() {
       for (final id in ['conversation-files', 'conversation-controls']) {
         expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
       }
-      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-send')).hitTestable(), findsOneWidget);
     },
   );
 }

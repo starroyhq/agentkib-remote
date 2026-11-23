@@ -93,7 +93,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
       final deny = choices.deny.firstOrNull;
       final summary = approvalSummary(approval);
       final files = approvalFileChanges(approval);
-      final persistent = grants.any((v) => v.scope == 'persistent');
       void choose(ApprovalChoice choice) => Navigator.pop(context, choice);
       return AppSheetPage(
         title: approval.toolName ?? approval.method,
@@ -210,22 +209,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
             Text(
               selected.broad ? s.scopeHint(selected.scope) : s.scopeOnceHint,
               style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
-            ),
-          ],
-          if (grants.isNotEmpty && !persistent) ...[
-            const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.info_outline, size: 14, color: colors.textTertiary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    s.persistentHidden,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
-                  ),
-                ),
-              ],
             ),
           ],
           const SizedBox(height: 8),

@@ -66,7 +66,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             host.hasCatalogSnapshot &&
             !host.catalogIsStale &&
             host.routeState != ConnectionRouteState.recovering;
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -86,11 +86,6 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             account: account,
             onChoice: handleComputerChoice,
           ),
-          if (host.busy || host.restoringSelection)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: LinearProgressIndicator(),
-            ),
           if (host.error != null && connected)
             ErrorNotice(
               host.error!,
@@ -121,7 +116,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
               hasRunning:
                   InboxRunning.sessions(inbox).isNotEmpty ||
                   reading.unreadSessions.isNotEmpty ||
-                  reading.hasUnconfirmed || reading.hasUnsupported,
+                  reading.hasUnconfirmed ||
+                  reading.hasUnsupported,
               busy: host.busy,
               onRefresh: _refresh,
             ),
@@ -166,7 +162,7 @@ class _InboxSummary extends StatelessWidget {
     if (!inbox.hasItems && inbox.loading) {
       return Padding(
         padding: EdgeInsets.only(top: hasRunning ? 24 : 64),
-        child: const Center(child: CircularProgressIndicator()),
+        child: const Center(child: CircularProgressIndicator.adaptive()),
       );
     }
     final unconfirmed = inbox.statusUnconfirmed;

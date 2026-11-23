@@ -156,7 +156,6 @@ class _PairFormState extends State<_PairForm> {
       fontWeight: FontWeight.w600,
       color: colors.textSecondary,
     );
-    final note = AppText.meta.copyWith(color: colors.textTertiary);
     return AppSheetPage(
       actions: [
         LiquidGlassAction(
@@ -222,19 +221,6 @@ class _PairFormState extends State<_PairForm> {
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) => _submit(),
         ),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              Icons.info_outline,
-              size: AppIconSize.tiny,
-              color: colors.textTertiary,
-            ),
-            const SizedBox(width: 6),
-            Expanded(child: Text(s.pairCodeWhere, style: note)),
-          ],
-        ),
         const SizedBox(height: 20),
         Text(s.deviceName, style: label),
         const SizedBox(height: 8),
@@ -246,7 +232,6 @@ class _PairFormState extends State<_PairForm> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             hintText: s.deviceName,
-            helperText: s.deviceNameHint,
             helperMaxLines: 3,
             errorText: name.text.trim().isEmpty ? s.nameRequired : null,
             errorMaxLines: 3,

@@ -282,42 +282,34 @@ class _ChatComposerState extends State<ChatComposer> {
                     ] else
                       const Spacer(),
                     const SizedBox(width: 8),
+                    // No tooltips: iOS has none, and a tooltip's long press
+                    // would hold the touch back from the native glass button.
                     if (composer.showStop)
-                      Tooltip(
-                        message: s.stop,
-                        child: LiquidGlassButton(
-                          key: const ValueKey('composer-stop'),
-                          id: 'composer-stop',
-                          semanticLabel: s.stop,
-                          sfSymbol: 'stop.fill',
-                          icon: Icons.stop,
-                          loading: composer.busy,
-                          onPressed: composer.onStop,
-                        ),
+                      LiquidGlassButton(
+                        key: const ValueKey('composer-stop'),
+                        id: 'composer-stop',
+                        semanticLabel: s.stop,
+                        sfSymbol: 'stop.fill',
+                        icon: Icons.stop,
+                        loading: composer.busy,
+                        onPressed: composer.onStop,
                       )
                     else
                       Builder(
-                        builder: (anchor) => Tooltip(
-                          message: s.send,
-                          // A long press on send is an action, so it never shows the tooltip.
-                          triggerMode: composer.onSendLongPress == null
+                        builder: (anchor) => LiquidGlassButton(
+                          key: const ValueKey('composer-send'),
+                          id: 'composer-send',
+                          semanticLabel: s.send,
+                          sfSymbol: 'arrow.up',
+                          prominent: composer.onSend != null || composer.busy,
+                          loading: composer.busy,
+                          icon: Icons.arrow_upward,
+                          onPressed: composer.onSend == null
                               ? null
-                              : TooltipTriggerMode.manual,
-                          child: LiquidGlassButton(
-                            key: const ValueKey('composer-send'),
-                            id: 'composer-send',
-                            semanticLabel: s.send,
-                            sfSymbol: 'arrow.up',
-                            prominent: composer.onSend != null || composer.busy,
-                            loading: composer.busy,
-                            icon: Icons.arrow_upward,
-                            onPressed: composer.onSend == null
-                                ? null
-                                : () => composer.onSend!(anchor),
-                            onLongPress: composer.onSendLongPress == null
-                                ? null
-                                : () => composer.onSendLongPress!(anchor),
-                          ),
+                              : () => composer.onSend!(anchor),
+                          onLongPress: composer.onSendLongPress == null
+                              ? null
+                              : () => composer.onSendLongPress!(anchor),
                         ),
                       ),
                   ],

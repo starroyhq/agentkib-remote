@@ -220,7 +220,8 @@ void main() {
     await _mount(tester, host, page: '/inbox', settle: false);
     expect(find.byKey(const ValueKey('onboarding-scan')), findsNothing);
     expect(find.text('All caught up'), findsNothing);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    // The inbox shows no progress bar while it loads.
+    expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
   testWidgets('explicit authorization failure hides cached conversations', (
@@ -279,7 +280,8 @@ void main() {
       expect(find.text('Connecting to Studio'), findsNothing);
       expect(find.byKey(const ValueKey('computer-retry')), findsNothing);
       expect(find.text('All caught up'), findsNothing);
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      // The inbox shows no progress bar while it loads.
+      expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
       router.go('/sessions');

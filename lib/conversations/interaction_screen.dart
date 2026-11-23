@@ -55,7 +55,10 @@ class InteractionScreen extends StatelessWidget {
                                     s.unsupported,
                               )
                             : null,
-                        trailing: const Icon(Icons.chevron_right, size: AppIconSize.small),
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          size: AppIconSize.small,
+                        ),
                         onTap: controller.questionCurrent(question)
                             ? () async {
                                 final answers = await showQuestionSheet(

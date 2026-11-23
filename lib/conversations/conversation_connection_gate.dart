@@ -267,7 +267,7 @@ class _ConversationConnectionGateState
             if (connecting)
               const Padding(
                 padding: EdgeInsets.only(bottom: 16),
-                child: CircularProgressIndicator(),
+                child: CircularProgressIndicator.adaptive(),
               )
             else if (authorization)
               FilledButton(

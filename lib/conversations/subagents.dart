@@ -475,43 +475,15 @@ class _SubagentPanelState extends State<SubagentPanel> {
             runSpacing: 8,
             children: [
               if (watch.agents.isNotEmpty)
+                // A system glass button at the medium size: 34 points of
+                // glass that still takes touches across 44.
                 Builder(
-                  builder: (anchor) => Semantics(
-                    button: true,
+                  builder: (anchor) => LiquidGlassButton(
+                    key: const ValueKey('subagents-capsule'),
+                    id: 'subagents-capsule',
                     label: s.subagents,
-                    excludeSemantics: true,
-                    onTap: () => _open(anchor),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        key: const ValueKey('subagents-capsule'),
-                        customBorder: const StadiumBorder(),
-                        onTap: () => _open(anchor),
-                        // Keep the visible capsule small without shrinking its
-                        // touch target or clipping larger accessibility text.
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: LiquidGlassSurface(
-                            key: const ValueKey('subagents-capsule-surface'),
-                            radius: 16,
-                            style: LiquidGlassSurfaceStyle.control,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            child: Text(
-                              s.subagents,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                height: 20 / 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    size: LiquidGlassButtonSize.small,
+                    onPressed: () => _open(anchor),
                   ),
                 ),
               ...widget.companions,
@@ -710,7 +682,7 @@ class _SubagentSheetState extends State<_SubagentSheet> {
     final s = context.strings;
     if (!value.readable) return Center(child: Text(s.subagentsUnavailable));
     if (history.loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: CircularProgressIndicator.adaptive());
     }
     return Stack(
       children: [

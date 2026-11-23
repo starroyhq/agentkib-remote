@@ -184,7 +184,9 @@ class _ThumbnailState extends State<_Thumbnail> {
                     : const Center(
                         child: SizedBox.square(
                           dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: CircularProgressIndicator.adaptive(
+                            strokeWidth: 2,
+                          ),
                         ),
                       ),
               ),

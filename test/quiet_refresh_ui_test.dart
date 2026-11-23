@@ -390,7 +390,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(host.busy, isTrue);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    // The pull-to-refresh spinner is the feedback; the inbox has no bar.
+    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('Approve the build'), findsOneWidget);
 
     gate.complete(approvedAccess());
@@ -412,7 +414,8 @@ void main() {
       name: 'Studio',
     );
     await _mount(tester, host, settle: false);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    // The inbox shows no progress bar while the first connection loads.
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('Approve the build'), findsNothing);
     expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
 

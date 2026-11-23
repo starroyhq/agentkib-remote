@@ -483,7 +483,8 @@ void main() {
     expect(node.hint, 'Switch computer');
     expect(node.flagsCollection.isButton, isTrue);
     expect(tester.getSize(switcher).height, greaterThanOrEqualTo(48));
-    expect(find.byType(LiquidGlassSurface), findsOneWidget);
+    // In the content layer the switcher is solid, not glass.
+    expect(find.byType(LiquidGlassSurface), findsNothing);
     await tester.tap(switcher);
     expect(opened, 1);
     await pumpComponent(
@@ -493,6 +494,9 @@ void main() {
         connection: ComputerConnection.connecting,
       ),
     );
+    // A young attempt shows only the name; "Connecting" waits a second.
+    expect(find.text('· Connecting'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.text('· Connecting'), findsOneWidget);
     semantics.dispose();

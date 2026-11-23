@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/toast.dart';
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
@@ -67,9 +68,7 @@ class _QueueSheetState extends State<_QueueSheet> {
     if (revision == null ||
         !controls.allowed('queue-add', revision: revision)) {
       _draftRevision = c.live?.revision;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
+      showAppToast(context, context.strings.staleDraft, success: false);
       return;
     }
     setState(() => _adding = true);

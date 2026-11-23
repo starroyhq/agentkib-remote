@@ -350,7 +350,8 @@ void main() {
       findsOneWidget,
     );
     semantics.dispose();
-    expect(find.text('Approvals can only be allowed once'), findsOneWidget);
+    // The row's trailing mark says it is not allowed; no note repeats it.
+    expect(find.text('Approvals can only be allowed once'), findsNothing);
 
     // Ending access is apart, confirmed and logs this device out.
     await _scrollTo(

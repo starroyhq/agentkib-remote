@@ -437,7 +437,7 @@ class _AccountAuthenticationScreenState
                             ? const Padding(
                                 padding: EdgeInsets.only(top: 80),
                                 child: Center(
-                                  child: CircularProgressIndicator(),
+                                  child: CircularProgressIndicator.adaptive(),
                                 ),
                               )
                             : _config == null

@@ -109,9 +109,6 @@ void main() {
       .position;
 
   final capsule = find.byKey(const ValueKey('subagents-capsule'));
-  final capsuleSurface = find.byKey(
-    const ValueKey('subagents-capsule-surface'),
-  );
   final latest = find.byKey(const ValueKey('conversation-jump-latest'));
   final companion = find.byKey(const ValueKey('companion-capsule'));
 
@@ -206,7 +203,10 @@ void main() {
       (tester) async {
         await openGroup(tester, width: 393, locale: locale);
         expectOnlySubagentLabel(tester, label);
-        expect(tester.getSize(capsuleSurface).height, closeTo(32, 0.1));
+        // The system's small glass button: 34 points of glass on iOS 26, a
+        // 44-point touch area everywhere.
+        final button = tester.widget<LiquidGlassButton>(capsule);
+        expect(button.size, LiquidGlassButtonSize.small);
         expect(tester.getSize(capsule).height, greaterThanOrEqualTo(44));
         expect(tester.takeException(), isNull);
       },

@@ -102,7 +102,9 @@ List<SlashCommandOption> slashCommandOptions(
       SlashCommandOption(
         name: command.name,
         aliases: command.aliases,
-        description: handled ? _handledDescription(s, name) : command.description,
+        description: handled
+            ? _handledDescription(s, name)
+            : command.description,
         argumentHint: handled ? _handledHints[name] : command.argumentHint,
       ),
     );
@@ -120,21 +122,22 @@ String codexCommandPrompt(AppLocalizations s, CodexCommandPrompt request) =>
     };
 
 /// 被拒命令的拒绝码对应的说明；未知码原样返回。
-String commandRefusalText(AppLocalizations s, String reason) => switch (reason) {
-  'claude-command-clear' => s.cmdClaudeClear,
-  'claude-command-background' => s.cmdClaudeBackground,
-  'claude-command-goal' => s.cmdClaudeGoal,
-  'claude-command-rename' => s.cmdClaudeRename,
-  'claude-command-settings' => s.cmdClaudeSettings,
-  'claude-command-owner-only' => s.cmdClaudeOwnerOnly,
-  'claude-effort-unsupported' => s.cmdClaudeEffortUnsupported,
-  'codex-command-agentkib' => s.cmdCodexAgentkib,
-  'codex-command-arguments' => s.cmdCodexArguments,
-  'codex-command-new' => s.cmdCodexNew,
-  'codex-command-review' => s.cmdCodexReview,
-  'codex-command-terminal' => s.cmdCodexTerminal,
-  _ => reason,
-};
+String commandRefusalText(AppLocalizations s, String reason) =>
+    switch (reason) {
+      'claude-command-clear' => s.cmdClaudeClear,
+      'claude-command-background' => s.cmdClaudeBackground,
+      'claude-command-goal' => s.cmdClaudeGoal,
+      'claude-command-rename' => s.cmdClaudeRename,
+      'claude-command-settings' => s.cmdClaudeSettings,
+      'claude-command-owner-only' => s.cmdClaudeOwnerOnly,
+      'claude-effort-unsupported' => s.cmdClaudeEffortUnsupported,
+      'codex-command-agentkib' => s.cmdCodexAgentkib,
+      'codex-command-arguments' => s.cmdCodexArguments,
+      'codex-command-new' => s.cmdCodexNew,
+      'codex-command-review' => s.cmdCodexReview,
+      'codex-command-terminal' => s.cmdCodexTerminal,
+      _ => reason,
+    };
 
 /// 某个被拒命令对应动作的能力特性键；会话能力用它判断该动作此刻是否可用，
 /// 键名与 AgentKibClient.sessionAction 的动作名一致（对应 TS 的 features[action]）。
@@ -214,7 +217,10 @@ class SlashCommandMenu extends StatelessWidget {
         label: label,
         child: matches.isEmpty
             ? Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 child: Text(
                   s.slashMenuEmpty,
                   key: const ValueKey('slash-command-empty'),
@@ -308,7 +314,9 @@ class _SlashCommandRow extends StatelessWidget {
                     option.description!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+                    style: AppText.rowSubtitle.copyWith(
+                      color: colors.textSecondary,
+                    ),
                   ),
                 ],
               ],

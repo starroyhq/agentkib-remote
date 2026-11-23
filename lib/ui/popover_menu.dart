@@ -53,6 +53,9 @@ Future<T?> showPopoverMenu<T>(
   double width = 300,
   bool preserveEditorFocus = false,
 }) {
+  if (LiquidGlassTheme.modeOf(context) == LiquidGlassMode.native) {
+    return _showNativeMenu(context, anchorContext, sections, semanticLabel);
+  }
   Widget menu(BuildContext context) => _PopoverMenu<T>(
     sections: [
       for (final section in sections)
@@ -76,6 +79,61 @@ Future<T?> showPopoverMenu<T>(
     semanticLabel: semanticLabel,
     builder: menu,
   );
+}
+
+/// On iOS 26 and later the rows are the system menu, which emerges from the
+/// glass button the person pressed and keeps the keyboard of a focused field.
+/// A row's reason or subtitle is its second line, followed by its trailing
+/// value; sections are separated.
+Future<T?> _showNativeMenu<T>(
+  BuildContext context,
+  BuildContext anchorContext,
+  List<List<PopoverMenuItem<T>>> sections,
+  String? semanticLabel,
+) async {
+  final rows = <PopoverMenuItem<T>>[];
+  LiquidGlassMenuItem<int> entry(PopoverMenuItem<T> item) {
+    rows.add(item);
+    final detail = [
+      if (!item.enabled && item.reason != null)
+        item.reason!
+      else if (item.subtitle != null)
+        item.subtitle!,
+      ?item.trailing,
+    ];
+    return LiquidGlassMenuItem<int>(
+      value: rows.length - 1,
+      label: item.label,
+      icon: item.icon,
+      subtitle: detail.isEmpty ? null : detail.join(' · '),
+      enabled: item.enabled,
+      destructive: item.destructive,
+      selected: item.selected,
+    );
+  }
+
+  final groups = [
+    for (final section in sections)
+      if (section.isNotEmpty) section,
+  ];
+  final items = groups.length == 1
+      ? [for (final item in groups.single) entry(item)]
+      : [
+          for (final (index, section) in groups.indexed)
+            LiquidGlassMenuItem<int>(
+              value: -1 - index,
+              label: '',
+              inline: true,
+              children: [for (final item in section) entry(item)],
+            ),
+        ];
+  final chosen = await showLiquidGlassMenu<int>(
+    context: context,
+    anchorContext: anchorContext,
+    items: items,
+    semanticLabel: semanticLabel,
+  );
+  return chosen == null || chosen < 0 ? null : rows[chosen].value;
 }
 
 class _PopoverMenu<T> extends StatelessWidget {

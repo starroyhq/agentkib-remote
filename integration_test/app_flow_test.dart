@@ -367,7 +367,7 @@ void main() {
         final offset =
             tester.getTopLeft(card).dy - tester.getTopLeft(_historyList()).dy;
         expect(offset, closeTo(anchor.$2, 3));
-        expect(find.byTooltip('Latest message'), findsOneWidget);
+        expect(find.byKey(const ValueKey('conversation-jump-latest')), findsOneWidget);
       }
       expect(
         client.sends,

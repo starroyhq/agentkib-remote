@@ -95,7 +95,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
         ),
         body: !model.current
             ? const HostChangedState()
-            : RefreshIndicator(
+            : RefreshIndicator.adaptive(
                 onRefresh: model.load,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
@@ -402,7 +402,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
     final additions = files.fold(0, (sum, v) => sum + v.additions);
     final deletions = files.fold(0, (sum, v) => sum + v.deletions);
     final note = AppText.rowSubtitle.copyWith(color: colors.textSecondary);
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _load,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -542,11 +542,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 ),
                 style: note,
               ),
-              const SizedBox(height: 2),
-              Text(
-                s.diffEditHint,
-                style: note.copyWith(color: colors.textTertiary),
-              ),
             ],
           ),
         ),
@@ -617,7 +612,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 onTap: model.busy ? null : () => _open(entry),
               ),
     ];
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _load,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),

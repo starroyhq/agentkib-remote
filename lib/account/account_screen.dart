@@ -198,8 +198,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           s.account,
           padding: const EdgeInsets.only(top: 12, bottom: 8),
         ),
-        if (account.busy || account.restoring)
-          const LinearProgressIndicator(minHeight: 2),
         if (account.error != null && !account.needsReauthentication)
           ErrorNotice(
             account.error!,
@@ -384,7 +382,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         ],
       ],
     );
-    return RefreshIndicator(onRefresh: _refreshComputers, child: content);
+    return RefreshIndicator.adaptive(
+      onRefresh: _refreshComputers,
+      child: content,
+    );
   }
 }
 
@@ -679,11 +680,7 @@ class _ComputersSection extends StatelessWidget {
                       ? s.online
                       : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
-                  hint: device.revoked
-                      ? s.revokedComputerHint
-                      : device.online
-                      ? null
-                      : s.offlineComputerHint,
+                  hint: device.revoked ? s.revokedComputerHint : null,
                   trailing: device.revoked || onRevoke == null
                       ? null
                       : Builder(
@@ -1448,7 +1445,7 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
             if (!snapshot.hasError &&
                 (snapshot.connectionState != ConnectionState.done ||
                     !snapshot.hasData)) {
-              return const Center(child: CircularProgressIndicator());
+              return const Center(child: CircularProgressIndicator.adaptive());
             }
             const padding = EdgeInsets.fromLTRB(
               AppSpace.gutter,
@@ -1486,7 +1483,7 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
                     : _activity(context, snapshot.data!),
               );
             }
-            return RefreshIndicator(onRefresh: _refresh, child: list);
+            return RefreshIndicator.adaptive(onRefresh: _refresh, child: list);
           },
         ),
       ),

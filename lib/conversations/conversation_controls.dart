@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/toast.dart';
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
@@ -197,9 +198,7 @@ class ConversationControls extends ChangeNotifier {
       return null;
     }
     if (result.accepted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.accepted)));
+      showAppToast(context, context.strings.accepted);
     }
     if (action == 'inspect') {
       inspection = result.context;
@@ -258,9 +257,7 @@ class ConversationControls extends ChangeNotifier {
     }
     if (!allowed(action, revision: readRevision) ||
         action == 'steer' && c.live?.turnId != readTurn) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
+      showAppToast(context, context.strings.staleDraft, success: false);
       return;
     }
     await run(

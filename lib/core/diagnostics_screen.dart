@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/toast.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -50,20 +51,19 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         return;
       }
       final s = context.strings;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome == DiagnosticShareOutcome.completed
-                ? s.diagnosticExportDone
-                : s.diagnosticExportOpened,
-          ),
-        ),
+      showAppToast(
+        context,
+        outcome == DiagnosticShareOutcome.completed
+            ? s.diagnosticExportDone
+            : s.diagnosticExportOpened,
       );
     } catch (error) {
       if (!mounted || generation != log.generation) return;
       log.recordError(error, source: DiagnosticErrorSource.export);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.strings.diagnosticExportFailed)),
+      showAppToast(
+        context,
+        context.strings.diagnosticExportFailed,
+        success: false,
       );
     } finally {
       if (mounted) setState(() => _exporting = false);

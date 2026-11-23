@@ -290,7 +290,6 @@ class _Details extends StatelessWidget {
               ),
             ],
           ),
-          footnote(s.permissionsNote),
         ],
         const SizedBox(height: AppSpace.section),
         AppGroup(
@@ -315,7 +314,6 @@ class _Details extends StatelessWidget {
               ),
           ],
         ),
-        footnote(s.disconnectHint),
         if (approved) ...[
           const SizedBox(height: AppSpace.section),
           AppGroup(
@@ -472,13 +470,6 @@ class _PermissionRow extends StatelessWidget {
                             : colors.textSecondary,
                       ),
                     ),
-                    if (!granted)
-                      Text(
-                        note ?? s.permOffHint,
-                        style: AppText.meta.copyWith(
-                          color: colors.textTertiary,
-                        ),
-                      ),
                   ],
                 ),
               ),

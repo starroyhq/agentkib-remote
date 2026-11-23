@@ -563,7 +563,7 @@ class _IsolatedHtmlState extends State<_IsolatedHtml> {
       ? ErrorNotice(error!)
       : ready
       ? WebViewWidget(controller: controller)
-      : const Center(child: CircularProgressIndicator());
+      : const Center(child: CircularProgressIndicator.adaptive());
 }
 
 class _MediaPreview extends StatefulWidget {
@@ -644,7 +644,9 @@ class _MediaPreviewState extends State<_MediaPreview>
         child: ErrorNotice(error!),
       );
     }
-    if (value == null) return const Center(child: CircularProgressIndicator());
+    if (value == null) {
+      return const Center(child: CircularProgressIndicator.adaptive());
+    }
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: value,
       builder: (context, state, _) => Padding(

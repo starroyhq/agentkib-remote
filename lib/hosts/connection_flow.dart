@@ -373,6 +373,8 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                   label: s.retryConnection,
                   icon: Icons.refresh,
                   sfSymbol: 'arrow.clockwise',
+                  // The system activity indicator shows the retry under way.
+                  loading: host.connecting,
                   onPressed: host.busy || host.restoringSelection
                       ? null
                       : () => retryCurrentComputer(host),

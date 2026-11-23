@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/toast.dart';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -228,9 +229,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         extra: item,
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.strings.unavailableSession)),
-      );
+      showAppToast(context, context.strings.unavailableSession);
     }
   }
 
@@ -254,7 +253,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           ),
           Expanded(
             child: host.restoringSelection || host.busy
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: CircularProgressIndicator.adaptive())
                 : host.current != null
                 ? ListView(
                     padding: const EdgeInsets.symmetric(
@@ -336,7 +335,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final computer = host.current?.address;
     bool unfolded(SessionGroup group) =>
         computer == null || !folds.isFolded(computer, group.id);
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),

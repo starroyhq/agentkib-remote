@@ -270,7 +270,7 @@ void main() {
       await chat(tester, session: claudeSession());
       await tester.enterText(find.byType(TextField), '/context');
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(client.sends, 1);
       expect(client.sentText, '/context');
@@ -290,7 +290,7 @@ void main() {
       await chat(tester, session: claudeSession());
       await tester.enterText(find.byType(TextField), '/model opus');
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(client.sends, 0);
       expect(client.sentText, isNull);
@@ -313,7 +313,7 @@ void main() {
       await chat(tester, session: claudeSession());
       await tester.enterText(find.byType(TextField), '/clear');
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(client.sends, 0);
       expect(client.actions, isEmpty);
@@ -336,7 +336,7 @@ void main() {
       await chat(tester, session: testSession());
       await tester.enterText(find.byType(TextField), '/review');
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(client.sends, 1);
       expect(client.sentText, en.reviewUncommitted);
@@ -380,7 +380,7 @@ void main() {
         }
         await tester.enterText(find.byType(TextField), '/compact');
         await tester.pump();
-        await tester.longPress(find.byTooltip('Send'));
+        await tester.longPress(find.byKey(const ValueKey('composer-send')));
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }

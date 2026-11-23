@@ -458,9 +458,7 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
             margin: const EdgeInsets.only(left: 8, top: 4, bottom: 4),
             padding: const EdgeInsets.only(left: 12),
             decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(color: colors.separator),
-              ),
+              border: Border(left: BorderSide(color: colors.separator)),
             ),
             child: ToolDetailBody(tool: tool, showExitCode: exitCode == null),
           ),
@@ -562,8 +560,7 @@ class _TurnFileChangesState extends State<TurnFileChanges> {
             button: true,
             expanded: open,
             child: InkWell(
-              onTap: () =>
-                  setState(() => _open[file.path] = !open),
+              onTap: () => setState(() => _open[file.path] = !open),
               child: Padding(padding: padding, child: content),
             ),
           )

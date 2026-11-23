@@ -726,14 +726,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _bottom();
     }
     if (result != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.accepted
-                ? context.strings.accepted
-                : context.strings.uncertain,
-          ),
-        ),
+      showAppToast(
+        context,
+        result.accepted ? context.strings.accepted : context.strings.uncertain,
       );
     }
   }
@@ -768,18 +763,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     if (!mounted || !controller.valid || result == null) return;
     if (result.accepted && composer.text == text) composer.clear();
     final s = context.strings;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          !result.accepted
-              ? s.uncertain
-              : !chosenByDefault
-              ? s.accepted
-              : operation == 'steer'
-              ? s.steeredByDefault
-              : s.queuedByDefault,
-        ),
-      ),
+    showAppToast(
+      context,
+      !result.accepted
+          ? s.uncertain
+          : !chosenByDefault
+          ? s.accepted
+          : operation == 'steer'
+          ? s.steeredByDefault
+          : s.queuedByDefault,
     );
   }
 
@@ -946,9 +938,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         );
       } catch (error) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.strings.errorText(error))),
-        );
+        showAppToast(context, context.strings.errorText(error), success: false);
         return;
       }
     }
@@ -1629,15 +1619,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             right: 0,
             bottom: _footerHeight + 8,
             child: Center(
-              child: Tooltip(
-                message: s.jumpLatest,
-                child: LiquidGlassButton.icon(
-                  key: const ValueKey('conversation-jump-latest'),
-                  icon: Icons.arrow_downward,
-                  sfSymbol: 'arrow.down',
-                  semanticLabel: s.jumpLatest,
-                  onPressed: _bottom,
-                ),
+              child: LiquidGlassButton.icon(
+                key: const ValueKey('conversation-jump-latest'),
+                icon: Icons.arrow_downward,
+                sfSymbol: 'arrow.down',
+                semanticLabel: s.jumpLatest,
+                onPressed: _bottom,
               ),
             ),
           ),
@@ -2220,14 +2207,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
     if (!mounted || !controller.valid || result == null) return;
     _afterCommand(keptDraft);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.accepted
-              ? context.strings.accepted
-              : context.strings.uncertain,
-        ),
-      ),
+    showAppToast(
+      context,
+      result.accepted ? context.strings.accepted : context.strings.uncertain,
     );
   }
 
@@ -2241,14 +2223,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _bottom();
     }
     if (result != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.accepted
-                ? context.strings.accepted
-                : context.strings.uncertain,
-          ),
-        ),
+      showAppToast(
+        context,
+        result.accepted ? context.strings.accepted : context.strings.uncertain,
       );
     }
   }
@@ -2950,7 +2927,9 @@ class _ResourcePickerState extends State<ResourcePicker> {
                   }
                   final value = snapshot.data;
                   if (value == null) {
-                    return const Center(child: CircularProgressIndicator());
+                    return const Center(
+                      child: CircularProgressIndicator.adaptive(),
+                    );
                   }
                   final root = workspace ?? s.resources;
                   final parentName = _path.length > 1

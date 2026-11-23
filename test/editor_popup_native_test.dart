@@ -29,8 +29,34 @@ void main() {
   final channels = <String>{};
   final calls = <String>[];
 
+  const presentation = MethodChannel(
+    'flutter_adaptive_liquid_glass/presentation',
+  );
+  final menus = <List<String>>[];
+  // The leaf UIKit reports for the next menu, by label.
+  String? choose;
+
+  List<String> leaves(Object? items) => [
+    for (final item in (items as List?) ?? const [])
+      ...((item as Map)['children'] == null
+          ? [item['label'] as String]
+          : leaves(item['children'])),
+  ];
+
   setUp(() {
     calls.clear();
+    menus.clear();
+    choose = 'Synthetic file';
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(presentation, (
+      call,
+    ) async {
+      calls.add(call.method);
+      if (call.method != 'presentMenu') return null;
+      final labels = leaves((call.arguments as Map)['items']);
+      menus.add(labels);
+      final index = choose == null ? -1 : labels.indexOf(choose!);
+      return index < 0 ? null : '$index';
+    });
     binding.defaultBinaryMessenger.setMockMethodCallHandler(lifecycle, (
       call,
     ) async {
@@ -57,6 +83,7 @@ void main() {
 
   tearDown(() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(lifecycle, null);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(presentation, null);
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform_views,
       null,
@@ -262,15 +289,19 @@ void main() {
               .onPressed!();
           await tester.pumpAndSettle();
           expectEditing();
-          expectSourceNativeVisibility(false);
-          expectSourceMaterial();
-          expectFlutterPopups(
-            tester,
-            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.fallback,
-          );
-          expect(calls, contains('suppressGlassEffects'));
-          await tester.tap(find.text('Synthetic file'));
-          await tester.pumpAndSettle();
+          if (opaque) {
+            expectSourceNativeVisibility(false);
+            expectSourceMaterial();
+            expectFlutterPopups(tester, LiquidGlassMode.opaque);
+            expect(calls, contains('suppressGlassEffects'));
+            await tester.tap(find.text('Synthetic file'));
+            await tester.pumpAndSettle();
+          } else {
+            // The system menu: the page keeps its native glass and the
+            // editor keeps its keyboard.
+            expect(menus.last, ['Synthetic file']);
+            expect(calls, isNot(contains('suppressGlassEffects')));
+          }
           expect(popup, findsNothing);
           expectEditing();
           expectSourceNativeVisibility(true);
@@ -284,6 +315,8 @@ void main() {
             tester,
             opaque ? LiquidGlassMode.opaque : LiquidGlassMode.fallback,
           );
+          // The model settings remain a Flutter editor popup, whose own
+          // theme draws its picker's menu in Flutter too.
           await tester.tap(find.byType(AppPickerRow<String>));
           await tester.pumpAndSettle();
           expect(popup, findsNWidgets(2));

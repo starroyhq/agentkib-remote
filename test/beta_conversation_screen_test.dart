@@ -479,12 +479,12 @@ void main() {
         streamText: 'New assistant text while reading earlier messages',
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Latest message'), findsOneWidget);
+      expect(find.byKey(const ValueKey('conversation-jump-latest')), findsOneWidget);
       expect(tester.getTopLeft(anchor).dy, closeTo(before, 2));
-      await tester.tap(find.byTooltip('Latest message'));
+      await tester.tap(find.byKey(const ValueKey('conversation-jump-latest')));
       await tester.pumpAndSettle();
       expect(_position(tester).extentAfter, lessThan(2));
-      expect(find.byTooltip('Latest message'), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-jump-latest')), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

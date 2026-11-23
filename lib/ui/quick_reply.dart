@@ -94,15 +94,12 @@ class QuickReplyBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        Tooltip(
-          message: s.quickRepliesEdit,
-          child: LiquidGlassButton.icon(
-            key: const ValueKey('quick-replies-edit'),
-            icon: Icons.edit_outlined,
-            sfSymbol: 'pencil',
-            semanticLabel: s.quickRepliesEdit,
-            onPressed: onEdit,
-          ),
+        LiquidGlassButton.icon(
+          key: const ValueKey('quick-replies-edit'),
+          icon: Icons.edit_outlined,
+          sfSymbol: 'pencil',
+          semanticLabel: s.quickRepliesEdit,
+          onPressed: onEdit,
         ),
       ],
     );

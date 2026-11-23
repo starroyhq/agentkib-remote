@@ -226,7 +226,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
             ? const HostChangedState()
             : !controls.supported || !c.client.supportsControl
             ? EmptyState(icon: Icons.visibility_outlined, message: s.readOnly)
-            : RefreshIndicator(
+            : RefreshIndicator.adaptive(
                 onRefresh: controls.load,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
@@ -1030,24 +1030,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  size: AppIconSize.tiny,
-                  color: colors.textTertiary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    s.sessionSettingsHint,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
-                  ),
-                ),
-              ],
-            ),
             const SizedBox(height: 8),
           ],
         ],

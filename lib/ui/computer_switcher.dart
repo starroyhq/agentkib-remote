@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import 'app_theme.dart';
@@ -31,8 +32,8 @@ enum ComputerConnection {
 }
 
 /// The capsule under a tab's large title naming the current computer and
-/// its state. [onPressed] opens the computer switcher. The glass is the
-/// package's surface; the capsule is 36 high inside a 48 touch target.
+/// its state. [onPressed] opens the computer switcher. The capsule is 36
+/// high inside a 48 touch target.
 class ComputerSwitcher extends StatefulWidget {
   const ComputerSwitcher({
     super.key,
@@ -53,6 +54,46 @@ class _ComputerSwitcherState extends State<ComputerSwitcher> {
   static const height = 36.0;
   bool _pressed = false;
 
+  /// How long a background connection attempt runs before the capsule says
+  /// so. Most attempts end sooner, and flashing "Connecting" before "Online"
+  /// or "Offline" reads as a glitch.
+  static const connectingDelay = Duration(seconds: 1);
+
+  /// The state on show: the previous one while an attempt is young, null
+  /// before any state has been shown.
+  ComputerConnection? _shown;
+  Timer? _connecting;
+
+  @override
+  void initState() {
+    super.initState();
+    _follow(widget.connection);
+  }
+
+  @override
+  void didUpdateWidget(ComputerSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.connection != widget.connection) _follow(widget.connection);
+  }
+
+  void _follow(ComputerConnection connection) {
+    if (connection != ComputerConnection.connecting) {
+      _connecting?.cancel();
+      _connecting = null;
+      _shown = connection;
+      return;
+    }
+    _connecting ??= Timer(connectingDelay, () {
+      if (mounted) setState(() => _shown = ComputerConnection.connecting);
+    });
+  }
+
+  @override
+  void dispose() {
+    _connecting?.cancel();
+    super.dispose();
+  }
+
   void _press(bool value) {
     if (_pressed != value) setState(() => _pressed = value);
   }
@@ -60,30 +101,39 @@ class _ComputerSwitcherState extends State<ComputerSwitcher> {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context), s = context.strings;
-    final state = widget.connection.label(context);
+    final shown = _shown;
+    final state = shown?.label(context);
     final enabled = widget.onPressed != null;
     final style = AppText.rowSubtitle.copyWith(fontSize: 14);
     final capsule = LayoutBuilder(
-      builder: (context, constraints) => LiquidGlassSurface(
-        // A capsule: the surface takes a radius, not a stadium shape.
-        radius: height / 2,
-        style: LiquidGlassSurfaceStyle.control,
+      // Under the large title the switcher sits in the content layer, so it
+      // is a solid capsule: Apple keeps Liquid Glass for the controls that
+      // float above content.
+      builder: (context, constraints) => DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colors.surface,
+          shape: const StadiumBorder(),
+        ),
         child: AnimatedContainer(
+          clipBehavior: Clip.antiAlias,
+          decoration: ShapeDecoration(
+            color: _pressed
+                ? colors.textPrimary.withValues(alpha: .08)
+                : Colors.transparent,
+            shape: const StadiumBorder(),
+          ),
           duration: reduceMotionOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 120),
-          color: _pressed
-              ? colors.textPrimary.withValues(alpha: .08)
-              : Colors.transparent,
           constraints: const BoxConstraints(minHeight: height),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               StatusMark(
-                widget.connection.tone,
+                shown?.tone ?? StatusTone.neutral,
                 size: 8,
-                spinning: widget.connection == ComputerConnection.connecting,
+                spinning: shown == ComputerConnection.connecting,
               ),
               const SizedBox(width: 6),
               Flexible(
@@ -97,22 +147,24 @@ class _ComputerSwitcherState extends State<ComputerSwitcher> {
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
               // The name takes the free width first. The state keeps at most a
               // third of the capsule, so neither leaves a gap nor overflows.
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth.isFinite
-                      ? constraints.maxWidth / 3
-                      : double.infinity,
+              if (state != null) ...[
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth.isFinite
+                        ? constraints.maxWidth / 3
+                        : double.infinity,
+                  ),
+                  child: Text(
+                    '· $state',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style.copyWith(color: colors.textSecondary),
+                  ),
                 ),
-                child: Text(
-                  '· $state',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: style.copyWith(color: colors.textSecondary),
-                ),
-              ),
+              ],
               const SizedBox(width: 4),
               Icon(
                 Icons.keyboard_arrow_down,
@@ -127,7 +179,7 @@ class _ComputerSwitcherState extends State<ComputerSwitcher> {
     return Semantics(
       button: true,
       enabled: enabled,
-      label: '${widget.name}, $state',
+      label: state == null ? widget.name : '${widget.name}, $state',
       hint: s.switchComputer,
       excludeSemantics: true,
       onTap: widget.onPressed,

@@ -90,7 +90,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: RefreshIndicator.adaptive(
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -199,7 +199,9 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   }
                   if (snapshot.connectionState != ConnectionState.done ||
                       !snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
+                    return const Center(
+                      child: CircularProgressIndicator.adaptive(),
+                    );
                   }
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

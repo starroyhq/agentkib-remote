@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
@@ -14,16 +15,12 @@ Future<T?> perform<T>(
   try {
     final result = await action();
     if (context.mounted && showSuccess) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.success)));
+      showAppToast(context, context.strings.success);
     }
     return result;
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.errorText(e))));
+      showAppToast(context, context.strings.errorText(e), success: false);
     }
     return null;
   }

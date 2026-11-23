@@ -150,11 +150,6 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
         ),
       ],
       children: [
-        Text(
-          s.switchComputerHint,
-          style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-        ),
-        const SizedBox(height: 16),
         FutureBuilder<List<AccountDevice>>(
           future: _devices,
           builder: (context, snapshot) {
@@ -200,11 +195,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                       ? s.online
                       : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
-                  hint: device.revoked
-                      ? s.revokedComputerHint
-                      : device.online
-                      ? null
-                      : s.offlineComputerHint,
+                  hint: device.revoked ? s.revokedComputerHint : null,
                   onTap: device.revoked || device.connectionUri == null
                       ? null
                       : () => choose(
@@ -228,7 +219,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 else if (_devices != null && !snapshot.hasData)
                   const Padding(
                     padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator()),
+                    child: Center(child: CircularProgressIndicator.adaptive()),
                   ),
                 if (widget.account.profile case final profile?)
                   Padding(

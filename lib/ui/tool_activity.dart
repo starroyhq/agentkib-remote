@@ -114,7 +114,7 @@ class ToolActivityGroup extends StatelessWidget {
                                   dimension: AppIconSize.small,
                                   child: Padding(
                                     padding: EdgeInsets.all(2),
-                                    child: CircularProgressIndicator(
+                                    child: CircularProgressIndicator.adaptive(
                                       strokeWidth: 2,
                                     ),
                                   ),

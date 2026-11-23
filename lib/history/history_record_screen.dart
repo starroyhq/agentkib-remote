@@ -260,7 +260,7 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
               ),
             Expanded(
               child: value == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(child: CircularProgressIndicator.adaptive())
                   : _RecordBody(
                       record: value,
                       content: content,

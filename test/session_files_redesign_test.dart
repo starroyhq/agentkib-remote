@@ -75,7 +75,7 @@ void main() {
     expect(find.text('Synthetic file content'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
     expect(_toolbarIds(tester), ['preview-save', 'preview-share']);
-    // Each action shows its icon and its label.
+    // Each action is a standard toolbar icon with an accessibility label.
     final actions = [
       for (final bar in tester.widgetList<LiquidGlassToolbar>(
         find.byType(LiquidGlassToolbar),
@@ -85,7 +85,10 @@ void main() {
     expect(
       actions.every(
         (action) =>
-            action.showLabel && action.icon != null && action.sfSymbol != null,
+            !action.showLabel &&
+            action.label.isNotEmpty &&
+            action.icon != null &&
+            action.sfSymbol != null,
       ),
       isTrue,
     );
