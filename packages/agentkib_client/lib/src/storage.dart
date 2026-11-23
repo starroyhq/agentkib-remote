@@ -149,6 +149,7 @@ class PendingControl {
               'claude-code',
               'deepseek-harness',
               'devin',
+              'antigravity',
             }.contains(result.agent)) ||
         !kinds.contains(result.kind)) {
       throw const FormatException('Invalid pending identity');

@@ -480,6 +480,7 @@ class AdvancedSettingsDraft {
     this.settings, {
     required this.claude,
     this.devin = false,
+    this.antigravity = false,
   }) {
     final selected = settings.selected;
     final current = settings.current;
@@ -505,6 +506,14 @@ class AdvancedSettingsDraft {
     'auto',
     'smart',
     'dangerous',
+  ];
+  // Antigravity's settings are a model, a thought level and one of its modes.
+  final bool antigravity;
+  static const antigravityPermissions = [
+    'default',
+    'accept-edits',
+    'auto',
+    'plan',
   ];
   late String model, effort, mode, policy, tier, permission;
   final edited = <String>{};
@@ -533,18 +542,21 @@ class AdvancedSettingsDraft {
       'effort': effort.isEmpty ? null : effort,
     if (!claude &&
         !devin &&
+        !antigravity &&
         edited.contains('mode') &&
         writable('mode') &&
         mode.isNotEmpty)
       'mode': mode,
     if (!claude &&
         !devin &&
+        !antigravity &&
         edited.contains('policy') &&
         writable('policy') &&
         policy.isNotEmpty)
       'policyId': policy,
     if (!claude &&
         !devin &&
+        !antigravity &&
         edited.contains('serviceTier') &&
         writable('serviceTier') &&
         tier.isNotEmpty)
@@ -552,7 +564,8 @@ class AdvancedSettingsDraft {
     if (edited.contains('permissionMode') &&
         writable('permissionMode') &&
         (claude && {'default', 'plan', 'acceptEdits'}.contains(permission) ||
-            devin && devinPermissions.contains(permission)))
+            devin && devinPermissions.contains(permission) ||
+            antigravity && antigravityPermissions.contains(permission)))
       'permissionMode': permission,
   };
 }
@@ -578,6 +591,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     widget.initial,
     claude: c.session.agent == 'claude-code',
     devin: c.session.agent == 'devin',
+    antigravity: c.session.agent == 'antigravity',
   );
   bool loading = false;
   Object? error;
@@ -942,6 +956,22 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                             NamedOption.fromJson({
                               'id': v.id,
                               'name': s.devinPermissionName(v.id),
+                            }),
+                      ],
+                      (v) => draft.permission = v,
+                    )
+                  else if (draft.antigravity)
+                    _select(
+                      'permissionMode',
+                      s.permission,
+                      draft.permission,
+                      [
+                        for (final v in options.permissionModes)
+                          if (AdvancedSettingsDraft.antigravityPermissions
+                              .contains(v.id))
+                            NamedOption.fromJson({
+                              'id': v.id,
+                              'name': s.antigravityPermissionName(v.id),
                             }),
                       ],
                       (v) => draft.permission = v,

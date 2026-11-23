@@ -1920,6 +1920,7 @@ class AgentKibClient {
     'claude-code',
     'deepseek-harness',
     'devin',
+    'antigravity',
   };
   String _agent(String agent) {
     if (!controlledAgents.contains(agent)) {
@@ -2144,8 +2145,9 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
+    // Devin and Antigravity start a session with its first message.
     if (operation == 'create' &&
-        agent == 'devin' &&
+        (agent == 'devin' || agent == 'antigravity') &&
         (prompt == null || prompt.trim().isEmpty)) {
       throw const ApiException(
         'missing_prompt',

@@ -179,8 +179,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           effort: values.effort,
           permissionMode: values.permission,
           agentPreset: values.preset,
-          // Devin starts a session with its first message; it is not sent again.
-          prompt: values.agent == 'devin' ? values.message.trim() : null,
+          // Devin and Antigravity start a session with its first message; it is
+          // not sent again.
+          prompt: _promptAtCreate(values.agent) ? values.message.trim() : null,
         ),
       );
       if (!mounted || host.generation != epoch) return;
@@ -203,7 +204,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       context.push(
         '/conversation/${Uri.encodeComponent(session.id)}',
         extra:
-            values.agent == 'devin' || message.isEmpty && values.images.isEmpty
+            _promptAtCreate(values.agent) ||
+                message.isEmpty && values.images.isEmpty
             ? session
             : ConversationLaunch(
                 session,
@@ -612,8 +614,25 @@ String _createUnavailable(AppLocalizations s, String agent, String? reason) {
   };
 }
 
+/// Agents that start a session with its first message, sent once with it.
+bool _promptAtCreate(String agent) =>
+    agent == 'devin' || agent == 'antigravity';
+
 class _CreateSheetState extends State<_CreateSheet> {
-  static const _agents = ['codex', 'claude-code', 'deepseek-harness', 'devin'];
+  static const _agents = [
+    'codex',
+    'claude-code',
+    'deepseek-harness',
+    'devin',
+    'antigravity',
+  ];
+  // Antigravity's own session modes (the CLI's `agy acp`).
+  static const _antigravityPermissions = [
+    'default',
+    'accept-edits',
+    'auto',
+    'plan',
+  ];
   // Devin CLI's own modes, each for a whole turn: it cannot ask mid-turn.
   static const _devinPermissions = [
     'accept-edits',
@@ -721,17 +740,23 @@ class _CreateSheetState extends State<_CreateSheet> {
           options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
           const <String>[];
       final devin = agent == 'devin';
+      final antigravity = agent == 'antigravity';
       final permissions = (options?.permissionModes ?? const <NamedOption>[])
           .where(
             (v) =>
                 (devin
                         ? _devinPermissions
+                        : antigravity
+                        ? _antigravityPermissions
                         : const ['default', 'plan', 'acceptEdits'])
                     .contains(v.id),
           )
           .toList();
-      String permissionName(NamedOption v) =>
-          devin ? s.devinPermissionName(v.id) : v.name;
+      String permissionName(NamedOption v) => devin
+          ? s.devinPermissionName(v.id)
+          : antigravity
+          ? s.antigravityPermissionName(v.id)
+          : v.name;
       // A preset DSH could not load cannot be chosen.
       final presets = (options?.agentPresets ?? const <AgentPreset>[])
           .where((v) => v.broken == null)
@@ -922,9 +947,9 @@ class _CreateSheetState extends State<_CreateSheet> {
                       focusedBorder: InputBorder.none,
                     ),
                   ),
-                  // Devin takes text only; its sessions get no attachments.
+                  // Devin and Antigravity take text only here; no attachments.
                   if (widget.host.access?.device?.attachments == true &&
-                      agent != 'devin')
+                      !_promptAtCreate(agent))
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: _ChosenImages(
