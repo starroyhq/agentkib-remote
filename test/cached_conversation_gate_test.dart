@@ -145,9 +145,7 @@ Future<GoRouter> _mount(
         accountProvider.overrideWith((_) => account ?? _account(secrets)),
         preferencesProvider.overrideWith(
           (_) => Preferences()
-            ..locale = const Locale('en')
-            ..reduceMotion = true
-            ..reduceTransparency = true,
+            ..locale = const Locale('en'),
         ),
         secretStoreProvider.overrideWithValue(secrets),
       ],

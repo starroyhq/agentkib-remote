@@ -73,9 +73,7 @@ Future<_NamingAccount> _mount(
   await host.connect('https://base.example.test', name: 'Initial computer');
   final account = _NamingAccount();
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [

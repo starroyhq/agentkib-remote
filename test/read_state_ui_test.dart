@@ -35,9 +35,7 @@ void main() {
         hostProvider.overrideWith((_) => host),
         preferencesProvider.overrideWith(
           (_) => Preferences()
-            ..locale = const Locale('en')
-            ..reduceTransparency = true
-            ..reduceMotion = true,
+            ..locale = const Locale('en'),
         ),
       ],
     );
@@ -392,6 +390,11 @@ void main() {
         }),
       ];
       await tester.runAsync(host.refresh);
+      // Running work turns its status ring unless motion is reduced, as the
+      // system setting does here, so the app can settle.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,

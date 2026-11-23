@@ -127,13 +127,13 @@ void main() {
       var notifications = 0;
       prefs.addListener(() => notifications++);
       final initialization = prefs.initialize(),
-          update = prefs.update(opaque: true);
+          update = prefs.update(sendWhileRunning: 'queue');
       prefs.dispose();
       load.complete(store);
       await initialization;
       await update;
       expect(notifications, 1);
-      expect(store.getBool('opaque'), isTrue);
+      expect(store.getString('sendWhileRunning'), 'queue');
     },
   );
   test('host refresh shares one in-flight access read', () async {

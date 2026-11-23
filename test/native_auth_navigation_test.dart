@@ -94,9 +94,7 @@ _mount(
     await host.connect('https://paired.example.test', name: 'Paired computer');
   }
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [

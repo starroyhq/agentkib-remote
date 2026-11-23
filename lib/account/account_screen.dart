@@ -184,7 +184,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
       }
     }
     final profile = account.profile;
-    final version = ref.watch(diagnosticsProvider).buildInfo.appVersion;
     final content = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
@@ -239,151 +238,231 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
               ? null
               : (device) => _rename(device, identity),
         ),
-        if (profile != null) ...[
-          RelayUsagePanel(account: account),
-          const SizedBox(height: AppSpace.section),
-          AppGroup(
-            header: s.accountGroup,
-            separatorIndent: SettingsRow.textInset,
-            children: [
-              SettingsRow(
-                key: const ValueKey('account-security'),
-                icon: Icons.shield_outlined,
-                label: s.security,
-                value: profile.totpEnabled ? s.totpOn : s.totpOff,
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SecurityScreen(identity: identity),
-                  ),
-                ),
-              ),
-              SettingsRow(
-                icon: Icons.devices_outlined,
-                label: s.loginSessions,
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const AccountListScreen(sessions: true),
-                  ),
-                ),
-              ),
-              SettingsRow(
-                icon: Icons.history,
-                label: s.activity,
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const AccountListScreen(sessions: false),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
+        if (profile != null) RelayUsagePanel(account: account),
         const SizedBox(height: AppSpace.section),
+        // Me holds what is yours; the account's pages and the app's settings
+        // each have their own page.
         AppGroup(
-          header: s.preferences,
           separatorIndent: SettingsRow.textInset,
           children: [
-            _AppearanceRow(
-              value: preferences.theme,
-              onChanged: (value) => preferences.update(theme: value),
-            ),
-            SettingsRow.toggle(
-              icon: Icons.blur_off,
-              label: s.opaque,
-              selected: preferences.reduceTransparency,
-              onChanged: (value) => preferences.update(opaque: value),
-            ),
-            SettingsRow.toggle(
-              icon: Icons.animation,
-              label: s.reduceMotion,
-              selected: preferences.reduceMotion,
-              onChanged: (value) => preferences.update(motion: value),
-            ),
-            AppPickerRow<String>(
-              icon: Icons.translate,
-              label: s.language,
-              value: preferences.locale?.toLanguageTag() ?? 'system',
-              choices: {
-                'system': s.system,
-                'zh-Hans': '简体中文',
-                'zh-Hant': '繁體中文',
-                'en': 'English',
-                'ja': '日本語',
-              },
-              onChanged: (value) => preferences.update(language: value),
-            ),
-            AppPickerRow<String>(
-              key: const ValueKey('account-send-while-running'),
-              icon: Icons.send_outlined,
-              label: s.sendWhileRunning,
-              value: preferences.sendWhileRunning,
-              choices: {
-                'queue': s.sendWhileRunningQueue,
-                'steer': s.sendWhileRunningSteer,
-              },
-              onChanged: (value) => preferences.update(sendWhileRunning: value),
-            ),
-            // Notifications reach iOS only for now.
-            if (defaultTargetPlatform == TargetPlatform.iOS) ...const [
-              PushAlertsRow(),
-              PushLiveActivityRow(),
-            ],
-          ],
-        ),
-        const SizedBox(height: AppSpace.section),
-        AppGroup(
-          header: s.support,
-          separatorIndent: SettingsRow.textInset,
-          children: [
-            SettingsRow(
-              icon: Icons.monitor_heart_outlined,
-              label: s.diagnostics,
-              onTap: () => Navigator.of(context, rootNavigator: true).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const DiagnosticsScreen(),
+            if (profile != null)
+              SettingsRow(
+                key: const ValueKey('account-details'),
+                icon: Icons.person_outline,
+                label: s.accountGroup,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AccountDetailScreen(identity: identity),
+                  ),
                 ),
               ),
-            ),
             SettingsRow(
-              key: const ValueKey('account-about'),
-              icon: Icons.info_outline,
-              label: s.aboutLicenses,
-              value: version,
+              key: const ValueKey('account-settings'),
+              icon: Icons.settings_outlined,
+              label: s.settings,
               onTap: () => Navigator.of(context, rootNavigator: true).push(
-                MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
+                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
               ),
             ),
           ],
         ),
-        if (profile != null) ...[
-          const SizedBox(height: AppSpace.section),
-          AppGroup(
-            children: [
-              _CenteredAction(
-                key: const ValueKey('account-logout'),
-                label: s.logout,
-                onTap: account.busy
-                    ? null
-                    : () async {
-                        if (await confirmAction(
-                              context,
-                              s.logout,
-                              s.logoutHint,
-                            ) &&
-                            context.mounted &&
-                            identity.valid) {
-                          await perform(context, account.logout);
-                        }
-                      },
-              ),
-            ],
-          ),
-        ],
       ],
     );
     return RefreshIndicator.adaptive(
       onRefresh: _refreshComputers,
       child: content,
+    );
+  }
+}
+
+/// The account's pages and signing out, reached from Me.
+class AccountDetailScreen extends ConsumerWidget {
+  const AccountDetailScreen({super.key, required this.identity});
+  final AccountIdentity identity;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final account = ref.watch(accountProvider), s = context.strings;
+    final profile = account.profile;
+    return Scaffold(
+      appBar: appNavigationBar(
+        context,
+        title: s.accountGroup,
+        subtitle: identity.valid ? profile?.username : null,
+      ),
+      body: AccountIdentityGuard(
+        identity: identity,
+        child: profile == null
+            ? const SizedBox.shrink()
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.gutter,
+                  8,
+                  AppSpace.gutter,
+                  40,
+                ),
+                children: [
+                  AppGroup(
+                    header: s.accountGroup,
+                    separatorIndent: SettingsRow.textInset,
+                    children: [
+                      SettingsRow(
+                        key: const ValueKey('account-security'),
+                        icon: Icons.shield_outlined,
+                        label: s.security,
+                        value: profile.totpEnabled ? s.totpOn : s.totpOff,
+                        onTap: () =>
+                            Navigator.of(context, rootNavigator: true).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    SecurityScreen(identity: identity),
+                              ),
+                            ),
+                      ),
+                      SettingsRow(
+                        icon: Icons.devices_outlined,
+                        label: s.loginSessions,
+                        onTap: () =>
+                            Navigator.of(context, rootNavigator: true).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    const AccountListScreen(sessions: true),
+                              ),
+                            ),
+                      ),
+                      SettingsRow(
+                        icon: Icons.history,
+                        label: s.activity,
+                        onTap: () =>
+                            Navigator.of(context, rootNavigator: true).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    const AccountListScreen(sessions: false),
+                              ),
+                            ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpace.section),
+                  AppGroup(
+                    children: [
+                      _CenteredAction(
+                        key: const ValueKey('account-logout'),
+                        label: s.logout,
+                        onTap: account.busy
+                            ? null
+                            : () async {
+                                if (await confirmAction(
+                                      context,
+                                      s.logout,
+                                      s.logoutHint,
+                                    ) &&
+                                    context.mounted &&
+                                    identity.valid) {
+                                  await perform(context, account.logout);
+                                  // Signed out, the account page has nothing
+                                  // left to show; Me takes over.
+                                  if (context.mounted) {
+                                    await Navigator.of(context).maybePop();
+                                  }
+                                }
+                              },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+/// The app's settings, reached from Me: appearance, language, sending and
+/// notifications, then support. Transparency and motion follow the system.
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final preferences = ref.watch(preferencesProvider), s = context.strings;
+    final version = ref.watch(diagnosticsProvider).buildInfo.appVersion;
+    return Scaffold(
+      appBar: appNavigationBar(context, title: s.settings),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.gutter,
+          8,
+          AppSpace.gutter,
+          40,
+        ),
+        children: [
+          AppGroup(
+            header: s.preferences,
+            separatorIndent: SettingsRow.textInset,
+            children: [
+              _AppearanceRow(
+                value: preferences.theme,
+                onChanged: (value) => preferences.update(theme: value),
+              ),
+              AppPickerRow<String>(
+                icon: Icons.translate,
+                label: s.language,
+                value: preferences.locale?.toLanguageTag() ?? 'system',
+                choices: {
+                  'system': s.system,
+                  'zh-Hans': '简体中文',
+                  'zh-Hant': '繁體中文',
+                  'en': 'English',
+                  'ja': '日本語',
+                },
+                onChanged: (value) => preferences.update(language: value),
+              ),
+              AppPickerRow<String>(
+                key: const ValueKey('account-send-while-running'),
+                icon: Icons.send_outlined,
+                label: s.sendWhileRunning,
+                value: preferences.sendWhileRunning,
+                choices: {
+                  'queue': s.sendWhileRunningQueue,
+                  'steer': s.sendWhileRunningSteer,
+                },
+                onChanged: (value) =>
+                    preferences.update(sendWhileRunning: value),
+              ),
+              // Notifications reach iOS only for now.
+              if (defaultTargetPlatform == TargetPlatform.iOS) ...const [
+                PushAlertsRow(),
+                PushLiveActivityRow(),
+              ],
+            ],
+          ),
+          const SizedBox(height: AppSpace.section),
+          AppGroup(
+            header: s.support,
+            separatorIndent: SettingsRow.textInset,
+            children: [
+              SettingsRow(
+                icon: Icons.monitor_heart_outlined,
+                label: s.diagnostics,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DiagnosticsScreen(),
+                  ),
+                ),
+              ),
+              SettingsRow(
+                key: const ValueKey('account-about'),
+                icon: Icons.info_outline,
+                label: s.aboutLicenses,
+                value: version,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

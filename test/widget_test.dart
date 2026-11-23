@@ -17,7 +17,7 @@ void main() {
     testWidgets('three destinations and account in ${item.$1}', (tester) async {
       tester.view.physicalSize = const Size(390, 844); tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize); addTearDown(tester.view.resetDevicePixelRatio);
-      final prefs = Preferences()..locale = item.$1..reduceTransparency = true;
+      final prefs = Preferences()..locale = item.$1;
       await tester.pumpWidget(ProviderScope(overrides: [secretStoreProvider.overrideWithValue(MemorySecrets()), preferencesProvider.overrideWith((ref) => prefs)], child: const AgentKibApp()));
       await tester.pumpAndSettle();
       expect(find.text(item.$2), findsWidgets);
@@ -33,7 +33,7 @@ void main() {
     tester.view.physicalSize = const Size(320, 720); tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.8;
     addTearDown(tester.view.resetPhysicalSize); addTearDown(tester.view.resetDevicePixelRatio); addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final prefs = Preferences()..locale = const Locale('en')..theme = ThemeMode.dark..reduceTransparency = true;
+    final prefs = Preferences()..locale = const Locale('en')..theme = ThemeMode.dark;
     await tester.pumpWidget(ProviderScope(overrides: [secretStoreProvider.overrideWithValue(MemorySecrets()), preferencesProvider.overrideWith((ref) => prefs)], child: const AgentKibApp()));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

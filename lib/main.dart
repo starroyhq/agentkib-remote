@@ -416,11 +416,11 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       builder: (context, child) => LiquidGlassAppearance(
         mode: preferences.theme,
         child: LiquidGlassTheme(
+          // Transparency and motion follow the system: native glass takes
+          // Reduce Transparency from UIKit, and Flutter motion takes Reduce
+          // Motion from the platform.
           data: LiquidGlassThemeData(
-            reduceTransparency: preferences.reduceTransparency,
-            reduceMotion:
-                preferences.reduceMotion ||
-                MediaQuery.disableAnimationsOf(context),
+            reduceMotion: MediaQuery.disableAnimationsOf(context),
           ),
           child: AccountComputerNames(
             account: ref.read(accountProvider),

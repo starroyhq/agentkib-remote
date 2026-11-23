@@ -11,8 +11,6 @@ class Preferences extends ChangeNotifier {
   Object? error;
   ThemeMode theme = ThemeMode.system;
   Locale? locale;
-  bool reduceTransparency = false;
-  bool reduceMotion = false;
 
   /// What the send button does while the agent is running: `steer`, the
   /// default, adds the message to the running turn, so the agent takes it at
@@ -38,8 +36,6 @@ class Preferences extends ChangeNotifier {
           ThemeMode.system;
       final language = store.getString('language');
       locale = language == null ? null : parseLocale(language);
-      reduceTransparency = store.getBool('opaque') ?? false;
-      reduceMotion = store.getBool('reduceMotion') ?? false;
       final mode = store.getString('sendWhileRunning');
       sendWhileRunning = sendModes.contains(mode) ? mode! : 'steer';
       pushAlerts = store.getBool('pushAlerts') ?? true;
@@ -100,8 +96,6 @@ class Preferences extends ChangeNotifier {
   Future<void> update({
     ThemeMode? theme,
     String? language,
-    bool? opaque,
-    bool? motion,
     String? sendWhileRunning,
     bool? pushAlerts,
     bool? pushLiveActivity,
@@ -112,8 +106,6 @@ class Preferences extends ChangeNotifier {
     if (language != null) {
       locale = language == 'system' ? null : parseLocale(language);
     }
-    if (opaque != null) reduceTransparency = opaque;
-    if (motion != null) reduceMotion = motion;
     if (sendWhileRunning != null && sendModes.contains(sendWhileRunning)) {
       this.sendWhileRunning = sendWhileRunning;
     }
@@ -122,7 +114,6 @@ class Preferences extends ChangeNotifier {
     error = null;
     notifyListeners();
     final themeValue = this.theme.name, languageValue = locale?.toLanguageTag();
-    final opaqueValue = reduceTransparency, motionValue = reduceMotion;
     final sendValue = this.sendWhileRunning;
     final alertsValue = this.pushAlerts, liveValue = this.pushLiveActivity;
     final operation = _writes
@@ -134,8 +125,8 @@ class Preferences extends ChangeNotifier {
           } else {
             await store.setString('language', languageValue);
           }
-          await store.setBool('opaque', opaqueValue);
-          await store.setBool('reduceMotion', motionValue);
+          // Transparency and motion follow the system settings; the keys
+          // an earlier version stored are left unread.
           await store.setString('sendWhileRunning', sendValue);
           await store.setBool('pushAlerts', alertsValue);
           await store.setBool('pushLiveActivity', liveValue);

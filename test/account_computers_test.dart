@@ -77,9 +77,7 @@ Future<({HostRepository host, _Client? client})> _mount(
     );
   }
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -279,7 +277,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Me groups the account, computers, preferences and support', (
+  testWidgets('Me holds the account, computers, usage and the settings entry', (
     tester,
   ) async {
     await _mount(tester);
@@ -289,14 +287,37 @@ void main() {
     expect(find.text('1'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);
     expect(find.text('Online · Current'), findsOneWidget);
+    // Settings and the account's pages are their own pages now.
+    expect(find.text('Preferences'), findsNothing);
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey('account-details')),
+      AccountScreen,
+    );
+    await tester.tap(find.byKey(const ValueKey('account-details')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountDetailScreen), findsOneWidget);
     expect(find.text('Two-step verification on'), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-logout')), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AccountDetailScreen))).pop();
+    await tester.pumpAndSettle();
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey('account-settings')),
+      AccountScreen,
+    );
+    await tester.tap(find.byKey(const ValueKey('account-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
     for (final header in ['Preferences', 'Support']) {
-      await _scrollTo(tester, find.text(header), AccountScreen);
+      await _scrollTo(tester, find.text(header), SettingsScreen);
     }
+    // Transparency and motion follow the system settings.
+    expect(find.text('Solid controls'), findsNothing);
     await _scrollTo(
       tester,
       find.byKey(const ValueKey('account-about')),
-      AccountScreen,
+      SettingsScreen,
     );
     await tester.tap(find.byKey(const ValueKey('account-about')));
     await tester.pumpAndSettle();
@@ -304,15 +325,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('signed out, Me offers sign-in and keeps preferences', (
+  testWidgets('signed out, Me offers sign-in and the settings', (
     tester,
   ) async {
     await _mount(tester, signedIn: false, connected: false);
     expect(find.text('Not signed in'), findsOneWidget);
     expect(find.text('Sign in / Create account'), findsOneWidget);
     expect(find.byKey(const ValueKey('account-no-computer')), findsOneWidget);
-    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-details')), findsNothing);
     expect(find.byKey(const ValueKey('account-logout')), findsNothing);
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey('account-settings')),
+      AccountScreen,
+    );
+    await tester.tap(find.byKey(const ValueKey('account-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('Appearance'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -417,13 +446,17 @@ void main() {
 
   testWidgets('the appearance segments change the theme', (tester) async {
     await _mount(tester);
+    final settings = find.byKey(const ValueKey('account-settings'));
+    await _scrollTo(tester, settings, AccountScreen);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
     final control = find.byKey(const ValueKey('account-appearance'));
-    await _scrollTo(tester, control, AccountScreen);
+    await _scrollTo(tester, control, SettingsScreen);
     tester.widget<LiquidGlassSegmentedControl<ThemeMode>>(control).onChanged!(
       ThemeMode.dark,
     );
     await tester.pumpAndSettle();
-    final context = tester.element(find.byType(AccountScreen));
+    final context = tester.element(find.byType(SettingsScreen));
     expect(Theme.of(context).brightness, Brightness.dark);
     expect(tester.takeException(), isNull);
   });

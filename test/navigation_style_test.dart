@@ -75,8 +75,7 @@ void main() {
       await host.connect('https://synthetic.example.test', name: 'Studio Mac');
       final prefs = Preferences()
         ..theme = mode
-        ..locale = const Locale('en')
-        ..reduceTransparency = true;
+        ..locale = const Locale('en');
       final boundaryKey = GlobalKey();
       await tester.pumpWidget(
         RepaintBoundary(
@@ -217,8 +216,7 @@ void main() {
         name: 'Long computer name that must not overlap actions',
       );
       final prefs = Preferences()
-        ..locale = const Locale('ja')
-        ..reduceTransparency = true;
+        ..locale = const Locale('ja');
       await tester.pumpWidget(
         ProviderScope(
           overrides: [

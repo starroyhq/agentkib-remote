@@ -330,9 +330,12 @@ Future<(HostRepository, _InboxClient)> _mount(
   );
   await host.connect('https://synthetic.example.test', name: 'Studio');
   final preferences = Preferences()
-    ..locale = locale
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = locale;
+  // Running work turns its status ring unless motion is reduced, as the
+  // system setting does here, so the app can settle.
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -563,9 +566,7 @@ void main() {
           secretStoreProvider.overrideWithValue(secrets),
           preferencesProvider.overrideWith(
             (_) => Preferences()
-              ..locale = const Locale('en')
-              ..reduceTransparency = true
-              ..reduceMotion = true,
+              ..locale = const Locale('en'),
           ),
           hostProvider.overrideWith((_) => host),
         ],

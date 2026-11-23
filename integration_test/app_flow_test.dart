@@ -223,8 +223,7 @@ void main() {
     // Flutter input/control flow with opaque controls; native glass hit testing
     // is checked separately in Device Hub. The iOS 26+ tab remains UIKit.
     final preferences = Preferences()
-      ..locale = const Locale('en')
-      ..reduceTransparency = true;
+      ..locale = const Locale('en');
     await tester.pumpWidget(
       ProviderScope(
         overrides: [

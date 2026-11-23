@@ -119,8 +119,6 @@ void main() {
       final host = container.read(hostProvider);
       final client = host.client! as FakeHostClient;
       final preferences = container.read(preferencesProvider);
-      expect(preferences.reduceTransparency, isFalse);
-      expect(preferences.reduceMotion, isFalse);
       _expectMaterial(tester, Brightness.dark);
 
       expect(find.text('一切就绪'), findsOneWidget);

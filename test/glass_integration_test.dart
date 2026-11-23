@@ -72,8 +72,7 @@ void main() {
     client.page = _messages();
     final preferences = _PreviewPreferences()
       ..locale = const Locale('en')
-      ..theme = ThemeMode.light
-      ..reduceMotion = true;
+      ..theme = ThemeMode.light;
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -100,14 +99,19 @@ void main() {
     expect(find.text('Sign in / Create account'), findsOneWidget);
     preferences.show(ThemeMode.dark);
     await tester.pumpAndSettle();
+    // Appearance is in Settings, a page of its own under Me.
+    await tester.tap(find.byKey(const ValueKey('account-settings')));
+    await tester.pumpAndSettle();
     final appearance = tester.widget<LiquidGlassSegmentedControl<ThemeMode>>(
       find.byType(LiquidGlassSegmentedControl<ThemeMode>),
     );
     expect(appearance.selected, ThemeMode.dark);
     expect(
-      Theme.of(tester.element(find.byType(AccountScreen))).brightness,
+      Theme.of(tester.element(find.byType(SettingsScreen))).brightness,
       Brightness.dark,
     );
+    Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
+    await tester.pumpAndSettle();
 
     await _tab(tester, 'Conversations');
     expect(find.byType(CatalogScreen), findsOneWidget);

@@ -116,8 +116,7 @@ void main() {
         hostProvider.overrideWith((_) => host),
         preferencesProvider.overrideWith(
           (_) => Preferences()
-            ..locale = const Locale('en')
-            ..reduceMotion = true,
+            ..locale = const Locale('en'),
         ),
       ],
     );

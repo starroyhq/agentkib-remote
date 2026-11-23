@@ -91,9 +91,7 @@ Future<HostRepository> _mount(
     await host.connect('https://synthetic.example.test', name: 'Studio');
   }
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [

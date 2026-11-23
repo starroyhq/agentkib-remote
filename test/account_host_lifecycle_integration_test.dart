@@ -75,9 +75,7 @@ Future<_Fixture> _mount(WidgetTester tester) async {
   );
   await account.login(username: 'account', password: 'synthetic password');
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);

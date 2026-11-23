@@ -61,7 +61,6 @@ Future<GoRouter> _mount(WidgetTester tester, ThemeMode mode) async {
   await tester.pumpAndSettle();
   expect(account.profile, isNull);
   expect(host.access, isNull);
-  expect(preferences.reduceMotion, isFalse);
   return GoRouter.of(tester.element(find.byType(InboxScreen)));
 }
 

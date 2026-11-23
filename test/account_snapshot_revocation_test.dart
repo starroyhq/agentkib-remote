@@ -108,9 +108,7 @@ _mount(WidgetTester tester, {required bool computers}) async {
   await host.connect(_baseAddress, name: 'Initial computer');
   final account = _RevokingAccount();
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [

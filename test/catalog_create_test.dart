@@ -128,9 +128,7 @@ Future<_CreateClient> _openCreateSheet(WidgetTester tester) async {
   );
   await host.connect('https://synthetic.example.test', name: 'Studio');
   final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+    ..locale = const Locale('en');
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
