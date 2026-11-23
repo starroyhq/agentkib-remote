@@ -10,7 +10,6 @@ import 'queue_sheet.dart';
 
 enum _MenuAction {
   settings,
-  goal,
   queue,
   rename,
   archive,
@@ -65,18 +64,6 @@ Future<void> showConversationMenu(
           reason: readOnly
               ? s.readOnly
               : controls.settingsReadable
-              ? null
-              : s.unsupported,
-        ),
-        PopoverMenuItem(
-          id: 'menu-goal',
-          value: _MenuAction.goal,
-          label: s.goals,
-          icon: Icons.track_changes,
-          enabled: open && controls.goalReadable,
-          reason: readOnly
-              ? s.readOnly
-              : controls.goalReadable
               ? null
               : s.unsupported,
         ),
@@ -176,8 +163,6 @@ Future<void> showConversationMenu(
   switch (choice) {
     case _MenuAction.settings:
       await controls.openSettings(context);
-    case _MenuAction.goal:
-      await controls.openGoal(context);
     case _MenuAction.queue:
       await showQueueSheet(context, controls);
     case _MenuAction.rename:

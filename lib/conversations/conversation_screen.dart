@@ -788,6 +788,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final upload = controller.valid && controller.canUpload;
     final resources = controller.capabilities?.allows('resources') == true;
     final history = controller.host.access?.historySearch == true;
+    final plan = _plan;
     final choice = await showPopoverMenu<String>(
       context,
       anchorContext: anchor,
@@ -836,6 +837,25 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             icon: Icons.history,
             enabled: history && controller.valid,
             reason: history ? null : s.enableOnComputer,
+          ),
+        ],
+        // How the next turns run, as the desktop's add menu offers.
+        [
+          if (plan.available && !plan.on)
+            PopoverMenuItem(
+              id: 'add-plan',
+              value: 'plan',
+              label: s.slashPlanMode,
+              icon: Icons.checklist,
+              enabled: controller.canControl,
+            ),
+          PopoverMenuItem(
+            id: 'add-goal',
+            value: 'goal',
+            label: s.goals,
+            icon: Icons.track_changes,
+            enabled: controller.valid && controls.goalReadable,
+            reason: controls.goalReadable ? null : s.unsupported,
           ),
         ],
       ],
@@ -891,6 +911,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         await _resources();
       case 'history':
         await _history();
+      case 'plan':
+        await _setPlan(true);
+      case 'goal':
+        await controls.openGoal(context);
     }
   }
 

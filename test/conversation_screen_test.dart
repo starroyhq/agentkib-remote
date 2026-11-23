@@ -642,9 +642,10 @@ void main() {
       expect(client.queueReads, 1);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
+      // The goal moved to the add menu, as on the desktop.
+      expect(find.text('Goal'), findsNothing);
       for (final label in [
         'Conversation settings',
-        'Goal',
         'Queue',
         'Rename',
         'Archive',
