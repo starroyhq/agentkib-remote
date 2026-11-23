@@ -130,16 +130,8 @@ Future<void> showConversationMenu(
           reason: reason(manage),
         ),
       ],
-      // A Claude Code, Codex, DeepSeek Harness, Devin or Antigravity conversation may direct
-      // workers as a Project Agent; the page asks the computer whether, and
-      // what this device may do.
-      if (const {
-        'claude-code',
-        'codex',
-        'deepseek-harness',
-        'devin',
-        'antigravity',
-      }.contains(controls.session.agent))
+      // On older hosts the project page still checks the session's eligibility.
+      if (controls.session.projectAgent?.lead ?? controls.supported)
         [
           PopoverMenuItem(
             id: 'menu-project-agent',
