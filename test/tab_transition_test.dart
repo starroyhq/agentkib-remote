@@ -118,7 +118,7 @@ void main() {
         for (final destination in [0, 1, 2, 1, 0, 2, 0]) {
           await _tapTab(
             tester,
-            const ['Inbox', 'Conversations', 'Account'][destination],
+            const ['Home', 'Conversations', 'Account'][destination],
           );
           await tester.pump();
           // GoRouter resolves its new page list asynchronously. Flush that

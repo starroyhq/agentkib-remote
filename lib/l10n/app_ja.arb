@@ -985,5 +985,8 @@
   "usageLimitRepeated": "。続けて制限に達したため、自動での続行を停止しました。",
   "usageLimitReset": "利用制限がリセットされました。メッセージを送ると続行できます。",
   "usageLimitCancel": "自動で続行しない",
-  "usageLimitArm": "リセット後に自動で続行"
+  "usageLimitArm": "リセット後に自動で続行",
+  "home": "ホーム",
+  "recentSessions": "最近",
+  "quickStart": "クイックスタート"
 }

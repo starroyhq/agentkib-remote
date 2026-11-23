@@ -428,7 +428,7 @@ void main() {
     },
   );
   testWidgets(
-    'confirmed read state with no running or pending items is all clear',
+    'confirmed read state with no running or pending items shows recent work',
     (tester) async {
       client.reading = readingState(status: 'read');
       await tester.runAsync(host.refresh);
@@ -440,7 +440,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-      expect(find.byKey(const ValueKey('inbox-all-clear')), findsOneWidget);
+      // Home lists the latest conversations instead of an empty page.
+      expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+      expect(find.byKey(const ValueKey('inbox-recent')), findsOneWidget);
       expect(find.byKey(const ValueKey('review-unsupported')), findsNothing);
       expect(find.byKey(const ValueKey('inbox-review')), findsNothing);
       expect(client.readingPosts, 0);

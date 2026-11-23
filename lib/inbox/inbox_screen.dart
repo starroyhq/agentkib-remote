@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../account/auth_screen.dart';
 import '../core/providers.dart';
@@ -18,6 +19,8 @@ import 'inbox_controller.dart';
 import 'inbox_delegation.dart';
 import 'inbox_items.dart';
 import 'inbox_running.dart';
+import 'inbox_quick_start.dart';
+import 'inbox_recent.dart';
 import 'inbox_review.dart';
 import '../conversations/read_state_repository.dart';
 
@@ -59,6 +62,29 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         reading = ref.watch(readStateProvider),
         s = context.strings;
     navigateWhenApproved(host);
+    final running = {for (final row in InboxRunning.sessions(inbox)) row.$1.id};
+    final shown = {
+      ...inbox.waitingSessionIds,
+      ...running,
+      for (final session in reading.unreadSessions) session.id,
+    };
+    final idle =
+        !inbox.hasItems && running.isEmpty && reading.unreadSessions.isEmpty;
+    final canCreate =
+        host.access?.device?.manage == true &&
+        host.access?.experimentalEnabled == true;
+    // Home starts a conversation on the Conversations tab, which owns the
+    // sheet; each request is distinct so a repeat opens it again.
+    void startSession({String? agent, String? workspace}) => context.go(
+      Uri(
+        path: '/sessions',
+        queryParameters: {
+          'new': '${DateTime.now().microsecondsSinceEpoch}',
+          'agent': ?agent,
+          'workspace': ?workspace,
+        },
+      ).toString(),
+    );
     final connected =
         host.canDisplayConnectedContent ||
         host.client != null &&
@@ -78,7 +104,17 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         ),
         children: [
           AppLargeTitle(
-            s.inbox,
+            s.home,
+            actions: [
+              if (canCreate)
+                LiquidGlassAction(
+                  id: 'home-create',
+                  icon: Icons.add,
+                  sfSymbol: 'plus',
+                  label: s.newSession,
+                  onPressed: connected && !host.busy ? startSession : null,
+                ),
+            ],
             padding: const EdgeInsets.only(top: 12, bottom: 8),
           ),
           CurrentComputerSwitcher(
@@ -103,24 +139,30 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
           else if (connected) ...[
             InboxItems(inbox: inbox),
             InboxDelegation(catalog: host.catalog),
-            InboxReview(
-              repository: reading,
-              running: {
-                for (final row in InboxRunning.sessions(inbox)) row.$1.id,
-              },
-            ),
-            // What runs now, after what needs the person.
+            // What runs now, after what needs the person, then results to
+            // review and the latest of the rest.
             InboxRunning(inbox: inbox, reading: reading),
+            InboxReview(repository: reading, running: running),
+            // Where Needs you stands, below what runs so a status that comes
+            // and goes does not move the rows, above suggestions and history.
             _InboxSummary(
               inbox: inbox,
               hasRunning:
-                  InboxRunning.sessions(inbox).isNotEmpty ||
+                  running.isNotEmpty ||
                   reading.unreadSessions.isNotEmpty ||
                   reading.hasUnconfirmed ||
-                  reading.hasUnsupported,
+                  reading.hasUnsupported ||
+                  InboxRecent.sessions(inbox, shown).isNotEmpty,
               busy: host.busy,
               onRefresh: _refresh,
             ),
+            if (idle && canCreate)
+              InboxQuickStart(
+                inbox: inbox,
+                onStart: (agent, workspace) =>
+                    startSession(agent: agent, workspace: workspace),
+              ),
+            InboxRecent(inbox: inbox, shown: shown),
           ],
         ],
       ),

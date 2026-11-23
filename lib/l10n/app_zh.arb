@@ -985,5 +985,8 @@
   "usageLimitRepeated": "。连续多次达到上限，已停止自动继续。",
   "usageLimitReset": "使用上限已重置，发送消息即可继续。",
   "usageLimitCancel": "不自动继续",
-  "usageLimitArm": "重置后自动继续"
+  "usageLimitArm": "重置后自动继续",
+  "home": "首页",
+  "recentSessions": "最近",
+  "quickStart": "快速开始"
 }

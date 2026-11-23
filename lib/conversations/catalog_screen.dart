@@ -36,7 +36,17 @@ import 'session_row_menu.dart';
 /// agent, grouped by workspace with a way into each workspace's files.
 /// Searching lives on the tab bar.
 class CatalogScreen extends ConsumerStatefulWidget {
-  const CatalogScreen({super.key});
+  const CatalogScreen({
+    super.key,
+    this.createRequest,
+    this.createAgent,
+    this.createWorkspace,
+  });
+
+  /// A request from Home to start a conversation, distinct per request, with
+  /// the Agent and workspace to start in, if chosen there.
+  final String? createRequest;
+  final String? createAgent, createWorkspace;
   @override
   ConsumerState<CatalogScreen> createState() => _CatalogScreenState();
 }
@@ -48,6 +58,31 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   String agent = '', archive = 'active';
   bool creating = false;
+  String? _handledCreateRequest;
+
+  @override
+  void initState() {
+    super.initState();
+    _createWhenRequested();
+  }
+
+  @override
+  void didUpdateWidget(covariant CatalogScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _createWhenRequested();
+  }
+
+  /// Opens the new conversation sheet once for each request from Home.
+  void _createWhenRequested() {
+    final request = widget.createRequest;
+    if (request == null || request == _handledCreateRequest) return;
+    _handledCreateRequest = request;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _create(agent: widget.createAgent, workspace: widget.createWorkspace);
+      }
+    });
+  }
 
   bool _canUseComputer(HostRepository host) =>
       host.client != null &&
@@ -148,7 +183,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   /// Creates a conversation from the sheet, then opens it. A first message
   /// is sent by the conversation once it can send; if that does not happen,
   /// the message stays there as the draft.
-  Future<void> _create() async {
+  Future<void> _create({String? agent, String? workspace}) async {
     final host = ref.read(hostProvider), client = host.client;
     bool allowed() =>
         client != null &&
@@ -162,8 +197,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final values = await showAppSheet<_NewConversation>(
       context,
       title: context.strings.newSession,
-      builder: (_) =>
-          _CreateSheet(client: client!, computer: host.current, host: host),
+      builder: (_) => _CreateSheet(
+        client: client!,
+        computer: host.current,
+        host: host,
+        initialAgent: agent,
+        initialWorkspace: workspace,
+      ),
     );
     if (values == null || !mounted || host.generation != epoch || !allowed()) {
       return;
@@ -567,9 +607,14 @@ class _CreateSheet extends StatefulWidget {
     required this.client,
     required this.computer,
     required this.host,
+    this.initialAgent,
+    this.initialWorkspace,
   });
   final AgentKibClient client;
   final SavedHost? computer;
+
+  /// The Agent and workspace a quick start on Home chose.
+  final String? initialAgent, initialWorkspace;
 
   /// Holds the options read last time, shown while they are read again.
   final HostRepository host;
@@ -622,8 +667,9 @@ class _CreateSheetState extends State<_CreateSheet> {
     'smart',
     'dangerous',
   ];
-  String agent = 'codex';
-  String? workspace, model, effort, permission, preset;
+  late String agent = widget.initialAgent ?? 'codex';
+  late String? workspace = widget.initialWorkspace;
+  String? model, effort, permission, preset;
   bool advanced = false;
   final message = TextEditingController();
   final _options = <String, Future<ManagedOptions>>{};

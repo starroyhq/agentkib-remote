@@ -76,7 +76,14 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           ),
           GoRoute(
             path: '/sessions',
-            pageBuilder: (_, state) => _tabPage(state, const CatalogScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              CatalogScreen(
+                createRequest: state.uri.queryParameters['new'],
+                createAgent: state.uri.queryParameters['agent'],
+                createWorkspace: state.uri.queryParameters['workspace'],
+              ),
+            ),
           ),
           GoRoute(
             path: '/account',
@@ -180,7 +187,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         message: context.strings.requestFailed,
         action: TextButton(
           onPressed: () => context.go('/inbox'),
-          child: Text(context.strings.inbox),
+          child: Text(context.strings.home),
         ),
       ),
     ),
@@ -455,10 +462,10 @@ class _AppShell extends ConsumerWidget {
             context.go(['/inbox', '/sessions', '/account'][value]),
         items: [
           LiquidGlassTabItem(
-            label: s.inbox,
-            icon: Icons.inbox_outlined,
-            selectedIcon: Icons.inbox,
-            sfSymbol: 'tray',
+            label: s.home,
+            icon: Icons.home_outlined,
+            selectedIcon: Icons.home,
+            sfSymbol: 'house',
             badge: waiting == 0 ? null : '$waiting',
           ),
           LiquidGlassTabItem(

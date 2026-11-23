@@ -2007,5 +2007,8 @@
   "usageLimitArm": "Continue automatically after the reset",
   "@usageLimitArm": {
     "description": "A usage-limit notice above the composer."
-  }
+  },
+  "home": "Home",
+  "recentSessions": "Recent",
+  "quickStart": "Quick start"
 }

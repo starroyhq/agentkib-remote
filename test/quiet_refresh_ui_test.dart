@@ -191,7 +191,8 @@ void main() {
     tester,
   ) async {
     final (:host, :client) = await _connected(tester);
-    final item = find.text('Approve the build');
+    // The card under Needs you; In progress lists the conversation too.
+    final item = find.text('Approve the build').first;
     final running = find.text('Running conversation');
     expect(item, findsOneWidget);
     expect(running, findsOneWidget);
@@ -226,7 +227,8 @@ void main() {
     tester,
   ) async {
     final (:host, :client) = await _connected(tester);
-    final item = find.text('Approve the build');
+    // The card under Needs you; In progress lists the conversation too.
+    final item = find.text('Approve the build').first;
     final position = tester.getTopLeft(item);
     final gate = client.accessGate = Completer<Access>();
     final refresh = host.refresh(background: true).catchError((Object _) {});
@@ -322,7 +324,8 @@ void main() {
     tester,
   ) async {
     final (:host, :client) = await _connected(tester);
-    final item = find.text('Approve the build');
+    // The card under Needs you; In progress lists the conversation too.
+    final item = find.text('Approve the build').first;
     final running = find.text('Running conversation');
     final position = tester.getTopLeft(running);
     client.changeRoute(ConnectionRouteState.recovering);
@@ -393,7 +396,7 @@ void main() {
     // The pull-to-refresh spinner is the feedback; the inbox has no bar.
     expect(find.byType(RefreshProgressIndicator), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.text('Approve the build'), findsOneWidget);
+    expect(find.text('Approve the build'), findsWidgets);
 
     gate.complete(approvedAccess());
     await tester.pumpAndSettle();
@@ -422,7 +425,7 @@ void main() {
     gate.complete(approvedAccess());
     await connecting;
     await tester.pumpAndSettle();
-    expect(find.text('Approve the build'), findsOneWidget);
+    expect(find.text('Approve the build'), findsWidgets);
     _expectQuiet(tester);
   });
 
