@@ -17,6 +17,7 @@ class SessionRow extends StatelessWidget {
     required this.agent,
     this.status,
     this.statusLabel,
+    this.pinnedLabel,
     this.subtitle,
     this.meta,
     this.contextPercent,
@@ -38,6 +39,9 @@ class SessionRow extends StatelessWidget {
 
   /// Replaces the status's default label, such as "Awaiting approval".
   final String? statusLabel;
+
+  /// Accessible label for a host-reported pin.
+  final String? pinnedLabel;
 
   /// One line below the title, such as the current step.
   final String? subtitle;
@@ -120,6 +124,18 @@ class SessionRow extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            if (pinnedLabel != null) ...[
+                              const SizedBox(width: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Icon(
+                                  Icons.push_pin_outlined,
+                                  size: AppIconSize.tiny,
+                                  color: colors.textSecondary,
+                                  semanticLabel: pinnedLabel,
+                                ),
+                              ),
+                            ],
                             if (status != null) ...[
                               const SizedBox(width: 8),
                               // A long label yields to the title, which keeps

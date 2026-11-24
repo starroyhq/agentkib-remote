@@ -22,15 +22,17 @@ import 'package:agentkib_remote/ui/sheets.dart';
 class _CatalogClient extends FakeHostClient {
   _CatalogClient(super.connection);
   @override
-  Future<ManagedOptions> managedOptions({String agent = 'codex'}) async =>
-      ManagedOptions.fromJson({
-        'available': true,
-        'workspaces': [
-          {'id': 'workspace-test', 'name': 'AgentKib'},
-        ],
-        'models': [],
-        'permissionModes': [],
-      });
+  Future<ManagedOptions> managedOptions({
+    String agent = 'codex',
+    String? workspaceId,
+  }) async => ManagedOptions.fromJson({
+    'available': true,
+    'workspaces': [
+      {'id': 'workspace-test', 'name': 'AgentKib'},
+    ],
+    'models': [],
+    'permissionModes': [],
+  });
   @override
   Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
     'sessions': [
@@ -173,7 +175,12 @@ void main() {
         });
       }
 
-      await tester.tap(find.byKey(const ValueKey('catalog-archive')));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('catalog-archive')),
+          matching: find.text('Archived'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Archived notes'), findsOneWidget);
       expect(find.text('Build a quieter mobile interface'), findsNothing);

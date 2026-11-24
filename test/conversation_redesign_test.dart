@@ -453,6 +453,31 @@ void main() {
     },
   );
 
+  testWidgets('More keeps settings and queue alongside remote handover', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      agent: 'claude-code',
+      device: {'advancedControl': true},
+      live: idleLive(3).merge({
+        'executionMode': 'claude-follower',
+        'terminalHandover': {'remoteAvailable': true},
+      }),
+    );
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    for (final id in ['menu-settings', 'menu-queue', 'menu-controls']) {
+      expect(find.byKey(ValueKey(id)), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('menu-manage')), findsNothing);
+    final handover = find.byKey(const ValueKey('menu-terminal-handover'));
+    await tester.ensureVisible(handover);
+    await tester.tap(handover);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ends the Claude Code session'), findsOneWidget);
+  });
+
   testWidgets('menus disable ungranted actions without desktop directions', (
     tester,
   ) async {
@@ -491,6 +516,30 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'the add menu uses the host file and image capabilities independently',
+    (tester) async {
+      await open(
+        tester,
+        features: {
+          'attachments': {
+            'available': true,
+            'attachmentKinds': {'files': true, 'image': false},
+          },
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pumpAndSettle();
+      InkWell item(String id) => tester.widget(find.byKey(ValueKey(id)));
+      expect(item('add-file').onTap, isNotNull);
+      expect(item('add-photo').onTap, isNull);
+      expect(item('add-camera').onTap, isNull);
+      expect(item('add-plan').onTap, isNull);
+      expect(item('add-goal').onTap, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('the header, strip and composer fit 320 wide with large text', (
     tester,

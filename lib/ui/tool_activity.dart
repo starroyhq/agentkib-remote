@@ -175,7 +175,7 @@ class ToolActivityRow extends StatelessWidget {
     if (item.tool != null) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: ToolDetailRow(item: item),
+        child: ToolDetailRow(item: item, onOpenDetails: onOpen),
       );
     }
     final s = context.strings, colors = AppColors.of(context);

@@ -8,6 +8,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart'
 import 'package:agentkib_remote/conversations/queue_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
+import 'package:agentkib_remote/ui/settings_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -288,7 +289,9 @@ void main() {
       });
       controller.changes.notifyListeners();
       await tester.pumpAndSettle();
-      expect(reconcile, findsNothing);
+      expect(reconcile, findsOneWidget);
+      expect(tester.widget<SettingsRow>(reconcile).disabled, isTrue);
+      expect(tester.widget<SettingsRow>(reconcile).onTap, isNull);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -623,6 +626,305 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  Future<void> openQueue(WidgetTester tester) async {
+    final controls = ConversationControls(controller);
+    addTearDown(controls.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showQueueSheet(context, controls),
+              child: const Text('Queue fixture'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Queue fixture'));
+    await tester.pumpAndSettle();
+  }
+
+  test(
+    'a declared queue needs live read authority and the current session',
+    () async {
+      final controls = ConversationControls(controller);
+      addTearDown(controls.dispose);
+      void report(String sessionId, bool readable) {
+        when(() => controller.capabilities).thenReturn(
+          SessionCapabilities.fromJson({
+            'sessionId': sessionId,
+            'provider': {
+              'queue': {
+                'actions': ['list', 'add'],
+              },
+            },
+            'features': {
+              'queue-list': {'available': readable},
+              'queue-add': {'available': true},
+              'queue-reorder': {'available': true},
+            },
+          }),
+        );
+      }
+
+      report('other-session', true);
+      expect(controls.queueReadable, isFalse);
+      report('s', false);
+      expect(controls.queueReadable, isFalse);
+      await controls.load(capabilities: false);
+      verifyNever(() => client.sessionQueue('s', agent: 'codex'));
+
+      report('s', true);
+      expect(controls.queueReadable, isTrue);
+      expect(controls.allowed('queue-add'), isTrue);
+      expect(controls.allowed('queue-reorder'), isFalse);
+      await controls.load(capabilities: false);
+      expect(controls.queueFresh, isTrue);
+      access = Access.fromJson({
+        ...access.json,
+        'device': {
+          ...access.device!.json,
+          'advancedControl': false,
+          'send': false,
+        },
+      });
+      controller.changes.notifyListeners();
+      expect(controls.queueReadable, isFalse);
+      expect(controls.queue, isNull);
+    },
+  );
+
+  testWidgets('a serial queue pauses, resumes and uses the host item rules', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(330, 1450));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    when(
+      () => controller.session,
+    ).thenReturn(SessionSummary.fromJson({'id': 's', 'agent': 'devin'}));
+    final actions = [
+      'list',
+      'add',
+      'update',
+      'delete',
+      'reorder',
+      'pause',
+      'resume',
+    ];
+    when(() => controller.capabilities).thenReturn(
+      SessionCapabilities.fromJson({
+        'sessionId': 's',
+        'executionMode': 'devin-print',
+        'provider': {
+          'queue': {'actions': actions},
+        },
+        'features': {
+          for (final action in actions) 'queue-$action': {'available': true},
+        },
+      }),
+    );
+    var paused = false;
+    when(() => client.sessionQueue('s', agent: 'devin')).thenAnswer(
+      (_) async => SessionQueue.fromJson({
+        'sessionId': 's',
+        'paused': paused,
+        'data': [
+          {
+            'id': 'first',
+            'status': 'pending',
+            'text': 'Run the narrower layout checks',
+          },
+          {
+            'id': 'fixed',
+            'status': 'pending',
+            'text': 'Not movable',
+            'actions': {
+              'reorder': {'available': false},
+              'update': {'available': false},
+            },
+          },
+          {
+            'id': 'unsure',
+            'status': 'unknown',
+            'text': 'Result pending verification',
+            'actions': {
+              'delete': {'available': true},
+            },
+          },
+          {'id': 'next', 'status': 'pending', 'text': 'Check the widgets'},
+        ],
+      }),
+    );
+    when(() => controller.run(any())).thenAnswer(
+      (call) =>
+          (call.positionalArguments.single
+              as Future<ControlResult> Function(ControlContext))(_ctx),
+    );
+    final dispatched = <(String, JsonMap)>[];
+    when(
+      () => client.sessionAction(
+        any(),
+        any(),
+        agent: 'devin',
+        parameters: any(named: 'parameters'),
+      ),
+    ).thenAnswer((call) async {
+      final action = call.positionalArguments.first as String;
+      dispatched.add((action, call.namedArguments[#parameters] as JsonMap));
+      if (action == 'queue-pause') paused = true;
+      if (action == 'queue-resume') paused = false;
+      return ControlResult.fromJson({'accepted': true});
+    });
+    await openQueue(tester);
+    IconButton button(String key) =>
+        tester.widget<IconButton>(find.byKey(ValueKey(key)));
+    expect(button('queue-edit-2').onPressed, isNull);
+    expect(button('queue-up-2').onPressed, isNull);
+    expect(button('queue-edit-3').onPressed, isNull);
+    expect(button('queue-remove-3').onPressed, isNotNull);
+    expect(find.byKey(const ValueKey('queue-steer-1')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('queue-up-4')));
+    await tester.pumpAndSettle();
+    expect(dispatched.single.$1, 'queue-reorder');
+    expect(dispatched.single.$2, {
+      'queuedSubmissionIds': ['next', 'first'],
+    });
+    await tester.tap(find.byKey(const ValueKey('queue-pause')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('queue-paused')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('queue-resume')));
+    await tester.pumpAndSettle();
+    expect(dispatched.map((entry) => entry.$1), [
+      'queue-reorder',
+      'queue-pause',
+      'queue-resume',
+    ]);
+    expect(find.byKey(const ValueKey('queue-paused')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'inserting a queued item needs its grant and checks an unknown receipt',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 1250));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      when(() => controller.session).thenReturn(
+        SessionSummary.fromJson({'id': 's', 'agent': 'claude-code'}),
+      );
+      when(() => controller.capabilities).thenReturn(
+        SessionCapabilities.fromJson({
+          'sessionId': 's',
+          'executionMode': 'claude-managed',
+          'provider': {
+            'queue': {
+              'actions': ['list', 'steer'],
+            },
+          },
+          'features': {
+            'queue-list': {'available': true},
+            'queue-steer': {'available': true},
+          },
+        }),
+      );
+      final queue = SessionQueue.fromJson({
+        'sessionId': 's',
+        'data': [
+          {'id': 'unverified', 'status': 'pending', 'text': 'No item grant'},
+          {
+            'id': 'allowed',
+            'status': 'pending',
+            'text': 'Authorized for this turn',
+            'actions': {
+              'steer': {'available': true},
+            },
+          },
+        ],
+      });
+      when(
+        () => client.sessionQueue('s', agent: 'claude-code'),
+      ).thenAnswer((_) async => SessionQueue.fromJson(queue.json));
+      var pending = <PendingControl>[];
+      when(() => controller.pending).thenAnswer((_) => pending);
+      when(() => controller.canControl).thenAnswer((_) => pending.isEmpty);
+      when(() => controller.run(any())).thenAnswer(
+        (call) =>
+            (call.positionalArguments.single
+                as Future<ControlResult> Function(ControlContext))(_ctx),
+      );
+      when(() => controller.reconcile()).thenAnswer((_) async {
+        pending = [];
+        controller.changes.notifyListeners();
+      });
+      when(
+        () => client.sessionAction(
+          'queue-steer',
+          any(),
+          agent: 'claude-code',
+          parameters: {'queuedSubmissionId': 'allowed'},
+        ),
+      ).thenAnswer((_) async {
+        pending = const [
+          PendingControl(
+            requestId: '00000000-0000-4000-8000-000000000001',
+            kind: 'queue-steer',
+            sessionId: 's',
+          ),
+        ];
+        controller.changes.notifyListeners();
+        throw const ApiException('network_unknown', controlOutcome: 'unknown');
+      });
+      await openQueue(tester);
+      final missing = find.byKey(const ValueKey('queue-steer-1'));
+      final allowed = find.byKey(const ValueKey('queue-steer-2'));
+      expect(tester.widget<IconButton>(missing).onPressed, isNull);
+      expect(tester.widget<IconButton>(allowed).onPressed, isNotNull);
+
+      // Host invalidation can replace the queue at the same live revision.
+      final oldAction = tester.widget<IconButton>(allowed).onPressed!;
+      queueChanges++;
+      controller.changes.notifyListeners();
+      await tester.pumpAndSettle();
+      oldAction();
+      await tester.pumpAndSettle();
+      verifyNever(
+        () => client.sessionAction(
+          'queue-steer',
+          any(),
+          agent: 'claude-code',
+          parameters: any(named: 'parameters'),
+        ),
+      );
+
+      await tester.tap(allowed);
+      await tester.pumpAndSettle();
+      final verifyCard = find.byKey(const ValueKey('queue-verify'));
+      expect(verifyCard, findsOneWidget);
+      expect(tester.widget<IconButton>(allowed).onPressed, isNull);
+      final check = find.descendant(
+        of: verifyCard,
+        matching: find.byType(OutlinedButton),
+      );
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      expect(verifyCard, findsNothing);
+      verify(() => controller.reconcile()).called(1);
+      verify(
+        () => client.sessionAction(
+          'queue-steer',
+          _ctx,
+          agent: 'claude-code',
+          parameters: {'queuedSubmissionId': 'allowed'},
+        ),
+      ).called(1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('the goal shows its status and budget and asks before clearing', (
     tester,
   ) async {
@@ -798,30 +1100,19 @@ void main() {
     },
   );
 
-  testWidgets('taking control waits until the handoff is ticked', (
+  testWidgets('details retain the execution mode without legacy handoff', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(400, 1200));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    when(
-      () => client.managedOptions(agent: 'codex'),
-    ).thenAnswer((_) async => ManagedOptions.fromJson({'available': true}));
-    when(() => controller.run(any())).thenAnswer(
-      (invocation) =>
-          (invocation.positionalArguments.single
-              as Future<ControlResult> Function(ControlContext))(_ctx),
+    when(() => controller.capabilities).thenReturn(
+      SessionCapabilities.fromJson({
+        'sessionId': 's',
+        'executionMode': 'codex-follower',
+        'features': {
+          'resume': {'available': true},
+          'adopt': {'available': true},
+        },
+      }),
     );
-    when(
-      () => client.managedAction(
-        any(),
-        agent: any(named: 'agent'),
-        sessionId: any(named: 'sessionId'),
-        expectedRevision: any(named: 'expectedRevision'),
-        handoffConfirmed: any(named: 'handoffConfirmed'),
-        handoffFingerprint: any(named: 'handoffFingerprint'),
-      ),
-    ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
-    when(() => controller.initialize()).thenAnswer((_) async {});
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -829,32 +1120,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('The original client controls execution'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('managed-adopt')));
-    await tester.pumpAndSettle();
-    expect(sheetActionEnabled(tester, 'takeover-confirm'), isFalse);
-    expect(
-      find.text(
-        'I have ended the current turn, handled approvals and background commands, and closed the original execution client',
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('takeover-check')));
-    await tester.pumpAndSettle();
-    expect(sheetActionEnabled(tester, 'takeover-confirm'), isTrue);
-    await tapSheetAction(tester, 'takeover-confirm');
-    await tester.pumpAndSettle();
-    final confirmed = verify(
-      () => client.managedAction(
-        'adopt',
-        agent: 'codex',
-        sessionId: 's',
-        expectedRevision: 1,
-        handoffConfirmed: captureAny(named: 'handoffConfirmed'),
-        handoffFingerprint: any(named: 'handoffFingerprint'),
-      ),
-    ).captured.single;
-    expect(confirmed, isTrue);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Following the original client'), findsOneWidget);
+    expect(find.byKey(const ValueKey('managed-adopt')), findsNothing);
+    expect(find.byKey(const ValueKey('managed-release')), findsNothing);
+    expect(find.byKey(const ValueKey('handoff-resume')), findsNothing);
+    verifyNever(() => controller.run(any()));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -1090,7 +1361,7 @@ void main() {
     expect(find.text('Parent folder'), findsOneWidget);
     expect(
       find.text('This host does not support this operation'),
-      findsOneWidget,
+      findsNothing,
     );
     await tester.tap(find.text('icon.psd'));
     await tester.tap(find.text('chrome.dart'));
@@ -1161,7 +1432,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('managed-release')), findsOneWidget);
+        expect(find.byKey(const ValueKey('managed-release')), findsNothing);
         // The mode reads as who runs the conversation, not the host's value.
         expect(
           find.text(
@@ -1177,10 +1448,17 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('unavailable-actions')));
         await tester.pumpAndSettle();
-        // The reasons open below the row, past the bottom at this size.
+        // The unavailable operation stays visible without the host's hint.
+        expect(
+          find.text(
+            lookupAppLocalizations(locale).featureName('fork'),
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
         expect(
           find.text('Turn this on first', skipOffstage: false),
-          findsOneWidget,
+          findsNothing,
         );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

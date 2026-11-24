@@ -306,6 +306,13 @@ class SessionSummary extends WireModel {
   String get availability => string('availability', 'metadata-only');
   bool get readable => availability == 'readable';
   bool get archived => flag('archived');
+
+  /// The host's pin state and its current availability, absent on older hosts.
+  bool? get pinned => json['pinned'] is bool ? json['pinned'] as bool : null;
+  bool? get pinningAvailable => json['pinningAvailable'] is bool
+      ? json['pinningAvailable'] as bool
+      : null;
+
   bool get sidechain => flag('sidechain');
   bool get pendingInteraction => flag('pendingInteraction');
 
@@ -879,6 +886,7 @@ class ControlContext {
 class ControlResult extends WireModel {
   ControlResult.fromJson(super.value);
   bool get accepted => flag('accepted');
+  String? get policyId => optionalString('policyId');
   String? get requestId => optionalString('requestId');
   String? get sessionId => optionalString('sessionId');
   String? get sourceSessionId => optionalString('sourceSessionId');
@@ -911,6 +919,19 @@ class FeatureAvailability extends WireModel {
   FeatureAvailability.fromJson(super.value);
   bool get available => flag('available');
   String? get reason => optionalString('reason');
+
+  // Hosts before per-kind support report one capability for both types.
+  bool get allowsImageAttachment =>
+      available &&
+      (json['attachmentKinds'] == null || _allowsAttachmentKind('image'));
+  bool get allowsFileAttachment =>
+      available &&
+      (json['attachmentKinds'] == null || _allowsAttachmentKind('files'));
+
+  bool _allowsAttachmentKind(String kind) {
+    final kinds = json['attachmentKinds'];
+    return kinds is Map && kinds[kind] == true;
+  }
 }
 
 class SessionCapabilities extends WireModel {
@@ -925,6 +946,17 @@ class SessionCapabilities extends WireModel {
     ).map((k, v) => MapEntry(k, FeatureAvailability.fromJson(jsonObject(v)))),
   );
   bool allows(String feature) => features[feature]?.available ?? false;
+
+  /// The Provider's queue registration. Old hosts may omit it.
+  List<String>? get queueActions {
+    final provider = json['provider'];
+    if (provider is! Map || !provider.containsKey('queue')) return null;
+    final queue = provider['queue'];
+    final actions = queue is Map ? queue['actions'] : null;
+    return actions is List
+        ? List<String>.unmodifiable(actions.whereType<String>())
+        : const [];
+  }
 
   /// CLI 上报的命令目录（`commands`，可能缺失）。每个元素都包成一个宽容的
   /// [ClaudeCommandEntry]：对 null 或类型错误的元素也不抛异常（与 TS 一致，保留
@@ -954,6 +986,13 @@ class ModelOption extends NamedOption {
 class ManagedOptions extends WireModel {
   ManagedOptions.fromJson(super.value);
   bool get available => flag('available');
+  SessionCreationCapabilities? get create => switch (json['provider']) {
+    {'create': final Map<Object?, Object?> create} =>
+      SessionCreationCapabilities.fromJson(jsonObject(create)),
+    _ => null,
+  };
+  List<NamedOption> get policies =>
+      list('policies', (v) => NamedOption.fromJson(jsonObject(v)));
   String? get reason => optionalString('reason');
   String? get cliVersion => optionalString('cliVersion');
   List<ModelOption> get models =>
@@ -966,6 +1005,25 @@ class ManagedOptions extends WireModel {
   /// DeepSeek Harness's Agent presets, chosen only when a session starts.
   List<AgentPreset> get agentPresets =>
       list('agentPresets', (v) => AgentPreset.fromJson(jsonObject(v)));
+}
+
+class SessionCreationCapabilities extends WireModel {
+  SessionCreationCapabilities.fromJson(super.value);
+  bool get workspaceScoped => string('catalogScope') == 'workspace';
+  bool? get withFirstMessage => switch (string('mode')) {
+    'with-first-message' => true,
+    'empty' => false,
+    _ => null,
+  };
+  bool? get attachments => _boolean('attachments');
+  bool? get permissionPicker => _boolean('permissionPicker');
+  bool? get modelPicker => _boolean('modelPicker');
+  bool? get agentPresets => _boolean('agentPresets');
+
+  bool? _boolean(String key) {
+    final value = json[key];
+    return value is bool ? value : null;
+  }
 }
 
 /// One of DeepSeek Harness's Agent presets. A preset DSH ships has no [name];
@@ -1066,6 +1124,18 @@ class QueueItem extends WireModel {
   String get text => string('text');
   bool get hasAttachments => flag('hasAttachments');
   List<String> get attachmentIds => strings('attachmentIds');
+  bool get containsAttachments => hasAttachments || attachmentIds.isNotEmpty;
+
+  /// An item's explicit capability can narrow the session's controls.
+  /// Old snapshots may not supply per-item rules.
+  FeatureAvailability? action(String key) {
+    final actions = json['actions'];
+    if (actions is! Map || !actions.containsKey(key)) return null;
+    final availability = actions[key];
+    return FeatureAvailability.fromJson(
+      availability is Map ? jsonObject(availability) : const {},
+    );
+  }
 }
 
 class SessionGoal extends WireModel {

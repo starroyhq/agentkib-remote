@@ -22,7 +22,11 @@ class _CreateClient extends FakeHostClient {
   _CreateClient(super.connection) {
     identity = Access.fromJson({
       ...approvedAccess().json,
-      'device': {...approvedAccess().device!.json, 'manage': true},
+      'device': {
+        ...approvedAccess().device!.json,
+        'manage': true,
+        'accessMode': 'full',
+      },
     });
   }
 
@@ -32,6 +36,10 @@ class _CreateClient extends FakeHostClient {
 
   /// What the computer says about starting a DeepSeek Harness conversation.
   Map<String, Object?> dshOptions = {'available': true};
+  Map<String, Object?> scopedDshOptions = {};
+  Map<String, Object?> codexOptions = {};
+  final optionReads = <(String, String?)>[];
+  bool confirmPolicy = true;
 
   LiveState _live(String id) =>
       LiveState.fromJson({...idleLive().json, 'sessionId': id});
@@ -66,24 +74,31 @@ class _CreateClient extends FakeHostClient {
   });
 
   @override
-  Future<ManagedOptions> managedOptions({String agent = 'codex'}) async =>
-      ManagedOptions.fromJson({
-        'available': true,
-        'workspaces': [
-          {'id': 'workspace-test', 'name': 'Synthetic'},
+  Future<ManagedOptions> managedOptions({
+    String agent = 'codex',
+    String? workspaceId,
+  }) async {
+    optionReads.add((agent, workspaceId));
+    return ManagedOptions.fromJson({
+      'available': true,
+      'workspaces': [
+        {'id': 'workspace-test', 'name': 'Synthetic'},
+      ],
+      // A new DeepSeek Harness session takes no model or permission here.
+      if (agent == 'deepseek-harness') ...dshOptions,
+      if (agent == 'deepseek-harness' && workspaceId != null)
+        ...scopedDshOptions,
+      if (agent == 'codex') ...codexOptions,
+      if (agent != 'deepseek-harness')
+        'models': [
+          {
+            'id': 'model-a',
+            'name': 'Model A',
+            'efforts': ['low', 'high'],
+          },
         ],
-        // A new DeepSeek Harness session takes no model or permission here.
-        if (agent == 'deepseek-harness')
-          ...dshOptions
-        else
-          'models': [
-            {
-              'id': 'model-a',
-              'name': 'Model A',
-              'efforts': ['low', 'high'],
-            },
-          ],
-      });
+    });
+  }
 
   @override
   Future<ControlResult> managedAction(
@@ -95,6 +110,7 @@ class _CreateClient extends FakeHostClient {
     String? model,
     String? effort,
     String? permissionMode,
+    String? policyId,
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
@@ -107,24 +123,43 @@ class _CreateClient extends FakeHostClient {
       'workspaceId': workspaceId,
       'model': model,
       'agentPreset': agentPreset,
+      'policyId': ?policyId,
+      'permissionMode': ?permissionMode,
       'prompt': ?prompt,
     });
+    if (agent == 'deepseek-harness' && policyId != null && !confirmPolicy) {
+      scopedDshOptions = {
+        ...scopedDshOptions,
+        'policies': [
+          {'id': 'workspace-write', 'name': 'Workspace Write'},
+        ],
+      };
+      throw const ApiException('dsh-create-permission-not-applied');
+    }
     created = true;
     createdAgent = agent;
     return ControlResult.fromJson({
       'accepted': true,
       'sessionId': 'new-session',
+      'policyId': ?policyId,
     });
   }
 }
 
 /// Opens the new-conversation sheet of a synthetic computer named Studio.
-Future<_CreateClient> _openCreateSheet(WidgetTester tester) async {
+Future<_CreateClient> _openCreateSheet(
+  WidgetTester tester, {
+  void Function(_CreateClient)? setup,
+}) async {
   late _CreateClient client;
   final secrets = MemorySecrets();
   final host = HostRepository(
     secrets,
-    clientFactory: (connection, _, _) => client = _CreateClient(connection),
+    clientFactory: (connection, _, _) {
+      client = _CreateClient(connection);
+      setup?.call(client);
+      return client;
+    },
   );
   await host.connect('https://synthetic.example.test', name: 'Studio');
   final preferences = Preferences()
@@ -189,6 +224,118 @@ void main() {
       expect(client.sends, 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('the five Agent names fit on a narrow sheet', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await _openCreateSheet(tester);
+    final agents = tester.widget<Wrap>(
+      find.byKey(const ValueKey('create-agent')),
+    );
+    expect(
+      agents.children.cast<LiquidGlassButton>().map((button) => button.label),
+      ['Codex', 'Claude Code', 'DeepSeek Harness', 'Devin', 'Antigravity'],
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Codex creates with the exact policy advertised by the host', (
+    tester,
+  ) async {
+    final client = await _openCreateSheet(
+      tester,
+      setup: (client) {
+        client.codexOptions = {
+          'provider': {
+            'create': {
+              'mode': 'empty',
+              'catalogScope': 'host',
+              'permissionPicker': true,
+            },
+          },
+          'policies': [
+            {'id': 'workspace-write-on-request', 'name': 'Ask'},
+            {'id': 'workspace-write-auto-review', 'name': 'Review'},
+          ],
+        };
+      },
+    );
+    final permission = find.byKey(const ValueKey('create-permission'));
+    tester.widget<AppPickerRow<String>>(permission).onChanged!(
+      'workspace-write-auto-review',
+    );
+    await tester.pumpAndSettle();
+    await tapSheetAction(tester, 'create-submit');
+    await tester.pumpAndSettle();
+    expect(client.creates.single['policyId'], 'workspace-write-auto-review');
+    expect(client.creates.single.containsKey('permissionMode'), isFalse);
+  });
+
+  testWidgets(
+    'a rejected workspace policy refreshes choices and keeps the draft',
+    (tester) async {
+      final client = await _openCreateSheet(
+        tester,
+        setup: (client) {
+          client.dshOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'workspace',
+                'permissionPicker': true,
+              },
+            },
+          };
+          client.scopedDshOptions = {
+            'policies': [
+              {'id': 'read-only', 'name': 'Read Only'},
+            ],
+          };
+          client.confirmPolicy = false;
+        },
+      );
+      await tester.tap(find.text('DeepSeek Harness'));
+      await tester.pumpAndSettle();
+      expect(
+        client.optionReads,
+        contains(('deepseek-harness', 'workspace-test')),
+      );
+      final permission = find.byKey(const ValueKey('create-permission'));
+      tester.widget<AppPickerRow<String>>(permission).onChanged!('read-only');
+      final message = find.byKey(const ValueKey('create-message'));
+      await tester.enterText(message, 'Keep this message');
+      await tester.pumpAndSettle();
+      await tapSheetAction(tester, 'create-submit');
+      await tester.pumpAndSettle();
+      expect(client.creates, hasLength(1));
+      expect(find.byType(ConversationScreen), findsNothing);
+      final fields = find
+          .ancestor(of: permission, matching: find.byType(Scrollable))
+          .first;
+      await tester.scrollUntilVisible(message, 110, scrollable: fields);
+      expect(
+        tester.widget<TextField>(message).controller!.text,
+        'Keep this message',
+      );
+      expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
+      final picker = tester.widget<AppPickerRow<String>>(permission);
+      expect(picker.choices.keys, ['', 'workspace-write']);
+      picker.onChanged!('workspace-write');
+      client.confirmPolicy = true;
+      await tester.pumpAndSettle();
+      await tapSheetAction(tester, 'create-submit');
+      await tester.pumpAndSettle();
+      expect(client.creates.last['policyId'], 'workspace-write');
+      expect(
+        tester
+            .widget<ConversationScreen>(find.byType(ConversationScreen))
+            .firstMessage,
+        'Keep this message',
+      );
     },
   );
 
@@ -350,7 +497,20 @@ void main() {
           null,
         ),
       );
-      await _openCreateSheet(tester);
+      await _openCreateSheet(
+        tester,
+        setup: (client) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'attachments': true,
+              },
+            },
+          };
+        },
+      );
       final add = find.byKey(const ValueKey('create-add-images'));
       await tester.ensureVisible(add);
       await tester.pumpAndSettle();

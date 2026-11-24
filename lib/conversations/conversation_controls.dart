@@ -41,6 +41,8 @@ class ConversationControls extends ChangeNotifier {
   bool has(String feature) =>
       c.capabilities?.features.containsKey(feature) == true;
   bool allowed(String action, {int? revision}) =>
+      (!action.startsWith('queue-') ||
+          queueReadable && queueOffers(action.substring('queue-'.length))) &&
       advancedActionAvailable(c, action, readRevision: revision);
 
   /// The catalog's current entry, which reflects a rename or an archive.
@@ -50,14 +52,47 @@ class ConversationControls extends ChangeNotifier {
           .firstOrNull ??
       c.session;
 
-  bool get queueReadable =>
-      c.session.agent == 'codex' ||
-      [
-        'queue-list',
-        'queue-add',
-        'queue-resume',
-        'queue-pause',
-      ].any((key) => c.capabilities?.allows(key) == true);
+  SessionCapabilities? get _queueCapabilities {
+    final capabilities = c.capabilities;
+    return capabilities?.sessionId == c.session.id ? capabilities : null;
+  }
+
+  bool queueOffers(String action) {
+    final capabilities = _queueCapabilities;
+    if (capabilities == null) return false;
+    final actions = capabilities.queueActions;
+    if (actions != null) return actions.contains(action);
+    return capabilities.features.containsKey('queue-$action') ||
+        c.session.agent == 'codex' && {'list', 'start'}.contains(action);
+  }
+
+  bool get queueReadable {
+    final capabilities = _queueCapabilities, access = c.host.access;
+    if (!c.valid || capabilities == null || access?.approved != true) {
+      return false;
+    }
+    final registered = capabilities.queueActions;
+    if (registered != null && !registered.contains('list')) return false;
+    final list = capabilities.features['queue-list'];
+    final device = access?.device;
+    if (device?.advancedControl != true) {
+      // LAN Codex exposes only the sending device's own owner-wait item.
+      return list?.available == true &&
+          device?.send == true &&
+          c.session.agent == 'codex' &&
+          c.client.connection.isLan;
+    }
+    if (list != null) return list.available;
+    // Earlier Codex hosts offered the read to approved advanced devices;
+    // earlier managed hosts reported queue mutations before queue-list.
+    return registered == null &&
+        (c.session.agent == 'codex' ||
+            [
+              'queue-add',
+              'queue-resume',
+              'queue-pause',
+            ].any(capabilities.allows));
+  }
 
   bool get goalReadable =>
       c.session.agent == 'codex' ||
@@ -67,12 +102,48 @@ class ConversationControls extends ChangeNotifier {
       c.session.agent == 'codex' || has('settings-state') || has('settings');
 
   bool pendingItem(QueueItem item) =>
-      item.status == 'pending' &&
-      (c.session.agent == 'codex' || item.json['status'] == 'pending');
+      item.id.isNotEmpty && item.status == 'pending';
+
   List<QueueItem> get pendingQueue =>
-      queue?.items.where(pendingItem).toList() ?? const [];
+      queueReadable ? queue?.items.where(pendingItem).toList() ?? const [] : [];
   bool get queueFresh =>
-      queueRevision != null && queueRevision == c.live?.revision;
+      queueReadable &&
+      !loading &&
+      error == null &&
+      queueRevision != null &&
+      queueRevision == c.live?.revision;
+
+  bool _reorderable(QueueItem item) =>
+      pendingItem(item) &&
+      item.action('reorder')?.available != false &&
+      // Legacy /codex/queue identifies owner-wait items through update.
+      item.action('update')?.reason != 'codex-waiting-for-owner';
+
+  List<String> moveUpOrder(SessionQueue snapshot, String id) {
+    final ids = snapshot.items.where(_reorderable).map((v) => v.id).toList();
+    final index = ids.indexOf(id);
+    if (index <= 0) return const [];
+    final above = ids[index - 1];
+    ids[index - 1] = id;
+    ids[index] = above;
+    return ids;
+  }
+
+  bool queueItemAllows(QueueItem item, String action) {
+    if (item.id.isEmpty) return false;
+    final projected = item.action(action)?.available;
+    return switch (action) {
+      'delete' => projected ?? pendingItem(item),
+      'update' =>
+        pendingItem(item) && !item.containsAttachments && projected != false,
+      // A managed queue requires a per-item grant; the native DSH bridge
+      // reports the common steer capability for all its pending items.
+      'steer' =>
+        pendingItem(item) &&
+            (projected ?? _queueCapabilities?.executionMode == 'dsh-follower'),
+      _ => false,
+    };
+  }
 
   bool get managed =>
       c.live?.executionMode == 'codex-managed' ||
@@ -102,15 +173,22 @@ class ConversationControls extends ChangeNotifier {
       ++_epoch;
       queue = null;
       queueRevision = null;
+      loading = false;
       inspection = null;
       managedReconciled = null;
     }
-    // A queue changed elsewhere, or by an agent that reports its queue after
-    // the action that changed it, raises the revision after this page read
-    // it; reading it again keeps the shown queue current instead of stale.
+    if (!queueReadable && queue != null) {
+      ++_epoch;
+      queue = null;
+      queueRevision = null;
+      loading = false;
+    }
+    // Queue invalidation can arrive at the same live revision. Stop accepting
+    // actions on the previous snapshot while its replacement is in flight.
     if (c.queueChanges != _queueChanges) {
       _queueChanges = c.queueChanges;
-      if (queue != null && c.valid) unawaited(load(capabilities: false));
+      queueRevision = null;
+      if (queue != null && queueReadable) unawaited(load(capabilities: false));
     }
     notifyListeners();
   }
@@ -134,12 +212,21 @@ class ConversationControls extends ChangeNotifier {
       if (capabilities) await c.refreshCapabilities();
       if (_disposed || current != _epoch || !c.valid) return;
       if (queueReadable) {
-        final revision = c.live?.revision;
+        final revision = c.live?.revision, changes = c.queueChanges;
         final result = await c.client.sessionQueue(
           c.session.id,
           agent: c.session.agent,
         );
-        if (_disposed || current != _epoch || !c.valid) return;
+        if (_disposed || current != _epoch || !queueReadable) return;
+        if (changes != c.queueChanges) {
+          await load(capabilities: false);
+          return;
+        }
+        if (result.sessionId != null && result.sessionId != c.session.id) {
+          queue = null;
+          queueRevision = null;
+          throw const ApiException('invalid_response');
+        }
         queue = result;
         queueRevision = c.live?.revision == revision ? revision : null;
       }
@@ -215,6 +302,26 @@ class ConversationControls extends ChangeNotifier {
     return result;
   }
 
+  /// Dispatches a queue action only against the snapshot the person saw.
+  Future<void> runQueue(
+    BuildContext context,
+    SessionQueue snapshot,
+    String action, {
+    JsonMap parameters = const {},
+  }) async {
+    if (!identical(snapshot, queue) || !queueFresh) {
+      _showStaleQueue(context);
+      return;
+    }
+    await run(context, action, parameters: parameters, revision: queueRevision);
+  }
+
+  void _showStaleQueue(BuildContext context) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
+  }
+
   /// Asks for text, then sends [action] if the conversation did not change
   /// while the person was typing.
   Future<void> textAction(
@@ -225,6 +332,7 @@ class ConversationControls extends ChangeNotifier {
     QueueItem? item,
   }) async {
     final readRevision = item == null ? c.live?.revision : queueRevision;
+    final readQueue = item == null ? null : queue;
     final readTurn = c.live?.turnId;
     final values = await inputDialog(context, label, [
       InputField(
@@ -243,10 +351,9 @@ class ConversationControls extends ChangeNotifier {
       return;
     }
     if (!allowed(action, revision: readRevision) ||
-        action == 'steer' && c.live?.turnId != readTurn) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
+        action == 'steer' && c.live?.turnId != readTurn ||
+        item != null && (!identical(readQueue, queue) || !queueFresh)) {
+      _showStaleQueue(context);
       return;
     }
     await run(

@@ -180,6 +180,12 @@ extension AppValueText on AppLocalizations {
       'goal-token-budget-unavailable' => goalTokenBudgetUnavailable,
       'dsh-goal-unavailable' => dshGoalUnavailable,
       'dsh-permissions-unavailable' => dshPermissionsUnavailable,
+      'create-permission-unconfirmed' ||
+      'dsh-create-permission-selection-unsupported' ||
+      'dsh-create-permission-not-applied' ||
+      'invalid-policy' ||
+      'unsupported_policy' ||
+      'unsupported_permission_mode' => createPermissionChanged,
       'dsh-command-window-only' => dshCommandWindowOnly,
       'dsh-command-attachments' => dshCommandAttachments,
       'dsh-command-full-access' => dshCommandFullAccess,

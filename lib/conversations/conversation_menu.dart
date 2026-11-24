@@ -10,24 +10,18 @@ import 'queue_sheet.dart';
 
 enum _MenuAction {
   settings,
-  goal,
   queue,
   rename,
   archive,
   fork,
-  manage,
   terminalHandover,
   context,
   controls,
   projectAgent,
 }
 
-/// The conversation's "More" menu next to [anchorContext]: settings, goal
-/// and queue open sheets; rename asks for the name; archive, fork and taking
-/// over or releasing execution confirm first. Rows the computer has not
-/// granted are disabled. With [usage], a row shows the
-/// context usage and opens its report. The last row opens the remaining
-/// controls: verification, execution ownership and the host's capabilities.
+/// The conversation's More menu. Rows without permission stay disabled.
+/// Details holds execution status, verification, and the host's capabilities.
 Future<void> showConversationMenu(
   BuildContext context, {
   required BuildContext anchorContext,
@@ -55,13 +49,6 @@ Future<void> showConversationMenu(
           label: s.sessionSettings,
           icon: Icons.tune,
           enabled: open && controls.settingsReadable,
-        ),
-        PopoverMenuItem(
-          id: 'menu-goal',
-          value: _MenuAction.goal,
-          label: s.goals,
-          icon: Icons.track_changes,
-          enabled: open && controls.goalReadable,
         ),
         PopoverMenuItem(
           id: 'menu-queue',
@@ -96,14 +83,6 @@ Future<void> showConversationMenu(
           icon: Icons.call_split,
           enabled: ready('fork'),
         ),
-        if (controls.legacyOwnershipVisible)
-          PopoverMenuItem(
-            id: 'menu-manage',
-            value: _MenuAction.manage,
-            label: controls.managed ? s.release : s.adopt,
-            icon: Icons.back_hand_outlined,
-            enabled: !readOnly && controls.manageReady,
-          ),
         if (controls.terminalHandoverReady)
           PopoverMenuItem(
             id: 'menu-terminal-handover',
@@ -136,7 +115,7 @@ Future<void> showConversationMenu(
         PopoverMenuItem(
           id: 'menu-controls',
           value: _MenuAction.controls,
-          label: s.controls,
+          label: s.details,
           icon: Icons.info_outline,
           enabled: c.valid,
         ),
@@ -147,8 +126,6 @@ Future<void> showConversationMenu(
   switch (choice) {
     case _MenuAction.settings:
       await controls.openSettings(context);
-    case _MenuAction.goal:
-      await controls.openGoal(context);
     case _MenuAction.queue:
       await showQueueSheet(context, controls);
     case _MenuAction.rename:
@@ -157,8 +134,6 @@ Future<void> showConversationMenu(
       await controls.toggleArchive(context);
     case _MenuAction.fork:
       await controls.run(context, 'fork');
-    case _MenuAction.manage:
-      await controls.manage(context);
     case _MenuAction.terminalHandover:
       await controls.handoverTerminal(context);
     case _MenuAction.context:

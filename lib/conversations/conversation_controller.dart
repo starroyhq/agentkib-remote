@@ -299,7 +299,9 @@ class ConversationController extends ChangeNotifier {
   }
 
   bool canSubmitDraft(String operation) {
-    if (uploadCancellation != null || invalidAttachmentIds.isNotEmpty) {
+    if (uploadCancellation != null ||
+        invalidAttachmentIds.isNotEmpty ||
+        !attachments.every((item) => _acceptsAttachment(item.mime))) {
       return false;
     }
     if (operation == 'send') return canSend;
@@ -307,6 +309,8 @@ class ConversationController extends ChangeNotifier {
         !canControl ||
         !AgentKibClient.controlledAgents.contains(session.agent) ||
         host.access?.device?.advancedControl != true ||
+        operation == 'queue-add' &&
+            capabilities?.queueActions?.contains('add') == false ||
         capabilities?.sessionId != session.id ||
         capabilities?.allows(operation) != true) {
       return false;
@@ -422,8 +426,25 @@ class ConversationController extends ChangeNotifier {
       pending.isEmpty &&
       !hasUncertainSend &&
       host.access?.device?.attachments == true &&
-      capabilities?.allows('attachments') == true &&
+      (_acceptsFiles || _acceptsImages) &&
       uploadCancellation == null;
+  bool get _acceptsImages =>
+      capabilities?.features['attachments']?.allowsImageAttachment == true;
+  bool get _acceptsFiles =>
+      capabilities?.features['attachments']?.allowsFileAttachment == true;
+  bool get canUploadImages => canUpload && _acceptsImages;
+  bool get canUploadFiles => canUpload && _acceptsFiles;
+
+  bool _acceptsAttachment(String mime) =>
+      _acceptsFiles ||
+      _acceptsImages &&
+          const {
+            'image/png',
+            'image/jpeg',
+            'image/webp',
+            'image/gif',
+          }.contains(mime);
+
   ControlContext get controlContext {
     if (!canControl) {
       throw const ApiException(
@@ -763,12 +784,18 @@ class ConversationController extends ChangeNotifier {
       if (event.type == 'invalidate') {
         unawaited(refreshCapabilities());
         final domains = event.payload['domains'];
-        if (domains is List && domains.contains('queue')) queueChanges++;
+        if (domains is List &&
+            (domains.contains('queue') || domains.contains('receipts'))) {
+          queueChanges++;
+        }
       }
     } else if (update.event.type == 'session-ready' &&
         update.state.live?.sessionId == session.id) {
       live = update.state.live;
       _liveDelivery++;
+      // Queue changes that occurred while disconnected may not be in this
+      // baseline's live revision. Read the queue against it again.
+      queueChanges++;
       streamText = update.state.streamText;
     }
     _calibrateSettings();
@@ -1216,7 +1243,9 @@ class ConversationController extends ChangeNotifier {
                       capabilities?.allows(operation) != true) ||
             draft.attachments.isNotEmpty &&
                 (host.access?.device?.attachments != true ||
-                    capabilities?.allows('attachments') != true) ||
+                    !draft.attachments.every(
+                      (item) => _acceptsAttachment(item.mime),
+                    )) ||
             draft.resources.isNotEmpty &&
                 capabilities?.allows('resources') != true) {
           throw const ApiException(
@@ -1525,7 +1554,7 @@ class ConversationController extends ChangeNotifier {
     int size, {
     bool compressed = false,
   }) async {
-    if (!canUpload) {
+    if (!canUpload || !_acceptsAttachment(mime)) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',

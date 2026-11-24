@@ -356,6 +356,18 @@ List<SessionGroup> groupSessions(
     if (tsCmp != 0) return tsCmp;
     return left.$1 - right.$1;
   });
+  // Partition each group once its recency order is set. A pin does not make
+  // the workspace itself newer, and rows keep their order within each part.
+  for (final group in groups) {
+    final rows = group.sessions;
+    if (!rows.any((session) => session.pinned == true)) continue;
+    rows.setAll(0, [
+      for (final session in rows)
+        if (session.pinned == true) session,
+      for (final session in rows)
+        if (session.pinned != true) session,
+    ]);
+  }
   return [for (final entry in indexed) entry.$2];
 }
 

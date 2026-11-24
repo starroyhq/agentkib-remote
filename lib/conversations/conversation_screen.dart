@@ -45,6 +45,7 @@ import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'message_images.dart';
 import 'photo_picking.dart';
+import 'policy_labels.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
 import 'conversation_scroll.dart';
@@ -789,9 +790,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// The "+" menu: a file, a photo or a new one from the camera, workspace
   /// resources and a history reference. What the computer has not granted
   /// stays disabled in the menu.
+  bool get _canOpenGoal {
+    final device = controller.host.access?.device;
+    return controller.valid &&
+        device?.accessMode == 'full' &&
+        device?.advancedControl == true &&
+        controls.goalReadable;
+  }
+
   Future<void> _add(BuildContext anchor) async {
     final s = context.strings;
-    final upload = controller.valid && controller.canUpload;
+    final plan = _plan;
     final resources = controller.capabilities?.allows('resources') == true;
     final history = controller.host.access?.historySearch == true;
     final choice = await showPopoverMenu<String>(
@@ -806,21 +815,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             value: 'file',
             label: s.pickFile,
             icon: Icons.insert_drive_file_outlined,
-            enabled: upload,
+            enabled: controller.canUploadFiles,
           ),
           PopoverMenuItem(
             id: 'add-photo',
             value: 'photo',
             label: s.photo,
             icon: Icons.image_outlined,
-            enabled: upload,
+            enabled: controller.canUploadImages,
           ),
           PopoverMenuItem(
             id: 'add-camera',
             value: 'camera',
             label: s.takePhoto,
             icon: Icons.photo_camera_outlined,
-            enabled: upload,
+            enabled: controller.canUploadImages,
           ),
         ],
         [
@@ -839,12 +848,34 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             enabled: history && controller.valid,
           ),
         ],
+        [
+          PopoverMenuItem(
+            id: 'add-plan',
+            value: 'plan',
+            label: s.planChip,
+            icon: Icons.rule_outlined,
+            enabled: plan.available,
+            selected: plan.on,
+          ),
+          PopoverMenuItem(
+            id: 'add-goal',
+            value: 'goal',
+            label: s.goals,
+            icon: Icons.track_changes,
+            enabled: _canOpenGoal,
+          ),
+        ],
       ],
     );
     if (!mounted || !controller.valid || choice == null) return;
     switch (choice) {
+      case 'plan':
+        if (_plan.available && _plan.on == plan.on) await _setPlan(!plan.on);
+      case 'goal':
+        if (!_canOpenGoal || !mounted) return;
+        await controls.openGoal(context);
       case 'file':
-        if (!controller.canUpload) return;
+        if (!controller.canUploadFiles) return;
         final result = await perform(
           context,
           () =>
@@ -865,7 +896,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           }
         }
       case 'photo' || 'camera':
-        if (!controller.canUpload) return;
+        if (!controller.canUploadImages) return;
         final photos = await perform(
           context,
           () => pickPhotos(ImagePicker(), camera: choice == 'camera'),
@@ -1820,7 +1851,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.uploadCancellation == null &&
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
-        (controller.canSend || alternatives.any(controller.canSubmitDraft));
+        (controller.canSubmitDraft('send') ||
+            alternatives.any(controller.canSubmitDraft));
     // One button sends or stops. With something to send it sends, also while
     // the agent runs; with nothing to send it stops a run, disabled when this
     // device cannot stop it (the Codex app runs it, say); otherwise it is send,
@@ -1879,6 +1911,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       ],
       onChanged: (_) => setState(() {}),
       onAdd: controller.client.supportsControl ? _add : null,
+      permission: _permissionLabel(context),
+      onPermission: !readOnly && controls.allowed('settings')
+          ? () => controls.openSettings(context, preserveEditorFocus: true)
+          : null,
       model: controller.capabilities?.features.containsKey('settings') == true
           ? _modelLabel(context)
           : null,
@@ -2405,6 +2441,33 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     unawaited(_setPlan(true));
   }
 
+  String? _permissionLabel(BuildContext context) {
+    final settings = controller.effectiveSettings;
+    final policy = settings?.selected?.policyId ?? settings?.current.policyId;
+    if (policy != null && policy.isNotEmpty) {
+      return policyLabel(policy, Localizations.localeOf(context))?.name ??
+          settings?.options.policies
+              .where((item) => item.id == policy)
+              .firstOrNull
+              ?.name ??
+          policy;
+    }
+    final mode =
+        settings?.selected?.permissionMode ?? settings?.current.permissionMode;
+    if (mode == null || mode.isEmpty) return null;
+    final s = context.strings;
+    return switch (controller.session.agent) {
+      'antigravity' => s.antigravityPermissionName(mode),
+      'devin' => s.devinPermissionName(mode),
+      _ =>
+        settings?.options.permissionModes
+                .where((item) => item.id == mode)
+                .firstOrNull
+                ?.name ??
+            mode,
+    };
+  }
+
   String _modelLabel(BuildContext context) {
     final s = context.strings;
     final settings = controller.effectiveSettings;
@@ -2524,7 +2587,10 @@ class MessageCard extends StatelessWidget {
       if (item.tool != null) {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
-          child: ToolDetailRow(item: item),
+          child: ToolDetailRow(
+            item: item,
+            onOpenDetails: () => _details(context),
+          ),
         );
       }
       final summary = String.fromCharCodes(
@@ -2707,6 +2773,9 @@ class _MessageDetails extends StatelessWidget {
       final tool = isToolItem(item);
       final session = controller?.session;
       final content = item.content;
+      final copy = content.trim().isNotEmpty
+          ? content
+          : structuredToolCopy(item.tool);
       return Scaffold(
         appBar: appNavigationBar(
           context,
@@ -2722,14 +2791,14 @@ class _MessageDetails extends StatelessWidget {
                 ].join(' · ')
               : null,
           actions: [
-            if (valid && content.trim().isNotEmpty)
+            if (valid && copy.isNotEmpty)
               LiquidGlassAction(
                 id: 'details-copy',
                 label: s.copy,
                 icon: Icons.copy_outlined,
                 sfSymbol: 'doc.on.doc',
                 onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: content));
+                  await Clipboard.setData(ClipboardData(text: copy));
                   if (context.mounted) showAppToast(context, s.copied);
                 },
               ),
@@ -3066,9 +3135,6 @@ class _ResourcePickerState extends State<ResourcePicker> {
                                 key: ValueKey('resource-${item.id}'),
                                 icon: fileIcon(item.name),
                                 name: item.name,
-                                detail: item.available
-                                    ? null
-                                    : item.reason ?? s.unsupported,
                                 selected: _chosen.contains(item.id),
                                 enabled: allowed && item.available,
                                 onTap: () => setState(() {

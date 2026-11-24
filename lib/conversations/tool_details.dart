@@ -352,9 +352,10 @@ class ToolDetailBody extends StatelessWidget {
 /// 带结构化详情的工具行：标签 + 标题 + 增删计数 + 状态 + 退出码 + 时长，可内联
 /// 展开正文。失败行默认展开，像失败的进程一样把问题摊开。
 class ToolDetailRow extends StatefulWidget {
-  const ToolDetailRow({super.key, required this.item});
+  const ToolDetailRow({super.key, required this.item, this.onOpenDetails});
 
   final ConversationItem item;
+  final VoidCallback? onOpenDetails;
 
   @override
   State<ToolDetailRow> createState() => _ToolDetailRowState();
@@ -452,17 +453,27 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
             ),
           )
         else
-          Padding(padding: rowPadding, child: summary),
+          InkWell(
+            onTap: widget.onOpenDetails,
+            child: Padding(padding: rowPadding, child: summary),
+          ),
         if (_expandable && _open)
           Container(
             margin: const EdgeInsets.only(left: 8, top: 4, bottom: 4),
             padding: const EdgeInsets.only(left: 12),
             decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(color: colors.separator),
-              ),
+              border: Border(left: BorderSide(color: colors.separator)),
             ),
             child: ToolDetailBody(tool: tool, showExitCode: exitCode == null),
+          ),
+        if (_open && widget.onOpenDetails != null)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              key: ValueKey('tool-open-details:${item.id}'),
+              onPressed: widget.onOpenDetails,
+              child: Text(s.toolOutput),
+            ),
           ),
       ],
     );
@@ -562,8 +573,7 @@ class _TurnFileChangesState extends State<TurnFileChanges> {
             button: true,
             expanded: open,
             child: InkWell(
-              onTap: () =>
-                  setState(() => _open[file.path] = !open),
+              onTap: () => setState(() => _open[file.path] = !open),
               child: Padding(padding: padding, child: content),
             ),
           )
@@ -584,3 +594,20 @@ class _TurnFileChangesState extends State<TurnFileChanges> {
     );
   }
 }
+
+/// Copy the same projected content the user can inspect in the tool details.
+String structuredToolCopy(ConversationToolDetail? tool) => [
+  for (final content in tool?.content ?? const <ConversationToolContent>[])
+    switch (content) {
+      ConversationToolTextContent(:final text) => text,
+      ConversationToolTerminalContent(:final command, :final output) => [
+        ?command,
+        ?output,
+      ].join('\n'),
+      ConversationToolDiffContent(:final path, :final preview) => [
+        path,
+        ?preview,
+      ].join('\n'),
+      _ => '',
+    },
+].where((text) => text.trim().isNotEmpty).join('\n\n');

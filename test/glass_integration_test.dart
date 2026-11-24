@@ -100,14 +100,21 @@ void main() {
     expect(find.text('Sign in / Create account'), findsOneWidget);
     preferences.show(ThemeMode.dark);
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-settings')));
+    await tester.pumpAndSettle();
     final appearance = tester.widget<LiquidGlassSegmentedControl<ThemeMode>>(
       find.byType(LiquidGlassSegmentedControl<ThemeMode>),
     );
     expect(appearance.selected, ThemeMode.dark);
     expect(
-      Theme.of(tester.element(find.byType(AccountScreen))).brightness,
+      Theme.of(
+        tester.element(find.byType(LiquidGlassSegmentedControl<ThemeMode>)),
+      ).brightness,
       Brightness.dark,
     );
+    await tapGlassBack(tester);
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountScreen), findsOneWidget);
 
     await _tab(tester, 'Conversations');
     expect(find.byType(CatalogScreen), findsOneWidget);

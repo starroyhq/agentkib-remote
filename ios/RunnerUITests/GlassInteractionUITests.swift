@@ -568,7 +568,7 @@ final class RemotePageUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    ready(app.tabBars.buttons["待处理"].firstMatch)
+    ready(app.tabBars.buttons["首页"].firstMatch)
     record("Actual App inbox page")
   }
 
@@ -600,8 +600,7 @@ final class RemotePageUITests: XCTestCase {
     expectDraft("Remote page draft")
     tap("返回")
     tab("我的")
-    tap("浅色")
-    XCTAssertTrue(app.buttons["浅色"].firstMatch.isSelected)
+    chooseAppearance("浅色")
     record("Actual App light account page")
     tab("会话")
     openConversation()
@@ -611,16 +610,24 @@ final class RemotePageUITests: XCTestCase {
     dismissMenu("照片")
     tap("返回")
     tab("我的")
-    tap("深色")
-    XCTAssertTrue(app.buttons["深色"].firstMatch.isSelected)
+    chooseAppearance("深色")
     tab("会话")
     openConversation()
     expectDraft("Remote page draft")
     record("Actual App dark conversation and retained draft")
     tap("返回")
-    tab("待处理")
+    tab("首页")
     ready(app.tabBars.buttons["会话"].firstMatch)
     record("Actual App restored native tabs")
+  }
+
+  private func chooseAppearance(_ label: String) {
+    tap("设置")
+    let appearance = app.buttons[label].firstMatch
+    touch(appearance)
+    XCTAssertTrue(appearance.isSelected)
+    touch(app.buttons.matching(identifier: "back").firstMatch)
+    ready(app.tabBars.buttons["我的"].firstMatch)
   }
 
   private func openConversation() {
@@ -656,6 +663,9 @@ final class RemotePageUITests: XCTestCase {
     // Use the App's public action identifier; SF Symbols only name the icon.
     let item = label == "返回" ? app.buttons.matching(identifier: "page-back").firstMatch
       : app.buttons[label].firstMatch
+    if label == "设置" && !item.isHittable {
+      app.swipeUp(velocity: .slow)
+    }
     touch(item)
   }
 
@@ -722,7 +732,7 @@ final class RemoteEmptyTabUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    expectPage("待处理")
+    expectPage("首页")
     record("Empty App initial inbox page")
   }
 
@@ -736,16 +746,18 @@ final class RemoteEmptyTabUITests: XCTestCase {
   func testUnpairedTabsReplacePreviousContentInBothThemes() {
     for appearance in ["浅色", "深色"] {
       selectTab("我的")
+      touch(app.buttons["设置"].firstMatch)
       touch(app.buttons[appearance].firstMatch)
       let theme = app.buttons[appearance].firstMatch
       let selected = NSPredicate { _, _ in theme.exists && theme.isSelected }
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)], timeout: 15), .completed,
                      "The requested App appearance must be applied")
+      touch(app.buttons.matching(identifier: "back").firstMatch)
       expectPage("我的")
-      selectTab("待处理")
+      selectTab("首页")
       record("Empty App \(appearance) inbox page")
       for cycle in 1...2 {
-        for destination in ["会话", "我的", "会话", "待处理"] {
+        for destination in ["会话", "我的", "会话", "首页"] {
           selectTab(destination)
           record("Empty App \(appearance) cycle \(cycle) \(destination)")
         }
@@ -763,7 +775,7 @@ final class RemoteEmptyTabUITests: XCTestCase {
   }
 
   private func expectPage(_ label: String) {
-    let expected = ["待处理": inboxPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
+    let expected = ["首页": inboxPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
     let tab = app.tabBars.buttons[label].firstMatch
     let current = text(expected)
     let arrived = NSPredicate { [self] _, _ in
@@ -777,14 +789,15 @@ final class RemoteEmptyTabUITests: XCTestCase {
     }
     for title in inboxActions {
       let action = app.buttons[title].firstMatch
-      if label == "待处理" {
+      if label == "首页" {
         XCTAssertTrue(action.exists && action.isEnabled && !action.frame.isEmpty,
                       "The empty inbox must offer its connection action: \(title)")
       } else {
         XCTAssertFalse(action.exists, "A previous inbox page's action remains on \(label): \(title)")
       }
     }
-    XCTAssertEqual(text("外观").exists, label == "我的", "Account-only content must not remain on another tab")
+    XCTAssertFalse(text("外观").exists, "Appearance belongs to the dedicated settings page")
+    XCTAssertEqual(app.buttons["设置"].firstMatch.exists, label == "我的", "Settings opens only from the current account tab")
     XCTAssertEqual(app.buttons["登录 / 注册"].firstMatch.exists, label == "我的", "Only the current unpaired account page has its native sign-in button")
     // The EmptyState icon is decorative and has no accessibility element. Its
     // disappearance is reviewed in these actual screenshots; the Widget test

@@ -222,6 +222,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a changed query hides the previous hits before debounce', (
+    tester,
+  ) async {
+    await _mount(tester, historySearch: true);
+    await tester.tap(_search);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Full text'));
+    await tester.pumpAndSettle();
+    final query = find.byKey(const ValueKey('search-query'));
+    final hit = find.byKey(const ValueKey('search-hit:0'));
+    await tester.enterText(query, 'notes');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(hit, findsOneWidget);
+    await tester.enterText(query, 'different');
+    await tester.pump();
+    expect(hit, findsNothing);
+  });
+
   for (final historySearch in [false, true]) {
     testWidgets('full text search follows the host gate ($historySearch)', (
       tester,
@@ -238,10 +257,11 @@ void main() {
       // Full text is searched once typing pauses.
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('search-full-text-unavailable')),
-        historySearch ? findsNothing : findsOneWidget,
-      );
+      final disabled = find.byKey(const ValueKey('search-full-text-disabled'));
+      expect(disabled, historySearch ? findsNothing : findsOneWidget);
+      if (!historySearch) {
+        expect(tester.widget<LiquidGlassButton>(disabled).onPressed, isNull);
+      }
       // Titles match either way; messages only when the computer allows.
       expect(
         find.byKey(const ValueKey('search-session:session-other')),
