@@ -218,6 +218,7 @@ void main() {
           flight = controller.reconcile();
         }
         await _settle();
+        if (automatic) await _settle();
         expect(controller.pending, isEmpty);
         expect(controller.hasUncertainSend, isFalse);
         expect(controller.acting, isTrue);

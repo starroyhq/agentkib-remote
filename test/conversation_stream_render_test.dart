@@ -153,7 +153,7 @@ void main() {
   });
 
   testWidgets(
-    'a stream error keeps the latest queued text and disables control',
+    'a stream error keeps the latest text and shows only the connection strip',
     (tester) async {
       await open(tester);
       client.text('Last received answer');
@@ -161,8 +161,9 @@ void main() {
       await tester.idle();
       expect(store.controller.connected, isFalse);
       expect(store.controller.canStop, isFalse);
-      await tester.pumpAndSettle();
-      expect(find.byType(ErrorNotice), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(ErrorNotice), findsNothing);
+      expect(find.text('Connection lost, restoring…'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) =>

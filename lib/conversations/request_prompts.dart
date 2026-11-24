@@ -21,11 +21,12 @@ class ApprovalPrompt extends StatelessWidget {
     required this.subtitle,
     required this.onDecide,
     this.showRequest = false,
+    this.checkAutomatically = false,
   });
   final ConversationController controller;
   final Approval approval;
   final String title, subtitle;
-  final bool showRequest;
+  final bool showRequest, checkAutomatically;
   final Future<void> Function(ApprovalChoice choice) onDecide;
 
   @override
@@ -80,10 +81,18 @@ class ApprovalPrompt extends StatelessWidget {
               active && grant.available ? () => decide(grant) : null,
             ),
       ],
-      onCheck: state == RequestCardState.checking && !controller.acting
+      stateMessage: checkAutomatically && state == RequestCardState.checking
+          ? s.conversationCheckingResult
+          : null,
+      onCheck:
+          !checkAutomatically &&
+              state == RequestCardState.checking &&
+              !controller.acting
           ? () => perform(context, controller.verifyInteraction)
           : null,
-      onMoreOptions: showRequest
+      onMoreOptions:
+          showRequest ||
+              checkAutomatically && state == RequestCardState.checking
           ? null
           : () async {
               final choice = await showApprovalSheet(
@@ -107,10 +116,12 @@ class QuestionPrompt extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onAnswer,
+    this.checkAutomatically = false,
   });
   final ConversationController controller;
   final UserQuestionRequest question;
   final String title, subtitle;
+  final bool checkAutomatically;
   final Future<void> Function(
     Map<String, List<String>> answers,
     InteractionDecision? decision,
@@ -119,6 +130,7 @@ class QuestionPrompt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = context.strings;
     final state = questionCardState(controller, question);
     final interaction = controller.questionInteraction(question);
     final decision = controller.questionDecision(question);
@@ -157,7 +169,13 @@ class QuestionPrompt extends StatelessWidget {
               state == RequestCardState.expired
           ? showDetails
           : null,
-      onCheck: state == RequestCardState.checking && !controller.acting
+      stateMessage: checkAutomatically && state == RequestCardState.checking
+          ? s.conversationCheckingResult
+          : null,
+      onCheck:
+          !checkAutomatically &&
+              state == RequestCardState.checking &&
+              !controller.acting
           ? () => perform(context, controller.verifyInteraction)
           : null,
     );

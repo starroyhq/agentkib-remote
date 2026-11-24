@@ -18,6 +18,7 @@ import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'policy_labels.dart';
 import 'conversation_controller.dart';
+import 'conversation_status.dart';
 import 'conversation_controls.dart';
 
 /// Opens with the settings read last for this session, when there are any,
@@ -143,11 +144,17 @@ Future<void> showGoalSheet(
 
 /// The conversation's execution mode, capabilities and receipt verification.
 class AdvancedScreen extends StatefulWidget {
-  const AdvancedScreen({super.key, required this.controller, this.controls});
+  const AdvancedScreen({
+    super.key,
+    required this.controller,
+    this.controls,
+    this.usage,
+  });
   final ConversationController controller;
 
   /// The conversation page's controls; the page creates its own without.
   final ConversationControls? controls;
+  final ContextUsageWatch? usage;
   @override
   State<AdvancedScreen> createState() => _AdvancedScreenState();
 }
@@ -179,6 +186,9 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
           c.host.access?.device?.manage == true &&
           c.host.access?.experimentalEnabled == true;
       final capabilities = c.capabilities;
+      final usage = widget.usage;
+      usage?.observe(c);
+      final usageStatus = usage?.status(c);
       final unavailable = {
         for (final entry
             in capabilities?.features.entries ??
@@ -259,6 +269,19 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                               ? '—'
                               : s.executionModeName(capabilities.executionMode),
                         ),
+                        if (usage != null)
+                          SettingsRow(
+                            key: const ValueKey('details-context'),
+                            icon: Icons.data_usage,
+                            label: s.contextUsage,
+                            value: usageStatus == 'ready'
+                                ? '${usage.percent!.round()}%'
+                                : contextReport(s, usageStatus!),
+                            disabled: !ContextUsageWatch.authorized(c),
+                            onTap: ContextUsageWatch.authorized(c)
+                                ? () => showContextUsage(context, c, usage)
+                                : null,
+                          ),
                         if (controls.terminalHandoverReady)
                           SettingsRow(
                             key: const ValueKey('terminal-handover'),

@@ -753,18 +753,19 @@ class HostRepository extends ChangeNotifier {
             if (resumed) interrupted = false;
             final state = switch (update.event.type) {
               'connected' => DiagnosticConnectionState.connected,
-              'disconnected' => DiagnosticConnectionState.disconnected,
               'access-ended' => DiagnosticConnectionState.accessEnded,
               'access-changed' => DiagnosticConnectionState.accessChanged,
               _ => null,
             };
-            if (state != null) {
+            if (type == 'disconnected' || type == 'unavailable') {
+              diagnostics.recordStreamDisconnect(
+                hostKey: connection.connection.baseUri.origin,
+                event: update.event,
+              );
+            } else if (state != null) {
               diagnostics.recordConnection(
                 hostKey: connection.connection.baseUri.origin,
                 state: state,
-                reason: DiagnosticDisconnectReason.fromWire(
-                  update.event.data['reason'],
-                ),
               );
             }
             if ([

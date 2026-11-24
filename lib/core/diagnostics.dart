@@ -39,6 +39,12 @@ enum DiagnosticDisconnectReason {
   invalidEvent('stream_invalid_event'),
   unavailable('stream_unavailable'),
   connectionFailed('stream_connection_failed'),
+  authenticationUnavailable('stream_authentication_unavailable'),
+  permissionUnavailable('stream_permission_unavailable'),
+  staleState('stream_stale_state'),
+  recoveryFailed('stream_recovery_failed'),
+  routeChanged('route_changed'),
+  taskSummaryScopeChanged('task_summary_scope_changed'),
 
   /// 电脑以 HTTP 429 拒绝了事件流（流名额已满），客户端正在退避重试。
   streamLimit('stream_limit'),
@@ -349,6 +355,44 @@ class AppDiagnostics extends ChangeNotifier {
     if (capabilities != null) 'capabilities': capabilities.toJson(),
   });
 
+  /// Only client-created stream facts contribute detail. A server event can
+  /// supply an existing reason code, but its payload never enters the log.
+  void recordStreamDisconnect({
+    required String hostKey,
+    String? sessionKey,
+    required HostEvent event,
+  }) {
+    final state = switch (event.type) {
+      'disconnected' => DiagnosticConnectionState.disconnected,
+      'unavailable' => DiagnosticConnectionState.unavailable,
+      _ => null,
+    };
+    if (state == null) return;
+    final details = event.streamDisconnect;
+    final reason = DiagnosticDisconnectReason.fromWire(
+      details?.reason ?? event.data['reason'],
+    );
+    final httpStatus = details?.httpStatus;
+    final retryDelayMs = details?.retryDelayMs;
+    _record('connection', {
+      ..._identity(hostKey, sessionKey),
+      'state': state.name,
+      if (reason != null) ...{'reason': reason.name, 'code': reason.code},
+      if (details != null) ...{
+        'phase': details.phase.name,
+        'wasReady': details.wasReady,
+        if (details.transportCategory case final category?)
+          'transportCategory': category.name,
+      },
+      if (httpStatus != null && httpStatus >= 100 && httpStatus <= 599)
+        'httpStatus': httpStatus,
+      // Production backoff is capped at five minutes. Do not show an
+      // out-of-range duration as though it were the actual planned delay.
+      if (retryDelayMs != null && retryDelayMs >= 0 && retryDelayMs <= 300000)
+        'retryDelayMs': retryDelayMs,
+    });
+  }
+
   void recordRoute({
     required String hostKey,
     required ConnectionRouteState route,
@@ -400,7 +444,9 @@ class AppDiagnostics extends ChangeNotifier {
     'reauthentication_required': DiagnosticErrorCategory.authentication,
     'invalid_callback': DiagnosticErrorCategory.authentication,
     'access_ended': DiagnosticErrorCategory.authentication,
+    'stream_authentication_unavailable': DiagnosticErrorCategory.authentication,
     'permission_denied': DiagnosticErrorCategory.permission,
+    'stream_permission_unavailable': DiagnosticErrorCategory.permission,
     'request_timeout': DiagnosticErrorCategory.timeout,
     'stream_connect_timeout': DiagnosticErrorCategory.timeout,
     'stream_idle_timeout': DiagnosticErrorCategory.timeout,
@@ -416,6 +462,7 @@ class AppDiagnostics extends ChangeNotifier {
     'control_not_ready': DiagnosticErrorCategory.protocol,
     'incompatible_protocol': DiagnosticErrorCategory.protocol,
     'stream_recovery_failed': DiagnosticErrorCategory.protocol,
+    'stream_stale_state': DiagnosticErrorCategory.protocol,
     'send_unavailable': DiagnosticErrorCategory.protocol,
     'stream_unavailable': DiagnosticErrorCategory.protocol,
     'stream_closed': DiagnosticErrorCategory.protocol,

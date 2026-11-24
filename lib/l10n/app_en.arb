@@ -164,6 +164,8 @@
   "unknown": "Unknown",
   "uncertain": "The outcome is unknown. Refresh and verify before making another change",
   "requestFailed": "The request could not be completed. Try refreshing",
+  "conversationRequestFailed": "The request could not be completed",
+  "conversationCheckingResult": "Checking the result automatically",
   "secureStorageUnavailable": "Secure storage is unavailable. Unlock your device and try again; saved credentials may not have been cleared",
   "networkUnknown": "Connection interrupted. The operation may have reached the computer; verify its result",
   "responseUnknown": "The response could not be verified. Check the current state",
@@ -659,6 +661,32 @@
   "diagnosticRelease": "Release",
   "diagnosticConnection": "Connection",
   "diagnosticConnectionErrors": "Recent connection errors",
+  "diagnosticStreamPhase": "Phase {phase}",
+  "@diagnosticStreamPhase": {
+    "placeholders": {
+      "phase": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticStreamWasReady": "Was ready",
+  "diagnosticStreamNotReady": "Before ready",
+  "diagnosticStreamTransport": "Transport {category}",
+  "@diagnosticStreamTransport": {
+    "placeholders": {
+      "category": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticStreamRetry": "Retry in {delay} ms",
+  "@diagnosticStreamRetry": {
+    "placeholders": {
+      "delay": {
+        "type": "int"
+      }
+    }
+  },
   "diagnosticReceipt": "Operation receipt",
   "diagnosticError": "Error category",
   "diagnosticLifecycle": "App lifecycle",
