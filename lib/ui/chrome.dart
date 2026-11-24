@@ -29,7 +29,7 @@ class AppLargeTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sidebar = showSidebar ? SidebarScope.of(context)?.action : null;
+    final sidebar = showSidebar ? _sidebarHeaderAction(context) : null;
     return Padding(
       padding: padding,
       child: ConstrainedBox(
@@ -77,7 +77,7 @@ LiquidGlassNavigationBar appNavigationBar(
   title: title,
   subtitle: subtitle,
   leading: [
-    ?SidebarScope.of(context)?.action,
+    ?_sidebarHeaderAction(context),
     if (back && Navigator.canPop(context))
       LiquidGlassAction(
         id: 'back',
@@ -89,6 +89,31 @@ LiquidGlassNavigationBar appNavigationBar(
   ],
   actions: actions,
 );
+
+/// Lets a surrounding layout adapt header actions to its presentation.
+class AppPageHeaderActions extends InheritedWidget {
+  const AppPageHeaderActions({
+    super.key,
+    this.adapt,
+    this.showSidebar = true,
+    required super.child,
+  });
+
+  final List<LiquidGlassAction> Function(List<LiquidGlassAction>)? adapt;
+  final bool showSidebar;
+
+  static AppPageHeaderActions? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppPageHeaderActions>();
+
+  @override
+  bool updateShouldNotify(AppPageHeaderActions oldWidget) =>
+      adapt != oldWidget.adapt || showSidebar != oldWidget.showSidebar;
+}
+
+LiquidGlassAction? _sidebarHeaderAction(BuildContext context) =>
+    AppPageHeaderActions.of(context)?.showSidebar == false
+    ? null
+    : SidebarScope.of(context)?.action;
 
 /// The header of a pushed page that names what it shows, such as a
 /// conversation: a glass back button, a centred title of at most two lines
@@ -113,7 +138,7 @@ class AppPageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final sidebar = SidebarScope.of(context)?.action;
+    final sidebar = _sidebarHeaderAction(context);
     final action = titleAction;
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
@@ -203,7 +228,10 @@ class AppPageHeader extends StatelessWidget {
           const SizedBox(width: 8),
           Builder(
             builder: (anchor) {
-              final items = actions(anchor);
+              final supplied = actions(anchor);
+              final items =
+                  AppPageHeaderActions.of(anchor)?.adapt?.call(supplied) ??
+                  supplied;
               // Without actions, the same width keeps the title centred.
               return items.isEmpty
                   ? const SizedBox(width: 48)

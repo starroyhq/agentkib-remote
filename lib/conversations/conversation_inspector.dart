@@ -1,0 +1,312 @@
+import 'dart:math' as math;
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/strings.dart';
+import '../files/files_screen.dart';
+import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
+import '../ui/common.dart';
+import '../ui/tool_activity.dart';
+import 'advanced_screen.dart';
+import 'conversation_controller.dart';
+import 'conversation_state_store.dart';
+import 'tool_details.dart';
+
+enum _Section { files, tools, details }
+
+/// A conversation owns the same page and controller through window changes.
+/// The inspector is docked in a wide iPad window and becomes modal when an
+/// already open inspector no longer fits.
+class ConversationInspector extends ConsumerStatefulWidget {
+  const ConversationInspector({
+    super.key,
+    required this.session,
+    required this.child,
+  });
+
+  final SessionSummary session;
+  final Widget child;
+
+  @override
+  ConsumerState<ConversationInspector> createState() =>
+      _ConversationInspectorState();
+}
+
+class _ConversationInspectorState extends ConsumerState<ConversationInspector> {
+  ConversationController? _controller;
+
+  void _toggle(ConversationController controller) {
+    if (!controller.valid) return;
+    setState(() => _controller = _controller == null ? controller : null);
+  }
+
+  void _close() => setState(() => _controller = null);
+
+  List<LiquidGlassAction> _headerActions(List<LiquidGlassAction> actions) {
+    final controller = ref
+        .read(conversationStateProvider)
+        .attachedController(widget.session);
+    if (controller == null) return actions;
+    final files = actions
+        .where((action) => action.id == 'conversation-files')
+        .firstOrNull;
+    final canUseFiles = files?.onPressed != null && _canReadFiles(controller);
+    final inspector = LiquidGlassAction(
+      id: canUseFiles ? files!.id : 'conversation-inspector',
+      label: canUseFiles ? files!.label : context.strings.details,
+      icon: canUseFiles ? files!.icon : Icons.view_sidebar_outlined,
+      sfSymbol: canUseFiles ? files!.sfSymbol : 'sidebar.right',
+      onPressed: () => _toggle(controller),
+    );
+    return [
+      for (final action in actions)
+        if (canUseFiles && identical(action, files)) inspector else action,
+      if (!canUseFiles) inspector,
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final window = MediaQuery.sizeOf(context);
+    final glass = LiquidGlassTheme.of(context);
+    final wideWindow =
+        Theme.of(context).platform == TargetPlatform.iOS &&
+        window.width >= 1180;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = wideWindow && constraints.maxWidth >= 820;
+        final controller = _controller;
+        final modal = !wide && controller != null;
+        final width = wide ? 328.0 : math.min(constraints.maxWidth, 380.0);
+        return PopScope(
+          canPop: !modal,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && modal) _close();
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Padding(
+                padding: EdgeInsetsDirectional.only(
+                  end: wide && controller != null ? width : 0,
+                ),
+                child: ExcludeFocus(
+                  excluding: modal,
+                  child: ExcludeSemantics(
+                    excluding: modal,
+                    child: LiquidGlassTheme(
+                      // Render the conversation under the barrier in Flutter.
+                      data: modal && glass.mode != LiquidGlassMode.opaque
+                          ? glass.copyWith(mode: LiquidGlassMode.fallback)
+                          : glass,
+                      child: AppPageHeaderActions(
+                        adapt: wide ? _headerActions : null,
+                        child: widget.child,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (modal)
+                ModalBarrier(
+                  key: const ValueKey('inspector-barrier'),
+                  color: Colors.black.withValues(alpha: .28),
+                  semanticsLabel: MaterialLocalizations.of(
+                    context,
+                  ).modalBarrierDismissLabel,
+                  onDismiss: _close,
+                ),
+              if (controller != null)
+                PositionedDirectional(
+                  key: const ValueKey('conversation-inspector-pane'),
+                  end: 0,
+                  width: width,
+                  top: 0,
+                  bottom: 0,
+                  child: _InspectorPane(
+                    controller: controller,
+                    onClose: _close,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+bool _canReadFiles(ConversationController controller) =>
+    controller.valid && controller.host.access?.device?.files == true;
+
+class _InspectorPane extends StatefulWidget {
+  const _InspectorPane({required this.controller, required this.onClose});
+
+  final ConversationController controller;
+  final VoidCallback onClose;
+
+  @override
+  State<_InspectorPane> createState() => _InspectorPaneState();
+}
+
+class _InspectorPaneState extends State<_InspectorPane> {
+  _Section? _selection;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final controller = widget.controller;
+      final colors = AppColors.of(context);
+      final s = context.strings;
+      final sections = {
+        if (_canReadFiles(controller)) _Section.files: s.files,
+        _Section.tools: s.toolOutput,
+        _Section.details: s.details,
+      };
+      final section = sections.containsKey(_selection)
+          ? _selection!
+          : sections.keys.first;
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: colors.separator)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 1),
+          child: Material(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: controller.valid
+                              ? LiquidGlassMenuButton<_Section>(
+                                  key: const ValueKey('inspector-section'),
+                                  label: sections[section],
+                                  icon: null,
+                                  sfSymbol: null,
+                                  menuIndicator: true,
+                                  items: [
+                                    for (final entry in sections.entries)
+                                      LiquidGlassMenuItem(
+                                        value: entry.key,
+                                        label: entry.value,
+                                        selected: entry.key == section,
+                                      ),
+                                  ],
+                                  onSelected: (value) =>
+                                      setState(() => _selection = value),
+                                )
+                              : Text(s.details),
+                        ),
+                        LiquidGlassButton(
+                          key: const ValueKey('inspector-close'),
+                          id: 'inspector-close',
+                          icon: Icons.close,
+                          sfSymbol: 'xmark',
+                          semanticLabel: MaterialLocalizations.of(
+                            context,
+                          ).closeButtonTooltip,
+                          onPressed: widget.onClose,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: colors.separator),
+                  Expanded(
+                    child: !controller.valid
+                        ? const HostChangedState()
+                        : AppPageHeaderActions(
+                            showSidebar: false,
+                            // Barriers of routes in this Navigator should
+                            // only block semantics of pages in this pane.
+                            child: Semantics(
+                              container: true,
+                              explicitChildNodes: true,
+                              child: Navigator(
+                                key: ValueKey(section),
+                                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                  builder: (_) => switch (section) {
+                                    _Section.files => FilesScreen(
+                                      host: controller.host,
+                                      workspaceId:
+                                          controller.session.workspaceId,
+                                      sessionId: controller.session.id,
+                                    ),
+                                    _Section.tools => _InspectorTools(
+                                      controller,
+                                    ),
+                                    _Section.details => AdvancedScreen(
+                                      controller: controller,
+                                    ),
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _InspectorTools extends StatelessWidget {
+  const _InspectorTools(this.controller);
+  final ConversationController controller;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      if (!controller.valid) return const HostChangedState();
+      final items = controller.items.reversed
+          .where((item) => item.tool != null || isToolItem(item))
+          .toList();
+      final s = context.strings;
+      if (items.isEmpty) {
+        return EmptyState(icon: Icons.terminal, message: s.noToolOutput);
+      }
+      return ListView.builder(
+        padding: const EdgeInsets.all(12),
+        itemCount: items.length,
+        itemBuilder: (context, index) {
+          final item = items[index];
+          return ExpansionTile(
+            key: ValueKey(item.id),
+            title: Text(
+              toolLine(item),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: item.toolName == null ? null : Text(item.toolName!),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (item.tool case final tool?)
+                ToolDetailBody(tool: tool)
+              else if (item.content.trim().isNotEmpty)
+                SelectableText(item.content)
+              else
+                Text(s.noToolOutput),
+              if (item.truncated) Text(s.truncated),
+            ],
+          );
+        },
+      );
+    },
+  );
+}

@@ -1,0 +1,223 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
+import 'package:agentkib_remote/files/files_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/inbox/inbox_screen.dart';
+import 'package:agentkib_remote/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:http/testing.dart';
+
+import 'support/fakes.dart';
+
+const _paneKey = ValueKey('conversation-inspector-pane');
+const _barrierKey = ValueKey('inspector-barrier');
+
+class _InspectorClient extends FakeHostClient {
+  _InspectorClient(super.connection) {
+    page = ConversationEventPage.fromJson({
+      'events': [
+        {
+          'id': 'one',
+          'kind': 'agent-message',
+          'content': 'Inspect the change.',
+        },
+        {
+          'id': 'tool-one',
+          'kind': 'tool-call',
+          'tool_name': 'exec_command',
+          'content': 'Synthetic tool output',
+        },
+      ],
+    });
+  }
+
+  int diffReads = 0;
+
+  @override
+  Future<GitDiff?> diff(
+    String workspaceId, {
+    String kind = 'worktree',
+    String? oid,
+    String? path,
+  }) async {
+    diffReads++;
+    return GitDiff.fromJson({
+      'patch': '''
+diff --git a/private.txt b/private.txt
+--- a/private.txt
++++ b/private.txt
+@@ -1 +1 @@
+-old
++new
+''',
+    });
+  }
+}
+
+Future<_InspectorClient> _openConversation(WidgetTester tester) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1210, 834);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  final secrets = MemorySecrets();
+  late _InspectorClient client;
+  final host = HostRepository(
+    secrets,
+    clientFactory: (connection, _, _) => client = _InspectorClient(connection),
+  );
+  await host.connect('https://example.test', name: 'Synthetic computer');
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        secretStoreProvider.overrideWithValue(secrets),
+        hostProvider.overrideWith((_) => host),
+        accountProvider.overrideWith(
+          (_) => AccountRepository(
+            config: AppConfig(
+              apiOrigin: Uri.https('api.example.test'),
+              accountOrigin: Uri.https('account.example.test'),
+              clientId: 'agentkib-remote-ios',
+            ),
+            store: secrets,
+            client: MockClient(
+              (_) async => throw StateError('Unexpected account request'),
+            ),
+          ),
+        ),
+        preferencesProvider.overrideWith(
+          (_) => Preferences()
+            ..locale = const Locale('en')
+            ..reduceMotion = true
+            ..reduceTransparency = true,
+        ),
+      ],
+      child: const AgentKibApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  final router = GoRouter.of(tester.element(find.byType(InboxScreen)));
+  unawaited(router.push<void>('/conversation/session-test'));
+  await tester.pumpAndSettle();
+  client.ready();
+  await tester.pumpAndSettle();
+  return client;
+}
+
+VoidCallback? _headerAction(WidgetTester tester, String id) => tester
+    .widgetList<LiquidGlassButtonGroup>(find.byType(LiquidGlassButtonGroup))
+    .expand((group) => group.actions)
+    .singleWhere((action) => action.id == id)
+    .onPressed;
+
+void main() {
+  testWidgets(
+    'wide inspector shares the open session and follows resize',
+    (tester) async {
+      final client = await _openConversation(tester);
+      final conversation = find.byType(ConversationScreen);
+      final draft = find.descendant(
+        of: conversation,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(draft, 'Keep this draft');
+      await tester.pumpAndSettle();
+      final state = tester.state(conversation);
+      final reading = client.eventReads;
+      final pane = find.byKey(_paneKey);
+      final barrier = find.byKey(_barrierKey);
+
+      _headerAction(tester, 'conversation-files')!();
+      await tester.pumpAndSettle();
+      expect(pane, findsOneWidget);
+      expect(barrier, findsNothing);
+      expect(
+        find.descendant(of: pane, matching: find.text('private.txt')),
+        findsOneWidget,
+      );
+      final files = find.byType(FilesScreen);
+      final fileElement = tester.element(files);
+      expect(client.diffReads, 1);
+
+      tester.view.physicalSize = const Size(834, 1210);
+      await tester.pumpAndSettle();
+      expect(barrier, findsOneWidget);
+      expect(tester.element(files), same(fileElement));
+      expect(client.diffReads, 1);
+      expect(tester.state(conversation), same(state));
+      expect(
+        tester.widget<TextField>(draft).controller!.text,
+        'Keep this draft',
+      );
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(pane, findsNothing);
+      expect(tester.state(conversation), same(state));
+      expect(
+        tester.widget<TextField>(draft).controller!.text,
+        'Keep this draft',
+      );
+      expect(client.eventReads, reading);
+      expect(client.sends, 0);
+
+      _headerAction(tester, 'conversation-files')!();
+      await tester.pumpAndSettle();
+      expect(pane, findsNothing);
+      expect(files, findsOneWidget);
+      expect(ModalRoute.of(tester.element(files))?.isCurrent, isTrue);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'permission loss removes the file view and keeps tool output',
+    (tester) async {
+      final client = await _openConversation(tester);
+      final pane = find.byKey(_paneKey);
+      _headerAction(tester, 'conversation-files')!();
+      await tester.pumpAndSettle();
+      expect(find.text('private.txt'), findsOneWidget);
+
+      final access = approvedAccess();
+      client.identity = Access.fromJson({
+        ...access.json,
+        'device': {...access.device!.json, 'files': false},
+      });
+      final scope = ProviderScope.containerOf(tester.element(pane));
+      scope.read(hostProvider).synchronizeAccess();
+      await tester.pumpAndSettle();
+      expect(find.byType(FilesScreen), findsNothing);
+      expect(find.text('private.txt'), findsNothing);
+      expect(
+        find.descendant(of: pane, matching: find.byType(ExpansionTile)),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(of: pane, matching: find.byType(ExpansionTile)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: pane, matching: find.text('Synthetic tool output')),
+        findsWidgets,
+      );
+      expect(client.diffReads, 1);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+}
