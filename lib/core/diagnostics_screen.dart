@@ -155,6 +155,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         builder: (context, _) {
           final events = (log.snapshot()['events'] as List)
               .cast<Map<String, dynamic>>();
+          final connectionErrors = events.reversed
+              .where(_isConnectionError)
+              .take(4);
           return ListView(
             padding: const EdgeInsets.fromLTRB(
               AppSpace.gutter,
@@ -205,6 +208,23 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 ),
               ),
               const SizedBox(height: AppSpace.section),
+              if (connectionErrors.isNotEmpty) ...[
+                AppGroup(
+                  key: const Key('diagnostics-connection-errors'),
+                  header: s.diagnosticConnectionErrors,
+                  separatorIndent: ActivityRow.textInset,
+                  children: [
+                    for (final event in connectionErrors)
+                      ActivityRow(
+                        icon: Icons.link_off,
+                        title: event['code'] as String,
+                        time: _clock(event['at']),
+                        warning: true,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpace.section),
+              ],
               AppGroup(
                 header: s.buildInformation,
                 children: [
@@ -267,6 +287,19 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         },
       ),
     );
+  }
+
+  static bool _isConnectionError(Map<String, dynamic> event) {
+    if (event['code'] is! String) return false;
+    if (event['kind'] == 'connection') {
+      return event['state'] == DiagnosticConnectionState.disconnected.name ||
+          event['state'] == DiagnosticConnectionState.unavailable.name;
+    }
+    return event['kind'] == 'error' &&
+        (event['source'] == DiagnosticErrorSource.host.name ||
+            event['source'] == DiagnosticErrorSource.conversation.name) &&
+        event['category'] != DiagnosticErrorCategory.cancelled.name &&
+        event['category'] != DiagnosticErrorCategory.storage.name;
   }
 
   /// One recorded event: its kind, the typed fields it carries, and the local

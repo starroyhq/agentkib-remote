@@ -145,11 +145,7 @@ class HostRepository extends ChangeNotifier {
   final bool requireOfficialAccount;
 
   static bool isOfficialRelay(Uri origin) =>
-      origin.scheme == 'https' &&
-      origin.port == 443 &&
-      RegExp(
-        r'^[a-f0-9]{32}\.control\.remote\.agentkib\.com$',
-      ).hasMatch(origin.host);
+      HostConnection.isOfficialRelayOrigin(origin);
 
   final _bindingFlights = <String, Future<Access>>{};
   final _boundLogins = <String>{};

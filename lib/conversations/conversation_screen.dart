@@ -723,7 +723,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Future<void> _send() async {
     final text = composer.text;
-    final result = await perform(context, () => controller.send(text));
+    ControlResult? result;
+    if (controller.canSendViaRelaySnapshot) {
+      try {
+        result = await controller.send(text);
+      } catch (_) {
+        // The conversation status describes relay failures while the draft
+        // and existing receipt guard remain in place.
+      }
+    } else {
+      result = await perform(context, () => controller.send(text));
+    }
     if (!mounted || !controller.valid) return;
     if (result?.accepted == true) {
       if (composer.text == text) composer.clear();
@@ -1035,7 +1045,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       if (!mounted || _firstMessageListener == null) return;
       if (composer.text != message || DateTime.now().isAfter(deadline)) {
         stop();
-      } else if (controller.canSend) {
+      } else if (controller.canControl && controller.canSend) {
         stop();
         unawaited(_send());
       }
@@ -1576,6 +1586,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         child: card,
                       ),
                     if (controller.error != null &&
+                        controller.relaySendFailure == null &&
                         !(controller.error is ApiException &&
                             (controller.error as ApiException).outcomeUnknown &&
                             controller.composerAvailability ==

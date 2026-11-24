@@ -305,6 +305,23 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     AppLocalizations s,
   ) {
     final live = controller.live;
+    if (controller.relaySendFailure case final error?) {
+      final reason = switch (error.code) {
+        'send_unavailable' => s.unavailable,
+        'control_not_ready' || 'stale_revision' => s.staleRevision,
+        'connection_failed' ||
+        'network_unknown' ||
+        'request_timeout' ||
+        'timeout' ||
+        'request_failed' ||
+        'response_unknown' => s.computerConnectionUnavailable,
+        _ => s.errorText(error),
+      };
+      return (StatusTone.neutral, s.relaySendUnavailable, reason, false, null);
+    }
+    if (controller.relayConnectionInterrupted && _passingShown) {
+      return (StatusTone.neutral, s.connectionRestoring, null, true, null);
+    }
     final context0 = usage.summary(s, controller);
     final usageTap = usage.status(controller) == 'unavailable'
         ? null

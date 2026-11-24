@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
@@ -41,6 +42,7 @@ void main() {
     SessionSummary? session,
     Size? size,
     double textScale = 1,
+    bool streamReady = true,
   }) async {
     providerOwnsHost = true;
     if (size != null) {
@@ -67,8 +69,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    client.ready();
-    await tester.pumpAndSettle();
+    if (streamReady) {
+      client.ready();
+      await tester.pumpAndSettle();
+    }
   }
 
   testWidgets(
@@ -88,6 +92,39 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('relay snapshot rejection shows one status and keeps the draft', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => host.connect('https://${'a' * 32}.control.remote.agentkib.com'),
+    );
+    client.rejectRelaySnapshot = true;
+    await chat(tester, streamReady: false);
+
+    const draft = 'Send one message via the relay';
+    final field = find.byType(TextField);
+    await tester.enterText(field, draft);
+    await tester.pump();
+    final send = find.byKey(const ValueKey('composer-send'));
+    expect(tester.widget<LiquidGlassButton>(send).onPressed, isNotNull);
+
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(client.relaySnapshotDrafts, [draft]);
+    expect(client.sends, 0);
+    expect(tester.widget<TextField>(field).controller!.text, draft);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('conversation-status')),
+        matching: find.text('Remote access temporarily unavailable'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(ErrorNotice), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+  });
+
   testWidgets(
     'uncertain send preserves draft and exposes verification, without retry',
     (tester) async {
@@ -1055,6 +1092,30 @@ class ScreenClient extends FakeHostClient {
   }) async {
     queueReads++;
     return SessionQueue.fromJson({'sessionId': sessionId, 'data': []});
+  }
+
+  bool rejectRelaySnapshot = false;
+  final relaySnapshotDrafts = <String>[];
+
+  @override
+  bool get canSendWithHttpSnapshot => rejectRelaySnapshot;
+
+  @override
+  Future<ControlResult> sendWithHttpSnapshot(
+    String sessionId, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+    bool Function()? isCurrent,
+  }) async {
+    expect(sessionId, 'session-test');
+    expect(isCurrent?.call(), isTrue);
+    relaySnapshotDrafts.add(text);
+    throw const ApiException(
+      'send_unavailable',
+      controlOutcome: 'not-dispatched',
+    );
   }
 
   bool acceptedReceipt = false;
