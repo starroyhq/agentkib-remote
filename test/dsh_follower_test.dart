@@ -130,19 +130,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'without a running DeepSeek Harness the phone says how to continue, not that it works',
-    (tester) async {
-      await open(tester, _live('liveOffline'));
-      expect(find.text("DeepSeek Harness isn't connected"), findsOneWidget);
-      expect(
-        find.text('Open DeepSeek Harness on the computer to continue'),
-        findsOneWidget,
-      );
-      expect(find.text('Working…'), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('a disconnected DeepSeek Harness shows connection status', (
+    tester,
+  ) async {
+    await open(tester, _live('liveOffline'));
+    expect(find.text("DeepSeek Harness isn't connected"), findsOneWidget);
+    expect(
+      find.text('Open DeepSeek Harness on the computer to continue'),
+      findsNothing,
+    );
+    expect(find.text('Working…'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'a DeepSeek Harness that AgentKib starts is neither missing nor elsewhere',
@@ -162,27 +161,23 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a DeepSeek Harness version AgentKib cannot start says what to do',
-    (tester) async {
-      await open(
-        tester,
-        LiveState.fromJson({
-          ..._fixture('liveOffline'),
-          'sessionId': 'session-test',
-          'reason': 'dsh-version-unsupported',
-        }),
-      );
-      expect(
-        find.text(
-          'AgentKib cannot start this DeepSeek Harness version yet. '
-          'Update AgentKib on the computer, or open DeepSeek Harness to continue',
-        ),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('an unsupported DeepSeek Harness version shows its status', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      LiveState.fromJson({
+        ..._fixture('liveOffline'),
+        'sessionId': 'session-test',
+        'reason': 'dsh-version-unsupported',
+      }),
+    );
+    expect(
+      find.text('AgentKib cannot start this DeepSeek Harness version'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   test('DeepSeek Harness approvals and questions can be answered here', () {
     expect(approvalRenderable(Approval.fromJson(_fixture('approval'))), isTrue);
@@ -206,7 +201,7 @@ void main() {
     );
   });
 
-  testWidgets('a request only DeepSeek Harness can answer says where', (
+  testWidgets('a native-only request stays read only without directions', (
     tester,
   ) async {
     await pumpComponent(
@@ -215,13 +210,9 @@ void main() {
         approval: Approval.fromJson(_fixture('approvalNativeOnly')),
         decisions: const [],
         supported: false,
-        unsupportedText: 'Handle this request in DeepSeek Harness',
       ),
     );
-    expect(
-      find.text('Handle this request in DeepSeek Harness'),
-      findsOneWidget,
-    );
+    expect(find.text('Read only'), findsOneWidget);
     expect(
       find.text('This host does not support this operation'),
       findsNothing,

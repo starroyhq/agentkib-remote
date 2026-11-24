@@ -57,8 +57,8 @@ class AppSidebar extends ConsumerWidget {
           ),
         ),
         ListTile(
-          leading: const Icon(Icons.inbox_outlined),
-          title: Text(strings.inbox),
+          leading: const Icon(Icons.home_outlined),
+          title: Text(strings.home),
           selected: location == '/inbox',
           trailing: waiting > 0 ? Text('$waiting') : null,
           onTap: () => go('/inbox'),

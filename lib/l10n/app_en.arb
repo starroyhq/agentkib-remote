@@ -16,7 +16,6 @@
   "uploading": "Uploading…",
   "truncated": "Content was truncated by the host",
   "customAnswer": "Custom answer",
-  "unavailableSession": "Only conversation metadata is available. Open it on the computer to restore history",
   "contextUsage": "Context usage",
   "jumpLatest": "Latest message",
   "operationUnavailable": "This operation is currently unavailable",
@@ -182,20 +181,20 @@
   "goalTokenBudgetUnavailable": "This agent limits a goal by rounds and takes no token budget",
   "dshGoalUnavailable": "DeepSeek Harness's goal cannot be read right now. Try again shortly",
   "dshPermissionsUnavailable": "DeepSeek Harness's permission presets cannot be read right now. Try again shortly",
-  "dshCommandWindowOnly": "This command only works in DeepSeek Harness's own window, so the message was not sent",
+  "dshCommandWindowOnly": "This command is unavailable here. The message was not sent",
   "dshCommandAttachments": "DeepSeek Harness commands take no attachments, so the message was not sent. Remove the attachments and send again",
   "dshCommandFullAccess": "This command needs full access, so the message was not sent",
   "dshCommandUnavailable": "DeepSeek Harness no longer has this command, so the message was not sent",
   "dshCommandFailed": "DeepSeek Harness did not complete this; the conversation shows why",
-  "dshStartFailed": "DeepSeek Harness could not start in the background. Try again shortly, or open DeepSeek Harness on the computer to continue",
+  "dshStartFailed": "DeepSeek Harness could not start",
   "@dshStartFailed": {
     "description": "AgentKib tried to start DeepSeek Harness in the background for this request and it did not become ready."
   },
-  "dshVersionUnsupported": "AgentKib cannot start this DeepSeek Harness version yet. Update AgentKib on the computer, or open DeepSeek Harness to continue",
+  "dshVersionUnsupported": "AgentKib cannot start this DeepSeek Harness version",
   "@dshVersionUnsupported": {
     "description": "The DeepSeek Harness installed on the computer is a version AgentKib cannot start in the background."
   },
-  "dshLauncherUnavailable": "DeepSeek Harness was not found on the computer. Install DeepSeek Harness Desktop to continue",
+  "dshLauncherUnavailable": "DeepSeek Harness was not found",
   "@dshLauncherUnavailable": {
     "description": "AgentKib found no DeepSeek Harness to start on the computer."
   },
@@ -203,23 +202,23 @@
   "@dshExited": {
     "description": "The DeepSeek Harness AgentKib started in the background quit while starting or running."
   },
-  "dshSessionInUse": "This conversation is in use in DeepSeek Harness Desktop. Continue there, or install the AgentKib plugin in Desktop to continue here",
+  "dshSessionInUse": "This session is in use by DeepSeek Harness",
   "@dshSessionInUse": {
     "description": "Another DeepSeek Harness (for example DeepSeek Harness Desktop without the AgentKib plugin) has this conversation open."
   },
-  "reasonClaudeAuthFailed": "Claude Code could not authenticate: it is not logged in, or the API key was rejected. Run claude in a terminal on the computer running AgentKib and log in with /login. For an API key, put it in the env block of ~/.claude/settings.json or configure apiKeyHelper. Variables exported in your shell profile usually do not reach AgentKib (for example when it is opened from the Dock). After fixing it, send again; AgentKib starts Claude Code with the new settings",
+  "reasonClaudeAuthFailed": "Claude Code is signed out or its API key was rejected",
   "@reasonClaudeAuthFailed": {
     "description": "Why the computer will not take this now: reason `claude-auth-failed`."
   },
-  "reasonClaudeBackgroundTask": "Claude started a background task. AgentKib cannot supervise background work, so AgentKib stopped it rather than leave processes running unattended. Claude Code keeps the conversation up to that point (the last messages may be missing). This conversation is read-only in AgentKib; continue it in the Claude Code terminal",
+  "reasonClaudeBackgroundTask": "The session stopped when Claude Code started an unsupervised background task. Recent messages may be missing",
   "@reasonClaudeBackgroundTask": {
     "description": "Why the computer will not take this now: reason `claude-background-task`."
   },
-  "reasonClaudeCliUnavailable": "Claude Code was not found. Install it to continue here",
+  "reasonClaudeCliUnavailable": "Claude Code was not found",
   "@reasonClaudeCliUnavailable": {
     "description": "Why the computer will not take this now: reason `claude-cli-unavailable`."
   },
-  "reasonClaudeDeleteFailed": "Claude Code's conversation file could not be deleted, so the conversation is unchanged. Check the permissions of the Claude config folder on the computer running AgentKib, then retry",
+  "reasonClaudeDeleteFailed": "The Claude Code session could not be deleted",
   "@reasonClaudeDeleteFailed": {
     "description": "Why the computer will not take this now: reason `claude-delete-failed`."
   },
@@ -227,7 +226,7 @@
   "@reasonClaudeDesktopCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `claude-desktop-check-unavailable`."
   },
-  "reasonClaudeDesktopSession": "Claude Desktop also lists this conversation (perhaps among its archived ones). Delete it in Claude Desktop; AgentKib does not change Desktop's records",
+  "reasonClaudeDesktopSession": "Claude Desktop also has this session. It was not deleted",
   "@reasonClaudeDesktopSession": {
     "description": "Why the computer will not take this now: reason `claude-desktop-session`."
   },
@@ -239,27 +238,27 @@
   "@reasonClaudeOwnerCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `claude-owner-check-unavailable`."
   },
-  "reasonClaudeProtocolViolation": "AgentKib could not follow Claude Code's output and stopped the conversation to stay safe. Claude Code keeps the conversation up to that point (the last messages may be missing). This conversation is read-only in AgentKib; continue it in the Claude Code terminal. If this keeps happening, update AgentKib and report the Claude Code version",
+  "reasonClaudeProtocolViolation": "AgentKib could not read the Claude Code output and stopped the session. Recent messages may be missing",
   "@reasonClaudeProtocolViolation": {
     "description": "Why the computer will not take this now: reason `claude-protocol-violation`."
   },
-  "reasonClaudeUnrequestedTurn": "Claude kept working after the turn AgentKib started had ended (for example a background sub-agent finished). AgentKib only follows turns it starts, so AgentKib stopped the conversation to keep this view consistent with the saved conversation. This conversation is read-only in AgentKib; continue it in the Claude Code terminal",
+  "reasonClaudeUnrequestedTurn": "The session stopped because Claude Code started working outside the requested turn",
   "@reasonClaudeUnrequestedTurn": {
     "description": "Why the computer will not take this now: reason `claude-unrequested-turn`."
   },
-  "reasonCodexCliUnavailable": "Codex CLI was not found. Install it to continue here",
+  "reasonCodexCliUnavailable": "Codex CLI was not found",
   "@reasonCodexCliUnavailable": {
     "description": "Why the computer will not take this now: reason `codex-cli-unavailable`."
   },
-  "reasonCodexCliVersionUnavailable": "The Codex version could not be confirmed. This conversation is view only. Check Codex CLI, then refresh to retry",
+  "reasonCodexCliVersionUnavailable": "The Codex version could not be confirmed",
   "@reasonCodexCliVersionUnavailable": {
     "description": "Why the computer will not take this now: reason `codex-cli-version-unavailable`."
   },
-  "reasonCodexConnectionFailed": "Codex could not be reached. Check the computer running AgentKib and retry",
+  "reasonCodexConnectionFailed": "Could not connect to Codex",
   "@reasonCodexConnectionFailed": {
     "description": "Why the computer will not take this now: reason `codex-connection-failed`."
   },
-  "reasonCodexContextOutsideWorkspace": "The conversation's folder is outside the registered workspace. This conversation is view only. Check the workspace and conversation's folder on the computer running AgentKib",
+  "reasonCodexContextOutsideWorkspace": "The session folder is outside the registered workspace",
   "@reasonCodexContextOutsideWorkspace": {
     "description": "Why the computer will not take this now: reason `codex-context-outside-workspace`."
   },
@@ -271,7 +270,7 @@
   "@reasonCodexOwnerCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `codex-owner-check-unavailable`."
   },
-  "reasonCodexProtocolIncompatible": "The Codex native protocol or conversation snapshot is incompatible. Update the client and retry",
+  "reasonCodexProtocolIncompatible": "The Codex protocol is incompatible with this session snapshot",
   "@reasonCodexProtocolIncompatible": {
     "description": "Why the computer will not take this now: reason `codex-protocol-incompatible`."
   },
@@ -279,23 +278,23 @@
   "@reasonCodexSandboxMismatch": {
     "description": "Why the computer will not take this now: reason `codex-sandbox-mismatch`."
   },
-  "reasonCodexSessionDirectoryMissing": "The conversation's folder no longer exists. This conversation is view only. Restore the folder, then refresh to retry",
+  "reasonCodexSessionDirectoryMissing": "The session folder no longer exists",
   "@reasonCodexSessionDirectoryMissing": {
     "description": "Why the computer will not take this now: reason `codex-session-directory-missing`."
   },
-  "reasonCodexSessionDirectoryNotDirectory": "The conversation's path is not a folder. This conversation is view only. Check that path on the computer running AgentKib",
+  "reasonCodexSessionDirectoryNotDirectory": "The session path is not a folder",
   "@reasonCodexSessionDirectoryNotDirectory": {
     "description": "Why the computer will not take this now: reason `codex-session-directory-not-directory`."
   },
-  "reasonCodexSessionDirectoryUnavailable": "The conversation's folder could not be read. This conversation is view only. Check its permissions on the computer running AgentKib, then retry",
+  "reasonCodexSessionDirectoryUnavailable": "The session folder could not be read",
   "@reasonCodexSessionDirectoryUnavailable": {
     "description": "Why the computer will not take this now: reason `codex-session-directory-unavailable`."
   },
-  "reasonCodexSessionDirectoryUnsafe": "The conversation's folder is the root of the file system or your home folder. This conversation is view only to protect your files. Start a new Codex conversation from a specific project folder",
+  "reasonCodexSessionDirectoryUnsafe": "The session folder is the filesystem root or home folder. This session is read only",
   "@reasonCodexSessionDirectoryUnsafe": {
     "description": "Why the computer will not take this now: reason `codex-session-directory-unsafe`."
   },
-  "reasonCodexSessionDirectoryUnverified": "The conversation's own folder could not be verified. This conversation is view only. Check the conversation in Codex, then refresh to retry",
+  "reasonCodexSessionDirectoryUnverified": "The session folder could not be verified",
   "@reasonCodexSessionDirectoryUnverified": {
     "description": "Why the computer will not take this now: reason `codex-session-directory-unverified`."
   },
@@ -319,23 +318,23 @@
   "@reasonDshAttachmentsUnavailable": {
     "description": "Why the computer will not take this now: reason `dsh-attachments-unavailable`."
   },
-  "reasonDshHandleInNativeUi": "Handle this request in DeepSeek Harness",
+  "reasonDshHandleInNativeUi": "This request is read only",
   "@reasonDshHandleInNativeUi": {
     "description": "Why the computer will not take this now: reason `dsh-handle-in-native-ui`."
   },
-  "reasonFollowerOperationUnverified": "Use Codex for this action",
+  "reasonFollowerOperationUnverified": "The operation could not be verified",
   "@reasonFollowerOperationUnverified": {
     "description": "Why the computer will not take this now: reason `follower-operation-unverified`."
   },
-  "reasonInteractionAnsweredElsewhere": "This request was already handled in DeepSeek Harness",
+  "reasonInteractionAnsweredElsewhere": "This request has already been handled",
   "@reasonInteractionAnsweredElsewhere": {
     "description": "Why the computer will not take this now: reason `interaction-answered-elsewhere`."
   },
-  "reasonNativeEffortUnconfirmed": "The source conversation's reasoning effort could not be confirmed. No branch was created. Set the source conversation's model and reasoning effort in Codex, then refresh to retry",
+  "reasonNativeEffortUnconfirmed": "The source session’s reasoning effort could not be confirmed. No branch was created",
   "@reasonNativeEffortUnconfirmed": {
     "description": "Why the computer will not take this now: reason `native-effort-unconfirmed`."
   },
-  "reasonNativeModelUnconfirmed": "The source conversation's model could not be confirmed. No branch was created. Set the source conversation's model and reasoning effort in Codex, then refresh to retry",
+  "reasonNativeModelUnconfirmed": "The source session’s model could not be confirmed. No branch was created",
   "@reasonNativeModelUnconfirmed": {
     "description": "Why the computer will not take this now: reason `native-model-unconfirmed`."
   },
@@ -355,7 +354,7 @@
   "@reasonRecoveryRequired": {
     "description": "Why the computer will not take this now: reason `recovery-required`."
   },
-  "reasonSessionAlreadyManaged": "This conversation is already available in AgentKib. No additional action is needed",
+  "reasonSessionAlreadyManaged": "AgentKib already controls this session",
   "@reasonSessionAlreadyManaged": {
     "description": "Why the computer will not take this now: reason `session-already-managed`."
   },
@@ -372,18 +371,18 @@
   "antigravityPermissionAcceptEdits": "Accept edits",
   "antigravityPermissionAuto": "Auto",
   "antigravityPermissionPlan": "Plan",
-  "reasonDevinLoginRequired": "Devin CLI is not logged in (Devin Desktop's login is not shared with the CLI). Run devin auth login once on the computer, then send again",
-  "reasonDevinWorkspaceUntrusted": "Devin does not trust this workspace yet. On the computer, run devin once in this folder and choose to trust it, then send again",
-  "reasonDevinCliUnavailable": "Devin CLI was not found on the computer. Install Devin CLI or Devin Desktop to continue",
-  "reasonDevinCliUpdateRequired": "This Devin CLI is too old for AgentKib to run over ACP. Update Devin CLI or Devin Desktop on the computer, then send again",
-  "reasonAntigravityCliUnavailable": "To control Antigravity from AgentKib, install the Antigravity CLI on the computer first; the Antigravity App does not include it. Copy the official install command from Settings › Tools & updates in AgentKib on the computer, then run agy once to sign in",
-  "reasonAntigravityLoginRequired": "Antigravity CLI on the computer is not signed in. Run agy once in a terminal there and sign in, then send again",
-  "reasonAntigravityUsageLimited": "Antigravity hit its usage quota or rate limit, so this turn did not finish. Send again later, or check your quota in Antigravity",
-  "reasonAntigravityRunFailed": "Antigravity could not finish this turn. Try again later, or check Antigravity on the computer for the cause",
-  "reasonDevinRunFailed": "Devin could not finish this turn. Try again later, or run devin on the computer to see why",
+  "reasonDevinLoginRequired": "Devin CLI is signed out",
+  "reasonDevinWorkspaceUntrusted": "Devin has not trusted this workspace",
+  "reasonDevinCliUnavailable": "Devin CLI was not found",
+  "reasonDevinCliUpdateRequired": "This Devin CLI version does not support ACP",
+  "reasonAntigravityCliUnavailable": "Antigravity CLI was not found",
+  "reasonAntigravityLoginRequired": "Antigravity CLI is signed out",
+  "reasonAntigravityUsageLimited": "Antigravity reached a usage or rate limit. The turn did not finish",
+  "reasonAntigravityRunFailed": "Antigravity could not finish this turn",
+  "reasonDevinRunFailed": "Devin could not finish this turn",
   "reasonDevinSessionNotFound": "Devin finished the turn, but the session it saved was not found",
   "reasonDevinRunStopped": "Devin's turn was ended outside AgentKib",
-  "reasonSessionOpenElsewhere": "This conversation is open in Devin Desktop or a terminal on the computer. Close it there, then send from here",
+  "reasonSessionOpenElsewhere": "Another client has this session open",
   "reasonAttachmentsUnsupported": "Devin takes only text from here, without images or files",
   "@reasonSessionBusy": {
     "description": "Why the computer will not take this now: reason `session-busy`."
@@ -392,7 +391,7 @@
   "@reasonSessionCompacting": {
     "description": "Why the computer will not take this now: reason `session-compacting`."
   },
-  "reasonSessionDirectoryMissing": "The conversation's folder no longer exists. This conversation is view only. Restore the folder, then refresh to retry",
+  "reasonSessionDirectoryMissing": "The session folder no longer exists",
   "@reasonSessionDirectoryMissing": {
     "description": "Why the computer will not take this now: reason `session-directory-missing`."
   },
@@ -428,11 +427,11 @@
   "@reasonUnsupportedModel": {
     "description": "Why the computer will not take this now: reason `unsupported-model`."
   },
-  "reasonOpenInOriginalClient": "No execution client was found for this conversation. Open it in the original client (such as Codex or Claude Code), then refresh",
+  "reasonOpenInOriginalClient": "The session’s execution client is disconnected",
   "@reasonOpenInOriginalClient": {
     "description": "Why the computer will not take this now: reason `open-in-original-client`."
   },
-  "reasonUnverifiedInstallation": "The Agent installation or version on the computer running AgentKib could not be verified. Control is disabled. Check the installation in AgentKib on that computer",
+  "reasonUnverifiedInstallation": "The agent installation or version could not be verified",
   "@reasonUnverifiedInstallation": {
     "description": "Why the computer will not take this now: reason `unverified-installation`."
   },
@@ -440,7 +439,7 @@
   "@reasonControlUnsupported": {
     "description": "Why the computer will not take this now: reason `platform-unsupported`, `provider-unsupported`."
   },
-  "reasonCodexCliVersionTooOld": "Your Codex version is too old. Update it to continue here",
+  "reasonCodexCliVersionTooOld": "This Codex version is too old",
   "@reasonCodexCliVersionTooOld": {
     "description": "Why the computer will not take this now: reason `codex-cli-version-too-old`."
   },
@@ -458,7 +457,6 @@
   "pairCode": "Eight-digit pairing code",
   "pair": "Pair",
   "pairHint": "Enter the code shown by AgentKib on your computer",
-  "pendingPair": "Confirm the verification numbers on your computer",
   "online": "Online",
   "offline": "Offline",
   "revoked": "Revoked",
@@ -582,12 +580,6 @@
   "allClearHint": "Approvals and questions from this computer will appear here",
   "welcomeTitle": "Connect your computer",
   "welcomeHint": "Once connected, you can handle the approvals and questions of agents on your computer right here",
-  "welcomeStep1": "Open AgentKib on your computer",
-  "welcomeStep1Hint": "Turn on remote access in its settings to show a QR code",
-  "welcomeStep2": "Scan it with this phone",
-  "welcomeStep2Hint": "The code carries the computer and its address",
-  "welcomeStep3": "Approve on the computer",
-  "welcomeStep3Hint": "Check that both screens show the same numbers, then approve on the computer",
   "scanConnect": "Scan to connect",
   "enterAddress": "Enter address",
   "haveAccount": "Have an account?",
@@ -595,7 +587,6 @@
   "noComputer": "No computer",
   "switchComputerHint": "Inbox and conversations show only the current computer",
   "offlineComputerHint": "Browse the last synced conversations and connect when you open one",
-  "revokedComputerHint": "This device was removed on the computer. Scan again to pair",
   "pairedQuota": "Paired computers {n} / {m} · revoked ones do not count",
   "@pairedQuota": {
     "placeholders": {
@@ -632,7 +623,6 @@
   "scopeSession": "This session",
   "scopePersistent": "Always",
   "scopeOnceHint": "Allows only this request. Similar requests will ask again",
-  "persistentHidden": "“Always” saves a lasting permission on the computer and appears only when the computer allows it",
   "broadenTitle": "Grant more than this request?",
   "broadenHint": "Similar requests will not ask again within this scope",
   "fullRequest": "Full request",
@@ -644,7 +634,6 @@
       }
     }
   },
-  "extendedRequired": "The computer has not allowed handling this approval from the phone",
   "diagnostics": "Diagnostics",
   "diagnosticHint": "The latest 200 events stay in memory. Sharing starts only when you choose Export. Messages, file contents, addresses and credentials are excluded. Account changes clear the log",
   "exportDiagnostics": "Export diagnostics",
@@ -675,7 +664,7 @@
   "managed": "AgentKib controls execution",
   "externalControl": "The original client controls execution",
   "handoffConfirm": "I have ended the current turn, handled approvals and background commands, and closed the original execution client",
-  "releaseHint": "Release this conversation to the original client. Review the execution state before continuing there",
+  "releaseHint": "Control of this session will return to the original client",
   "inspect": "Inspect state",
   "reconcileManaged": "Verify execution state",
   "managedConfirmed": "Execution state verified",
@@ -714,7 +703,6 @@
   "usageLimited": "Usage limit reached",
   "budgetExhausted": "Budget reached",
   "onboardingStart": "Connect your first computer",
-  "prepare": "Open AgentKib on your computer and enable remote access. Keep the computer awake and AgentKib running. Then scan its QR code or enter its address and pairing code",
   "findComputers": "Sign in to find computers",
   "manual": "Enter address manually",
   "independent": "Independent local network connections need no account. The official relay requires sign-in.",
@@ -731,14 +719,10 @@
   "renameComputer": "Rename computer",
   "computerName": "Computer name",
   "invalidComputerName": "Enter a name of 1 to 64 characters",
-  "linkComputer": "Sign in with this account in AgentKib on your computer, then enable remote access. You can also pair directly using a QR code or address",
-  "offlineHint": "The computer may be asleep, AgentKib may be closed, or remote access may be paused. Check it on the computer and refresh",
-  "revokedHint": "Remote access was revoked. Enable it again on the computer before connecting",
   "addressHint": "Use the HTTPS address shown on the computer, or its local HTTP address with a port on the same Wi-Fi",
   "invalidAddress": "Enter a valid computer address without credentials, query parameters, or extra paths",
   "codeHint": "Enter the eight-digit pairing code shown on the computer",
   "nameRequired": "Enter a name so you can identify this phone on the computer",
-  "onboardingPendingHint": "Approve this phone in AgentKib on the computer. This page checks automatically; you can cancel below",
   "scanHint": "Scan the QR code shown in AgentKib remote access on your computer",
   "invalidQr": "This is not an AgentKib computer address. Scan its remote-access QR code or enter the address manually",
   "noFilterResults": "No conversations match these filters. Show all conversations to include archived ones",
@@ -841,7 +825,6 @@
   "previewExpired": "Preview expired. Refresh to reopen",
   "fileChanged": "File changed. Return and reload the list",
   "previewLimited": "The app can't show this file. Open, save or share it instead",
-  "previewHostUpdate": "Update AgentKib on this computer to preview this document",
   "saveFile": "Save file",
   "shareFile": "Share file",
   "largeFile": "This file exceeds the 64 MiB mobile download limit",
@@ -874,7 +857,6 @@
   "filterConversations": "Filter conversations",
   "sessionSettings": "Conversation settings",
   "sessionSettingsHint": "Applies to this conversation only. Defaults come from AgentKib on the computer",
-  "enableOnComputer": "Turn this on in AgentKib on the computer",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
@@ -938,7 +920,6 @@
   "effortHigh": "High",
   "effortXhigh": "Extra high",
   "allAgents": "All agents",
-  "newSessionHint": "Start a new agent conversation on the computer",
   "computer": "Computer",
   "firstMessage": "First message",
   "firstMessageHint": "Optional. Sent once the conversation starts",
@@ -1124,12 +1105,9 @@
   "permSend": "Send and stop",
   "permApprove": "Approvals",
   "permExtended": "Wider approvals",
-  "permExtendedOff": "Approvals can only be allowed once",
   "permFiles": "Files and artifacts",
   "permAttachments": "Attachments",
   "permManage": "Start and take over conversations",
-  "permOffHint": "Turn on in AgentKib on the computer",
-  "permissionsNote": "Permissions are set in AgentKib’s Remote access on the computer; this phone can only show them",
   "allowed": "Allowed",
   "notAllowed": "Not allowed",
   "disconnectHint": "Disconnecting doesn’t stop tasks on the computer. The pairing stays, so you can reconnect any time",
@@ -1146,13 +1124,11 @@
   },
   "lanUnencrypted": "This local connection isn’t encrypted; use it only on a network you trust",
   "pairCodeLabel": "Pairing code",
-  "pairCodeWhere": "The code is below the QR code in Remote access on the computer",
   "deviceNameHint": "The computer lists this phone by this name, so you can recognise and revoke it later",
-  "waitingApproval": "Waiting for the computer",
+  "waitingApproval": "Waiting for approval",
   "verificationDigits": "Verification number",
-  "verifyOnComputer": "Check these numbers on the computer and approve",
   "waitingApprovalProgress": "Waiting for approval…",
-  "mismatchHint": "Numbers don’t match? Cancel pairing and decline on the computer",
+  "mismatchHint": "Numbers don’t match? Cancel pairing",
   "cancelPairing": "Cancel pairing",
   "connectedTo": "Connected to {name}",
   "@connectedTo": {
@@ -1337,14 +1313,12 @@
   "executionModeManaged": "Managed by AgentKib",
   "executionModeResume": "Ready to hand off to AgentKib",
   "noSessionsTitle": "No conversations on this computer yet",
-  "noSessionsHint": "Create one here if allowed, or open a workspace conversation in AgentKib on the computer and refresh",
   "noTitleMatchesHint": "Try another title keyword or clear the search",
   "cameraUnavailableTitle": "Camera unavailable",
   "cameraUnavailableHint": "Allow camera access in system settings, or enter the computer address manually",
   "hostChangedTitle": "Computer disconnected or changed",
   "hostChangedHint": "Return to the conversation list",
   "revokedComputerTitle": "This device's access to this computer has ended",
-  "revokedComputerPair": "Generate a new access code on the computer and pair again",
   "inboxNoRequests": "No items need your attention",
   "inboxCheckedNoRequests": "No pending items found in the checked conversations",
   "inboxStatusUnknown": "Pending status could not be confirmed",
@@ -1379,13 +1353,13 @@
   "cmdClaudeGoal": "Claude Code's /goal keeps working without AgentKib knowing. This message was not sent. Use AgentKib's persistent goal instead.",
   "cmdClaudeRename": "/rename changes only the name in Claude Code, not the one in AgentKib. This message was not sent. Rename the session in AgentKib instead.",
   "cmdClaudeSettings": "/model and /effort with an argument change only the running process, which AgentKib cannot keep. This message was not sent. Change the model or reasoning effort in Next-turn settings.",
-  "cmdClaudeOwnerOnly": "This command can change Claude Code settings or files on this computer, so it only runs from AgentKib on this computer or a terminal. This message was not sent.",
+  "cmdClaudeOwnerOnly": "This device cannot run this command. The message was not sent.",
   "cmdClaudeEffortUnsupported": "Next-turn reasoning effort can be only low, medium, high, xhigh, or max, and only a level the selected model supports. Next-turn settings were not changed; choose a level in Next-turn settings.",
-  "cmdCodexAgentkib": "AgentKib stands in for this Codex command with its own action, which is not available right now. This message was not sent. Wait for the current turn to end, or check this device's permissions on this computer.",
+  "cmdCodexAgentkib": "This action is currently unavailable. The message was not sent.",
   "cmdCodexArguments": "In AgentKib this command takes no argument. This message was not sent. Send it without the argument.",
   "cmdCodexNew": "/new and /clear move the Codex terminal to a new conversation. For an empty context, start a new session in AgentKib; this one is kept. This message was not sent.",
   "cmdCodexReview": "/review takes one branch, tag or commit, such as /review main, or nothing to review the uncommitted changes. This message was not sent.",
-  "cmdCodexTerminal": "This command works only in Codex's terminal interface. This message was not sent.",
+  "cmdCodexTerminal": "This command is unavailable here. The message was not sent.",
   "reviewUncommitted": "Review the uncommitted changes (staged, unstaged and untracked files) without changing anything. Use `git status` and `git diff` (including `git diff --staged`) to see them, read untracked files directly, and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
   "reviewBase": "Review the changes on the current branch against `{base}` without changing anything. Find where the branch diverged with `git merge-base HEAD {base}`, then inspect `git diff <merge base>`, which includes uncommitted changes (read untracked files directly), and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
   "@reviewBase": {
@@ -1481,8 +1455,8 @@
   "deleteConfirm": "Delete permanently",
   "deleteCodexDetail": "The session is deleted in Codex, so Codex Desktop and the terminal no longer show it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
   "deleteClaudeDetail": "The session's transcript is deleted from Claude Code, so claude --resume no longer lists it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
-  "deleteOwnerBusy": "Codex Desktop or Codex in a terminal is using this session. Quit it there, then delete.",
-  "deleteClaudeOwnerBusy": "Claude Code in a terminal is using this session. Quit it, then delete.",
+  "deleteOwnerBusy": "Codex is using this session. It was not deleted.",
+  "deleteClaudeOwnerBusy": "Claude Code is using this session. It was not deleted.",
   "worktreeRunningIn": "Running in git worktree {name}",
   "@worktreeRunningIn": {
     "placeholders": {
@@ -1583,36 +1557,9 @@
       }
     }
   },
-  "handleIn": "Handle this request in {agent}",
-  "@handleIn": {
-    "description": "Shown on a request this phone cannot answer while the agent's own app runs the conversation.",
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
-  "answeredIn": "Already handled in {agent}",
-  "@answeredIn": {
-    "description": "Shown on a request someone already answered in the agent's own app.",
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
   "agentNotConnected": "{agent} isn't connected",
   "@agentNotConnected": {
     "description": "Status when the agent's own app that runs the conversation is not connected to the computer.",
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
-  "openAgentOnComputer": "Open {agent} on the computer to continue",
-  "@openAgentOnComputer": {
-    "description": "What to do when the agent's own app is not connected.",
     "placeholders": {
       "agent": {
         "type": "String"
@@ -1627,14 +1574,6 @@
         "type": "String"
       }
     }
-  },
-  "openInOneOfThem": "Open this conversation in one of them first",
-  "@openInOneOfThem": {
-    "description": "What to do when several copies of the agent's app run."
-  },
-  "startInOneOfThem": "Start the conversation in the one you want; it shows up here",
-  "@startInOneOfThem": {
-    "description": "What to do when several copies of the agent's app run and a new conversation is requested."
   },
   "agentViewOnly": "This {agent} profile can only be viewed",
   "@agentViewOnly": {
@@ -1683,7 +1622,6 @@
   "cannotOpenFile": "No app on this phone could open this file",
   "fileNotFoundOnComputer": "This file isn't on the computer, or it can't be previewed from this device",
   "filesNotAllowed": "This computer doesn't let this device read its files",
-  "fileLinksHostUpdate": "Update AgentKib on the computer to open files from replies",
   "pairAgain": "Pair again",
   "showArchived": "Show archived conversations",
   "showActive": "Show conversations",
@@ -1734,9 +1672,6 @@
   "reviewFailed": "Failed",
   "reviewCancelled": "Cancelled",
   "reviewEnded": "Ended",
-  "reviewUnknown": "Reading status could not be confirmed",
-  "reviewUnsupported": "Upgrade this computer to sync unread results",
-  "reviewFallback": "Read status is tracked by AgentKib; reading in the native app cannot be synchronized",
   "reviewStale": "Reading state is being refreshed",
   "reviewViewResult": "View result",
   "relayUsageTitle": "Monthly relay data",
@@ -1750,7 +1685,7 @@
   "officialAccountRequired": "Sign in to use the official relay",
   "officialAccountHint": "Use the same account as this computer. Its eight-digit pairing code and approval are still required.",
   "accountMismatch": "Sign in with the account that owns this computer.",
-  "accountServiceUpdate": "Update this computer and its account service to use secure account sign-in.",
+  "accountServiceUpdate": "This account service does not support secure sign-in.",
   "@relayUsageReset": {"placeholders": {"date": {"type": "String"}}},
   "@relayUsageAmounts": {"placeholders": {"used": {"type": "String"}, "limit": {"type": "String"}}},
   "@relayUsageRemaining": {"placeholders": {"amount": {"type": "String"}}},
@@ -1878,25 +1813,9 @@
   "@projectAgentPausedUndelivered": {
     "description": "Paused over an undelivered report."
   },
-  "projectAgentUnavailable": "This conversation cannot be a Project Agent. AgentKib must run it, or its terminal must be connected.",
-  "@projectAgentUnavailable": {
-    "description": "A conversation that cannot lead."
-  },
-  "projectAgentNotAllowed": "This device cannot set up a Project Agent. Use a device with full access, or the computer.",
-  "@projectAgentNotAllowed": {
-    "description": "A device without the access to set one up."
-  },
   "projectAgentFailed": "Couldn't do that. Try again.",
   "@projectAgentFailed": {
     "description": "A Project Agent request failed."
-  },
-  "projectAgentLan": "Project Agents are not available over a local network direct connection. Use the computer, or connect through the public relay.",
-  "@projectAgentLan": {
-    "description": "The Project Agent page over a local network connection, which the computer refuses."
-  },
-  "projectAgentHostUpdate": "Update AgentKib on the computer to use Project Agents.",
-  "@projectAgentHostUpdate": {
-    "description": "The Project Agent page on a computer whose AgentKib predates Project Agents."
   },
   "delegationPaused": "Delegation paused",
   "@delegationPaused": {
@@ -2012,8 +1931,6 @@
   },
   "requestExpired": "Request expired",
   "secretAnswer": "Secret answer",
-  "approvalReadOnly": "This device can view this request. Approval is unavailable here.",
-  "questionReadOnly": "This device can view the questions. Answering is unavailable here.",
   "riskHigh": "High risk",
   "riskFileModification": "File changes",
   "riskLow": "Low risk",
@@ -2028,5 +1945,20 @@
   "riskReadOnly": "Reads files",
   "riskTest": "Runs tests",
   "riskStaticCheck": "Runs a static check",
-  "riskQuestion": "Asks a question"
+  "riskQuestion": "Asks a question",
+  "home": "Home",
+  "quickStart": "Quick start",
+  "recentSessions": "Recent",
+  "homeCoveragePartial": "Incomplete catalog",
+  "homeCoverageStale": "Sync pending",
+  "homeCoverageDetails": "Task coverage",
+  "homeSourceNotScanned": "Source not scanned yet",
+  "homeSourceRefreshing": "Source is refreshing",
+  "homeSourceClassifying": "Tasks are still being classified",
+  "homeSourceUnavailable": "Source unavailable",
+  "homeSourcePartial": "Some records are unavailable",
+  "homeSourceIndexDisabled": "Index disabled",
+  "homeSourceUnknown": "Coverage unconfirmed",
+  "homeSourceReadStateStale": "Unread status not up to date",
+  "homeMoreTasks": "Show more tasks"
 }

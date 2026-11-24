@@ -153,7 +153,7 @@ Future<void> openFileReference(
     if (context.mounted) {
       tell(
         error.statusCode == 404 && error.code == 'not_found'
-            ? s.fileLinksHostUpdate
+            ? s.contentUnavailable
             : s.errorText(error),
       );
     }

@@ -364,8 +364,9 @@ void main() {
       );
       expect(
         find.text('This host does not support this operation'),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.text('Read only'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
       expect(find.text('Native tab bar'), findsNothing);
     });

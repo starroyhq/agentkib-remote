@@ -84,7 +84,7 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     if (client == null) return;
     final supportsControl = client.supportsControl;
     final experimental = host.access?.experimentalEnabled == true;
-    // access 级门控：没有远程控制或未开启实验功能时所有项禁用并给出原因。
+    // access 级门控：没有远程控制或未开启实验功能时所有项禁用。
     final readOnly = !supportsControl || !experimental;
     var features = const <String, FeatureAvailability>{};
     if (!readOnly) {
@@ -100,20 +100,6 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     }
     if (!mounted) return;
 
-    String? reasonFor(String action) {
-      if (readOnly) return supportsControl ? s.enableOnComputer : s.readOnly;
-      final raw = features[action]?.reason;
-      if (action == 'delete' && raw == 'codex-owner-busy') {
-        return s.deleteOwnerBusy;
-      }
-      if (action == 'delete' &&
-          (raw == 'claude-owner-busy' ||
-              raw == 'claude-background-session-running')) {
-        return s.deleteClaudeOwnerBusy;
-      }
-      return raw == null ? null : s.unsupported;
-    }
-
     bool enabled(String action) =>
         !readOnly && features[action]?.available == true;
 
@@ -127,7 +113,6 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
         label: s.rename,
         icon: Icons.edit_outlined,
         enabled: enabled('rename'),
-        reason: reasonFor('rename'),
       ),
       if (hasArchive)
         PopoverMenuItem(
@@ -138,7 +123,6 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
               ? Icons.unarchive_outlined
               : Icons.archive_outlined,
           enabled: enabled(archiveAction),
-          reason: reasonFor(archiveAction),
         ),
     ];
     final destructive = <PopoverMenuItem<String>>[
@@ -150,7 +134,6 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           icon: Icons.delete_outline,
           destructive: true,
           enabled: enabled('delete'),
-          reason: reasonFor('delete'),
         ),
     ];
     final choice = await showPopoverMenu<String>(

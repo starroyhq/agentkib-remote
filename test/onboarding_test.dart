@@ -293,7 +293,10 @@ void main() {
       await tester.pumpAndSettle();
       await host.refresh();
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        ComputersScreen.path,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -317,7 +320,10 @@ void main() {
       client.cancelled!.complete(Access.fromJson({'status': 'unpaired'}));
       await tester.pumpAndSettle();
       expect(host.current, isNull);
-      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        ComputersScreen.path,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -336,7 +342,10 @@ void main() {
       expect(router.routeInformationProvider.value.uri.path, '/account');
       router.go(ComputersScreen.path);
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        ComputersScreen.path,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -365,7 +374,10 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
       await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        ComputersScreen.path,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -382,7 +394,10 @@ void main() {
     await host.refresh();
     await tester.pumpAndSettle();
     expect(host.current?.address, 'https://other.example.test');
-    expect(router.routeInformationProvider.value.uri.path, ComputersScreen.path);
+    expect(
+      router.routeInformationProvider.value.uri.path,
+      ComputersScreen.path,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -410,9 +425,7 @@ void main() {
     },
   );
 
-  testWidgets('account without computers explains desktop setup', (
-    tester,
-  ) async {
+  testWidgets('account without computers offers phone pairing', (tester) async {
     final account = _Account()
       ..profile = const AccountProfile(
         id: 'synthetic',
@@ -426,10 +439,8 @@ void main() {
       find.text(lookupAppLocalizations(const Locale('en')).noAccountDevices),
       findsOneWidget,
     );
-    expect(
-      find.text(lookupAppLocalizations(const Locale('en')).linkComputer),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('onboarding-scan')), findsOneWidget);
+    expect(find.textContaining('on the computer'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -543,7 +554,6 @@ void main() {
       await host.refresh();
       await tester.pumpAndSettle();
       expect(find.text(o.noSessionsTitle), findsOneWidget);
-      expect(find.text(o.noSessionsHint), findsOneWidget);
       expect(
         find.byKey(const ValueKey('catalog-empty-refresh')),
         findsOneWidget,

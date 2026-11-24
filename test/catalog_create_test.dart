@@ -230,7 +230,7 @@ void main() {
   );
 
   testWidgets(
-    'a DeepSeek Harness conversation starts in the one running, and says why not',
+    'DeepSeek Harness creation stays disabled while the host cannot select a runtime',
     (tester) async {
       final client = await _openCreateSheet(tester);
       client.dshOptions = {
@@ -239,13 +239,7 @@ void main() {
       };
       await tester.tap(find.text('DeepSeek Harness'));
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'More than one DeepSeek Harness is running\n'
-          'Start the conversation in the one you want; it shows up here',
-        ),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Start the conversation in'), findsNothing);
       // Nothing to choose beyond the workspace.
       expect(find.byKey(const ValueKey('create-advanced')), findsNothing);
       expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
@@ -313,19 +307,13 @@ void main() {
   );
 
   testWidgets(
-    'a DeepSeek Harness AgentKib could not start says why, not its code',
+    'a failed DeepSeek Harness start keeps the create action disabled',
     (tester) async {
       final client = await _openCreateSheet(tester);
       client.dshOptions = {'available': false, 'reason': 'dsh-start-failed'};
       await tester.tap(find.text('DeepSeek Harness'));
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'DeepSeek Harness could not start in the background. Try again '
-          'shortly, or open DeepSeek Harness on the computer to continue',
-        ),
-        findsOneWidget,
-      );
+      expect(find.textContaining('open DeepSeek Harness'), findsNothing);
       expect(find.text('dsh-start-failed'), findsNothing);
       expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
       expect(tester.takeException(), isNull);

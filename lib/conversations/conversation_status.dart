@@ -458,7 +458,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         live == null || live.status == 'idle'
             ? null
             : (StatusTone.running, s.running, context0, null, usageTap),
-      // The host says why, and what to do, when it can.
+      // The host reports why this session cannot receive messages.
       _ when hostReason != null => (
         StatusTone.neutral,
         hostReason.$1,
@@ -478,21 +478,17 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     };
   }
 
-  /// Why the conversation cannot take messages now, and what to do about it.
+  /// Why the conversation cannot take messages now.
   static (String, String?)? _hostReason(
     AppLocalizations s,
     String agent,
     String? reason,
   ) => switch (reason) {
-    'dsh-runtime-offline' => (
-      s.agentNotConnected(agent),
-      s.openAgentOnComputer(agent),
-    ),
-    'dsh-runtime-ambiguous' => (s.agentAmbiguous(agent), s.openInOneOfThem),
+    'dsh-runtime-offline' => (s.agentNotConnected(agent), null),
+    'dsh-runtime-ambiguous' => (s.agentAmbiguous(agent), null),
     'dsh-session-controller-unavailable' => (s.agentViewOnly(agent), null),
     // AgentKib would start DeepSeek Harness itself, but not this version.
     'dsh-version-unsupported' => (s.dshVersionUnsupported, null),
-    // Any other reason the computer explains says what happened and what to do.
     _ => switch (s.hostReasonText(reason)) {
       final text? => (text, null),
       null => null,

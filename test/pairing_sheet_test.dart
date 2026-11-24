@@ -133,14 +133,18 @@ void main() {
     await tapSheetAction(tester, 'pair-submit');
     await tester.pumpAndSettle();
     expect(clients.single.pairedName, 'Test phone');
-    expect(find.text('Waiting for the computer'), findsOneWidget);
+    expect(find.text('Waiting for approval'), findsOneWidget);
+    expect(
+      find.text('Check these numbers on the computer and approve'),
+      findsNothing,
+    );
     expect(find.text('47 20 81'), findsOneWidget);
     expect(find.text('192.168.1.24 · Test phone'), findsOneWidget);
 
     clients.single.identity = approvedAccess();
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
-    expect(find.text('Waiting for the computer'), findsNothing);
+    expect(find.text('Waiting for approval'), findsNothing);
     expect(router.routeInformationProvider.value.uri.path, '/inbox');
     expect(find.text('Connected to 192.168.1.24'), findsOneWidget);
     expect(host.access?.approved, isTrue);

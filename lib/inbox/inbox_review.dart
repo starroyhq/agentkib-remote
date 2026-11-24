@@ -4,11 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../conversations/read_state_repository.dart';
 import '../core/strings.dart';
-import '../ui/app_theme.dart';
 import '../ui/group.dart';
 import '../ui/session_row.dart';
 import '../ui/status_tag.dart';
-import '../ui/tokens.dart';
 
 String resultLabel(AppLocalizations s, ConversationReadState state) =>
     state.firstUnread?['type'] == 'threadStart'
@@ -35,7 +33,6 @@ class InboxReview extends StatelessWidget {
     final sessions = repository.unreadSessions
         .where((session) => !running.contains(session.id))
         .toList();
-    final colors = AppColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -78,27 +75,6 @@ class InboxReview extends StatelessWidget {
             ],
           ),
         ],
-        if (repository.hasUnsupported ||
-            repository.hasUnconfirmed ||
-            repository.hasFallback)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(
-              repository.hasUnsupported
-                  ? s.reviewUnsupported
-                  : repository.hasUnconfirmed
-                  ? s.reviewUnknown
-                  : s.reviewFallback,
-              key: ValueKey(
-                repository.hasUnsupported
-                    ? 'review-unsupported'
-                    : repository.hasUnconfirmed
-                    ? 'review-unknown'
-                    : 'review-fallback',
-              ),
-              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-            ),
-          ),
       ],
     );
   }

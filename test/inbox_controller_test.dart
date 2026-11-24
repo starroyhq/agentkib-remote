@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/sheet_actions.dart';
 
 /// A catalog row; [pending] null leaves the mark out, as current computers do.
 Map<String, Object?> _session(
@@ -690,7 +691,7 @@ void main() {
     expect(find.text('Which navigation style?'), findsNothing);
     expect(find.text('All caught up'), findsNothing);
     expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
-    expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-unsupported')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1410,15 +1411,16 @@ void main() {
     expect(host.pending, isEmpty);
   });
 
-  testWidgets('without extended approval only plain decisions are offered', (
+  testWidgets('native decisions stay disabled without the extended grant', (
     tester,
   ) async {
     await _mount(tester, extended: false);
-    // Native options need the computer's grant; the card offers nothing to
-    // send and the sheet says why.
-    expect(find.text('Allow once'), findsNothing);
+    final allow = find.widgetWithText(FilledButton, 'Allow once');
+    expect(tester.widget<FilledButton>(allow).onPressed, isNull);
     await tester.tap(find.text('Details').first);
     await tester.pumpAndSettle();
+    expect(sheetActionEnabled(tester, 'approval-allow'), isFalse);
+    expect(sheetActionEnabled(tester, 'approval-deny'), isFalse);
     expect(
       find.descendant(
         of: find.byType(AppSheetPage),
@@ -1426,7 +1428,7 @@ void main() {
           'The computer has not allowed handling this approval from the phone',
         ),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(tester.takeException(), isNull);
   });
@@ -1491,6 +1493,8 @@ void main() {
         find.text('No pending items found in the checked conversations'),
         findsOneWidget,
       );
+      await tester.tap(find.byKey(const ValueKey('inbox-unreported')));
+      await tester.pumpAndSettle();
       expect(
         find.text(
           'This computer does not report all pending items. '
@@ -1722,10 +1726,7 @@ void main() {
         expect(inbox.unreported, isFalse);
         expect(client.sessionLiveReads, isEmpty);
         expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
-        expect(
-          find.byKey(const ValueKey('review-unsupported')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const ValueKey('review-unsupported')), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1826,7 +1827,7 @@ void main() {
     expect(client.sessionLiveReads, isEmpty);
     expect(find.text('All caught up'), findsNothing);
     expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
-    expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-unsupported')), findsNothing);
     expect(find.text('No items need your attention'), findsOneWidget);
     expect(find.byKey(const ValueKey('inbox-unreported')), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1896,12 +1897,13 @@ void main() {
             ValueKey(failed ? 'inbox-check-unconfirmed' : 'inbox-status'),
           );
           expect(summary, findsOneWidget);
-          await tester.ensureVisible(summary);
-          await tester.pumpAndSettle();
+          // The coverage action now sits beside the selected computer.
           expect(
             find.byKey(const ValueKey('inbox-unreported')),
             findsOneWidget,
           );
+          await tester.ensureVisible(summary);
+          await tester.pumpAndSettle();
           expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
           expect(
             find.byKey(const ValueKey('inbox-refresh')),

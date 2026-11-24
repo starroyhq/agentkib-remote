@@ -679,11 +679,9 @@ class _ComputersSection extends StatelessWidget {
                       ? s.online
                       : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
-                  hint: device.revoked
-                      ? s.revokedComputerHint
-                      : device.online
-                      ? null
-                      : s.offlineComputerHint,
+                  hint: !device.revoked && !device.online
+                      ? s.offlineComputerHint
+                      : null,
                   trailing: device.revoked || onRevoke == null
                       ? null
                       : Builder(
@@ -751,8 +749,7 @@ class _ComputersSection extends StatelessWidget {
                           SettingsRow(
                             key: const ValueKey('account-no-computer'),
                             icon: Icons.computer,
-                            label: s.noComputer,
-                            subtitle: s.linkComputer,
+                            label: s.connectNewComputer,
                             onTap: onConnectNew,
                           ),
                         ]

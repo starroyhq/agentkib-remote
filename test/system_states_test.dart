@@ -10,12 +10,12 @@ import 'support/ui_harness.dart';
 
 /// The empty states of flow 16.4 and the revoked computer of 16.5, as
 /// (title, message) pairs.
-List<(String, String)> _emptyStates(AppLocalizations s) => [
-  (s.noSessionsTitle, s.noSessionsHint),
+List<(String, String?)> _emptyStates(AppLocalizations s) => [
+  (s.noSessionsTitle, null),
   (s.noTitleMatches, s.noTitleMatchesHint),
   (s.allClear, s.allClearHint),
   (s.cameraUnavailableTitle, s.cameraUnavailableHint),
-  (s.revokedComputerTitle, s.revokedComputerPair),
+  (s.revokedComputerTitle, null),
 ];
 
 void main() {
@@ -45,7 +45,7 @@ void main() {
           textScale: 1.8,
         );
         expect(find.text(title), findsOneWidget);
-        expect(find.text(message), findsOneWidget);
+        if (message != null) expect(find.text(message), findsOneWidget);
         expect(find.text(s.refresh), findsOneWidget);
         expect(tester.takeException(), isNull);
       });

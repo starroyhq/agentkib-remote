@@ -31,7 +31,6 @@ import '../ui/turn_cards.dart';
 import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
 import 'chat_composer.dart';
-import 'composer_strings.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'delegation.dart';
@@ -789,14 +788,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   /// The "+" menu: a file, a photo or a new one from the camera, workspace
   /// resources and a history reference. What the computer has not granted
-  /// stays in the menu, disabled with the reason.
+  /// stays disabled in the menu.
   Future<void> _add(BuildContext anchor) async {
-    final s = context.strings, device = controller.host.access?.device;
-    final uploadReason = device?.attachments != true
-        ? s.enableOnComputer
-        : controller.capabilities?.allows('attachments') != true
-        ? s.unsupported
-        : null;
+    final s = context.strings;
     final upload = controller.valid && controller.canUpload;
     final resources = controller.capabilities?.allows('resources') == true;
     final history = controller.host.access?.historySearch == true;
@@ -813,7 +807,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.pickFile,
             icon: Icons.insert_drive_file_outlined,
             enabled: upload,
-            reason: uploadReason,
           ),
           PopoverMenuItem(
             id: 'add-photo',
@@ -821,7 +814,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.photo,
             icon: Icons.image_outlined,
             enabled: upload,
-            reason: uploadReason,
           ),
           PopoverMenuItem(
             id: 'add-camera',
@@ -829,7 +821,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.takePhoto,
             icon: Icons.photo_camera_outlined,
             enabled: upload,
-            reason: uploadReason,
           ),
         ],
         [
@@ -839,7 +830,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.workspaceResources,
             icon: Icons.account_tree_outlined,
             enabled: resources && controller.canControl,
-            reason: resources ? null : s.unsupported,
           ),
           PopoverMenuItem(
             id: 'add-history',
@@ -847,7 +837,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.referenceHistory,
             icon: Icons.history,
             enabled: history && controller.valid,
-            reason: history ? null : s.enableOnComputer,
           ),
         ],
       ],
@@ -1132,7 +1121,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               const Expanded(child: HostChangedState())
             else
               Expanded(
-                child: _floatingConversation(context, live, composerBottom),
+                child: _floatingConversation(
+                  context,
+                  live,
+                  composerBottom,
+                  readOnly: readOnly,
+                ),
               ),
           ],
         ),
@@ -1170,8 +1164,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Widget _floatingConversation(
     BuildContext context,
     LiveState? live,
-    double composerBottom,
-  ) {
+    double composerBottom, {
+    required bool readOnly,
+  }) {
     final s = context.strings;
     _scheduleFooterMeasure();
     return LayoutBuilder(
@@ -1291,23 +1286,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                 _floatingControlGutter,
                                 composerBottom,
                               ),
-                              // A conversation that cannot be written to says why in the
-                              // composer's place.
-                              child: switch (controller.composerAvailability) {
-                                ComposerAvailability.readOnlyProtocol ||
-                                ComposerAvailability.readOnlyHost ||
-                                ComposerAvailability.readOnlyPermission =>
-                                  SafeArea(
-                                    top: false,
-                                    child: ComposerNotice(
-                                      s.composerStatus(
-                                        controller.composerAvailability,
-                                      ),
-                                      key: const ValueKey('composer-read-only'),
-                                    ),
-                                  ),
-                                _ => _composer(context),
-                              },
+                              child: SafeArea(
+                                top: false,
+                                bottom: readOnly,
+                                child: KeyedSubtree(
+                                  key: readOnly
+                                      ? const ValueKey('composer-read-only')
+                                      : null,
+                                  child: _composer(context, readOnly: readOnly),
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -1820,13 +1808,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
-  Widget _composer(BuildContext context) {
+  Widget _composer(BuildContext context, {bool readOnly = false}) {
     final s = context.strings;
+    final enabled = !readOnly && controller.valid && !controller.acting;
     final alternatives = [
       for (final op in ['steer', 'queue-add'])
         if (controller.capabilities?.features.containsKey(op) == true) op,
     ];
     final sendable =
+        !readOnly &&
         controller.uploadCancellation == null &&
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
@@ -1852,17 +1842,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final composerWidget = ChatComposer(
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
-      onPlanOff: plan.available ? () => unawaited(_setPlan(false)) : null,
+      onPlanOff: !readOnly && plan.available
+          ? () => unawaited(_setPlan(false))
+          : null,
       text: composer,
       hint: s.composerHint,
-      enabled: controller.valid && !controller.acting,
+      enabled: enabled,
       attachments: [
         for (final item in controller.attachments)
           uploadedAttachment(
             s,
             item,
             compressed: controller.compressedAttachmentIds.contains(item.id),
-            onRemove: controller.acting
+            onRemove: readOnly || controller.acting
                 ? null
                 : () =>
                       perform(context, () => controller.removeAttachment(item)),
@@ -1872,7 +1864,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.reference,
             detail: item.recordId,
             icon: Icons.format_quote_outlined,
-            onRemove: controller.acting
+            onRemove: readOnly || controller.acting
                 ? null
                 : () => controller.removeReference(item),
           ),
@@ -1880,7 +1872,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ComposerAttachment(
             label: s.resources,
             icon: Icons.account_tree_outlined,
-            onRemove: controller.acting
+            onRemove: readOnly || controller.acting
                 ? null
                 : () => controller.toggleResource(id),
           ),
@@ -1890,11 +1882,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       model: controller.capabilities?.features.containsKey('settings') == true
           ? _modelLabel(context)
           : null,
-      onModel: controller.valid && !controller.loading
+      onModel: !readOnly && controller.valid && !controller.loading
           ? () => controls.openSettings(context, preserveEditorFocus: true)
           : null,
       showStop: showStop,
-      onStop: controller.canStop ? _stop : null,
+      onStop: !readOnly && controller.canStop ? _stop : null,
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
       onSendLongPress: sendable
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
@@ -1904,7 +1896,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
     // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
     final agent = controller.session.agent;
-    final enabled = controller.valid && !controller.acting;
     final draft = composer.text;
     final commands = controller.capabilities?.commands;
     // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。

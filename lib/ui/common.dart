@@ -174,14 +174,14 @@ class EmptyState extends StatelessWidget {
     super.key,
     required this.icon,
     this.title,
-    required this.message,
+    this.message,
     this.action,
   });
   final IconData icon;
 
   /// A short heading; without it [message] is the only line.
   final String? title;
-  final String message;
+  final String? message;
 
   /// One way on, usually a glass button.
   final Widget? action;
@@ -217,21 +217,22 @@ class EmptyState extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              if (message != null) const SizedBox(height: 8),
             ],
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: title == null
-                  ? AppText.rowTitle.copyWith(
-                      fontWeight: FontWeight.w400,
-                      color: colors.textPrimary,
-                    )
-                  : AppText.rowSubtitle.copyWith(
-                      height: 1.45,
-                      color: colors.textSecondary,
-                    ),
-            ),
+            if (message case final text?)
+              Text(
+                text,
+                textAlign: TextAlign.center,
+                style: title == null
+                    ? AppText.rowTitle.copyWith(
+                        fontWeight: FontWeight.w400,
+                        color: colors.textPrimary,
+                      )
+                    : AppText.rowSubtitle.copyWith(
+                        height: 1.45,
+                        color: colors.textSecondary,
+                      ),
+              ),
             if (action != null) ...[const SizedBox(height: 20), action!],
           ],
         ),

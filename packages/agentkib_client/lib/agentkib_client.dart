@@ -14,4 +14,5 @@ export 'src/message_text.dart';
 export 'src/storage.dart';
 export 'src/subagents.dart';
 export 'src/sse.dart';
+export 'src/task_summary.dart';
 export 'src/direct_transport.dart';
