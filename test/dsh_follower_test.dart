@@ -107,12 +107,12 @@ void main() {
   }
 
   testWidgets(
-    'a connected DeepSeek Harness says where it runs and its host decides the controls',
+    'a connected DeepSeek Harness keeps host controls without a steady status row',
     (tester) async {
       await open(tester, _live('liveIdle'));
       expect(
         find.text('Running in DeepSeek Harness · Connected'),
-        findsOneWidget,
+        findsNothing,
       );
       // Following is not being held elsewhere.
       expect(find.textContaining('In use in'), findsNothing);

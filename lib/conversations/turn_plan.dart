@@ -13,9 +13,7 @@ import 'conversation_controller.dart';
 TurnPlanProgress? turnPlanFor(ConversationController controller) {
   final live = controller.live;
   if (!controller.valid ||
-      !controller.connected ||
-      controller.suspended ||
-      controller.client.routeState == ConnectionRouteState.recovering ||
+      controller.connectionRestoring ||
       live == null ||
       live.sessionId != controller.session.id) {
     return null;

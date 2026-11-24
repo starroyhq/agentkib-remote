@@ -50,6 +50,15 @@ class HostConnection {
   final HostTransport transport;
   final Uri origin;
   bool get isLan => transport == HostTransport.lanHttp;
+  bool get isOfficialRelay => !isLan && isOfficialRelayOrigin(baseUri);
+
+  static bool isOfficialRelayOrigin(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.port == 443 &&
+      RegExp(
+        r'^[a-f0-9]{32}\.control\.remote\.agentkib\.com$',
+      ).hasMatch(uri.host);
+
   String get storageKey => '${baseUri.origin}|${origin.origin}';
   Uri endpoint(String path, [Map<String, String>? query]) {
     if (path.startsWith('/') ||

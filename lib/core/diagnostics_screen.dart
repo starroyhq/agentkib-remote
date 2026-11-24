@@ -154,10 +154,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       body: ListenableBuilder(
         listenable: log,
         builder: (context, _) {
-          final events = (log.snapshot()['events'] as List)
+          final latestEvents = (log.snapshot()['events'] as List)
               .cast<Map<String, dynamic>>()
-              .reversed
-              .take(_visibleEventLimit);
+              .reversed;
+          final events = latestEvents.take(_visibleEventLimit);
+          final connectionErrors = latestEvents
+              .where(_isConnectionError)
+              .take(4);
           return ListView(
             padding: const EdgeInsets.fromLTRB(
               AppSpace.gutter,
@@ -208,6 +211,18 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 ),
               ),
               const SizedBox(height: AppSpace.section),
+              if (connectionErrors.isNotEmpty) ...[
+                AppGroup(
+                  key: const Key('diagnostics-connection-errors'),
+                  header: s.diagnosticConnectionErrors,
+                  separatorIndent: SettingsRow.textInset,
+                  children: [
+                    for (final event in connectionErrors)
+                      _connectionError(event),
+                  ],
+                ),
+                const SizedBox(height: AppSpace.section),
+              ],
               AppGroup(
                 header: s.buildInformation,
                 children: [
@@ -270,6 +285,43 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
           );
         },
       ),
+    );
+  }
+
+  static bool _isConnectionError(Map<String, dynamic> event) {
+    if (event['code'] is! String) return false;
+    if (event['kind'] == 'connection') {
+      return (event['state'] == DiagnosticConnectionState.disconnected.name ||
+              event['state'] == DiagnosticConnectionState.unavailable.name) &&
+          event['code'] != DiagnosticDisconnectReason.routeChanged.code &&
+          event['code'] !=
+              DiagnosticDisconnectReason.taskSummaryScopeChanged.code;
+    }
+    return event['kind'] == 'error' &&
+        (event['source'] == DiagnosticErrorSource.host.name ||
+            event['source'] == DiagnosticErrorSource.conversation.name) &&
+        event['category'] != DiagnosticErrorCategory.cancelled.name &&
+        event['category'] != DiagnosticErrorCategory.storage.name;
+  }
+
+  Widget _connectionError(Map<String, dynamic> event) {
+    final s = context.strings;
+    final lines = [
+      ?_clock(event['at']),
+      if (event['phase'] case final String phase)
+        s.diagnosticStreamPhase(phase),
+      if (event['wasReady'] case final bool ready)
+        ready ? s.diagnosticStreamWasReady : s.diagnosticStreamNotReady,
+      if (event['httpStatus'] case final int status) 'HTTP $status',
+      if (event['transportCategory'] case final String category)
+        s.diagnosticStreamTransport(category),
+      if (event['retryDelayMs'] case final int delay)
+        s.diagnosticStreamRetry(delay),
+    ];
+    return SettingsRow(
+      icon: Icons.link_off,
+      label: event['code'] as String,
+      subtitle: lines.isEmpty ? null : lines.join(' · '),
     );
   }
 

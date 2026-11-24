@@ -4,21 +4,25 @@ import '../core/strings.dart';
 import 'app_theme.dart';
 import 'tokens.dart';
 
-/// Operations whose outcome is unknown. Nothing is sent again until the
-/// person checks the receipts with [onVerify]. The texts default to the
-/// generic pending-operation notice.
+/// Operations whose outcome is unknown. Hosts that check receipts
+/// automatically use the passive card. The other form offers [onVerify].
 class VerifyCard extends StatelessWidget {
   const VerifyCard({
     super.key,
     this.title,
     this.message,
     required this.onVerify,
-  });
+  }) : _showAction = true;
+
+  const VerifyCard.passive({super.key, this.title, this.message})
+    : onVerify = null,
+      _showAction = false;
   final String? title, message;
 
   /// Checks the receipts. Null while that is not possible, for example while
   /// another operation is in flight.
   final VoidCallback? onVerify;
+  final bool _showAction;
 
   @override
   Widget build(BuildContext context) {
@@ -50,10 +54,9 @@ class VerifyCard extends StatelessWidget {
         ),
       ],
     );
-    final button = OutlinedButton(
-      onPressed: onVerify,
-      child: Text(s.reconcile),
-    );
+    final button = _showAction
+        ? OutlinedButton(onPressed: onVerify, child: Text(s.reconcile))
+        : null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -68,10 +71,13 @@ class VerifyCard extends StatelessWidget {
                 icon,
                 const SizedBox(width: 12),
                 Expanded(child: texts),
-                if (!stacked) ...[const SizedBox(width: 12), button],
+                if (button != null && !stacked) ...[
+                  const SizedBox(width: 12),
+                  button,
+                ],
               ],
             );
-            if (!stacked) return top;
+            if (!stacked || button == null) return top;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

@@ -175,6 +175,22 @@ void main() {
     // 不封顶的话第 6 次要等 640ms。
     expect(gaps.last, lessThan(const Duration(milliseconds: 400)));
     expect(reasons(), List.filled(6, 'stream_limit'));
+    final details = [
+      for (final update in updates) ?update.event.streamDisconnect,
+    ];
+    expect(details.map((detail) => detail.httpStatus), everyElement(429));
+    expect(
+      details.map((detail) => detail.phase),
+      everyElement(StreamDisconnectPhase.headers),
+    );
+    expect(details.map((detail) => detail.retryDelayMs), [
+      20,
+      40,
+      80,
+      80,
+      80,
+      80,
+    ]);
     expect(
       updates
           .where((u) => u.event.type == 'disconnected')

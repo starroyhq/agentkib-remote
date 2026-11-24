@@ -174,6 +174,127 @@ void main() {
     },
   );
 
+  test('only known connection codes and timestamps are retained', () {
+    const secret = 'connection_failed/private.example?token=hidden';
+    final log = AppDiagnostics(now: () => DateTime.utc(2026, 11, 24, 8, 42));
+    addTearDown(log.dispose);
+    log
+      ..recordConnection(
+        hostKey: secret,
+        sessionKey: secret,
+        state: DiagnosticConnectionState.disconnected,
+        reason: DiagnosticDisconnectReason.fromWire('stream_connect_timeout'),
+      )
+      ..recordError(
+        TimeoutException('request_timeout'),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException('outcome_unknown', requestId: secret),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException('send_unavailable'),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException(secret),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      );
+    expect(events(log).map((event) => event['code']), [
+      'stream_connect_timeout',
+      'request_timeout',
+      'outcome_unknown',
+      'send_unavailable',
+      null,
+    ]);
+    expect(events(log).first['at'], '2026-11-24T08:42:00.000Z');
+    expect(events(log).first['reason'], 'connectTimeout');
+    expect(events(log)[2]['category'], 'outcomeUnknown');
+    expect(log.exportJson(), isNot(contains(secret)));
+    expect(log.exportJson(), isNot(contains('requestId')));
+  });
+
+  test('stream disconnect details only retain typed, bounded facts', () {
+    const secret = 'https://private.example/sse?credential=hidden';
+    final log = AppDiagnostics(now: () => DateTime.utc(2026, 11, 24, 8, 42));
+    addTearDown(log.dispose);
+    log
+      ..recordStreamDisconnect(
+        hostKey: secret,
+        sessionKey: secret,
+        event: const HostEvent(
+          type: 'disconnected',
+          data: {'reason': secret, 'message': secret},
+          streamDisconnect: StreamDisconnectDetails(
+            reason: 'stream_permission_unavailable',
+            phase: StreamDisconnectPhase.headers,
+            wasReady: false,
+            httpStatus: 403,
+            transportCategory: ConnectionRouteFailureCategory.authorization,
+            retryDelayMs: 2000,
+          ),
+        ),
+      )
+      ..recordStreamDisconnect(
+        hostKey: secret,
+        event: const HostEvent(
+          type: 'disconnected',
+          streamDisconnect: StreamDisconnectDetails(
+            reason: secret,
+            phase: StreamDisconnectPhase.close,
+            wasReady: true,
+            httpStatus: 600,
+            retryDelayMs: 300001,
+          ),
+        ),
+      )
+      ..recordStreamDisconnect(
+        hostKey: secret,
+        event: const HostEvent(
+          type: 'unavailable',
+          data: {
+            'reason': 'stream_unavailable',
+            'phase': secret,
+            'wasReady': true,
+            'httpStatus': 418,
+            'transportCategory': secret,
+            'retryDelayMs': 16000,
+          },
+        ),
+      );
+    final events0 = events(log);
+    expect(events0[0], containsPair('at', '2026-11-24T08:42:00.000Z'));
+    expect(events0[0], containsPair('code', 'stream_permission_unavailable'));
+    expect(events0[0], containsPair('phase', 'headers'));
+    expect(events0[0], containsPair('wasReady', false));
+    expect(events0[0], containsPair('httpStatus', 403));
+    expect(events0[0], containsPair('transportCategory', 'authorization'));
+    expect(events0[0], containsPair('retryDelayMs', 2000));
+    expect(events0[1].keys.toSet(), {
+      'at',
+      'kind',
+      'computer',
+      'state',
+      'phase',
+      'wasReady',
+    });
+    expect(events0[2].keys.toSet(), {
+      'at',
+      'kind',
+      'computer',
+      'state',
+      'reason',
+      'code',
+    });
+    expect(events0[2]['code'], 'stream_unavailable');
+    expect(log.exportJson(), isNot(contains(secret)));
+  });
+
   test(
     'ring retains only 200 events and snapshots cannot poison saved fields',
     () {
@@ -369,6 +490,113 @@ void main() {
     },
   );
 
+  testWidgets('the latest safe connection codes and times are visible', (
+    tester,
+  ) async {
+    final at = DateTime(2026, 11, 24, 8, 42, 9);
+    final log = AppDiagnostics(now: () => at)
+      ..recordConnection(
+        hostKey: 'private.example',
+        state: DiagnosticConnectionState.disconnected,
+        reason: DiagnosticDisconnectReason.fromWire('stream_idle_timeout'),
+      )
+      ..recordError(
+        const ApiException('stream_recovery_failed'),
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException('private.example?token=secret'),
+        source: DiagnosticErrorSource.conversation,
+      );
+    addTearDown(log.dispose);
+    await pumpDiagnostics(tester, log);
+    await tester.pumpAndSettle();
+    final recent = find.byKey(const Key('diagnostics-connection-errors'));
+    expect(recent, findsOneWidget);
+    expect(
+      find.descendant(
+        of: recent,
+        matching: find.text('Recent connection errors'),
+      ),
+      findsOneWidget,
+    );
+    final newest = find.descendant(
+      of: recent,
+      matching: find.text('stream_recovery_failed'),
+    );
+    final older = find.descendant(
+      of: recent,
+      matching: find.text('stream_idle_timeout'),
+    );
+    expect(tester.getTopLeft(newest).dy, lessThan(tester.getTopLeft(older).dy));
+    expect(
+      find.descendant(of: recent, matching: find.text('08:42:09')),
+      findsNWidgets(2),
+    );
+    expect(find.textContaining('private.example'), findsNothing);
+    expect(find.textContaining('token=secret'), findsNothing);
+  });
+
+  testWidgets('connection reason details wrap on a narrow diagnostics page', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final log = AppDiagnostics(now: () => DateTime(2026, 11, 24, 8, 42, 9))
+      ..recordStreamDisconnect(
+        hostKey: 'synthetic',
+        event: const HostEvent(
+          type: 'disconnected',
+          streamDisconnect: StreamDisconnectDetails(
+            reason: 'stream_connection_failed',
+            phase: StreamDisconnectPhase.firstFrame,
+            wasReady: false,
+            httpStatus: 200,
+            transportCategory: ConnectionRouteFailureCategory.network,
+            retryDelayMs: 2000,
+          ),
+        ),
+      )
+      ..recordStreamDisconnect(
+        hostKey: 'synthetic',
+        event: const HostEvent(
+          type: 'disconnected',
+          streamDisconnect: StreamDisconnectDetails(
+            reason: 'route_changed',
+            phase: StreamDisconnectPhase.routeChange,
+            wasReady: false,
+            retryDelayMs: 0,
+          ),
+        ),
+      );
+    addTearDown(log.dispose);
+    await pumpDiagnostics(tester, log);
+    await tester.pumpAndSettle();
+    final recent = find.byKey(const Key('diagnostics-connection-errors'));
+    expect(recent, findsOneWidget);
+    expect(
+      find.descendant(
+        of: recent,
+        matching: find.text('stream_connection_failed'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: recent, matching: find.text('route_changed')),
+      findsNothing,
+    );
+    final details = find.text(
+      '08:42:09 · Phase firstFrame · Before ready · HTTP 200 · '
+      'Transport network · Retry in 2000 ms',
+    );
+    expect(details, findsOneWidget);
+    await tester.ensureVisible(details);
+    await tester.pumpAndSettle();
+    expect(details.hitTestable(), findsOneWidget);
+    expect(tester.widget<Text>(details).maxLines, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'event sample localizes status and time; JSON retains the full export',
     (tester) async {
@@ -418,8 +646,11 @@ void main() {
       expect(find.text('Returned to foreground'), findsNothing);
       expect(find.textContaining('idleTimeout'), findsNothing);
       expect(
-        find.text(
-          '${two(local.hour)}:${two(local.minute)}:${two(local.second)}',
+        find.descendant(
+          of: find.byKey(const Key('diagnostics-events')),
+          matching: find.text(
+            '${two(local.hour)}:${two(local.minute)}:${two(local.second)}',
+          ),
         ),
         findsNWidgets(5),
       );

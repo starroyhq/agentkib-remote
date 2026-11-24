@@ -489,6 +489,17 @@ void main() {
     final plan = find.byKey(const ValueKey('turn-plan-progress'));
     await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
     expect(tester.widget<LiquidGlassButton>(plan).onPressed, isNull);
+    client.updates.add(
+      ConversationUpdate(
+        state: ConversationState(sessionId: 'session-test', live: client.state),
+        event: const HostEvent(type: 'disconnected'),
+        connected: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Connection lost, restoring…'), findsOneWidget);
+    expect(plan, findsNothing);
   });
 
   testWidgets('the checklist updates live and never crosses turns', (

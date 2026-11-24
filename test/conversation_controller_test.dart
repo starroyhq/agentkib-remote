@@ -300,6 +300,308 @@ void main() {
     await settle();
   }
 
+  Future<void> openRelay() async {
+    controller.dispose();
+    await host.connect('https://${'a' * 32}.control.remote.agentkib.com');
+    client.relaySnapshotAllowed = true;
+    controller = ConversationController(host, testSession());
+    await controller.initialize();
+  }
+
+  test('only Send uses the relay snapshot until the stream is ready', () async {
+    await openRelay();
+    expect(controller.connected, isFalse);
+    expect(controller.canSend, isTrue);
+    expect(controller.canControl, isFalse);
+    expect(controller.canStop, isFalse);
+    expect(controller.canSubmitDraft('queue-add'), isFalse);
+    final result = await controller.send('Send using the fresh snapshot');
+    expect(result.accepted, isTrue);
+    expect(client.relaySends, ['Send using the fresh snapshot']);
+    expect(client.sends, 0);
+
+    client.ready();
+    await settle();
+    expect(controller.canSendViaRelaySnapshot, isFalse);
+    await controller.send('Send with live state');
+    expect(client.relaySends, hasLength(1));
+    expect(client.sends, 1);
+  });
+
+  test(
+    'relay fallback never resends an unknown write while checking receipts',
+    () async {
+      await openRelay();
+      const requestId = 'relay-send-1';
+      const draft = 'Do this once';
+      controller.updateDraft(draft);
+      client.onRelaySend = () async {
+        client.pending = [
+          const PendingControl(
+            requestId: requestId,
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: requestId,
+        );
+      };
+      await expectLater(controller.send(draft), throwsA(isA<ApiException>()));
+      await settle();
+      expect(controller.hasUncertainSend, isTrue);
+      expect(controller.canSend, isFalse);
+      expect(controller.draftText, draft);
+
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': requestId,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      client.onReconcile = () async => client.pending = [];
+      client.ready();
+      await settle();
+      await settle();
+      expect(controller.hasUncertainSend, isFalse);
+      expect(controller.draftText, isEmpty);
+      expect(client.relaySends, [draft]);
+      expect(client.sends, 0);
+    },
+  );
+
+  test('failed relay preflight preserves an editable draft', () async {
+    await openRelay();
+    controller.updateDraft('Preserve this message');
+    client.onRelaySend = () async => throw const ApiException(
+      'control_not_ready',
+      controlOutcome: 'not-dispatched',
+    );
+    await expectLater(
+      controller.send(controller.draftText),
+      throwsA(isA<ApiException>()),
+    );
+    expect(controller.relaySendFailure?.code, 'control_not_ready');
+    expect(controller.hasUncertainSend, isFalse);
+    expect(controller.draftText, 'Preserve this message');
+    expect(client.sends, 0);
+  });
+
+  for (final receiptStatus in ['accepted', 'not-dispatched']) {
+    test(
+      'reconnect checks a $receiptStatus receipt without resending',
+      () async {
+        await ready();
+        const requestId = 'lost-send-response';
+        const draft = 'Keep this until the receipt settles';
+        controller.updateDraft(draft);
+        final response = Completer<ControlResult>();
+        client.onSend = () => response.future;
+        final submitted = expectLater(
+          controller.send(draft),
+          throwsA(isA<ApiException>()),
+        );
+        await settle();
+        expect(client.sends, 1);
+        final initialReconciliations = client.reconciliations;
+        final initialEvents = client.eventReads;
+        client.disconnect();
+        await settle();
+        expect(controller.connectionRestoring, isTrue);
+        client.ready();
+        client.ready();
+        await settle();
+        // Recovery can beat the failed POST response. Keep the receipt read
+        // queued until submitDraft has captured the original request ID.
+        expect(client.receiptReads, isEmpty);
+        client.pending = [
+          const PendingControl(
+            requestId: requestId,
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        client.receiptValue = ControlReceipt.fromJson({
+          'found': true,
+          'requestId': requestId,
+          'sessionId': 'session-test',
+          'operation': 'send',
+          'status': receiptStatus,
+        });
+        client.onReconcile = () async => client.pending = [];
+        response.completeError(
+          const ApiException(
+            'outcome_unknown',
+            controlOutcome: 'unknown',
+            requestId: requestId,
+          ),
+        );
+        await submitted;
+        await settle();
+        await settle();
+
+        expect(client.receiptReads, [requestId]);
+        expect(client.reconciliations, initialReconciliations + 1);
+        expect(client.eventReads, initialEvents + 1);
+        expect(controller.pending, isEmpty);
+        expect(controller.hasUncertainSend, isFalse);
+        expect(controller.canSend, isTrue);
+        expect(controller.draftText, receiptStatus == 'accepted' ? '' : draft);
+        expect(
+          controller.draftAcknowledgement,
+          receiptStatus == 'accepted' ? 1 : 0,
+        );
+        expect(client.sends, 1);
+      },
+    );
+  }
+
+  test('reconnect keeps a missing or foreign receipt unresolved', () async {
+    await ready();
+    const requestId = 'uncertain-send';
+    const draft = 'Pending answer';
+    controller.updateDraft(draft);
+    client.onSend = () async => throw const ApiException(
+      'network_unknown',
+      controlOutcome: 'unknown',
+      requestId: requestId,
+    );
+    await expectLater(controller.send(draft), throwsA(isA<ApiException>()));
+    for (final receipt in [
+      {'found': false},
+      {
+        'found': true,
+        'requestId': requestId,
+        'sessionId': 'another-session',
+        'operation': 'send',
+        'status': 'accepted',
+      },
+    ]) {
+      client.receiptValue = ControlReceipt.fromJson(receipt);
+      client.disconnect();
+      await settle();
+      client.ready();
+      await settle();
+      await settle();
+      expect(controller.hasUncertainSend, isTrue);
+      expect(controller.canSend, isFalse);
+      expect(controller.draftText, draft);
+    }
+    expect(client.receiptReads, [requestId, requestId]);
+    expect(client.sends, 1);
+  });
+
+  test(
+    'a definite legacy receipt restores an unanswered question once',
+    () async {
+      final question = UserQuestionRequest.fromJson({
+        'requestId': 'question-1',
+        'turnId': 'turn',
+        'supported': true,
+        'method': 'item/tool/requestUserInput',
+        'questions': [
+          {
+            'id': 'target',
+            'question': 'Choose a target',
+            'options': [
+              {'label': 'iOS'},
+            ],
+          },
+        ],
+      });
+      client.state = LiveState.fromJson({
+        ...idleLive().json,
+        'questions': [question.json],
+      });
+      await ready();
+      const receiptId = 'prepared-only';
+      client.answerFailure = const ApiException(
+        'outcome_unknown',
+        controlOutcome: 'unknown',
+        requestId: receiptId,
+      );
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': receiptId,
+        'status': 'not-dispatched',
+        'recovery': 'legacy-prepared',
+        'completionObserved': false,
+      });
+      await expectLater(
+        controller.answer(question, {
+          'target': ['iOS'],
+        }),
+        throwsA(isA<ApiException>()),
+      );
+      expect(controller.questionChecking(question), isTrue);
+      await settle();
+      await settle();
+      expect(client.receiptReads, [receiptId]);
+      expect(controller.questionCurrent(question), isTrue);
+      expect(controller.questionResolved(question), isFalse);
+      expect(client.answerCalls, 1);
+    },
+  );
+
+  test('recovery accepts a lower revision from a new runtime boot', () async {
+    client.state = LiveState.fromJson({
+      ...idleLive(9).json,
+      'runtimeBootId': 'old-runtime',
+    });
+    await ready();
+    client.disconnect();
+    await settle();
+    client.ready();
+    client.onLive = () async => LiveState.fromJson({
+      ...idleLive(1).json,
+      'runtimeBootId': 'new-runtime',
+    });
+    await settle();
+    await settle();
+    expect(controller.live?.revision, 1);
+    expect(controller.live?.json['runtimeBootId'], 'new-runtime');
+  });
+
+  test(
+    'a recovered read failure reloads history without checking a mutation',
+    () async {
+      client.onEvents = (_) async => throw const ApiException('request_failed');
+      await controller.initialize();
+      expect(controller.error, isA<ApiException>());
+      expect(controller.pending, isEmpty);
+      client.onEvents = (_) async => eventPage('Restored transcript');
+      client.ready();
+      await settle();
+      await settle();
+      expect(controller.items.single.content, 'Restored transcript');
+      expect(controller.error, isNull);
+      expect(controller.canSend, isTrue);
+      expect(client.receiptReads, isEmpty);
+      expect(client.sends, 0);
+    },
+  );
+
+  test('a ready stream also refreshes a late failed initial read', () async {
+    final reading = Completer<ConversationEventPage>();
+    client.onEvents = (_) => reading.future;
+    final loading = controller.initialize();
+    await settle();
+    client.ready();
+    await settle();
+    reading.completeError(const ApiException('request_failed'));
+    await loading;
+    client.onEvents = (_) async => eventPage('Fresh after initial failure');
+    await settle();
+    await settle();
+    expect(controller.items.single.content, 'Fresh after initial failure');
+    expect(controller.canSend, isTrue);
+    expect(client.receiptReads, isEmpty);
+    expect(client.sends, 0);
+  });
+
   test(
     'authorization loss permanently ends the page despite same identity reapproval',
     () async {
@@ -782,12 +1084,44 @@ UploadedAttachment uploaded() => UploadedAttachment.fromJson({
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
   ConnectionRouteState route = ConnectionRouteState.public;
+  bool relaySnapshotAllowed = false;
+  final relaySends = <String>[];
+  Future<ControlResult> Function()? onRelaySend;
+  @override
+  bool get canSendWithHttpSnapshot => relaySnapshotAllowed;
+  @override
+  Future<ControlResult> sendWithHttpSnapshot(
+    String sessionId, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+    bool Function()? isCurrent,
+  }) async {
+    expect(sessionId, 'session-test');
+    expect(isCurrent?.call(), isTrue);
+    relaySends.add(text);
+    return onRelaySend?.call() ?? ControlResult.fromJson({'accepted': true});
+  }
+
   @override
   ConnectionRouteState get routeState => route;
   Future<LiveState> Function()? onLive;
   Future<List<PendingControl>> Function()? onReconcile;
   int watches = 0, reconciliations = 0;
   ConversationState streamState = ConversationState(sessionId: 'session-test');
+  final receiptReads = <String>[];
+
+  void disconnect() {
+    updates.add(
+      ConversationUpdate(
+        state: ConversationState(sessionId: 'session-test'),
+        event: const HostEvent(type: 'disconnected'),
+        connected: false,
+      ),
+    );
+  }
+
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) {
     if (sessionId.isNotEmpty) watches++;
@@ -834,6 +1168,19 @@ class ReviewClient extends FakeHostClient {
   Future<HistoryReferencesResult> Function(List<HistoryReference>)? onResolve;
   Future<UploadedAttachment> Function()? onUpload;
   ControlReceipt receiptValue = ControlReceipt.fromJson({'found': false});
+  ApiException? answerFailure;
+  int answerCalls = 0;
+  @override
+  Future<ControlResult> answer(
+    ControlContext context, {
+    required UserQuestionRequest question,
+    required Map<String, List<String>> answers,
+  }) async {
+    answerCalls++;
+    if (answerFailure case final error?) throw error;
+    return super.answer(context, question: question, answers: answers);
+  }
+
   int managedCalls = 0;
   ControlResult managedResult = ControlResult.fromJson({
     'accepted': true,
@@ -866,7 +1213,11 @@ class ReviewClient extends FakeHostClient {
   Future<LiveState> live(String sessionId) =>
       onLive?.call() ?? super.live(sessionId);
   @override
-  Future<ControlReceipt> receipt(String requestId) async => receiptValue;
+  Future<ControlReceipt> receipt(String requestId) async {
+    receiptReads.add(requestId);
+    return receiptValue;
+  }
+
   @override
   Future<SessionCapabilities> sessionCapabilities(
     String sessionId, {

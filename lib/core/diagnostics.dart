@@ -33,32 +33,33 @@ enum DiagnosticConnectionState {
 }
 
 enum DiagnosticDisconnectReason {
-  idleTimeout,
-  connectTimeout,
-  closed,
-  invalidEvent,
-  unavailable,
-  connectionFailed,
+  idleTimeout('stream_idle_timeout'),
+  connectTimeout('stream_connect_timeout'),
+  closed('stream_closed'),
+  invalidEvent('stream_invalid_event'),
+  unavailable('stream_unavailable'),
+  connectionFailed('stream_connection_failed'),
+  authenticationUnavailable('stream_authentication_unavailable'),
+  permissionUnavailable('stream_permission_unavailable'),
+  staleState('stream_stale_state'),
+  recoveryFailed('stream_recovery_failed'),
+  routeChanged('route_changed'),
+  taskSummaryScopeChanged('task_summary_scope_changed'),
 
   /// 电脑以 HTTP 429 拒绝了事件流（流名额已满），客户端正在退避重试。
-  streamLimit,
+  streamLimit('stream_limit'),
 
   /// 电脑以 HTTP 429 拒绝了事件流，原因是这台设备每分钟的请求额度用完，
   /// 不是流名额；客户端同样退避重试。
-  rateLimited;
+  rateLimited('stream_rate_limited');
+
+  const DiagnosticDisconnectReason(this.code);
+  final String code;
 
   static DiagnosticDisconnectReason? fromWire(Object? reason) =>
-      switch (reason) {
-        'stream_idle_timeout' => idleTimeout,
-        'stream_connect_timeout' => connectTimeout,
-        'stream_closed' => closed,
-        'stream_invalid_event' => invalidEvent,
-        'stream_unavailable' => unavailable,
-        'stream_connection_failed' => connectionFailed,
-        'stream_limit' => streamLimit,
-        'stream_rate_limited' => rateLimited,
-        _ => null,
-      };
+      reason is String
+      ? values.where((known) => known.code == reason).firstOrNull
+      : null;
 }
 
 enum DiagnosticOperation {
@@ -346,13 +347,51 @@ class AppDiagnostics extends ChangeNotifier {
   }) => _record('connection', {
     ..._identity(hostKey, sessionKey),
     'state': state.name,
-    if (reason != null) 'reason': reason.name,
+    if (reason != null) ...{'reason': reason.name, 'code': reason.code},
     if (protocolVersion != null &&
         protocolVersion > 0 &&
         protocolVersion <= 65535)
       'protocolVersion': protocolVersion,
     if (capabilities != null) 'capabilities': capabilities.toJson(),
   });
+
+  /// Only client-created stream facts contribute detail. A server event can
+  /// supply an existing reason code, but its payload never enters the log.
+  void recordStreamDisconnect({
+    required String hostKey,
+    String? sessionKey,
+    required HostEvent event,
+  }) {
+    final state = switch (event.type) {
+      'disconnected' => DiagnosticConnectionState.disconnected,
+      'unavailable' => DiagnosticConnectionState.unavailable,
+      _ => null,
+    };
+    if (state == null) return;
+    final details = event.streamDisconnect;
+    final reason = DiagnosticDisconnectReason.fromWire(
+      details?.reason ?? event.data['reason'],
+    );
+    final httpStatus = details?.httpStatus;
+    final retryDelayMs = details?.retryDelayMs;
+    _record('connection', {
+      ..._identity(hostKey, sessionKey),
+      'state': state.name,
+      if (reason != null) ...{'reason': reason.name, 'code': reason.code},
+      if (details != null) ...{
+        'phase': details.phase.name,
+        'wasReady': details.wasReady,
+        if (details.transportCategory case final category?)
+          'transportCategory': category.name,
+      },
+      if (httpStatus != null && httpStatus >= 100 && httpStatus <= 599)
+        'httpStatus': httpStatus,
+      // Production backoff is capped at five minutes. Do not show an
+      // out-of-range duration as though it were the actual planned delay.
+      if (retryDelayMs != null && retryDelayMs >= 0 && retryDelayMs <= 300000)
+        'retryDelayMs': retryDelayMs,
+    });
+  }
 
   void recordRoute({
     required String hostKey,
@@ -388,46 +427,73 @@ class AppDiagnostics extends ChangeNotifier {
     DiagnosticErrorSource source = DiagnosticErrorSource.framework,
     String? hostKey,
     String? sessionKey,
-  }) => _record('error', {
-    ..._identity(hostKey, sessionKey),
-    'source': source.name,
-    'category': classifyError(error).name,
-  });
+  }) {
+    final code = _errorCode(error);
+    _record('error', {
+      ..._identity(hostKey, sessionKey),
+      'source': source.name,
+      'category': classifyError(error).name,
+      if (code != null && _knownErrorCodes.containsKey(code)) 'code': code,
+    });
+  }
+
+  // Only these codes may be retained. A response's arbitrary error field,
+  // exception messages and request IDs are never included in the event.
+  static const _knownErrorCodes = <String, DiagnosticErrorCategory>{
+    'authentication_required': DiagnosticErrorCategory.authentication,
+    'reauthentication_required': DiagnosticErrorCategory.authentication,
+    'invalid_callback': DiagnosticErrorCategory.authentication,
+    'access_ended': DiagnosticErrorCategory.authentication,
+    'stream_authentication_unavailable': DiagnosticErrorCategory.authentication,
+    'permission_denied': DiagnosticErrorCategory.permission,
+    'stream_permission_unavailable': DiagnosticErrorCategory.permission,
+    'request_timeout': DiagnosticErrorCategory.timeout,
+    'stream_connect_timeout': DiagnosticErrorCategory.timeout,
+    'stream_idle_timeout': DiagnosticErrorCategory.timeout,
+    'connection_failed': DiagnosticErrorCategory.network,
+    'stream_connection_failed': DiagnosticErrorCategory.network,
+    'network_unknown': DiagnosticErrorCategory.network,
+    'credential_storage_unavailable': DiagnosticErrorCategory.storage,
+    'pending_storage_unavailable': DiagnosticErrorCategory.storage,
+    'secure_storage_unavailable': DiagnosticErrorCategory.storage,
+    'invalid_response': DiagnosticErrorCategory.invalidData,
+    'response_unknown': DiagnosticErrorCategory.invalidData,
+    'stream_invalid_event': DiagnosticErrorCategory.invalidData,
+    'control_not_ready': DiagnosticErrorCategory.protocol,
+    'incompatible_protocol': DiagnosticErrorCategory.protocol,
+    'stream_recovery_failed': DiagnosticErrorCategory.protocol,
+    'stream_stale_state': DiagnosticErrorCategory.protocol,
+    'send_unavailable': DiagnosticErrorCategory.protocol,
+    'stream_unavailable': DiagnosticErrorCategory.protocol,
+    'stream_closed': DiagnosticErrorCategory.protocol,
+    'stream_limit': DiagnosticErrorCategory.protocol,
+    'stream_rate_limited': DiagnosticErrorCategory.protocol,
+    'request_failed': DiagnosticErrorCategory.unknown,
+    'outcome_unknown': DiagnosticErrorCategory.outcomeUnknown,
+    'outcome_unconfirmed': DiagnosticErrorCategory.outcomeUnknown,
+    'control_outcome_unconfirmed': DiagnosticErrorCategory.outcomeUnknown,
+    'cancelled': DiagnosticErrorCategory.cancelled,
+    'request_cancelled': DiagnosticErrorCategory.cancelled,
+    'identity_changed': DiagnosticErrorCategory.cancelled,
+    'client_closed': DiagnosticErrorCategory.cancelled,
+  };
+
+  static String? _errorCode(Object error) => switch (error) {
+    ApiException(:final code) => code,
+    AccountException(:final code) => code,
+    TimeoutException(:final message)
+        when const {
+          'request_timeout',
+          'stream_connect_timeout',
+          'stream_idle_timeout',
+        }.contains(message) =>
+      message,
+    _ => null,
+  };
 
   /// This classifier never invokes error.toString(), even for unknown objects.
   static DiagnosticErrorCategory classifyError(Object error) {
-    final code = switch (error) {
-      ApiException() => error.code,
-      AccountException() => error.code,
-      _ => null,
-    };
-    final known = switch (code) {
-      'authentication_required' ||
-      'reauthentication_required' ||
-      'invalid_callback' ||
-      'access_ended' => DiagnosticErrorCategory.authentication,
-      'permission_denied' => DiagnosticErrorCategory.permission,
-      'request_timeout' ||
-      'stream_connect_timeout' ||
-      'stream_idle_timeout' => DiagnosticErrorCategory.timeout,
-      'connection_failed' ||
-      'network_unknown' => DiagnosticErrorCategory.network,
-      'credential_storage_unavailable' ||
-      'pending_storage_unavailable' ||
-      'secure_storage_unavailable' => DiagnosticErrorCategory.storage,
-      'invalid_response' ||
-      'response_unknown' => DiagnosticErrorCategory.invalidData,
-      'incompatible_protocol' ||
-      'stream_recovery_failed' ||
-      'stream_unavailable' => DiagnosticErrorCategory.protocol,
-      'outcome_unconfirmed' ||
-      'control_outcome_unconfirmed' => DiagnosticErrorCategory.outcomeUnknown,
-      'cancelled' ||
-      'request_cancelled' ||
-      'identity_changed' ||
-      'client_closed' => DiagnosticErrorCategory.cancelled,
-      _ => null,
-    };
+    final known = _knownErrorCodes[_errorCode(error)];
     if (known != null) return known;
     if (error is HandshakeException) return DiagnosticErrorCategory.tls;
     if (error is TimeoutException) return DiagnosticErrorCategory.timeout;

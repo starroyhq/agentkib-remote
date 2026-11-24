@@ -160,6 +160,46 @@ class AgentKibClient {
   bool get isClosed => _closed;
   bool get supportsControl => _access?.protocolVersion == 2;
 
+  bool get _publicOfficialRelay =>
+      connection.isOfficialRelay && _routed?.candidate == null;
+
+  /// After a stream interruption the app can offer an explicit send over
+  /// finite requests. The send obtains its own fresh grant and live state.
+  bool get canSendWithHttpSnapshot =>
+      !_closed &&
+      _foreground &&
+      _publicOfficialRelay &&
+      _relaySendGrant(_access);
+
+  bool _relaySendGrant(Access? access) {
+    if (access?.status != 'approved' ||
+        access!.experimentalEnabled != true ||
+        access.protocolVersion != 2 ||
+        access.bootId.isEmpty ||
+        access.csrfToken.isEmpty ||
+        access.device?.id.isNotEmpty != true ||
+        access.device?.send != true) {
+      return false;
+    }
+    try {
+      final binding = access.accountLogin;
+      return binding?.bound == true &&
+          connection.baseUri.host ==
+              '${binding!.deviceId}.control.remote.agentkib.com';
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static bool _relaySendAvailable(LiveState live) =>
+      live.sendEnabled &&
+      live.status == 'idle' &&
+      live.activity != 'compacting' &&
+      const ['approvals', 'questions', 'pendingInteractions'].every((key) {
+        final value = live.json[key];
+        return value == null || value is List && value.isEmpty;
+      });
+
   http.Client createPreviewHttpClient() {
     if (_closed) throw http.ClientException('Connection closed');
     if (_routed case final routed?) return routed.createPreviewClient();
@@ -196,13 +236,17 @@ class AgentKibClient {
   }
 
   void _restartWatcher(_SessionWatcher watcher, String reason) {
-    watcher.state = watcher.state.copyWith(ready: false);
+    final wasReady = watcher.state.ready;
     watcher.immediateReconnect = true;
     watcher.reconnectSignal.cancel();
     watcher.reconnectSignal = CancellationToken();
-    watcher.emit(
-      HostEvent(type: 'disconnected', data: {'reason': reason}),
-      connected: false,
+    watcher.disconnect(
+      StreamDisconnectDetails(
+        reason: reason,
+        phase: StreamDisconnectPhase.routeChange,
+        wasReady: wasReady,
+        retryDelayMs: 0,
+      ),
     );
     watcher.connectionToken?.cancel();
   }
@@ -1199,13 +1243,20 @@ class AgentKibClient {
     await _saveCredentials();
   }
 
-  void _checkRequest(String path, bool hasBody, bool mutation) {
+  void _checkRequest(
+    String path,
+    bool hasBody,
+    bool mutation, {
+    bool verifiedHttpSend = false,
+  }) {
     _ensureOpen();
     if (_routed != null &&
         hasBody &&
         mutation &&
         !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
-        (!_foreground || _routeState == ConnectionRouteState.recovering)) {
+        (!_foreground ||
+            (_routeState == ConnectionRouteState.recovering &&
+                !verifiedHttpSend))) {
       throw const ApiException(
         'control_not_ready',
         controlOutcome: 'not-dispatched',
@@ -1240,6 +1291,7 @@ class AgentKibClient {
     bool mutation = true,
     CancellationToken? cancellation,
     int? accessRead,
+    void Function()? checkHttpSend,
   }) async {
     final value = await _request(
       path,
@@ -1248,6 +1300,7 @@ class AgentKibClient {
       mutation: mutation,
       cancellation: cancellation,
       accessRead: accessRead,
+      checkHttpSend: checkHttpSend,
     );
     return value == null ? const {} : jsonObject(value);
   }
@@ -1260,9 +1313,15 @@ class AgentKibClient {
     CancellationToken? cancellation,
     int? accessRead,
     int responseLimit = _defaultResponseLimit,
+    void Function()? checkHttpSend,
   }) async {
     await _restore();
-    _checkRequest(path, body != null, mutation);
+    _checkRequest(
+      path,
+      body != null,
+      mutation,
+      verifiedHttpSend: path == 'send' && checkHttpSend != null,
+    );
     final uri = connection.endpoint(path, query);
     final abort = CancellationToken();
     final writes = body != null && mutation;
@@ -1286,6 +1345,7 @@ class AgentKibClient {
                 ..headers.addAll(_headers(uri, body: body != null));
           if (body != null) request.body = jsonEncode(body);
           try {
+            checkHttpSend?.call();
             final response = await _http.send(request);
             final value = await _decode(
               response,
@@ -1701,10 +1761,14 @@ class AgentKibClient {
             (watcher) => watcher.sessionId == sessionId && !watcher.state.ready,
           ));
 
-  void _guard(ControlContext context, {String? permission}) {
+  void _guard(
+    ControlContext context, {
+    String? permission,
+    void Function()? checkHttpSend,
+  }) {
     _ensureOpen();
     final access = _access;
-    if (!_routeReadyForControl(context.sessionId)) {
+    if (checkHttpSend == null && !_routeReadyForControl(context.sessionId)) {
       throw const ApiException(
         'control_not_ready',
         controlOutcome: 'not-dispatched',
@@ -1737,6 +1801,7 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
+    checkHttpSend?.call();
   }
 
   Future<ControlResult> _control(
@@ -1745,6 +1810,7 @@ class AgentKibClient {
     JsonMap body, {
     String? agent,
     String? interactionMethod,
+    void Function()? checkHttpSend,
   }) async {
     final scope = _scope();
     final generation = _identityGeneration;
@@ -1830,13 +1896,17 @@ class AgentKibClient {
       if (_closed ||
           generation != _identityGeneration ||
           _access?.approved != true ||
-          !_routeReadyForControl(sessionId)) {
+          (checkHttpSend == null && !_routeReadyForControl(sessionId))) {
         throw const ApiException(
           'control_not_ready',
           controlOutcome: 'not-dispatched',
         );
       }
-      final data = await _object(path, body: {...body, 'requestId': id});
+      final data = await _object(
+        path,
+        body: {...body, 'requestId': id},
+        checkHttpSend: checkHttpSend,
+      );
       _settleInteraction(scope, id, data['accepted'] == true);
       await _forget(scope, id);
       return ControlResult.fromJson({...data, 'requestId': id});
@@ -1875,8 +1945,126 @@ class AgentKibClient {
     List<String> attachmentIds = const [],
     List<String> resourceIds = const [],
     List<HistoryReference> historyReferences = const [],
+  }) => _send(
+    context,
+    text: text,
+    attachmentIds: attachmentIds,
+    resourceIds: resourceIds,
+    historyReferences: historyReferences,
+  );
+
+  /// One explicit send when the official relay's session stream is unavailable.
+  /// An access check and live snapshot are both fetched from the same public
+  /// route. Only the resulting send may use this proof, which is checked again
+  /// after writing the pending receipt and immediately before dispatch.
+  Future<ControlResult> sendWithHttpSnapshot(
+    String sessionId, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+    bool Function()? isCurrent,
+  }) async {
+    const notReady = ApiException(
+      'control_not_ready',
+      controlOutcome: 'not-dispatched',
+    );
+    if (!canSendWithHttpSnapshot ||
+        sessionId.isEmpty ||
+        _watchers.any((w) => w.sessionId == sessionId && w.state.ready)) {
+      throw notReady;
+    }
+    final original = _access!;
+    final generation = _identityGeneration, route = _routeEpoch;
+    final accountId = original.accountLogin?.accountId;
+    void checkRoute() {
+      if (!canSendWithHttpSnapshot ||
+          isCurrent?.call() == false ||
+          generation != _identityGeneration ||
+          route != _routeEpoch ||
+          _access?.bootId != original.bootId ||
+          _access?.device?.id != original.device?.id ||
+          _access?.accountLogin?.accountId != accountId) {
+        throw notReady;
+      }
+    }
+
+    late final LiveState snapshot;
+    late final int publication;
+    try {
+      checkRoute();
+      // Do not join a previously issued access read or substitute a cached
+      // live state when an SSE publication supersedes this read.
+      await _readAccess();
+      checkRoute();
+      publication = _livePublications[sessionId] ?? 0;
+      final read = (_liveReadsIssued[sessionId] ?? 0) + 1;
+      _liveReadsIssued[sessionId] = read;
+      final raw = await _object('live', query: {'sessionId': sessionId});
+      checkRoute();
+      if (raw['sessionId'] != sessionId ||
+          raw['revision'] is! int ||
+          (raw['revision'] as int) < 0 ||
+          raw['runtimeBootId'] is! String ||
+          (raw['runtimeBootId'] as String).isEmpty ||
+          (raw['turnId'] != null &&
+              (raw['turnId'] is! String ||
+                  (raw['turnId'] as String).isEmpty)) ||
+          publication != (_livePublications[sessionId] ?? 0) ||
+          read < (_liveReadsApplied[sessionId] ?? 0)) {
+        throw notReady;
+      }
+      snapshot = LiveState.fromJson(raw);
+      if (!_relaySendAvailable(snapshot)) {
+        throw const ApiException('send_unavailable');
+      }
+      _live[sessionId] = snapshot;
+      _liveReadsApplied[sessionId] = read;
+    } on ApiException catch (error) {
+      throw ApiException(
+        error.code,
+        statusCode: error.statusCode,
+        controlOutcome: 'not-dispatched',
+      );
+    } on FormatException {
+      throw const ApiException(
+        'invalid_response',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+
+    void checkSnapshot() {
+      checkRoute();
+      final live = _live[sessionId];
+      if (live == null ||
+          publication != (_livePublications[sessionId] ?? 0) ||
+          live.revision != snapshot.revision ||
+          live.turnId != snapshot.turnId ||
+          live.json['runtimeBootId'] != snapshot.json['runtimeBootId'] ||
+          !_relaySendAvailable(live)) {
+        throw notReady;
+      }
+    }
+
+    return _send(
+      ControlContext.from(original, snapshot),
+      text: text,
+      attachmentIds: attachmentIds,
+      resourceIds: resourceIds,
+      historyReferences: historyReferences,
+      checkHttpSend: checkSnapshot,
+    );
+  }
+
+  Future<ControlResult> _send(
+    ControlContext context, {
+    required String text,
+    required List<String> attachmentIds,
+    required List<String> resourceIds,
+    required List<HistoryReference> historyReferences,
+    void Function()? checkHttpSend,
   }) {
-    _guard(context, permission: 'send');
+    _guard(context, permission: 'send', checkHttpSend: checkHttpSend);
     if (!validMessage(text) ||
         text.trim().isEmpty &&
             attachmentIds.isEmpty &&
@@ -1908,7 +2096,7 @@ class AgentKibClient {
       if (resourceIds.isNotEmpty) 'resourceIds': resourceIds,
       if (historyReferences.isNotEmpty)
         'historyReferences': historyReferences.map((v) => v.toJson()).toList(),
-    });
+    }, checkHttpSend: checkHttpSend);
   }
 
   Future<ControlResult> stop(ControlContext context) {
@@ -2883,12 +3071,46 @@ class AgentKibClient {
         ]);
         continue;
       }
+      // A route change's wake-up applies to the abandoned attempt, not to the
+      // new one. Even a late response skipped with `continue` consumes it.
+      watcher.immediateReconnect = false;
       final token = CancellationToken();
       watcher.connectionToken = token;
       StreamIterator<String>? chunks;
       String? disconnectReason;
+      int? httpStatus;
+      var sawBytes = false, sawFrame = false, wasReady = false;
       // 本轮被 429 拒绝后的等待；其他情况仍等 reconnectDelay。
       Duration? refusalDelay;
+      StreamDisconnectPhase bodyPhase(StreamDisconnectPhase afterReady) =>
+          wasReady
+          ? afterReady
+          : !sawBytes
+          ? StreamDisconnectPhase.firstBytes
+          : !sawFrame
+          ? StreamDisconnectPhase.firstFrame
+          : StreamDisconnectPhase.readiness;
+      Duration retryDelay() => watcher.immediateReconnect
+          ? Duration.zero
+          : refusalDelay ?? reconnectDelay;
+      void disconnect(
+        String reason,
+        StreamDisconnectPhase phase, {
+        ConnectionRouteFailureCategory? category,
+        bool terminal = false,
+      }) {
+        watcher.disconnect(
+          StreamDisconnectDetails(
+            reason: reason,
+            phase: phase,
+            wasReady: wasReady,
+            httpStatus: httpStatus,
+            retryDelayMs: terminal ? null : retryDelay().inMilliseconds,
+            transportCategory: category,
+          ),
+        );
+      }
+
       unawaited(token.whenCancelled.then((_) => chunks?.cancel()));
       try {
         if (_access?.approved != true || !supportsControl) {
@@ -2930,7 +3152,7 @@ class AgentKibClient {
                 disconnectReason = 'stream_connect_timeout';
                 final active = !token.isCancelled && !watcher.stopped;
                 token.cancel();
-                if (active) {
+                if (active && !_publicOfficialRelay) {
                   _transportFailed(
                     routeEpoch: routeEpoch,
                     category: ConnectionRouteFailureCategory.timeout,
@@ -2943,6 +3165,8 @@ class AgentKibClient {
           await response.stream.listen(null).cancel();
           continue;
         }
+        final status = response.statusCode;
+        if (status >= 100 && status <= 599) httpStatus = status;
         if (response.statusCode == 401) {
           final code = await _refusalCode(response);
           if (watcher.stopped ||
@@ -3008,6 +3232,10 @@ class AgentKibClient {
         chunks = StreamIterator(
           response.stream
               .where((bytes) => bytes.isNotEmpty)
+              .map((bytes) {
+                sawBytes = true;
+                return bytes;
+              })
               .timeout(
                 streamIdleTimeout,
                 onTimeout: (sink) {
@@ -3016,7 +3244,7 @@ class AgentKibClient {
                   sink.close();
                   final active = !token.isCancelled && !watcher.stopped;
                   token.cancel();
-                  if (active) {
+                  if (active && !_publicOfficialRelay) {
                     _transportFailed(
                       routeEpoch: routeEpoch,
                       category: ConnectionRouteFailureCategory.timeout,
@@ -3031,6 +3259,7 @@ class AgentKibClient {
           parser.add(chunks.current);
           for (final frame in frames) {
             if (watcher.stopped || _closed || token.isCancelled) break;
+            sawFrame = true;
             final data = frame.data.isEmpty
                 ? const <String, Object?>{}
                 : jsonObject(jsonDecode(frame.data));
@@ -3079,6 +3308,8 @@ class AgentKibClient {
                 watcher.state = watcher.state.copyWith(ready: true);
                 consecutiveResync = 0;
               }
+              wasReady =
+                  wasReady || watcher.state.ready || watcher.sessionId.isEmpty;
             }
             watcher.emit(
               event,
@@ -3091,27 +3322,68 @@ class AgentKibClient {
           }
           frames.clear();
         }
-        if (!watcher.stopped && !_closed) {
-          watcher.state = watcher.state.copyWith(ready: false);
-          watcher.emit(
-            HostEvent(
-              type: 'disconnected',
-              data: {'reason': disconnectReason ?? 'stream_closed'},
+        if (!watcher.stopped &&
+            !_closed &&
+            (!token.isCancelled || disconnectReason != null)) {
+          disconnect(
+            disconnectReason ?? 'stream_closed',
+            bodyPhase(
+              disconnectReason == null
+                  ? StreamDisconnectPhase.close
+                  : StreamDisconnectPhase.idle,
             ),
-            connected: false,
+            category: disconnectReason == null
+                ? null
+                : ConnectionRouteFailureCategory.timeout,
           );
         }
       } on _Resync {
         // The retained state rejects old epochs; no cursor is sent until a new
         // baseline replaces the rejected projection.
+        final malformed = const {
+          'incompatible-protocol',
+          'invalid-sequence',
+          'snapshot-session-mismatch',
+          'invalid-invalidation',
+          'invalid-event',
+        }.contains(watcher.state.resyncRequired);
+        disconnect(
+          malformed ? 'stream_invalid_event' : 'stream_stale_state',
+          StreamDisconnectPhase.validation,
+          category: malformed
+              ? ConnectionRouteFailureCategory.invalidResponse
+              : null,
+        );
       } catch (error, stack) {
         if (watcher.stopped || _closed) return;
-        if (error is FormatException || error is TypeError) {
-          watcher.state = watcher.state.copyWith(
-            ready: false,
-            resyncRequired: 'invalid-event',
-          );
-          if (++consecutiveResync >= 3) {
+        final code = error is ApiException ? error.code : null;
+        // Route switches already emit their own event before cancelling the
+        // retired request. Its later abort/EOF is not another stream failure.
+        if (!token.isCancelled ||
+            disconnectReason != null ||
+            code == 'stream_recovery_failed') {
+          final malformed = error is FormatException || error is TypeError;
+          if (malformed) {
+            watcher.state = watcher.state.copyWith(
+              ready: false,
+              resyncRequired: 'invalid-event',
+            );
+          }
+          if (code == 'control_not_ready') {
+            watcher.controller.addError(error, stack);
+            watcher.stop();
+            return;
+          }
+          if (code == 'stream_recovery_failed' ||
+              malformed && ++consecutiveResync >= 3) {
+            disconnect(
+              'stream_recovery_failed',
+              StreamDisconnectPhase.validation,
+              category: malformed
+                  ? ConnectionRouteFailureCategory.invalidResponse
+                  : null,
+              terminal: true,
+            );
             watcher.controller.addError(
               const ApiException('stream_recovery_failed'),
               stack,
@@ -3119,49 +3391,61 @@ class AgentKibClient {
             watcher.stop();
             return;
           }
+          switch (disconnectReason ?? code) {
+            case 'stream_connect_timeout':
+              disconnect(
+                'stream_connect_timeout',
+                StreamDisconnectPhase.connect,
+                category: ConnectionRouteFailureCategory.timeout,
+              );
+            case 'stream_idle_timeout':
+              disconnect(
+                'stream_idle_timeout',
+                bodyPhase(StreamDisconnectPhase.idle),
+                category: ConnectionRouteFailureCategory.timeout,
+              );
+            case 'stream_authentication_unavailable' ||
+                'stream_permission_unavailable':
+              disconnect(
+                code!,
+                StreamDisconnectPhase.headers,
+                category: ConnectionRouteFailureCategory.authorization,
+              );
+            case 'stream_limit' || 'stream_rate_limited':
+              disconnect(code!, StreamDisconnectPhase.headers);
+            case 'stream_unavailable':
+              disconnect(
+                'stream_unavailable',
+                StreamDisconnectPhase.headers,
+                category: httpStatus == 200
+                    ? ConnectionRouteFailureCategory.invalidResponse
+                    : null,
+              );
+            default:
+              disconnect(
+                malformed ? 'stream_invalid_event' : 'stream_connection_failed',
+                malformed
+                    ? StreamDisconnectPhase.validation
+                    : httpStatus == null
+                    ? StreamDisconnectPhase.connect
+                    : bodyPhase(StreamDisconnectPhase.read),
+                category: malformed
+                    ? ConnectionRouteFailureCategory.invalidResponse
+                    : ConnectionRouteFailureCategory.fromError(error),
+              );
+          }
         }
-        if (error is ApiException &&
-            {
-              'control_not_ready',
-              'stream_recovery_failed',
-            }.contains(error.code)) {
-          watcher.controller.addError(error, stack);
-          watcher.stop();
-          return;
-        }
-        watcher.state = watcher.state.copyWith(ready: false);
-        watcher.emit(
-          HostEvent(
-            type: 'disconnected',
-            data: {
-              'reason':
-                  disconnectReason ??
-                  (error is FormatException || error is TypeError
-                      ? 'stream_invalid_event'
-                      : error is ApiException &&
-                            {
-                              'stream_unavailable',
-                              'stream_limit',
-                              'stream_rate_limited',
-                            }.contains(error.code)
-                      ? error.code
-                      : 'stream_connection_failed'),
-            },
-          ),
-          connected: false,
-        );
       } finally {
         token.cancel();
         await chunks?.cancel();
       }
       if (!watcher.stopped && !_closed && !watcher.immediateReconnect) {
-        await _sleep(refusalDelay ?? reconnectDelay, [
+        await _sleep(retryDelay(), [
           watcher.reconnectSignal.whenCancelled,
           watcher.stopToken.whenCancelled,
           _closedToken.whenCancelled,
         ]);
       }
-      watcher.immediateReconnect = false;
     }
   }
 
@@ -3296,6 +3580,12 @@ class _SessionWatcher {
   CancellationToken reconnectSignal = CancellationToken();
   bool immediateReconnect = false;
   bool stopped = false;
+
+  void disconnect(StreamDisconnectDetails details) {
+    state = state.copyWith(ready: false);
+    emit(HostEvent.disconnected(details), connected: false);
+  }
+
   void emit(
     HostEvent event, {
     bool connected = true,
