@@ -838,6 +838,8 @@
   "inUseIn": "正在 {agent} 中使用",
   "quitToContinue": "完全退出 {agent} 后可在这里继续",
   "terminalConnected": "在终端中运行 · 已连接",
+  "terminalHandover": "转到 AgentKib 继续",
+  "terminalHandoverConfirmation": "这会结束电脑终端中的这条 Claude Code 会话。终端会话退出后，AgentKib 会继续同一条对话。",
   "connectedIn": "在 {agent} 中运行 · 已连接",
   "agentNotConnected": "{agent} 未连接",
   "agentAmbiguous": "有多个 {agent} 在运行",

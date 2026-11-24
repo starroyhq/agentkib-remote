@@ -733,6 +733,18 @@ class LiveState extends WireModel {
   String? get executionLocation => optionalString('executionLocation');
   String? get ownershipReason => optionalString('ownershipReason');
 
+  bool get isTerminalClaude =>
+      executionMode == 'claude-follower' ||
+      executionMode != 'claude-managed' &&
+          (executionLocation == 'terminal' || json['terminalHandover'] is Map);
+
+  bool get remoteTerminalHandoverAvailable {
+    final handover = json['terminalHandover'];
+    return executionMode == 'claude-follower' &&
+        handover is Map &&
+        handover['remoteAvailable'] == true;
+  }
+
   /// The agent's own app (Codex, DeepSeek Harness) runs the conversation and
   /// this host follows it: messages and answers sent here reach that app.
   bool get followsExternalTurn =>

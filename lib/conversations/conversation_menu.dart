@@ -16,6 +16,7 @@ enum _MenuAction {
   archive,
   fork,
   manage,
+  terminalHandover,
   context,
   controls,
   projectAgent,
@@ -95,13 +96,21 @@ Future<void> showConversationMenu(
           icon: Icons.call_split,
           enabled: ready('fork'),
         ),
-        PopoverMenuItem(
-          id: 'menu-manage',
-          value: _MenuAction.manage,
-          label: controls.managed ? s.release : s.adopt,
-          icon: Icons.back_hand_outlined,
-          enabled: !readOnly && controls.manageReady,
-        ),
+        if (controls.legacyOwnershipVisible)
+          PopoverMenuItem(
+            id: 'menu-manage',
+            value: _MenuAction.manage,
+            label: controls.managed ? s.release : s.adopt,
+            icon: Icons.back_hand_outlined,
+            enabled: !readOnly && controls.manageReady,
+          ),
+        if (controls.terminalHandoverReady)
+          PopoverMenuItem(
+            id: 'menu-terminal-handover',
+            value: _MenuAction.terminalHandover,
+            label: s.terminalHandover,
+            icon: Icons.swap_horiz,
+          ),
       ],
       // On older hosts the project page still checks the session's eligibility.
       if (controls.session.projectAgent?.lead ?? controls.supported)
@@ -150,6 +159,8 @@ Future<void> showConversationMenu(
       await controls.run(context, 'fork');
     case _MenuAction.manage:
       await controls.manage(context);
+    case _MenuAction.terminalHandover:
+      await controls.handoverTerminal(context);
     case _MenuAction.context:
       await showContextUsage(context, c, usage!);
     case _MenuAction.projectAgent:

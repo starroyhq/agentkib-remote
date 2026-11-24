@@ -859,6 +859,88 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('terminal Claude shows only remotely available handover', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    when(() => controller.session).thenReturn(
+      SessionSummary.fromJson({
+        'id': 's',
+        'agent': 'claude-code',
+        'title': 'Fixture',
+      }),
+    );
+    when(
+      () => client.sessionQueue('s', agent: 'claude-code'),
+    ).thenAnswer((_) async => SessionQueue.fromJson({'data': []}));
+    when(
+      () => controller.commandAction(
+        'handover-terminal',
+        parameters: any(named: 'parameters'),
+      ),
+    ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
+    when(() => controller.initialize()).thenAnswer((_) async {});
+
+    live = live.merge({
+      'executionMode': 'claude-follower',
+      'terminalHandover': {'available': true},
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: AdvancedScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('managed-adopt')), findsNothing);
+    expect(find.byKey(const ValueKey('terminal-handover')), findsNothing);
+    expect(find.textContaining('Taking over while'), findsNothing);
+
+    live = live.merge({
+      'terminalHandover': {'remoteAvailable': true},
+    });
+    controller.changes.notifyListeners();
+    await tester.pumpAndSettle();
+    final action = find.byKey(const ValueKey('terminal-handover'));
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ends the Claude Code session'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    verifyNever(
+      () =>
+          controller.commandAction(any(), parameters: any(named: 'parameters')),
+    );
+
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    live = live.merge({'revision': live.revision + 1});
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    verifyNever(
+      () =>
+          controller.commandAction(any(), parameters: any(named: 'parameters')),
+    );
+
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(
+      verify(
+        () => controller.commandAction(
+          'handover-terminal',
+          parameters: captureAny(named: 'parameters'),
+        ),
+      ).captured.single,
+      {'handoffConfirmed': true},
+    );
+    verify(() => controller.initialize()).called(1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a paused Claude queue resumes from its header and adds text', (
     tester,
   ) async {

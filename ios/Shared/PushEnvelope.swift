@@ -15,6 +15,39 @@ struct PushAlertMessage: Decodable, Equatable {
   let computer: String?
   /// Milliseconds since the epoch.
   let at: Double
+  let summary: String?
+  let readOnly: Bool?
+
+  private enum CodingKeys: String, CodingKey {
+    case v, ref, kind, sessionId, agent, title, computer, at, summary, readOnly
+  }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    v = try values.decode(Int.self, forKey: .v)
+    ref = try values.decode(String.self, forKey: .ref)
+    kind = try values.decode(String.self, forKey: .kind)
+    sessionId = try values.decode(String.self, forKey: .sessionId)
+    agent = try values.decode(String.self, forKey: .agent)
+    title = try values.decodeIfPresent(String.self, forKey: .title)
+    computer = try values.decodeIfPresent(String.self, forKey: .computer)
+    at = try values.decode(Double.self, forKey: .at)
+    // Optional previews from a newer computer do not affect the tap target.
+    summary = try? values.decode(String.self, forKey: .summary)
+    readOnly = try? values.decode(Bool.self, forKey: .readOnly)
+  }
+
+  var notificationSummary: String? {
+    guard readOnly == true, kind == "approval" || kind == "question",
+      let summary, summary.utf8.count <= 1024,
+      summary.unicodeScalars.allSatisfy({
+        !CharacterSet.controlCharacters.contains($0) ||
+          CharacterSet.whitespacesAndNewlines.contains($0)
+      })
+    else { return nil }
+    let line = summary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return line.isEmpty ? nil : String(line.prefix(256))
+  }
 }
 
 /// Opens an alert a computer encrypted for this phone. The computer used a new X25519 key for
