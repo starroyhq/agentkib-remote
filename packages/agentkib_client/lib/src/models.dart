@@ -372,6 +372,9 @@ class SessionOrchestration extends WireModel {
   int get workers => optionalInt('workers') ?? 0;
   bool get paused => flag('paused');
 
+  /// The host will resume delegation automatically. Older hosts omit this.
+  bool get recovering => paused && flag('recovering');
+
   /// Why delegation is paused, such as `auto-turn-limit`.
   String? get reason => optionalString('reason');
 
@@ -390,6 +393,7 @@ class SessionOrchestration extends WireModel {
   bool get needsPerson =>
       isLead &&
       paused &&
+      !recovering &&
       const {
         'auto-turn-limit',
         'report-undelivered',
@@ -427,6 +431,7 @@ class ProjectAgent extends WireModel {
   ProjectAgent.fromJson(super.value);
   String get sessionId => string('sessionId');
   bool get paused => flag('paused');
+  bool get recovering => paused && flag('recovering');
   String? get reason => optionalString('reason');
   ProjectAgentScope get scope =>
       object('scope', ProjectAgentScope.fromJson) ??

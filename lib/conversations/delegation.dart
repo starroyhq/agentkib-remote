@@ -14,9 +14,11 @@ DelegationMark? delegationMark(
 }) {
   if (role == null) return null;
   if (role.isLead) {
-    final text = role.needsPerson
-        ? '${s.projectAgent} · ${s.delegationPaused}'
-        : s.projectAgent;
+    final text = switch (role) {
+      _ when role.recovering => '${s.projectAgent} · ${s.delegationRecovering}',
+      _ when role.needsPerson => '${s.projectAgent} · ${s.delegationPaused}',
+      _ => s.projectAgent,
+    };
     return (text: text, label: text, lead: true);
   }
   if (!role.isWorker) return null;
