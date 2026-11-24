@@ -992,7 +992,6 @@
   "secretAnswer": "秘密答覆",
   "approvalReadOnly": "此裝置可檢視請求，無法在這裡審批。",
   "questionReadOnly": "此裝置可檢視問題，無法在這裡回答。",
-  "approvalVerificationRequired": "此決定需要裝置驗證，請在電腦上處理。",
   "riskHigh": "高風險",
   "riskFileModification": "修改檔案",
   "riskLow": "低風險",

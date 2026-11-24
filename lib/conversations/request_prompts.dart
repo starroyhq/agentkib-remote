@@ -39,8 +39,7 @@ class ApprovalPrompt extends StatelessWidget {
         state == RequestCardState.pending &&
         controller.approvalCurrent(approval);
     void decide(ApprovalChoice choice) async {
-      if (choice.needsConfirmation &&
-          !await confirmBroadGrant(context, choice)) {
+      if (choice.broad && !await confirmBroadGrant(context, choice)) {
         return;
       }
       if (context.mounted) await onDecide(choice);
@@ -51,19 +50,15 @@ class ApprovalPrompt extends StatelessWidget {
       agent: controller.session.agent,
       title: title,
       subtitle: interaction?.toolName ?? subtitle,
-      supported: approvalRenderable(approval),
+      supported: controller.approvalSupported(approval),
       showRequest: showRequest,
       unsupportedText: answerElsewhereText(s, controller),
       state: state,
       stateMessage: switch (state) {
-        RequestCardState.pending when choices.requiresVerification =>
-          s.approvalVerificationRequired,
         RequestCardState.readOnly =>
           answerElsewhereText(s, controller) ??
-              (!approvalRenderable(approval)
+              (!controller.approvalSupported(approval)
                   ? s.unsupported
-                  : choices.requiresVerification
-                  ? s.approvalVerificationRequired
                   : choices.isEmpty &&
                         approval.decisionOptions.isNotEmpty &&
                         !controller.hasInteractionContract
@@ -86,15 +81,15 @@ class ApprovalPrompt extends StatelessWidget {
           ),
         if (once != null)
           ApprovalDecision(
-            s.allowOnce,
+            once.interactionDecision?.label ?? s.allowOnce,
             ApprovalDecisionRole.allow,
             active && once.available ? () => decide(once) : null,
           ),
         if (showRequest)
-          for (final grant in choices.broader)
+          for (final grant in [...choices.broader, ...choices.native])
             ApprovalDecision(
               grant.label ?? approvalChoiceLabel(context, grant),
-              ApprovalDecisionRole.allowBroad,
+              grant.role,
               active && grant.available ? () => decide(grant) : null,
             ),
       ],
@@ -166,7 +161,7 @@ class QuestionPrompt extends StatelessWidget {
       enabled:
           state == RequestCardState.pending &&
           controller.questionCurrent(question),
-      supported: questionRenderable(question),
+      supported: controller.questionSupported(question),
       unsupportedText: answerElsewhereText(s, controller),
       stateMessage: state == RequestCardState.readOnly
           ? answerElsewhereText(s, controller) ?? s.questionReadOnly

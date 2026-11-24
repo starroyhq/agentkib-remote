@@ -4,25 +4,18 @@ enum InteractionKind { approval, question }
 
 enum InteractionRiskLevel { high, fileModification, low }
 
-enum InteractionDecisionKind { allow, deny, cancel, answer }
+enum InteractionDecisionKind { allow, deny, cancel, answer, native }
 
-enum InteractionScope { once, session, persistent }
-
-enum InteractionVerification { none, confirmation, deviceUserVerification }
+enum InteractionScope { once, session, persistent, unknown }
 
 /// The paired host's optional `/access` advertisement for this protocol.
 class PendingInteractionAccess {
-  const PendingInteractionAccess._(this.deviceVerification);
+  const PendingInteractionAccess._();
 
   static PendingInteractionAccess? fromJson(Object? value) {
     if (value is! Map || value['version'] != 1) return null;
-    final verification = value['deviceVerification'];
-    return verification is bool
-        ? PendingInteractionAccess._(verification)
-        : null;
+    return const PendingInteractionAccess._();
   }
-
-  final bool deviceVerification;
 }
 
 class InteractionBinding extends WireModel {
@@ -76,7 +69,6 @@ class InteractionDecision extends WireModel {
     required this.binding,
     required this.kind,
     required this.scope,
-    required this.verification,
   });
 
   static InteractionDecision? _decode(
@@ -85,40 +77,39 @@ class InteractionDecision extends WireModel {
   ) {
     if (value is! Map ||
         _nonemptyString(value['id']) == null ||
-        value['available'] is! bool ||
-        value['lockScreen'] is! bool) {
+        value['available'] is! bool) {
       return null;
     }
     final kind = _enumNamed(InteractionDecisionKind.values, value['kind']);
     final scope = _enumNamed(InteractionScope.values, value['scope']);
-    final verification = switch (value['verification']) {
-      'device-user-verification' =>
-        InteractionVerification.deviceUserVerification,
-      'none' => InteractionVerification.none,
-      'confirmation' => InteractionVerification.confirmation,
-      _ => null,
-    };
-    if (kind == null || scope == null || verification == null) return null;
+    if (kind == null || scope == null) return null;
     return InteractionDecision._(
       jsonObject(value),
       binding: binding,
       kind: kind,
       scope: scope,
-      verification: verification,
     );
   }
 
   final InteractionBinding binding;
   final InteractionDecisionKind kind;
   final InteractionScope scope;
-  final InteractionVerification verification;
   String get id => string('id');
+  String? get label => _nonemptyString(json['label']);
   bool get available => flag('available');
   bool get lockScreen => flag('lockScreen');
   String? get reason => _nonemptyString(json['reason']);
+  bool get expandsScope =>
+      scope == InteractionScope.session || scope == InteractionScope.persistent;
 
+  /// Match the bound action and the reviewed label, ignoring advisory metadata.
   bool matches(InteractionDecision other) =>
-      sameJson(binding.json, other.binding.json) && sameJson(json, other.json);
+      sameJson(binding.json, other.binding.json) &&
+      id == other.id &&
+      kind == other.kind &&
+      scope == other.scope &&
+      label == other.label &&
+      available == other.available;
 }
 
 /// A host-authored description of an approval or question still pending.

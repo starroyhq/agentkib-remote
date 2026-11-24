@@ -7,20 +7,21 @@ import 'package:test/test.dart';
 
 import 'support.dart';
 
-const accessProjection = {'version': 1, 'deviceVerification': false};
+const accessProjection = {'version': 1};
 
 JsonMap decision({
   String id = 'choice:decline',
   String kind = 'deny',
   String scope = 'once',
-  String verification = 'none',
+  String? label,
+  String? verification,
   bool available = true,
 }) => {
   'id': id,
   'kind': kind,
   'scope': scope,
-  'verification': verification,
-  'lockScreen': false,
+  'label': ?label,
+  'verification': ?verification,
   'available': available,
 };
 
@@ -47,7 +48,10 @@ JsonMap descriptor({
   'cwd': '/workspace/example',
   'command': ['example', 'two words'],
   'parameters': {'path': 'notes.txt'},
-  'risk': {'level': risk, 'reason': 'workspace-write'},
+  'risk': {
+    'level': risk,
+    'reason': risk == 'high' ? 'deletion' : 'workspace-write',
+  },
   'decisions': decisions ?? [decision()],
   'questions': ?questions,
 };
@@ -61,10 +65,12 @@ JsonMap liveWith(List<Object?> projections) => {
 Harness hostWith(
   List<Object?> projections, {
   JsonMap? live,
+  JsonMap? access,
   Future<http.Response> Function(http.Request)? handler,
 }) => Harness(
   live: live ?? liveWith(projections),
-  access: {...fixture('access'), 'pendingInteractions': accessProjection},
+  access:
+      access ?? {...fixture('access'), 'pendingInteractions': accessProjection},
   handler: handler,
 );
 
@@ -74,8 +80,17 @@ void main() {
     expect(
       Access.fromJson({
         'pendingInteractions': accessProjection,
-      }).pendingInteractions?.deviceVerification,
-      isFalse,
+      }).pendingInteractions,
+      isNotNull,
+    );
+    expect(
+      Access.fromJson({
+        'pendingInteractions': {
+          ...accessProjection,
+          'deviceVerification': false,
+        },
+      }).pendingInteractions,
+      isNotNull,
     );
     expect(LiveState.fromJson(fixture('live')).pendingInteractions, isEmpty);
     final state = LiveState.fromJson(
@@ -223,50 +238,201 @@ void main() {
     });
   });
 
-  test('approval refuses device verification and a foreign binding', () async {
-    final high = descriptor(
-      risk: 'high',
-      decisions: [
-        decision(id: 'choice:accept', kind: 'allow'),
-        decision(
-          id: 'choice:decline',
-          verification: 'device-user-verification',
-        ),
-      ],
-    );
-    final h = hostWith([high]);
-    addTearDown(h.client.close);
-    final context = await h.ready();
-    final live = await h.client.live('s1');
-    Future<ControlResult> submit(InteractionDecision selection) =>
-        h.client.approveInteraction(
+  for (final verification in [
+    null,
+    'device-user-verification',
+    'future-verification',
+  ]) {
+    test(
+      'high-risk host allow remains available with ${verification ?? 'no'} verification metadata',
+      () async {
+        final offered = decision(
+          id: 'choice:accept',
+          kind: 'allow',
+          verification: verification,
+        );
+        final high = descriptor(risk: 'high', decisions: [offered]);
+        final h = hostWith([high]);
+        addTearDown(h.client.close);
+        final context = await h.ready();
+        final live = await h.client.live('s1');
+        final interaction = live.pendingInteractions.single;
+        expect(interaction.risk?.level, InteractionRiskLevel.high);
+        expect(interaction.decisions.single.available, isTrue);
+
+        // Advisory metadata can differ from the snapshot used to select it.
+        final selection = PendingInteraction.fromJson(
+          descriptor(
+            risk: 'high',
+            decisions: [
+              {...offered, 'verification': 'updated-metadata'},
+            ],
+          ),
+        )!.decisions.single;
+        final result = await h.client.approveInteraction(
           context,
           approval: live.approvals.single,
           interactionDecision: selection,
         );
-    for (final choice in live.pendingInteractions.single.decisions) {
+        expect(result.accepted, isTrue);
+        final body = requestBody(h.requests.last);
+        expect(body['interactionDecisionId'], 'choice:accept');
+        expect(body.containsKey('verification'), isFalse);
+      },
+    );
+  }
+
+  test(
+    'new approvals reject unavailable choices and foreign bindings',
+    () async {
+      final high = descriptor(
+        risk: 'high',
+        decisions: [
+          decision(id: 'choice:accept', kind: 'allow', available: false),
+        ],
+      );
+      final h = hostWith([high]);
+      addTearDown(h.client.close);
+      final context = await h.ready();
+      final live = await h.client.live('s1');
+      Future<ControlResult> submit(InteractionDecision selection) =>
+          h.client.approveInteraction(
+            context,
+            approval: live.approvals.single,
+            interactionDecision: selection,
+          );
+      final denied = live.pendingInteractions.single.decisions.single;
+      final staleAvailable = PendingInteraction.fromJson(
+        descriptor(
+          risk: 'high',
+          decisions: [decision(id: 'choice:accept', kind: 'allow')],
+        ),
+      )!.decisions.single;
+      for (final choice in [denied, staleAvailable]) {
+        expect(
+          () => submit(choice),
+          throwsA(
+            apiError(
+              'interaction_decision_unavailable',
+              outcome: 'not-dispatched',
+            ),
+          ),
+        );
+      }
       expect(
-        () => submit(choice),
+        () => submit(
+          PendingInteraction.fromJson(
+            descriptor(boot: 'other-boot'),
+          )!.decisions.single,
+        ),
+        throwsA(apiError('interaction_expired', outcome: 'not-dispatched')),
+      );
+      expect(
+        h.requests.where((request) => endpoint(request) == 'approve'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'projected broad approval uses host availability and manual scope confirmation',
+    () async {
+      final choice = decision(
+        id: 'choice:acceptForSession',
+        kind: 'allow',
+        scope: 'session',
+      );
+      final h = hostWith(
+        [
+          descriptor(risk: 'high', decisions: [choice]),
+        ],
+        access: {
+          ...fixture('access'),
+          'pendingInteractions': accessProjection,
+          'device': {
+            ...jsonObject(fixture('access')['device']),
+            'extendedApproval': false,
+          },
+        },
+      );
+      addTearDown(h.client.close);
+      final context = await h.ready();
+      final live = await h.client.live('s1');
+      Future<ControlResult> submit({bool confirmed = false}) =>
+          h.client.approveInteraction(
+            context,
+            approval: live.approvals.single,
+            interactionDecision:
+                live.pendingInteractions.single.decisions.single,
+            confirmExtendedScope: confirmed,
+          );
+      expect(
+        submit,
         throwsA(
           apiError(
-            'interaction_verification_required',
+            'extended_scope_confirmation_required',
             outcome: 'not-dispatched',
           ),
         ),
       );
-    }
-    expect(
-      () => submit(
-        PendingInteraction.fromJson(
-          descriptor(boot: 'other-boot'),
-        )!.decisions.single,
+      expect(
+        h.requests.where((request) => endpoint(request) == 'approve'),
+        isEmpty,
+      );
+      expect((await submit(confirmed: true)).accepted, isTrue);
+    },
+  );
+
+  test('an opaque native choice keeps its label and unknown scope', () async {
+    const label = 'Resume with a note';
+    final native = decision(
+      id: 'choice:resume_with_note',
+      kind: 'native',
+      scope: 'unknown',
+      label: label,
+    );
+    final h = hostWith([
+      descriptor(decisions: [native]),
+    ]);
+    addTearDown(h.client.close);
+    final context = await h.ready();
+    final live = await h.client.live('s1');
+    final choice = live.pendingInteractions.single.decisions.single;
+    expect(choice.kind, InteractionDecisionKind.native);
+    expect(choice.scope, InteractionScope.unknown);
+    expect(choice.label, label);
+    expect(choice.expandsScope, isFalse);
+    final staleLabel = PendingInteraction.fromJson(
+      descriptor(
+        decisions: [
+          {...native, 'label': 'A different operation'},
+        ],
       ),
-      throwsA(apiError('interaction_expired', outcome: 'not-dispatched')),
+    )!.decisions.single;
+    expect(
+      () => h.client.approveInteraction(
+        context,
+        approval: live.approvals.single,
+        interactionDecision: staleLabel,
+      ),
+      throwsA(
+        apiError('interaction_decision_unavailable', outcome: 'not-dispatched'),
+      ),
     );
     expect(
       h.requests.where((request) => endpoint(request) == 'approve'),
       isEmpty,
     );
+    final result = await h.client.approveInteraction(
+      context,
+      approval: live.approvals.single,
+      interactionDecision: choice,
+    );
+    expect(result.accepted, isTrue);
+    final body = requestBody(h.requests.last);
+    expect(body['interactionDecisionId'], 'choice:resume_with_note');
+    expect(body.containsKey('label'), isFalse);
+    expect(body.containsKey('scope'), isFalse);
   });
 
   test(

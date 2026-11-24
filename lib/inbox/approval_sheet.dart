@@ -22,19 +22,21 @@ import '../ui/tokens.dart';
 /// when the app does not know what the choice does.
 String approvalChoiceLabel(BuildContext context, ApprovalChoice choice) {
   final s = context.strings;
-  if (choice.role == ApprovalDecisionRole.deny) {
-    return choice.plainDeny
-        ? s.deny
-        : choice.label ??
-              s.decisionLabel(
-                choice.interactionDecision?.kind.name ?? choice.id,
-              );
-  }
-  return switch (choice.scope) {
+  if (choice.interactionDecision?.label case final label?) return label;
+  if (choice.plainDeny) return s.deny;
+  final scope = switch (choice.scope) {
     'once' => s.scopeOnce,
     'session' => s.scopeSession,
     'persistent' => s.scopePersistent,
-    _ => choice.label ?? s.decisionLabel(choice.id),
+    _ => null,
+  };
+  final decision =
+      choice.label ??
+      s.decisionLabel(choice.interactionDecision?.kind.name ?? choice.id);
+  return switch (choice.role) {
+    ApprovalDecisionRole.allow ||
+    ApprovalDecisionRole.allowBroad => scope ?? decision,
+    _ => choice.broad && scope != null ? '$decision · $scope' : decision,
   };
 }
 
@@ -42,6 +44,16 @@ String approvalChoiceLabel(BuildContext context, ApprovalChoice choice) {
 /// person cancels.
 Future<bool> confirmBroadGrant(BuildContext context, ApprovalChoice choice) {
   final s = context.strings;
+  if (choice.role != ApprovalDecisionRole.allowBroad) {
+    final scope = choice.scope == 'persistent'
+        ? s.scopePersistent
+        : s.scopeSession;
+    return confirmAction(
+      context,
+      s.confirm,
+      '${approvalChoiceLabel(context, choice)} · $scope',
+    );
+  }
   final scope = s.scopeHint(choice.scope);
   return confirmAction(
     context,
@@ -71,7 +83,7 @@ Future<ApprovalChoice?> showApprovalSheet(
     builder: (_) => _ApprovalSheet(controller: controller, approval: approval),
   );
   if (choice == null || !context.mounted) return null;
-  if (choice.needsConfirmation && !await confirmBroadGrant(context, choice)) {
+  if (choice.broad && !await confirmBroadGrant(context, choice)) {
     return null;
   }
   return choice;
@@ -157,6 +169,14 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               id: index == 0 ? 'approval-deny' : 'approval-deny-$index',
               label: approvalChoiceLabel(context, deny),
               onPressed: current && deny.available ? () => choose(deny) : null,
+            ),
+          for (final (index, native) in choices.native.indexed)
+            LiquidGlassAction(
+              id: 'approval-native-$index',
+              label: approvalChoiceLabel(context, native),
+              onPressed: current && native.available
+                  ? () => choose(native)
+                  : null,
             ),
           if (selected != null)
             LiquidGlassAction(
@@ -265,8 +285,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               ),
             ),
           const SizedBox(height: 18),
-          if (state != RequestCardState.pending ||
-              choices.requiresVerification) ...[
+          if (state != RequestCardState.pending) ...[
             InlineNotice(
               icon: state == RequestCardState.expired
                   ? Icons.schedule
@@ -274,8 +293,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               text: switch (state) {
                 RequestCardState.expired => s.staleRevision,
                 RequestCardState.checking => s.pendingHint,
-                _ when choices.requiresVerification =>
-                  s.approvalVerificationRequired,
                 _
                     when choices.isEmpty &&
                         approval.decisionOptions.isNotEmpty &&
@@ -315,10 +332,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
             ),
           ],
-          if (current &&
-              grants.isNotEmpty &&
-              !persistent &&
-              !choices.requiresVerification) ...[
+          if (current && grants.isNotEmpty && !persistent) ...[
             const SizedBox(height: 8),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

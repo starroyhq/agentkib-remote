@@ -992,7 +992,6 @@
   "secretAnswer": "非公開の回答",
   "approvalReadOnly": "このデバイスではリクエストの閲覧のみ可能です。",
   "questionReadOnly": "このデバイスでは質問の閲覧のみ可能です。",
-  "approvalVerificationRequired": "この決定にはデバイス認証が必要です。コンピュータで確認してください。",
   "riskHigh": "高リスク",
   "riskFileModification": "ファイル変更",
   "riskLow": "低リスク",

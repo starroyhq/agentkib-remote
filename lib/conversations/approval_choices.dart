@@ -16,7 +16,6 @@ class ApprovalChoice {
     this.decision,
     this.nativeDecision,
     this.interactionDecision,
-    this.requiresVerification = false,
     this.canUseInteraction = true,
   });
 
@@ -33,17 +32,14 @@ class ApprovalChoice {
   final Object? nativeDecision;
   final InteractionDecision? interactionDecision;
 
-  final bool requiresVerification, canUseInteraction;
+  final bool canUseInteraction;
   bool get available =>
-      canUseInteraction &&
-      !requiresVerification &&
-      (interactionDecision?.available ?? true);
+      canUseInteraction && (interactionDecision?.available ?? true);
 
   /// A grant beyond this one request, which needs a separate confirmation.
-  bool get broad => role == ApprovalDecisionRole.allowBroad;
-  bool get needsConfirmation =>
-      broad ||
-      interactionDecision?.verification == InteractionVerification.confirmation;
+  bool get broad =>
+      interactionDecision?.expandsScope ??
+      role == ApprovalDecisionRole.allowBroad;
 
   /// A refusal of this request and nothing more, which the app may label
   /// itself. Other refusals, such as one that also stops the turn, keep the
@@ -51,7 +47,8 @@ class ApprovalChoice {
   bool get plainDeny {
     if (role != ApprovalDecisionRole.deny) return false;
     if (interactionDecision != null) {
-      return interactionDecision?.kind == InteractionDecisionKind.deny;
+      return interactionDecision?.kind == InteractionDecisionKind.deny &&
+          interactionDecision?.scope == InteractionScope.once;
     }
     final native = nativeDecision;
     final name =
@@ -66,10 +63,10 @@ class ApprovalChoice {
 }
 
 /// The decisions of [approval] that the app may send, grouped by what they
-/// do. Native options need the computer's extended approval grant; without
-/// it an approval that only offers native options cannot be decided here.
+/// do. A host projection specifies availability for each decision. Older hosts
+/// use their existing extended approval grant for native decision options.
 class ApprovalChoices {
-  ApprovalChoices._(this.once, this.broader, this.deny);
+  ApprovalChoices._(this.once, this.broader, this.deny, this.native);
 
   factory ApprovalChoices.of(
     Approval approval, {
@@ -83,28 +80,22 @@ class ApprovalChoices {
           in interaction?.decisions ?? const <InteractionDecision>[]) {
         if (decision.kind == InteractionDecisionKind.answer) continue;
         final scope = decision.scope;
-        if (!extended &&
-            (scope != InteractionScope.once ||
-                decision.verification ==
-                    InteractionVerification.confirmation)) {
-          continue;
-        }
         all.add(
           ApprovalChoice._(
             id: decision.id,
-            label: null,
-            role: decision.kind != InteractionDecisionKind.allow
-                ? ApprovalDecisionRole.deny
-                : scope == InteractionScope.once
-                ? ApprovalDecisionRole.allow
-                : ApprovalDecisionRole.allowBroad,
+            label: decision.label,
+            role: switch (decision.kind) {
+              InteractionDecisionKind.deny ||
+              InteractionDecisionKind.cancel => ApprovalDecisionRole.deny,
+              InteractionDecisionKind.allow
+                  when scope == InteractionScope.once =>
+                ApprovalDecisionRole.allow,
+              InteractionDecisionKind.allow when decision.expandsScope =>
+                ApprovalDecisionRole.allowBroad,
+              _ => ApprovalDecisionRole.native,
+            },
             scope: scope.name,
             interactionDecision: decision,
-            requiresVerification:
-                decision.verification ==
-                    InteractionVerification.deviceUserVerification ||
-                (decision.kind == InteractionDecisionKind.allow &&
-                    interaction?.risk?.level == InteractionRiskLevel.high),
             canUseInteraction: authoritative,
           ),
         );
@@ -142,8 +133,9 @@ class ApprovalChoices {
     final deny = all.where((v) => v.role == ApprovalDecisionRole.deny);
     return ApprovalChoices._(
       once.where((v) => v.available).firstOrNull ?? once.firstOrNull,
-      all.where((v) => v.broad).toList(),
+      all.where((v) => v.role == ApprovalDecisionRole.allowBroad).toList(),
       [...deny.where((v) => v.available), ...deny.where((v) => !v.available)],
+      all.where((v) => v.role == ApprovalDecisionRole.native).toList(),
     );
   }
 
@@ -152,10 +144,10 @@ class ApprovalChoices {
 
   /// Grants beyond this request; each is sent only after confirmation.
   final List<ApprovalChoice> broader;
-  final List<ApprovalChoice> deny;
+  final List<ApprovalChoice> deny, native;
 
-  bool get isEmpty => once == null && broader.isEmpty && deny.isEmpty;
-  bool get canDecide => [?once, ...broader, ...deny].any((v) => v.available);
-  bool get requiresVerification =>
-      [?once, ...broader, ...deny].any((v) => v.requiresVerification);
+  bool get isEmpty =>
+      once == null && broader.isEmpty && deny.isEmpty && native.isEmpty;
+  bool get canDecide =>
+      [?once, ...broader, ...deny, ...native].any((v) => v.available);
 }

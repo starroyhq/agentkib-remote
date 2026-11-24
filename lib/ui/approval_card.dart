@@ -13,7 +13,7 @@ import 'tokens.dart';
 export 'request_card.dart' show RequestCardState;
 
 /// What a decision does, which decides where an [ApprovalCard] places it.
-enum ApprovalDecisionRole { allow, allowBroad, deny }
+enum ApprovalDecisionRole { allow, allowBroad, deny, native }
 
 /// One button of an [ApprovalCard]. A null [onPressed] shows it disabled.
 @immutable
@@ -182,7 +182,11 @@ class ApprovalCard extends StatelessWidget {
     ];
     final broad = onMoreOptions != null
         ? const <ApprovalDecision>[]
-        : decisions.where((d) => d.role == ApprovalDecisionRole.allowBroad);
+        : decisions.where(
+            (d) =>
+                d.role == ApprovalDecisionRole.allowBroad ||
+                d.role == ApprovalDecisionRole.native,
+          );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),

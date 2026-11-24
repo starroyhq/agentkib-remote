@@ -1623,8 +1623,6 @@ class ConversationController extends ChangeNotifier {
             .where(
               (decision) =>
                   decision.kind == InteractionDecisionKind.answer &&
-                  decision.scope == InteractionScope.once &&
-                  decision.verification == InteractionVerification.none &&
                   decision.available,
             )
             .firstOrNull;
@@ -1654,17 +1652,25 @@ class ConversationController extends ChangeNotifier {
   bool questionChecking(UserQuestionRequest value) =>
       _interactionReceipt?.key == ('answer', value.requestId, value.turnId);
 
+  bool approvalSupported(Approval value) => hasInteractionContract
+      ? approvalInteraction(value) != null
+      : approvalRenderable(value);
+
+  bool questionSupported(UserQuestionRequest value) => hasInteractionContract
+      ? questionInteraction(value) != null && _hasQuestionFields(value)
+      : questionRenderable(value);
+
   bool approvalOffered(Approval value) =>
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       host.access?.device?.approve == true &&
-      approvalRenderable(value);
+      approvalSupported(value);
 
   bool questionOffered(UserQuestionRequest value) =>
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       host.access?.device?.send == true &&
-      questionRenderable(value) &&
+      questionSupported(value) &&
       (!hasInteractionContract && questionInteraction(value) == null ||
           questionDecision(value) != null);
 
@@ -2021,14 +2027,22 @@ bool _knownDecision(Approval approval, DecisionOption option) {
 
 bool questionRenderable(UserQuestionRequest value) {
   try {
-    final questions = value.questions;
     return value.supported &&
-        value.turnId.isNotEmpty &&
         {
           'item/tool/requestUserInput',
           'claude/AskUserQuestion',
           'dsh/question',
         }.contains(value.method) &&
+        _hasQuestionFields(value);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool _hasQuestionFields(UserQuestionRequest value) {
+  try {
+    final questions = value.questions;
+    return value.turnId.isNotEmpty &&
         questions.isNotEmpty &&
         questions.map((question) => question.id).toSet().length ==
             questions.length &&

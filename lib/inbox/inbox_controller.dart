@@ -13,7 +13,7 @@ import '../ui/approval_card.dart' show ApprovalDecisionRole;
 
 /// What the person just decided on the inbox, shown briefly once the
 /// computer has accepted it.
-enum InboxOutcome { allowed, denied, answered }
+enum InboxOutcome { allowed, denied, answered, decided }
 
 class InboxDone {
   const InboxDone(this.session, this.outcome, this.scope);
@@ -489,7 +489,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Sends [choice] for [approval] through [controller]. Callers confirm a
-  /// grant expansion first; [ApprovalChoice.needsConfirmation] marks it confirmed.
+  /// grant expansion first; [ApprovalChoice.broad] marks it confirmed.
   Future<ControlResult> approve(
     ConversationController controller,
     Approval approval,
@@ -497,16 +497,18 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   ) => _control(
     controller,
     approval.requestId,
-    choice.role == ApprovalDecisionRole.deny
-        ? InboxOutcome.denied
-        : InboxOutcome.allowed,
+    switch (choice.role) {
+      ApprovalDecisionRole.deny => InboxOutcome.denied,
+      ApprovalDecisionRole.native => InboxOutcome.decided,
+      _ => InboxOutcome.allowed,
+    },
     choice.scope,
     () => controller.approve(
       approval,
       decision: choice.decision,
       nativeDecision: choice.nativeDecision,
       interactionDecision: choice.interactionDecision,
-      confirmExtendedScope: choice.needsConfirmation,
+      confirmExtendedScope: choice.broad,
     ),
   );
 

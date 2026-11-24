@@ -207,6 +207,7 @@ class _DoneCard extends StatelessWidget {
       InboxOutcome.allowed => s.doneAllowed,
       InboxOutcome.denied => s.doneDenied,
       InboxOutcome.answered => s.doneAnswered,
+      InboxOutcome.decided => s.accepted,
     };
     final scope = switch (done.scope) {
       'session' => s.scopeSession,

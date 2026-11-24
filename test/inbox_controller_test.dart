@@ -301,6 +301,22 @@ class _InboxClient extends FakeHostClient {
   }
 
   @override
+  Future<ControlResult> approveInteraction(
+    ControlContext context, {
+    required Approval approval,
+    required InteractionDecision interactionDecision,
+    bool confirmExtendedScope = false,
+  }) async {
+    calls.add(
+      _Call('approve', context.sessionId, context.expectedRevision, {
+        'decision': interactionDecision.id,
+        'confirmExtendedScope': confirmExtendedScope,
+      }),
+    );
+    return ControlResult.fromJson({'accepted': true});
+  }
+
+  @override
   Future<ControlResult> answer(
     ControlContext context, {
     required UserQuestionRequest question,
@@ -473,6 +489,80 @@ void main() {
     expect(client.calls.single.payload, {
       'decision': null,
       'nativeDecision': 'acceptForSession',
+      'confirmExtendedScope': true,
+    });
+  });
+
+  testWidgets('high-risk approval uses the host choices for any scope', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      extended: false,
+      setup: (client) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'pendingInteractions': {'version': 1},
+        });
+        final live = client.lives['approve-session']!;
+        client.lives['approve-session'] = LiveState.fromJson({
+          ...live.json,
+          'turnId': 'turn',
+          'runtimeBootId': 'runtime-test',
+          'pendingInteractions': [
+            {
+              'version': 1,
+              'kind': 'approval',
+              'binding': {
+                'sessionId': live.sessionId,
+                'runtimeBootId': 'runtime-test',
+                'turnId': 'turn',
+                'requestId': 'a1',
+                'revision': live.revision,
+              },
+              'risk': {'level': 'high', 'reason': 'git-push'},
+              'decisions': [
+                {
+                  'id': 'one',
+                  'kind': 'allow',
+                  'scope': 'once',
+                  'available': false,
+                },
+                {
+                  'id': 'host-session',
+                  'kind': 'allow',
+                  'scope': 'session',
+                  'available': true,
+                  'verification': 'device-user-verification',
+                },
+                {
+                  'id': 'choice:native-test',
+                  'kind': 'native',
+                  'scope': 'unknown',
+                  'label': 'Use workspace policy',
+                  'available': true,
+                },
+              ],
+            },
+          ],
+        });
+      },
+    );
+    expect(find.text('High risk'), findsOneWidget);
+    final allowOnce = find.widgetWithText(FilledButton, 'Allow once');
+    expect(tester.widget<FilledButton>(allowOnce).onPressed, isNull);
+    await tester.tap(find.text('More options'));
+    await tester.pumpAndSettle();
+    expect(find.text('This session'), findsOneWidget);
+    expect(find.text('Use workspace policy'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('approval-allow')));
+    await tester.pumpAndSettle();
+    expect(find.text('Grant more than this request?'), findsOneWidget);
+    expect(client.calls, isEmpty);
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(client.calls.single.payload, {
+      'decision': 'host-session',
       'confirmExtendedScope': true,
     });
   });

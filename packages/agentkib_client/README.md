@@ -47,7 +47,7 @@ App 将系统网络事件传给 `networkChanged()`（内置 250ms 防抖），�
 
 所有控制在发送前持久化 UUID、操作、会话/工作区身份，绝不保存提示词、审批输入或答案。超时、连接断开等不确定写入返回 `ApiException(controlOutcome: 'unknown')`，保留 pending 且不自动重发。`reconcilePending()` 仅在精确 requestId、operation、目标匹配的明确回执或合法 legacy-prepared 回执到达后解锁；accepted 仅表示请求被接收。创建命令允许回执引入新会话 ID。不同主机、设备的 pending 隔离。
 
-支持 R25 的主机在 `Access.pendingInteractions` 声明版本。使用 `LiveState.interactionFor` 将说明、操作参数、风险和决定与当前审批或提问绑定，缺失时可读取旧字段。选定的决定通过 `approveInteraction` 或 `answerInteraction` 发送，沿用原路由和回执，且由主机重新核验绑定、权限和修订版本。额外设备验证尚未接入，客户端会拒绝需要该验证的决定。请求过期后应重新读取，结果未知时使用回执核对。
+支持 R25 的主机在 `Access.pendingInteractions` 声明版本。使用 `LiveState.interactionFor` 将说明、操作参数、风险和决定与当前审批或提问绑定，缺失时可读取旧字段。可选决定以主机下发的 `available` 为准，风险供阅读。使用主机下发的 `label` 展示原生决定，`scope: unknown` 表示主机没有分类该决定的范围。选定的决定通过 `approveInteraction` 或 `answerInteraction` 发送，沿用原路由和回执。主机重新核验绑定、权限和修订版本，会话或持久审批需要用户明确确认。请求过期后应重新读取，结果未知时使用回执核对。
 
 宿主限制每台设备的事件流条数（v0.23.0 起每台设备 2 条、全机 16 条），App 应只保留目录流和正在看的会话流。普通断流按 `reconnectDelay`（默认 2 秒）重连。宿主以 HTTP 429 拒绝时，订阅发出 `disconnected`：流名额已满记 `reason: stream_limit`，响应体为 `rate_limited`（这台设备每分钟的请求额度用完）记 `reason: stream_rate_limited`，两种退避相同。有 `Retry-After`（秒数或 HTTP 日期）就照它等，不短于 `reconnectDelay`，离谱的值截到 `streamRetryAfterMaxDelay`（5 分钟）；没有就从 `streamLimitDelay`（2 秒）起翻倍、封顶 `streamLimitMaxDelay`（30 秒），再加至多四分之一的抖动，单次最长 37.5 秒。拿到 200 后清零。
 流 reducer 的 `seq` 只用于投递顺序，控制 CAS 使用 `LiveState.revision`。UTF-16 offset 与 Web 一致；重放重叠必须匹配，缺口/冲突/epoch 更换须新快照，重连只发送已应用的 cursor，匹配 `session-ready` 才启用控制。访问撤销立即清空投影并结束订阅；控制回执变更、catalog invalidation 仍以 `HostEvent` 提供给应用处理。

@@ -70,7 +70,7 @@ class InteractionScreen extends StatelessWidget {
                           decision: choice.decision,
                           nativeDecision: choice.nativeDecision,
                           interactionDecision: choice.interactionDecision,
-                          confirmExtendedScope: choice.needsConfirmation,
+                          confirmExtendedScope: choice.broad,
                         ),
                       ),
                     ),

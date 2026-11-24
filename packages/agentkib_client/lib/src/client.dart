@@ -1911,7 +1911,7 @@ class AgentKibClient {
     required InteractionDecision interactionDecision,
     bool confirmExtendedScope = false,
   }) {
-    final current = _guardApproval(context, approval);
+    final current = _guardApproval(context, approval, projected: true);
     final interaction = _interactionEnvelope(
       current,
       InteractionKind.approval,
@@ -1928,10 +1928,14 @@ class AgentKibClient {
     }, interactionMethod: approval.method);
   }
 
-  LiveState _guardApproval(ControlContext context, Approval approval) {
+  LiveState _guardApproval(
+    ControlContext context,
+    Approval approval, {
+    bool projected = false,
+  }) {
     _guard(context, permission: 'approve');
     final current = _live[context.sessionId];
-    if (!approval.supported ||
+    if ((!projected && !approval.supported) ||
         current == null ||
         !current.approvals.any((v) => sameJson(v.json, approval.json))) {
       throw const ApiException(
@@ -1968,31 +1972,13 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
-    if (decision.verification ==
-            InteractionVerification.deviceUserVerification ||
-        (decision.kind == InteractionDecisionKind.allow &&
-            interaction.risk?.level == InteractionRiskLevel.high)) {
+    if (kind == InteractionKind.approval &&
+        decision.expandsScope &&
+        !confirmExtendedScope) {
       throw const ApiException(
-        'interaction_verification_required',
-        statusCode: 403,
+        'extended_scope_confirmation_required',
         controlOutcome: 'not-dispatched',
       );
-    }
-    if (decision.scope != InteractionScope.once ||
-        decision.verification == InteractionVerification.confirmation) {
-      if (_access?.device?.extendedApproval != true) {
-        throw const ApiException(
-          'permission_denied',
-          statusCode: 403,
-          controlOutcome: 'not-dispatched',
-        );
-      }
-      if (!confirmExtendedScope) {
-        throw const ApiException(
-          'extended_scope_confirmation_required',
-          controlOutcome: 'not-dispatched',
-        );
-      }
     }
     return {
       'interactionDecisionId': decision.id,
@@ -2026,7 +2012,7 @@ class AgentKibClient {
   }) {
     _guard(context, permission: 'send');
     final current = _live[context.sessionId];
-    if (!question.supported ||
+    if ((interactionDecision == null && !question.supported) ||
         current == null ||
         !current.questions.any((v) => sameJson(v.json, question.json))) {
       throw const ApiException(

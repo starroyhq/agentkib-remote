@@ -2014,7 +2014,6 @@
   "secretAnswer": "Secret answer",
   "approvalReadOnly": "This device can view this request. Approval is unavailable here.",
   "questionReadOnly": "This device can view the questions. Answering is unavailable here.",
-  "approvalVerificationRequired": "This decision requires device verification. Review it on the computer.",
   "riskHigh": "High risk",
   "riskFileModification": "File changes",
   "riskLow": "Low risk",
