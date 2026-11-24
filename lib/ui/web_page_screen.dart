@@ -40,8 +40,8 @@ class WebPageScreen extends StatefulWidget {
   /// Says that a page on the computer's own address does not open here.
   static void explainComputerAddress(BuildContext context) => showAppToast(
     context,
-    context.strings.computerOnlyAddress,
-    icon: Icons.computer_outlined,
+    context.strings.webPageUnavailable,
+    icon: Icons.link_off,
     success: false,
   );
 

@@ -117,6 +117,7 @@ class ContentClient extends AgentKibClient {
   Future<ArtifactListing> Function(String?)? readFiles;
   Future<ArtifactPage> Function(String?)? readArtifacts;
   Future<ArtifactTicket> Function(bool)? readTicket;
+  Future<String> Function()? readText;
   Future<HistorySearchResult> Function(HistorySearchQuery)? searchHistory;
   Future<GitDiff?> Function(String kind, String? oid)? readDiff;
   Future<HistoryLocatedRecord> Function(HistoryLocation)? locateHistory;
@@ -151,7 +152,7 @@ class ContentClient extends AgentKibClient {
     String artifactId,
     String revision, {
     CancellationToken? cancellation,
-  }) async => 'Synthetic file content';
+  }) async => readText == null ? 'Synthetic file content' : readText!();
   @override
   Future<ArtifactTicket> artifactTicket(
     String workspaceId,
@@ -165,6 +166,7 @@ class ContentClient extends AgentKibClient {
     String kind = 'worktree',
     String? oid,
     String? path,
+    bool includeContext = false,
   }) async => readDiff == null
       ? GitDiff.fromJson({'patch': contentPatch, 'truncated': true})
       : readDiff!(kind, oid);

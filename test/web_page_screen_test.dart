@@ -84,13 +84,7 @@ void main() {
       );
       _tapLink(tester, 'the dev server');
       await tester.pump();
-      expect(
-        find.text(
-          'This address is on the computer itself, so it does not open on '
-          'the phone',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('The page could not be opened'), findsOneWidget);
       expect(find.byType(WebPageScreen), findsNothing);
       // Let the notice go away.
       await tester.pump(const Duration(seconds: 3));

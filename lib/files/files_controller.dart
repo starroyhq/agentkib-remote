@@ -52,6 +52,7 @@ class FilesController extends HostContentScope {
 
   /// The files of [patch].
   List<DiffFile> diffFiles = const [];
+  Map<String, List<DiffLine>> diffContext = const {};
 
   /// When the last diff arrived. Set with a null [patch], the workspace is
   /// not a Git repository.
@@ -69,6 +70,7 @@ class FilesController extends HostContentScope {
     cursor = null;
     patch = null;
     diffFiles = const [];
+    diffContext = const {};
     diffAt = null;
     entriesAt = null;
     busy = false;
@@ -134,11 +136,24 @@ class FilesController extends HostContentScope {
   ) async {
     patch = null;
     diffFiles = const [];
+    diffContext = const {};
     diffAt = null;
-    final result = await client!.diff(workspaceId, kind: kind, oid: oid);
+    final result = await client!.diff(
+      workspaceId,
+      kind: kind,
+      oid: oid,
+      includeContext: true,
+    );
     if (await _accept(request)) {
       patch = result;
       diffFiles = result == null ? const [] : parseUnifiedDiff(result.patch);
+      if (result != null &&
+          !result.truncated &&
+          !result.binary &&
+          !result.submodule &&
+          !result.encodingLossy) {
+        diffContext = parseDiffContext(result.json['context']);
+      }
       diffAt = DateTime.now();
     }
   });

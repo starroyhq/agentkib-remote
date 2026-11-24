@@ -232,6 +232,14 @@ void main() {
       expect(sheetActionEnabled(tester, 'computer-address-submit'), isTrue);
       expect(find.text(o.addressHint), findsOneWidget);
       expect(lan, findsNothing);
+      // A keyboard action in the same frame as an edit must recheck the text.
+      await tester.enterText(input, 'https://me@synthetic.example.test/x');
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await tester.pumpAndSettle();
+      expect(input, findsOneWidget);
+      expect(find.text(o.invalidAddress), findsOneWidget);
+      expect(sheetActionEnabled(tester, 'computer-address-submit'), isFalse);
+      expect(host.client, isNull);
       // Plain HTTP on the local network is allowed with a warning.
       await tester.enterText(input, 'http://192.168.1.2:4222');
       await tester.pump();

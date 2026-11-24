@@ -30,6 +30,25 @@ index 0000000..3333333
 Binary files /dev/null and b/assets/logo.png differ
 ''';
 
+const _contextPatch = '''diff --git a/lib/chrome.dart b/lib/chrome.dart
+--- a/lib/chrome.dart
++++ b/lib/chrome.dart
+@@ -1 +1 @@
+-old
++new
+@@ -4 +4 @@
+-old tail
++new tail
+''';
+
+Map<String, Object?> _contextLine(int line, String text, {String? path}) => {
+  'path': path ?? 'lib/chrome.dart',
+  'oldLine': line,
+  'newLine': line,
+  'text': text,
+  'source': 'host',
+};
+
 LiquidGlassAction _action(WidgetTester tester, String id) => tester
     .widgetList<LiquidGlassButtonGroup>(find.byType(LiquidGlassButtonGroup))
     .expand((group) => group.actions)
@@ -151,6 +170,8 @@ void main() {
     expect(find.text("import 'c.dart';"), findsOneWidget);
     // 20 lines lie between the hunks and are not part of the patch.
     expect(find.text('20 unchanged lines'), findsOneWidget);
+    final gap = find.byKey(const ValueKey('diff-context:1'));
+    expect(tester.widget<InkWell>(gap).onTap, isNull);
     expect(find.text('25'), findsWidgets);
     expect(_action(tester, 'diff-previous').onPressed, isNull);
 
@@ -193,6 +214,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('logo.png'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('verified context expands without changing the exported patch', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      diff: (_, _) async => GitDiff.fromJson({
+        'patch': _contextPatch,
+        'context': {
+          'lines': [
+            _contextLine(3, 'Supplemental second'),
+            _contextLine(2, 'Supplemental first'),
+            _contextLine(2, 'Another file', path: 'not-this-file.dart'),
+          ],
+        },
+      }),
+    );
+    await tester.tap(find.byKey(const ValueKey('diff-file:0')));
+    await tester.pumpAndSettle();
+    final gap = find.byKey(const ValueKey('diff-context:1'));
+    expect(find.text('Supplemental first'), findsNothing);
+    await tester.tap(gap);
+    await tester.pumpAndSettle();
+    expect(find.text('Read-only context'), findsOneWidget);
+    expect(find.text('Supplemental first'), findsOneWidget);
+    expect(find.text('Supplemental second'), findsOneWidget);
+    expect(find.text('Another file'), findsNothing);
+
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    _action(tester, 'diff-copy').onPressed!();
+    await tester.pump();
+    expect(copied, _contextPatch.trimRight());
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(gap);
+    await tester.pumpAndSettle();
+    expect(find.text('Supplemental first'), findsNothing);
+  });
+
+  testWidgets('missing, mismatched or duplicate lines keep context disabled', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      diff: (_, _) async => GitDiff.fromJson({
+        'patch': _contextPatch,
+        'context': {
+          'lines': [
+            _contextLine(2, 'Allowed'),
+            _contextLine(2, 'Duplicate'),
+            {..._contextLine(3, 'Misaligned'), 'newLine': 9},
+            _contextLine(3, 'Another file', path: 'not-this-file.dart'),
+          ],
+        },
+      }),
+    );
+    await tester.tap(find.byKey(const ValueKey('diff-file:0')));
+    await tester.pumpAndSettle();
+    final gap = find.byKey(const ValueKey('diff-context:1'));
+    expect(find.text('2 unchanged lines'), findsOneWidget);
+    expect(tester.widget<InkWell>(gap).onTap, isNull);
+  });
+
+  testWidgets('bounded context shows known omissions and the supplied tail', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      diff: (_, _) async => GitDiff.fromJson({
+        'patch': _contextPatch,
+        'context': {
+          'truncated': true,
+          'lines': [_contextLine(2, 'Bounded start'), _contextLine(6, 'Tail')],
+        },
+      }),
+    );
+    await tester.tap(find.byKey(const ValueKey('diff-file:0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('diff-context:1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Bounded start'), findsOneWidget);
+    expect(find.text('1 unchanged line omitted'), findsOneWidget);
+    final tail = find.byKey(const ValueKey('diff-context:2'));
+    await tester.ensureVisible(tail);
+    await tester.tap(tail);
+    await tester.pumpAndSettle();
+    expect(find.text('Tail'), findsOneWidget);
+    expect(find.text('1 unchanged line omitted'), findsNWidgets(2));
   });
 
   testWidgets('changes and a file fit a narrow screen with large text', (

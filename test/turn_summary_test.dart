@@ -166,6 +166,7 @@ void main() {
       _tool('b', 'apply_patch', turn: 't', content: _patch),
     ])!;
     expect((whole.additions, whole.deletions), (4, 2));
+    expect(whole.distinctFiles, 1);
 
     final partial = latestTurn([
       _user('u', turn: 't'),
@@ -195,6 +196,32 @@ void main() {
       isNotNull,
     );
   });
+
+  test(
+    'a scoped host summary survives history paging without guessed totals',
+    () {
+      final items = [
+        _agent(
+          'm',
+          turn: 't',
+          turnMeta: {
+            'summary': {
+              'checks': [
+                {'name': 'swift test', 'status': 'passed'},
+              ],
+            },
+            'outcome': 'completed',
+          },
+        ),
+      ];
+      final facts = latestTurn(items, hasOlder: true)!;
+      expect(facts.turnId, 't');
+      expect(facts.report?.checks?.single.status, TurnCheckStatus.passed);
+      expect(facts.distinctFiles, isNull);
+      expect(facts.additions, isNull);
+      expect(facts.duration, isNull);
+    },
+  );
 
   test('nothing after the last message is not a turn yet', () {
     expect(latestTurn(const []), isNull);

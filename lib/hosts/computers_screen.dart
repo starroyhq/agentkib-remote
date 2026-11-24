@@ -403,14 +403,20 @@ class _AddressSheetState extends State<_AddressSheet> {
     super.dispose();
   }
 
+  void _submit() {
+    final value = address.text;
+    if (_addressConnection(value) != null) {
+      Navigator.pop(context, value.trim());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final s = context.strings;
+    final s = context.strings, colors = AppColors.of(context);
     final connection = _addressConnection(address.text);
     final error = address.text.isNotEmpty && connection == null
         ? s.invalidAddress
         : null;
-    void submit() => Navigator.pop(context, address.text.trim());
     return AppSheetPage(
       actions: [
         LiquidGlassAction(
@@ -421,7 +427,7 @@ class _AddressSheetState extends State<_AddressSheet> {
         LiquidGlassAction(
           id: 'computer-address-submit',
           label: s.continueAction,
-          onPressed: connection == null ? null : submit,
+          onPressed: connection == null ? null : _submit,
         ),
       ],
       children: [
@@ -441,17 +447,39 @@ class _AddressSheetState extends State<_AddressSheet> {
           textInputAction: TextInputAction.go,
           maxLength: 500,
           onChanged: (_) => setState(() {}),
-          onSubmitted: (_) {
-            if (connection != null) submit();
-          },
+          onSubmitted: (_) => _submit(),
         ),
         // Plain HTTP on the local network is allowed but unencrypted.
         if (connection?.isLan == true)
-          InlineNotice(
+          Container(
             key: const ValueKey('computer-address-lan'),
-            icon: Icons.lock_open,
-            tone: NoticeTone.warning,
-            text: s.lanWarning,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.lock_open,
+                    color: colors.waiting.main,
+                    size: AppIconSize.small,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    s.lanWarning,
+                    style: AppText.rowSubtitle.copyWith(
+                      height: 1.4,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
       ],
     );

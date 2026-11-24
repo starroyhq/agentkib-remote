@@ -1,4 +1,6 @@
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import 'app_theme.dart';
@@ -77,6 +79,10 @@ class TurnSummaryCard extends StatelessWidget {
     this.changes,
     this.additions,
     this.deletions,
+    this.files = const [],
+    this.checks = const [],
+    this.partial = false,
+    this.showArchive = false,
     this.onArchive,
     this.onViewChanges,
   });
@@ -96,6 +102,9 @@ class TurnSummaryCard extends StatelessWidget {
 
   /// Added and removed lines, shown together when both are known.
   final int? additions, deletions;
+  final List<TurnSummaryFile> files;
+  final List<TurnSummaryCheck> checks;
+  final bool partial, showArchive;
   final VoidCallback? onArchive, onViewChanges;
 
   @override
@@ -117,86 +126,206 @@ class TurnSummaryCard extends StatelessWidget {
               title: title,
               subtitle: subtitle,
             ),
-            if (changes != null)
+            if (changes != null) ...[
+              const SizedBox(height: 14),
+              _ChangedFiles(
+                label: changes!,
+                files: files,
+                additions: additions,
+                deletions: deletions,
+              ),
+            ],
+            if (checks.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _TurnChecks(checks: checks),
+            ],
+            if (partial)
               Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.surface2,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.difference_outlined,
-                          size: AppIconSize.small,
-                          color: colors.textSecondary,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            changes!,
-                            style: AppText.rowTitle.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        if (additions != null && deletions != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            '+$additions',
-                            style: appMono.copyWith(
-                              fontSize: 14,
-                              color: colors.completed.text,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '−$deletions',
-                            style: appMono.copyWith(
-                              fontSize: 14,
-                              color: colors.failed.text,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  s.truncated,
+                  style: AppText.meta.copyWith(color: colors.textSecondary),
                 ),
               ),
-            if (onArchive != null || onViewChanges != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  spacing: 8,
-                  overflowSpacing: 8,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  children: [
-                    if (onArchive != null)
-                      OutlinedButton(
-                        key: const ValueKey('turn-archive'),
-                        onPressed: onArchive,
-                        child: Text(s.archive),
-                      ),
-                    if (onViewChanges != null)
-                      FilledButton(
-                        key: const ValueKey('turn-changes'),
-                        onPressed: onViewChanges,
-                        child: Text(s.viewChanges),
-                      ),
-                  ],
+            const SizedBox(height: 12),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              overflowSpacing: 8,
+              overflowAlignment: OverflowBarAlignment.end,
+              children: [
+                if (showArchive)
+                  LiquidGlassButton(
+                    key: const ValueKey('turn-archive'),
+                    id: 'turn-archive',
+                    onPressed: onArchive,
+                    label: s.archive,
+                  ),
+                LiquidGlassButton(
+                  key: const ValueKey('turn-changes'),
+                  id: 'turn-changes',
+                  onPressed: onViewChanges,
+                  label: s.viewChanges,
+                  prominent: true,
                 ),
-              ),
+              ],
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ChangedFiles extends StatelessWidget {
+  const _ChangedFiles({
+    required this.label,
+    required this.files,
+    this.additions,
+    this.deletions,
+  });
+  final String label;
+  final List<TurnSummaryFile> files;
+  final int? additions, deletions;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final heading = Row(
+      children: [
+        Icon(
+          Icons.difference_outlined,
+          size: AppIconSize.tiny,
+          color: colors.textSecondary,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: AppText.rowTitle.copyWith(fontWeight: FontWeight.w500),
+          ),
+        ),
+        if (additions != null || deletions != null)
+          Flexible(
+            child: _LineCounts(additions: additions, deletions: deletions),
+          ),
+      ],
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: ColoredBox(
+        color: colors.surface2,
+        child: files.isEmpty
+            ? Padding(padding: const EdgeInsets.all(12), child: heading)
+            : ExpansionTile(
+                key: const ValueKey('turn-summary-files'),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                title: heading,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                children: [
+                  for (final file in files)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(file.path, style: AppText.rowSubtitle),
+                          ),
+                          if (file.additions != null || file.deletions != null)
+                            Flexible(
+                              child: _LineCounts(
+                                additions: file.additions,
+                                deletions: file.deletions,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _LineCounts extends StatelessWidget {
+  const _LineCounts({this.additions, this.deletions});
+  final int? additions, deletions;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 8),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        children: [
+          if (additions != null)
+            Text(
+              '+$additions',
+              style: appMono.copyWith(
+                fontSize: 13,
+                color: colors.completed.text,
+              ),
+            ),
+          if (deletions != null)
+            Text(
+              '−$deletions',
+              style: appMono.copyWith(fontSize: 13, color: colors.failed.text),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TurnChecks extends StatelessWidget {
+  const _TurnChecks({required this.checks});
+  final List<TurnSummaryCheck> checks;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(s.turnChecks, style: AppText.rowTitle),
+        ),
+        const SizedBox(height: 4),
+        for (final check in checks)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: Text(check.name, style: AppText.rowSubtitle)),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    switch (check.status) {
+                      TurnCheckStatus.passed => s.turnCheckPassed,
+                      TurnCheckStatus.failed => s.failed,
+                      TurnCheckStatus.unknown => s.turnCheckUnknown,
+                    },
+                    textAlign: TextAlign.end,
+                    style: AppText.rowSubtitle.copyWith(
+                      color: switch (check.status) {
+                        TurnCheckStatus.passed => colors.completed.text,
+                        TurnCheckStatus.failed => colors.failed.text,
+                        TurnCheckStatus.unknown => colors.textSecondary,
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -210,6 +339,7 @@ class FailureCard extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.command,
     this.output = const [],
     this.onViewLog,
     this.onFix,
@@ -221,7 +351,10 @@ class FailureCard extends StatelessWidget {
   /// Such as "Exit code 1 · Today 13:02".
   final String? subtitle;
 
-  /// Up to the last three lines of the step's output; empty hides the box.
+  /// The command independently recorded by the terminal tool.
+  final String? command;
+
+  /// Up to the last three lines of the step's output.
   final List<String> output;
   final VoidCallback? onViewLog, onFix;
 
@@ -233,6 +366,7 @@ class FailureCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
+    final command = this.command;
     return Card(
       key: const ValueKey('turn-failure'),
       child: Padding(
@@ -245,7 +379,7 @@ class FailureCard extends StatelessWidget {
               title: title,
               subtitle: subtitle,
             ),
-            if (output.isNotEmpty)
+            if (command?.isNotEmpty == true || output.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 14),
                 child: DecoratedBox(
@@ -258,13 +392,28 @@ class FailureCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          s.outputLastLines(output.length),
-                          style: AppText.meta.copyWith(
-                            color: colors.textTertiary,
+                        if (command != null && command.isNotEmpty) ...[
+                          Text(
+                            '\$ $command',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: appMono.copyWith(
+                              color: colors.textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 6),
+                          if (output.isNotEmpty) const SizedBox(height: 8),
+                        ],
+                        if (output.isNotEmpty) ...[
+                          Text(
+                            s.outputLastLines(output.length),
+                            style: AppText.meta.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
                         for (final line in output)
                           Text(
                             line,
@@ -281,49 +430,48 @@ class FailureCard extends StatelessWidget {
                   ),
                 ),
               ),
-            if (onViewLog != null || onFix != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: OverflowBar(
-                  alignment: onViewLog == null
-                      ? MainAxisAlignment.end
-                      : MainAxisAlignment.spaceBetween,
-                  overflowSpacing: 8,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  children: [
-                    if (onViewLog != null)
-                      TextButton(
-                        key: const ValueKey('turn-failure-log'),
-                        onPressed: onViewLog,
-                        style: TextButton.styleFrom(
-                          foregroundColor: colors.textSecondary,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(child: Text(s.viewFullLog)),
-                            const SizedBox(width: 2),
-                            const Icon(
-                              Icons.chevron_right,
-                              size: AppIconSize.tiny,
-                            ),
-                          ],
-                        ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: OverflowBar(
+                alignment: onViewLog == null
+                    ? MainAxisAlignment.end
+                    : MainAxisAlignment.spaceBetween,
+                overflowSpacing: 8,
+                overflowAlignment: OverflowBarAlignment.end,
+                children: [
+                  if (onViewLog != null)
+                    TextButton(
+                      key: const ValueKey('turn-failure-log'),
+                      onPressed: onViewLog,
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.textSecondary,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
-                    if (onFix != null)
-                      FilledButton.icon(
-                        key: const ValueKey('turn-failure-fix'),
-                        onPressed: onFix,
-                        icon: const Icon(
-                          Icons.auto_fix_high,
-                          size: AppIconSize.small,
-                        ),
-                        label: Text(s.askAgentToFix),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(child: Text(s.viewFullLog)),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.chevron_right,
+                            size: AppIconSize.tiny,
+                          ),
+                        ],
                       ),
-                  ],
-                ),
+                    ),
+                  LiquidGlassButton(
+                    key: const ValueKey('turn-failure-fix'),
+                    id: 'turn-failure-fix',
+                    onPressed: onFix,
+                    icon: Icons.auto_fix_high,
+                    sfSymbol: 'wand.and.stars',
+                    iconSize: AppIconSize.tiny,
+                    label: s.askAgentToFix,
+                    prominent: true,
+                  ),
+                ],
               ),
+            ),
           ],
         ),
       ),

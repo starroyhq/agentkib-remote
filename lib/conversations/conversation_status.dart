@@ -11,6 +11,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'composer_strings.dart';
 import 'conversation_controller.dart';
+import 'turn_plan.dart';
 
 /// The context usage a conversation reports. It keeps the newest report, and
 /// treats the report from before a compaction as stale until a newer one
@@ -504,7 +505,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
   Widget build(BuildContext context) {
     super.build(context);
     final shown = controller.valid ? _content(context.strings) : null;
-    final Widget band;
+    final Widget status;
     if (shown case (
       final tone,
       final label,
@@ -513,7 +514,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       final onTap,
     )) {
       final colors = AppColors.of(context);
-      band = Semantics(
+      status = Semantics(
         key: const ValueKey('conversation-status'),
         liveRegion: true,
         button: onTap != null,
@@ -567,8 +568,26 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         ),
       );
     } else {
-      band = const SizedBox(width: double.infinity);
+      status = const SizedBox(width: double.infinity);
     }
+    final live = controller.live;
+    final plan = turnPlanFor(controller);
+    final showPlan =
+        controller.valid &&
+        (live?.status == 'running' ||
+            live?.externalTurn?.running == true ||
+            plan != null);
+    final band = showPlan
+        ? Row(
+            children: [
+              Expanded(child: status),
+              const SizedBox(width: 8),
+              Flexible(
+                child: TurnPlanButton(controller: controller, plan: plan),
+              ),
+            ],
+          )
+        : status;
     // A zero-length AnimatedSize finishes inside its own layout, which Flutter
     // rejects; with reduced motion the band simply appears.
     if (MediaQuery.disableAnimationsOf(context)) return band;
