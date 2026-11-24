@@ -13,7 +13,7 @@ import '../ui/approval_card.dart' show ApprovalDecisionRole;
 
 /// What the person just decided on the inbox, shown briefly once the
 /// computer has accepted it.
-enum InboxOutcome { allowed, denied, answered }
+enum InboxOutcome { allowed, denied, answered, decided }
 
 class InboxDone {
   const InboxDone(this.session, this.outcome, this.scope);
@@ -121,8 +121,12 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
         !_done.containsKey((c.session.id, requestId));
     final live = c.live;
     return live != null &&
-        (live.approvals.any((v) => open(v.requestId)) ||
-            live.questions.any((v) => open(v.requestId)));
+        (live.approvals.any(
+              (v) => !c.approvalResolved(v) && open(v.requestId),
+            ) ||
+            live.questions.any(
+              (v) => !c.questionResolved(v) && open(v.requestId),
+            ));
   }
 
   /// Whether there is anything to show under "Needs you".
@@ -134,7 +138,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
         (c) => c.live == null
             // A conversation that was only being checked is not waiting.
             ? c.error != null && !checking(c)
-            : c.live!.approvals.isNotEmpty || c.live!.questions.isNotEmpty,
+            : _hasOpenRequest(c),
       );
 
   /// A followed conversation is still loading its live state.
@@ -173,8 +177,22 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
         bool open(Object requestId) =>
             !_done.containsKey((c.session.id, requestId));
         return sum +
-            live.approvals.where((v) => open(v.requestId)).length +
-            live.questions.where((v) => open(v.requestId)).length;
+            live.approvals
+                .where(
+                  (v) =>
+                      !c.approvalResolved(v) &&
+                      !c.approvalChecking(v) &&
+                      open(v.requestId),
+                )
+                .length +
+            live.questions
+                .where(
+                  (v) =>
+                      !c.questionResolved(v) &&
+                      !c.questionChecking(v) &&
+                      open(v.requestId),
+                )
+                .length;
       }) +
       overflow;
 
@@ -471,7 +489,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Sends [choice] for [approval] through [controller]. Callers confirm a
-  /// broad grant first; [ApprovalChoice.broad] marks it confirmed here.
+  /// grant expansion first; [ApprovalChoice.broad] marks it confirmed.
   Future<ControlResult> approve(
     ConversationController controller,
     Approval approval,
@@ -479,14 +497,17 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   ) => _control(
     controller,
     approval.requestId,
-    choice.role == ApprovalDecisionRole.deny
-        ? InboxOutcome.denied
-        : InboxOutcome.allowed,
+    switch (choice.role) {
+      ApprovalDecisionRole.deny => InboxOutcome.denied,
+      ApprovalDecisionRole.native => InboxOutcome.decided,
+      _ => InboxOutcome.allowed,
+    },
     choice.scope,
     () => controller.approve(
       approval,
       decision: choice.decision,
       nativeDecision: choice.nativeDecision,
+      interactionDecision: choice.interactionDecision,
       confirmExtendedScope: choice.broad,
     ),
   );
@@ -494,13 +515,18 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   Future<ControlResult> answer(
     ConversationController controller,
     UserQuestionRequest question,
-    Map<String, List<String>> answers,
-  ) => _control(
+    Map<String, List<String>> answers, {
+    InteractionDecision? interactionDecision,
+  }) => _control(
     controller,
     question.requestId,
     InboxOutcome.answered,
     null,
-    () => controller.answer(question, answers),
+    () => controller.answer(
+      question,
+      answers,
+      interactionDecision: interactionDecision,
+    ),
   );
 
   Future<ControlResult> _control(

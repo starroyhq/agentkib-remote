@@ -43,7 +43,8 @@ class InboxItems extends StatelessWidget {
         continue;
       }
       for (final approval in live.approvals) {
-        if (done.containsKey((controller.session.id, approval.requestId))) {
+        if (controller.approvalResolved(approval) ||
+            done.containsKey((controller.session.id, approval.requestId))) {
           continue;
         }
         cards.add(
@@ -56,7 +57,8 @@ class InboxItems extends StatelessWidget {
         );
       }
       for (final question in live.questions) {
-        if (done.containsKey((controller.session.id, question.requestId))) {
+        if (controller.questionResolved(question) ||
+            done.containsKey((controller.session.id, question.requestId))) {
           continue;
         }
         cards.add(
@@ -69,7 +71,14 @@ class InboxItems extends StatelessWidget {
         );
       }
     }
-    if (inbox.host.pending.isNotEmpty) {
+    final represented = <String>{
+      for (final controller in inbox.sessions)
+        if (controller.interactionReceiptVisible)
+          controller.interactionReceiptId!,
+    };
+    if (inbox.host.pending.any(
+      (entry) => !represented.contains(entry.requestId),
+    )) {
       cards.add(
         VerifyCard(
           key: const ValueKey('inbox-verify'),
@@ -171,8 +180,15 @@ class _QuestionItem extends StatelessWidget {
     question: question,
     title: _title(controller),
     subtitle: _subtitle(context, controller, context.strings.questionKind),
-    onAnswer: (answers) =>
-        perform(context, () => inbox.answer(controller, question, answers)),
+    onAnswer: (answers, decision) => perform(
+      context,
+      () => inbox.answer(
+        controller,
+        question,
+        answers,
+        interactionDecision: decision,
+      ),
+    ),
   );
 }
 
@@ -191,6 +207,7 @@ class _DoneCard extends StatelessWidget {
       InboxOutcome.allowed => s.doneAllowed,
       InboxOutcome.denied => s.doneDenied,
       InboxOutcome.answered => s.doneAnswered,
+      InboxOutcome.decided => s.accepted,
     };
     final scope = switch (done.scope) {
       'session' => s.scopeSession,

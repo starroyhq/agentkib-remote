@@ -1,5 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/ui/approval_card.dart';
+import 'package:agentkib_remote/ui/approval_file_changes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -217,6 +218,100 @@ void main() {
       tester.getSize(find.byType(ApprovalCard)).height,
       greaterThan(plain),
     );
+  });
+
+  testWidgets('read-only details are still accessible but choices are inert', (
+    tester,
+  ) async {
+    final pressed = <String>[];
+    var detailsOpened = 0;
+    await pumpComponent(
+      tester,
+      ApprovalCard(
+        approval: _approval(),
+        decisions: _decisions(pressed),
+        state: RequestCardState.readOnly,
+        stateMessage: 'Approval is unavailable from this device',
+        onMoreOptions: () => detailsOpened++,
+      ),
+    );
+    expect(
+      find.text('Approval is unavailable from this device'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Allow once'))
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Deny'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Details'));
+    expect(detailsOpened, 1);
+    expect(pressed, isEmpty);
+  });
+
+  testWidgets('an unknown outcome offers verification instead of decisions', (
+    tester,
+  ) async {
+    final pressed = <String>[];
+    var checks = 0;
+    await pumpComponent(
+      tester,
+      ApprovalCard(
+        approval: _approval(),
+        decisions: _decisions(pressed),
+        state: RequestCardState.checking,
+        onCheck: () => checks++,
+      ),
+    );
+    expect(find.text('Allow once'), findsNothing);
+    expect(find.text('Deny'), findsNothing);
+    await tester.tap(find.text('Verify result'));
+    expect(checks, 1);
+    expect(pressed, isEmpty);
+  });
+
+  testWidgets('a native file approval previews the supplied patch', (
+    tester,
+  ) async {
+    final files = approvalFileChanges(
+      _approval({
+        'method': 'item/fileChange/requestApproval',
+        'changes': [
+          {
+            'path': '/workspace/demo/notes.md',
+            'kind': {'type': 'update'},
+            'diff': '@@ -41 +41 @@\n-old wording\n+new wording',
+          },
+          {
+            'path': '/workspace/demo/archive.md',
+            'kind': {'type': 'update', 'movePath': '/workspace/demo/moved.md'},
+          },
+        ],
+      }),
+    );
+    expect(files.first.kind, 'update');
+    expect(files.last.movePath, '/workspace/demo/moved.md');
+    final diff = files.first.toDiff();
+    expect(diff.additions, 1);
+    expect(diff.deletions, 1);
+    await pumpComponent(
+      tester,
+      ApprovalFileChanges(files: files, expanded: true),
+    );
+    expect(find.text('notes.md'), findsOneWidget);
+    expect(find.text('old wording'), findsOneWidget);
+    expect(find.text('new wording'), findsOneWidget);
+    expect(find.text('moved.md'), findsOneWidget);
+    await tester.tap(find.text('Show diff'));
+    await tester.pumpAndSettle();
+    expect(find.text('@@ -41 +41 @@'), findsOneWidget);
   });
 
   for (final brightness in Brightness.values) {

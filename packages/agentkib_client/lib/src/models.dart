@@ -2,6 +2,7 @@ import 'dart:convert' show base64Decode, utf8;
 import 'dart:typed_data';
 import 'read_state.dart';
 
+import 'pending_interactions.dart';
 import 'session_catalog.dart';
 import 'slash_commands.dart';
 
@@ -115,6 +116,8 @@ class Access extends WireModel {
   PairingPending? get pending => object('pending', PairingPending.fromJson);
   DirectConnectionInfo? get directConnection =>
       object('directConnection', DirectConnectionInfo.fromJson);
+  PendingInteractionAccess? get pendingInteractions =>
+      PendingInteractionAccess.fromJson(json['pendingInteractions']);
 
   /// Notifications from this computer, present when this pairing can get
   /// them: a phone paired over the relay and bound to the computer's account.
@@ -739,6 +742,41 @@ class LiveState extends WireModel {
       list('approvals', (v) => Approval.fromJson(jsonObject(v)));
   List<UserQuestionRequest> get questions =>
       list('questions', (v) => UserQuestionRequest.fromJson(jsonObject(v)));
+
+  List<PendingInteraction> get pendingInteractions {
+    final value = json['pendingInteractions'];
+    if (value is! List) return const [];
+    return List.unmodifiable([
+      for (final row in value)
+        if (PendingInteraction.fromJson(row) case final PendingInteraction item)
+          item,
+    ]);
+  }
+
+  /// A descriptor may augment only the native request from this live state.
+  PendingInteraction? interactionFor(
+    InteractionKind kind,
+    Object requestId,
+    String turnId,
+  ) {
+    PendingInteraction? match;
+    for (final item in pendingInteractions) {
+      final binding = item.binding;
+      if (item.kind != kind ||
+          binding.requestId != requestId ||
+          binding.turnId != turnId ||
+          binding.sessionId != sessionId ||
+          binding.runtimeBootId != json['runtimeBootId'] ||
+          binding.revision != json['revision'] ||
+          (json.containsKey('turnId') && binding.turnId != json['turnId'])) {
+        continue;
+      }
+      if (match != null) return null;
+      match = item;
+    }
+    return match;
+  }
+
   SessionSettings? get settings => object('settings', SessionSettings.fromJson);
   ContextUsage? get usage => object('usage', ContextUsage.fromJson);
   SessionGoal? get goal => object('goal', SessionGoal.fromJson);

@@ -6,11 +6,14 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import '../conversations/approval_choices.dart';
 import '../conversations/conversation_controller.dart';
+import '../conversations/request_presentation.dart';
 import '../core/strings.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/approval_card.dart';
+import '../ui/approval_file_changes.dart' show ApprovalFileChanges;
 import '../ui/common.dart';
+import '../ui/form_fields.dart' show InlineNotice;
 import '../ui/sheets.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
@@ -19,16 +22,21 @@ import '../ui/tokens.dart';
 /// when the app does not know what the choice does.
 String approvalChoiceLabel(BuildContext context, ApprovalChoice choice) {
   final s = context.strings;
-  if (choice.role == ApprovalDecisionRole.deny) {
-    return choice.plainDeny
-        ? s.deny
-        : choice.label ?? s.decisionLabel(choice.id);
-  }
-  return switch (choice.scope) {
+  if (choice.interactionDecision?.label case final label?) return label;
+  if (choice.plainDeny) return s.deny;
+  final scope = switch (choice.scope) {
     'once' => s.scopeOnce,
     'session' => s.scopeSession,
     'persistent' => s.scopePersistent,
-    _ => choice.label ?? s.decisionLabel(choice.id),
+    _ => null,
+  };
+  final decision =
+      choice.label ??
+      s.decisionLabel(choice.interactionDecision?.kind.name ?? choice.id);
+  return switch (choice.role) {
+    ApprovalDecisionRole.allow ||
+    ApprovalDecisionRole.allowBroad => scope ?? decision,
+    _ => choice.broad && scope != null ? '$decision · $scope' : decision,
   };
 }
 
@@ -36,6 +44,16 @@ String approvalChoiceLabel(BuildContext context, ApprovalChoice choice) {
 /// person cancels.
 Future<bool> confirmBroadGrant(BuildContext context, ApprovalChoice choice) {
   final s = context.strings;
+  if (choice.role != ApprovalDecisionRole.allowBroad) {
+    final scope = choice.scope == 'persistent'
+        ? s.scopePersistent
+        : s.scopeSession;
+    return confirmAction(
+      context,
+      s.confirm,
+      '${approvalChoiceLabel(context, choice)} · $scope',
+    );
+  }
   final scope = s.scopeHint(choice.scope);
   return confirmAction(
     context,
@@ -43,6 +61,13 @@ Future<bool> confirmBroadGrant(BuildContext context, ApprovalChoice choice) {
     '${approvalChoiceLabel(context, choice)}\n$scope',
   );
 }
+
+String _approvalSheetTitle(AppLocalizations s, Approval approval) =>
+    switch (approval.method) {
+      'item/commandExecution/requestApproval' => s.requestCommand,
+      'item/fileChange/requestApproval' => s.requestFileChange,
+      _ => approval.toolName ?? approval.method,
+    };
 
 /// The details of one approval with its full request and the scope of the
 /// grant, which starts at this request only. Returns the chosen decision; a
@@ -54,11 +79,13 @@ Future<ApprovalChoice?> showApprovalSheet(
 }) async {
   final choice = await showAppSheet<ApprovalChoice>(
     context,
-    title: approval.toolName ?? approval.method,
+    title: _approvalSheetTitle(context.strings, approval),
     builder: (_) => _ApprovalSheet(controller: controller, approval: approval),
   );
   if (choice == null || !context.mounted) return null;
-  if (choice.broad && !await confirmBroadGrant(context, choice)) return null;
+  if (choice.broad && !await confirmBroadGrant(context, choice)) {
+    return null;
+  }
   return choice;
 }
 
@@ -74,6 +101,16 @@ class _ApprovalSheet extends StatefulWidget {
 class _ApprovalSheetState extends State<_ApprovalSheet> {
   String? _selected;
   bool _requestOpen = false;
+  PendingInteraction? _initialInteraction;
+  bool _ended = false;
+  @override
+  void initState() {
+    super.initState();
+    // Capture the version when the sheet opens, before a live update.
+    _initialInteraction = widget.controller.approvalInteraction(
+      widget.approval,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -81,36 +118,75 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
     builder: (context, _) {
       final s = context.strings, colors = AppColors.of(context);
       final controller = widget.controller, approval = widget.approval;
-      final current = controller.approvalCurrent(approval);
-      final choices = ApprovalChoices.of(
-        approval,
-        extended: controller.host.access?.device?.extendedApproval == true,
-      );
+      if (!controller.valid) {
+        return AppSheetPage(
+          actions: [
+            LiquidGlassAction(
+              id: 'approval-close',
+              label: s.close,
+              onPressed: () => Navigator.pop(context),
+            ),
+          ],
+          children: [Text(s.hostChanged)],
+        );
+      }
+      final interaction = controller.approvalInteraction(approval);
+      final choices = choicesForApproval(controller, approval);
+      final fresh = approvalCardState(controller, approval, choices);
+      if (fresh == RequestCardState.expired ||
+          controller.approvalResolved(approval) ||
+          !sameJson(
+            _initialInteraction?.binding.json,
+            interaction?.binding.json,
+          )) {
+        _ended = true;
+      }
+      final state = _ended ? RequestCardState.expired : fresh;
+      final current =
+          state == RequestCardState.pending &&
+          controller.approvalCurrent(approval);
       final grants = [?choices.once, ...choices.broader];
       final selected =
           grants.where((v) => v.id == _selected).firstOrNull ??
+          grants.where((v) => v.available).firstOrNull ??
           grants.firstOrNull;
-      final deny = choices.deny.firstOrNull;
-      final summary = approvalSummary(approval);
+      final summary =
+          interactionOperation(interaction) ?? approvalSummary(approval);
+      final explanation = interactionSummary(interaction);
+      final risk = interactionRiskTag(context, interaction);
+      final reason = interactionRiskReason(s, interaction);
       final files = approvalFileChanges(approval);
       final persistent = grants.any((v) => v.scope == 'persistent');
-      void choose(ApprovalChoice choice) => Navigator.pop(context, choice);
+      void choose(ApprovalChoice choice) {
+        if (current && choice.available) Navigator.pop(context, choice);
+      }
+
       return AppSheetPage(
-        title: approval.toolName ?? approval.method,
+        title: _approvalSheetTitle(s, approval),
         actions: [
-          if (deny != null)
+          for (final (index, deny) in choices.deny.indexed)
             LiquidGlassAction(
-              id: 'approval-deny',
+              id: index == 0 ? 'approval-deny' : 'approval-deny-$index',
               label: approvalChoiceLabel(context, deny),
-              onPressed: current ? () => choose(deny) : null,
+              onPressed: current && deny.available ? () => choose(deny) : null,
+            ),
+          for (final (index, native) in choices.native.indexed)
+            LiquidGlassAction(
+              id: 'approval-native-$index',
+              label: approvalChoiceLabel(context, native),
+              onPressed: current && native.available
+                  ? () => choose(native)
+                  : null,
             ),
           if (selected != null)
             LiquidGlassAction(
               id: 'approval-allow',
               label: s.allow,
-              onPressed: current ? () => choose(selected) : null,
+              onPressed: current && selected.available
+                  ? () => choose(selected)
+                  : null,
             ),
-          if (deny == null && selected == null)
+          if (!current)
             LiquidGlassAction(
               id: 'approval-close',
               label: s.close,
@@ -143,20 +219,52 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                 ),
               ),
               const SizedBox(width: 8),
-              StatusTag(AppStatus.waiting, label: s.awaitingApproval),
+              StatusTag(
+                switch (state) {
+                  RequestCardState.pending => AppStatus.waiting,
+                  RequestCardState.checking => AppStatus.verify,
+                  _ => AppStatus.idle,
+                },
+                label: switch (state) {
+                  RequestCardState.pending => s.awaitingApproval,
+                  RequestCardState.checking => s.statusVerify,
+                  RequestCardState.expired => s.requestExpired,
+                  RequestCardState.readOnly => s.readOnly,
+                },
+              ),
             ],
           ),
+          if (risk != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                risk,
+                if (reason != null)
+                  Text(
+                    reason,
+                    style: AppText.meta.copyWith(color: colors.textSecondary),
+                  ),
+              ],
+            ),
+          ],
+          if (explanation != null) ...[
+            const SizedBox(height: 10),
+            Text(explanation),
+          ],
           if (summary != null && files.isEmpty) ...[
             const SizedBox(height: 14),
             CodeBox(summary, maxHeight: 200),
           ],
-          if (approval.cwd case final cwd?) ...[
+          if ((interaction?.cwd ?? approval.cwd) case final cwd?) ...[
             const SizedBox(height: 10),
             _Detail(label: s.workingDirectory, value: cwd, mono: true),
           ],
           if (files.isNotEmpty) ...[
             const SizedBox(height: 14),
-            _FileList(files),
+            ApprovalFileChanges(files: files, expanded: true),
           ],
           const SizedBox(height: 14),
           _RequestToggle(
@@ -177,19 +285,25 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               ),
             ),
           const SizedBox(height: 18),
-          if (choices.isEmpty)
-            Text(
-              approval.decisionOptions.isNotEmpty
-                  ? s.extendedRequired
-                  : s.unsupported,
-              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-            )
-          else if (!current)
-            Text(
-              s.staleRevision,
-              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          if (state != RequestCardState.pending) ...[
+            InlineNotice(
+              icon: state == RequestCardState.expired
+                  ? Icons.schedule
+                  : Icons.lock_outline,
+              text: switch (state) {
+                RequestCardState.expired => s.staleRevision,
+                RequestCardState.checking => s.pendingHint,
+                _
+                    when choices.isEmpty &&
+                        approval.decisionOptions.isNotEmpty &&
+                        !controller.hasInteractionContract =>
+                  s.extendedRequired,
+                _ => s.approvalReadOnly,
+              },
             ),
-          if (grants.length > 1 && selected != null) ...[
+            const SizedBox(height: 10),
+          ],
+          if (current && grants.length > 1 && selected != null) ...[
             Text(
               s.grantScope,
               style: AppText.meta.copyWith(color: colors.textSecondary),
@@ -204,7 +318,13 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                   ),
               ],
               selected: selected.id,
-              onChanged: (value) => setState(() => _selected = value),
+              onChanged: (value) {
+                if (grants.any(
+                  (grant) => grant.id == value && grant.available,
+                )) {
+                  setState(() => _selected = value);
+                }
+              },
             ),
             const SizedBox(height: 8),
             Text(
@@ -212,7 +332,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
             ),
           ],
-          if (grants.isNotEmpty && !persistent) ...[
+          if (current && grants.isNotEmpty && !persistent) ...[
             const SizedBox(height: 8),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,102 +422,6 @@ class _RequestToggle extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// The files an approval would change, with their kind and folder. Inline
-/// diffs need the content from the computer and are not shown here.
-class _FileList extends StatelessWidget {
-  const _FileList(this.files);
-  final List<ApprovalFileChange> files;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
-    String mark(String? kind) => switch (kind) {
-      'add' || 'added' || 'create' => 'A',
-      'delete' || 'deleted' || 'remove' => 'D',
-      'update' || 'modify' || 'modified' || 'edit' => 'M',
-      _ => '·',
-    };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              s.filesCount(files.length),
-              style: AppText.meta.copyWith(color: colors.textSecondary),
-            ),
-            for (final file in files)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Row(
-                  children: [
-                    SizedBox.square(
-                      dimension: 28,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: colors.surface2,
-                          borderRadius: BorderRadius.circular(AppRadius.sm),
-                        ),
-                        child: Center(
-                          child: Text(
-                            mark(file.kind),
-                            semanticsLabel: file.kind,
-                            style: appMono.copyWith(
-                              fontSize: 12,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(child: _Path(file.path)),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Path extends StatelessWidget {
-  const _Path(this.path);
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final slash = path.lastIndexOf('/');
-    final name = slash < 0 ? path : path.substring(slash + 1);
-    final folder = slash <= 0 ? null : path.substring(0, slash);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          name.isEmpty ? path : name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppText.rowTitle.copyWith(color: colors.textPrimary),
-        ),
-        if (folder != null)
-          Text(
-            folder,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppText.meta.copyWith(color: colors.textSecondary),
-          ),
-      ],
     );
   }
 }

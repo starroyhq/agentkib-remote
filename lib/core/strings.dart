@@ -145,6 +145,10 @@ extension AppValueText on AppLocalizations {
       'operation_unavailable' => operationUnavailable,
       'permission_denied' => permissionDeniedError,
       'stale_revision' => staleRevision,
+      'interaction_expired' => requestExpired,
+      'interaction_already_submitted' => staleRevision,
+      'interaction_verification_required' ||
+      'interaction_decision_unavailable' => operationUnavailable,
       'secure_storage_unavailable' => secureStorageUnavailable,
       'network_unknown' => networkUnknown,
       'response_unknown' => responseUnknown,

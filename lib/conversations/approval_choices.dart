@@ -2,6 +2,9 @@ import 'package:agentkib_client/agentkib_client.dart';
 
 import '../ui/approval_card.dart';
 
+export '../ui/approval_file_changes.dart'
+    show ApprovalFileChange, approvalFileChanges;
+
 /// One decision the app can send for an approval: a native decision option
 /// (with its scope) or one of the approval's available decision strings.
 class ApprovalChoice {
@@ -12,6 +15,8 @@ class ApprovalChoice {
     this.scope,
     this.decision,
     this.nativeDecision,
+    this.interactionDecision,
+    this.canUseInteraction = true,
   });
 
   final String id;
@@ -25,15 +30,26 @@ class ApprovalChoice {
   final String? scope;
   final String? decision;
   final Object? nativeDecision;
+  final InteractionDecision? interactionDecision;
+
+  final bool canUseInteraction;
+  bool get available =>
+      canUseInteraction && (interactionDecision?.available ?? true);
 
   /// A grant beyond this one request, which needs a separate confirmation.
-  bool get broad => role == ApprovalDecisionRole.allowBroad;
+  bool get broad =>
+      interactionDecision?.expandsScope ??
+      role == ApprovalDecisionRole.allowBroad;
 
   /// A refusal of this request and nothing more, which the app may label
   /// itself. Other refusals, such as one that also stops the turn, keep the
   /// computer's label.
   bool get plainDeny {
     if (role != ApprovalDecisionRole.deny) return false;
+    if (interactionDecision != null) {
+      return interactionDecision?.kind == InteractionDecisionKind.deny &&
+          interactionDecision?.scope == InteractionScope.once;
+    }
     final native = nativeDecision;
     final name =
         decision ??
@@ -42,19 +58,49 @@ class ApprovalChoice {
             : native is Map && native.length == 1
             ? native.keys.single
             : null);
-    return const {'decline', 'deny', 'reject'}.contains(name);
+    return const {'decline', 'deny', 'reject', 'reject_once'}.contains(name);
   }
 }
 
 /// The decisions of [approval] that the app may send, grouped by what they
-/// do. Native options need the computer's extended approval grant; without
-/// it an approval that only offers native options cannot be decided here.
+/// do. A host projection specifies availability for each decision. Older hosts
+/// use their existing extended approval grant for native decision options.
 class ApprovalChoices {
-  ApprovalChoices._(this.once, this.broader, this.deny);
+  ApprovalChoices._(this.once, this.broader, this.deny, this.native);
 
-  factory ApprovalChoices.of(Approval approval, {required bool extended}) {
+  factory ApprovalChoices.of(
+    Approval approval, {
+    required bool extended,
+    PendingInteraction? interaction,
+    bool authoritative = false,
+  }) {
     final all = <ApprovalChoice>[];
-    if (approval.decisionOptions.isNotEmpty) {
+    if (interaction != null || authoritative) {
+      for (final decision
+          in interaction?.decisions ?? const <InteractionDecision>[]) {
+        if (decision.kind == InteractionDecisionKind.answer) continue;
+        final scope = decision.scope;
+        all.add(
+          ApprovalChoice._(
+            id: decision.id,
+            label: decision.label,
+            role: switch (decision.kind) {
+              InteractionDecisionKind.deny ||
+              InteractionDecisionKind.cancel => ApprovalDecisionRole.deny,
+              InteractionDecisionKind.allow
+                  when scope == InteractionScope.once =>
+                ApprovalDecisionRole.allow,
+              InteractionDecisionKind.allow when decision.expandsScope =>
+                ApprovalDecisionRole.allowBroad,
+              _ => ApprovalDecisionRole.native,
+            },
+            scope: scope.name,
+            interactionDecision: decision,
+            canUseInteraction: authoritative,
+          ),
+        );
+      }
+    } else if (approval.decisionOptions.isNotEmpty) {
       if (extended) {
         for (final option in approval.decisionOptions) {
           all.add(
@@ -83,10 +129,13 @@ class ApprovalChoices {
         );
       }
     }
+    final once = all.where((v) => v.role == ApprovalDecisionRole.allow);
+    final deny = all.where((v) => v.role == ApprovalDecisionRole.deny);
     return ApprovalChoices._(
-      all.where((v) => v.role == ApprovalDecisionRole.allow).firstOrNull,
-      all.where((v) => v.broad).toList(),
-      all.where((v) => v.role == ApprovalDecisionRole.deny).toList(),
+      once.where((v) => v.available).firstOrNull ?? once.firstOrNull,
+      all.where((v) => v.role == ApprovalDecisionRole.allowBroad).toList(),
+      [...deny.where((v) => v.available), ...deny.where((v) => !v.available)],
+      all.where((v) => v.role == ApprovalDecisionRole.native).toList(),
     );
   }
 
@@ -95,45 +144,10 @@ class ApprovalChoices {
 
   /// Grants beyond this request; each is sent only after confirmation.
   final List<ApprovalChoice> broader;
-  final List<ApprovalChoice> deny;
+  final List<ApprovalChoice> deny, native;
 
-  bool get isEmpty => once == null && broader.isEmpty && deny.isEmpty;
-}
-
-/// One file an approval would change.
-class ApprovalFileChange {
-  const ApprovalFileChange(this.path, this.kind);
-  final String path;
-
-  /// `add`, `delete`, `update` or another value the computer reports.
-  final String? kind;
-}
-
-/// The files listed in an approval's `changes`, as a map from path to change
-/// or a list of changes with a `path`. Other shapes give no files.
-List<ApprovalFileChange> approvalFileChanges(Approval approval) {
-  String? kind(Object? change) {
-    if (change is! Map) return null;
-    final value = change['type'] ?? change['kind'];
-    return value is String && value.isNotEmpty ? value : null;
-  }
-
-  final changes = approval.changes;
-  if (changes is Map) {
-    return [
-      for (final entry in changes.entries)
-        if (entry.key is String && (entry.key as String).isNotEmpty)
-          ApprovalFileChange(entry.key as String, kind(entry.value)),
-    ];
-  }
-  if (changes is List) {
-    return [
-      for (final change in changes)
-        if (change is Map &&
-            change['path'] is String &&
-            (change['path'] as String).isNotEmpty)
-          ApprovalFileChange(change['path'] as String, kind(change)),
-    ];
-  }
-  return const [];
+  bool get isEmpty =>
+      once == null && broader.isEmpty && deny.isEmpty && native.isEmpty;
+  bool get canDecide =>
+      [?once, ...broader, ...deny, ...native].any((v) => v.available);
 }

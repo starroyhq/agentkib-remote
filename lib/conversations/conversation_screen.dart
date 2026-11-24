@@ -1697,11 +1697,32 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }) {
     final s = context.strings;
     final verifying =
-        controller.pending.isNotEmpty || controller.hasUncertainSend;
-    final approval = live?.approvals.firstOrNull;
-    final question = live?.questions.firstOrNull;
-    final count = (live?.approvals.length ?? 0) + (live?.questions.length ?? 0);
-    final Widget? card = verifying
+        controller.pending.isNotEmpty ||
+        controller.hasUncertainSend ||
+        controller.hasUncertainInteraction;
+    final approvals =
+        live?.approvals.where(
+          (request) => !controller.approvalResolved(request),
+        ) ??
+        const <Approval>[];
+    final questions =
+        live?.questions.where(
+          (request) => !controller.questionResolved(request),
+        ) ??
+        const <UserQuestionRequest>[];
+    final checkingApproval = approvals
+        .where(controller.approvalChecking)
+        .firstOrNull;
+    final checkingQuestion = questions
+        .where(controller.questionChecking)
+        .firstOrNull;
+    final approval =
+        checkingApproval ??
+        (checkingQuestion == null ? approvals.firstOrNull : null);
+    final question = checkingQuestion ?? questions.firstOrNull;
+    final count = approvals.length + questions.length;
+    final Widget? card =
+        verifying && checkingApproval == null && checkingQuestion == null
         ? VerifyCard(
             key: const ValueKey('conversation-verify'),
             title: controller.hasUncertainSend ? s.uncertainSendTitle : null,
@@ -1723,6 +1744,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 approval,
                 decision: choice.decision,
                 nativeDecision: choice.nativeDecision,
+                interactionDecision: choice.interactionDecision,
                 confirmExtendedScope: choice.broad,
               ),
             ),
@@ -1734,8 +1756,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             question: question,
             title: s.questionKind,
             subtitle: agentName(widget.session.agent),
-            onAnswer: (answers) =>
-                perform(context, () => controller.answer(question, answers)),
+            onAnswer: (answers, decision) => perform(
+              context,
+              () => controller.answer(
+                question,
+                answers,
+                interactionDecision: decision,
+              ),
+            ),
           )
         : null;
     if (card == null) return null;
@@ -1753,7 +1781,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             card,
-            if (verifying)
+            if (verifying &&
+                checkingApproval == null &&
+                checkingQuestion == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                 child: Row(

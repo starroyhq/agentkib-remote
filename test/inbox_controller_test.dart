@@ -8,6 +8,7 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -300,6 +301,22 @@ class _InboxClient extends FakeHostClient {
   }
 
   @override
+  Future<ControlResult> approveInteraction(
+    ControlContext context, {
+    required Approval approval,
+    required InteractionDecision interactionDecision,
+    bool confirmExtendedScope = false,
+  }) async {
+    calls.add(
+      _Call('approve', context.sessionId, context.expectedRevision, {
+        'decision': interactionDecision.id,
+        'confirmExtendedScope': confirmExtendedScope,
+      }),
+    );
+    return ControlResult.fromJson({'accepted': true});
+  }
+
+  @override
   Future<ControlResult> answer(
     ControlContext context, {
     required UserQuestionRequest question,
@@ -474,6 +491,98 @@ void main() {
       'nativeDecision': 'acceptForSession',
       'confirmExtendedScope': true,
     });
+  });
+
+  testWidgets('high-risk approval uses the host choices for any scope', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(
+      tester,
+      extended: false,
+      setup: (client) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'pendingInteractions': {'version': 1},
+        });
+        final live = client.lives['approve-session']!;
+        client.lives['approve-session'] = LiveState.fromJson({
+          ...live.json,
+          'turnId': 'turn',
+          'runtimeBootId': 'runtime-test',
+          'pendingInteractions': [
+            {
+              'version': 1,
+              'kind': 'approval',
+              'binding': {
+                'sessionId': live.sessionId,
+                'runtimeBootId': 'runtime-test',
+                'turnId': 'turn',
+                'requestId': 'a1',
+                'revision': live.revision,
+              },
+              'risk': {'level': 'high', 'reason': 'git-push'},
+              'decisions': [
+                {
+                  'id': 'one',
+                  'kind': 'allow',
+                  'scope': 'once',
+                  'available': false,
+                },
+                {
+                  'id': 'host-session',
+                  'kind': 'allow',
+                  'scope': 'session',
+                  'available': true,
+                  'verification': 'device-user-verification',
+                },
+                {
+                  'id': 'choice:native-test',
+                  'kind': 'native',
+                  'scope': 'unknown',
+                  'label': 'Use workspace policy',
+                  'available': true,
+                },
+              ],
+            },
+          ],
+        });
+      },
+    );
+    expect(find.text('High risk'), findsOneWidget);
+    final allowOnce = find.widgetWithText(FilledButton, 'Allow once');
+    expect(tester.widget<FilledButton>(allowOnce).onPressed, isNull);
+    await tester.tap(find.text('More options'));
+    await tester.pumpAndSettle();
+    expect(find.text('This session'), findsOneWidget);
+    expect(find.text('Use workspace policy'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('approval-allow')));
+    await tester.pumpAndSettle();
+    expect(find.text('Grant more than this request?'), findsOneWidget);
+    expect(client.calls, isEmpty);
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(client.calls.single.payload, {
+      'decision': 'host-session',
+      'confirmExtendedScope': true,
+    });
+  });
+
+  testWidgets('two taps on the same approval dispatch the decision once', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(tester);
+    final allow = find.text('Allow once');
+    await tester.tap(allow);
+    await tester.tap(allow);
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(1));
+    expect(client.calls.single.kind, 'approve');
+    expect(find.text('Allowed · Received by the computer'), findsOneWidget);
+    // The synthetic live endpoint still repeats the same request.
+    await tester.pump(InboxController.doneDuration);
+    await tester.pumpAndSettle();
+    expect(allow, findsNothing);
+    expect(client.calls, hasLength(1));
   });
 
   testWidgets('the sheet starts at this request only', (tester) async {
@@ -1285,10 +1394,14 @@ void main() {
     );
     await tester.tap(find.text('More options'));
     await tester.pumpAndSettle();
-    expect(find.text('2 files'), findsOneWidget);
-    expect(find.text('sheets.dart'), findsOneWidget);
-    expect(find.text('new_widget.dart'), findsOneWidget);
-    expect(find.text('lib/ui'), findsNWidgets(2));
+    Finder withinSheet(String text) => find.descendant(
+      of: find.byType(AppSheetPage),
+      matching: find.text(text),
+    );
+    expect(withinSheet('2 files'), findsOneWidget);
+    expect(withinSheet('sheets.dart'), findsOneWidget);
+    expect(withinSheet('new_widget.dart'), findsOneWidget);
+    expect(withinSheet('lib/ui'), findsNWidgets(2));
     expect(
       find.text('lib/ui/sheets.dart lib/ui/new_widget.dart'),
       findsNothing,
@@ -1304,11 +1417,14 @@ void main() {
     // Native options need the computer's grant; the card offers nothing to
     // send and the sheet says why.
     expect(find.text('Allow once'), findsNothing);
-    await tester.tap(find.text('More options'));
+    await tester.tap(find.text('Details').first);
     await tester.pumpAndSettle();
     expect(
-      find.text(
-        'The computer has not allowed handling this approval from the phone',
+      find.descendant(
+        of: find.byType(AppSheetPage),
+        matching: find.text(
+          'The computer has not allowed handling this approval from the phone',
+        ),
       ),
       findsOneWidget,
     );
