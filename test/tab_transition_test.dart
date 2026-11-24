@@ -90,7 +90,7 @@ void _expectOnlyTab(WidgetTester tester, int selected) {
   }
   expect(
     find.byWidgetPredicate(
-      (widget) => widget is LiquidGlassButton && widget.label == 'Inbox',
+      (widget) => widget is LiquidGlassButton && widget.label == 'Home',
     ),
     selected == 1 ? findsOneWidget : findsNothing,
     reason: 'The old unpaired catalog action must leave with its Flutter text',
@@ -119,7 +119,7 @@ void main() {
         for (final destination in [0, 1, 2, 1, 0, 2, 0]) {
           await _tapTab(
             tester,
-            const ['Inbox', 'Conversations', 'Account'][destination],
+            const ['Home', 'Conversations', 'Account'][destination],
           );
           await tester.pump();
           // GoRouter resolves its new page list asynchronously. Flush that

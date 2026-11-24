@@ -8,7 +8,7 @@ import '../ui/common.dart';
 import '../ui/question_card.dart';
 import 'approval_choices.dart';
 import 'conversation_controller.dart';
-import 'interaction_screen.dart' show answerElsewhereText, showQuestionSheet;
+import 'interaction_screen.dart' show showQuestionSheet;
 import 'request_presentation.dart';
 
 /// Shared approval content and actions for the inbox and the conversation.
@@ -52,20 +52,7 @@ class ApprovalPrompt extends StatelessWidget {
       subtitle: interaction?.toolName ?? subtitle,
       supported: controller.approvalSupported(approval),
       showRequest: showRequest,
-      unsupportedText: answerElsewhereText(s, controller),
       state: state,
-      stateMessage: switch (state) {
-        RequestCardState.readOnly =>
-          answerElsewhereText(s, controller) ??
-              (!controller.approvalSupported(approval)
-                  ? s.unsupported
-                  : choices.isEmpty &&
-                        approval.decisionOptions.isNotEmpty &&
-                        !controller.hasInteractionContract
-                  ? s.extendedRequired
-                  : s.approvalReadOnly),
-        _ => null,
-      },
       explanation: interactionSummary(interaction),
       operation: approvalFileChanges(approval).isEmpty
           ? interactionOperation(interaction)
@@ -132,7 +119,6 @@ class QuestionPrompt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.strings;
     final state = questionCardState(controller, question);
     final interaction = controller.questionInteraction(question);
     final decision = controller.questionDecision(question);
@@ -161,15 +147,11 @@ class QuestionPrompt extends StatelessWidget {
       enabled:
           state == RequestCardState.pending &&
           controller.questionCurrent(question),
-      supported: controller.questionSupported(question),
-      unsupportedText: answerElsewhereText(s, controller),
-      stateMessage: state == RequestCardState.readOnly
-          ? answerElsewhereText(s, controller) ?? s.questionReadOnly
-          : null,
+      supported: questionContentUsable(question),
       explanation: interactionSummary(interaction),
       risk: interactionRiskTag(context, interaction),
       onSubmit: (answers) => onAnswer(answers, decision),
-      onCustomAnswer: state == RequestCardState.pending ? showDetails : null,
+      onCustomAnswer: showDetails,
       onDetails:
           state == RequestCardState.readOnly ||
               state == RequestCardState.expired

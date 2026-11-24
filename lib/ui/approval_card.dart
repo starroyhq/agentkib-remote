@@ -109,7 +109,6 @@ class ApprovalCard extends StatelessWidget {
     this.agent,
     this.statusLabel,
     this.supported = true,
-    this.unsupportedText,
     this.showRequest = false,
     this.onMoreOptions,
     this.explanation,
@@ -133,13 +132,8 @@ class ApprovalCard extends StatelessWidget {
   /// Text of the waiting tag; defaults to "Awaiting approval".
   final String? statusLabel;
 
-  /// False when the app cannot render this request's decisions; the card
-  /// then explains that instead of offering buttons.
+  /// False when the app cannot render this request's decisions.
   final bool supported;
-
-  /// Where to answer instead, such as the agent's own app; defaults to the
-  /// host not supporting the request.
-  final String? unsupportedText;
 
   /// Shows the complete request below the summary.
   final bool showRequest;
@@ -272,17 +266,14 @@ class ApprovalCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (displayState != RequestCardState.pending ||
+            if (displayState == RequestCardState.expired ||
+                displayState == RequestCardState.checking ||
                 stateMessage != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: RequestCardNotice(
                   state: displayState,
-                  message:
-                      stateMessage ??
-                      (displayState == RequestCardState.readOnly && !supported
-                          ? unsupportedText ?? s.unsupported
-                          : null),
+                  message: stateMessage,
                   onCheck: onCheck,
                 ),
               ),

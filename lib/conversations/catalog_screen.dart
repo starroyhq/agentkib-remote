@@ -83,7 +83,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     return EmptyState(
       icon: Icons.chat_bubble_outline,
       title: hasConversations ? null : s.noSessionsTitle,
-      message: hasConversations ? s.noFilterResults : s.noSessionsHint,
+      message: hasConversations ? s.noFilterResults : null,
       action: hasConversations
           ? LiquidGlassButton(
               key: const ValueKey('catalog-clear-empty'),
@@ -149,100 +149,25 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 
-  /// Creates a conversation from the sheet, then opens it. A first message
-  /// is sent by the conversation once it can send; if that does not happen,
-  /// the message stays there as the draft.
-  Future<void> _create() async {
-    final host = ref.read(hostProvider), client = host.client;
-    bool allowed() =>
-        client != null &&
-        _canUseComputer(host) &&
-        host.pending.isEmpty &&
-        host.access?.approved == true &&
-        host.access?.experimentalEnabled == true &&
-        host.access?.device?.manage == true;
-    if (!allowed() || creating) return;
-    final epoch = host.generation;
-    final values = await showAppSheet<_NewConversation>(
-      context,
-      title: context.strings.newSession,
-      builder: (_) =>
-          _CreateSheet(client: client!, computer: host.current, host: host),
-    );
-    if (values == null || !mounted || host.generation != epoch || !allowed()) {
-      return;
-    }
-    setState(() => creating = true);
-    try {
-      final result = await perform(
-        context,
-        () => client!.managedAction(
-          'create',
-          agent: values.agent,
-          workspaceId: values.workspace,
-          model: values.model,
-          effort: values.effort,
-          permissionMode: values.permission,
-          agentPreset: values.preset,
-          // Devin and Antigravity start a session with its first message; it is
-          // not sent again.
-          prompt: _promptAtCreate(values.agent) ? values.message.trim() : null,
-        ),
-      );
-      if (!mounted || host.generation != epoch) return;
-      await perform(context, host.refresh);
-      if (!mounted || host.generation != epoch || result?.sessionId == null) {
-        return;
-      }
-      final session =
-          host.catalog?.sessions
-              .where((session) => session.id == result!.sessionId)
-              .firstOrNull ??
-          SessionSummary.fromJson({
-            'id': result!.sessionId,
-            'workspace_id': values.workspace,
-            'agent': values.agent,
-            'title': context.strings.newSession,
-            'availability': 'readable',
-          });
-      final message = values.message.trim();
-      context.push(
-        '/conversation/${Uri.encodeComponent(session.id)}',
-        extra:
-            _promptAtCreate(values.agent) ||
-                message.isEmpty && values.images.isEmpty
-            ? session
-            : ConversationLaunch(
-                session,
-                firstMessage: message,
-                firstImages: values.images,
-              ),
-      );
-    } finally {
-      if (mounted && host.generation == epoch) {
-        await perform(context, host.refreshPending);
-      }
-      if (mounted) setState(() => creating = false);
-    }
-  }
+  Future<void> _create() => createConversation(
+    context,
+    ref.read(hostProvider),
+    onCreating: (value) {
+      if (mounted) setState(() => creating = value);
+    },
+  );
 
   void _open(SessionSummary item) {
-    if (item.readable) {
-      final location = '/conversation/${Uri.encodeComponent(item.id)}';
-      if (widget.sidebarPath != null) {
-        SidebarScope.of(context)?.dismissOverlay();
-        if (widget.selectedSessionId == item.id) return;
-        if (widget.selectedSessionId != null && context.canPop()) {
-          context.pushReplacement(location, extra: item);
-          return;
-        }
+    final location = '/conversation/${Uri.encodeComponent(item.id)}';
+    if (widget.sidebarPath != null) {
+      SidebarScope.of(context)?.dismissOverlay();
+      if (widget.selectedSessionId == item.id) return;
+      if (widget.selectedSessionId != null && context.canPop()) {
+        context.pushReplacement(location, extra: item);
+        return;
       }
-      context.push(location, extra: item);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.strings.unavailableSession)),
-      );
     }
+    context.push(location, extra: item);
   }
 
   @override
@@ -281,7 +206,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       icon: Icons.computer,
                       sfSymbol: 'desktopcomputer',
                       onPressed: () => context.go('/inbox'),
-                      label: s.inbox,
+                      label: s.home,
                     ),
                   ),
           ),
@@ -553,7 +478,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                             ),
                           ].join(' · '),
                           trailing: SessionRowMenu(session: item, host: host),
-                          onTap: () => _open(item),
+                          onTap: item.readable ? () => _open(item) : null,
                         ),
                     ],
                   ),
@@ -592,38 +517,124 @@ class _NewConversation {
 /// A new conversation: the computer, the workspace, the agent and an
 /// optional first message, with the model, effort and permission under
 /// "Advanced settings". The agent's options are read when it is chosen.
+/// The normal Create action, shared by the catalog and the home quick starts.
+bool canCreateConversation(HostRepository host) =>
+    host.client?.supportsControl == true &&
+    host.access?.approved == true &&
+    host.access?.experimentalEnabled == true &&
+    host.access?.device?.manage == true &&
+    !host.catalogIsStale &&
+    !host.catalogIsCached &&
+    host.routeState != ConnectionRouteState.recovering &&
+    !host.busy &&
+    host.pending.isEmpty;
+
+/// Opens the same form from either page. The Agent and workspace are defaults
+/// and are checked against the options read from the selected computer.
+Future<void> createConversation(
+  BuildContext context,
+  HostRepository host, {
+  String? agent,
+  String? workspaceId,
+  ValueChanged<bool>? onCreating,
+}) async {
+  final client = host.client;
+  if (client == null || !canCreateConversation(host)) return;
+  final epoch = host.generation;
+  final boot = host.access?.bootId, device = host.access?.device?.id;
+  bool owns() =>
+      context.mounted &&
+      host.generation == epoch &&
+      identical(client, host.client) &&
+      host.access?.bootId == boot &&
+      host.access?.device?.id == device;
+  final values = await showAppSheet<_NewConversation>(
+    context,
+    title: context.strings.newSession,
+    builder: (_) => _CreateSheet(
+      client: client,
+      computer: host.current,
+      host: host,
+      initialAgent: agent,
+      initialWorkspace: workspaceId,
+    ),
+  );
+  if (!context.mounted ||
+      values == null ||
+      !owns() ||
+      !canCreateConversation(host)) {
+    return;
+  }
+  onCreating?.call(true);
+  try {
+    final result = await perform(
+      context,
+      () => client.managedAction(
+        'create',
+        agent: values.agent,
+        workspaceId: values.workspace,
+        model: values.model,
+        effort: values.effort,
+        permissionMode: values.permission,
+        agentPreset: values.preset,
+        // Devin and Antigravity start a session with its first message; it is
+        // not sent again.
+        prompt: _promptAtCreate(values.agent) ? values.message.trim() : null,
+      ),
+    );
+    if (!context.mounted || !owns()) return;
+    await perform(context, host.refresh);
+    if (!context.mounted || !owns() || result?.sessionId == null) {
+      return;
+    }
+    final session =
+        host.catalog?.sessions
+            .where((session) => session.id == result!.sessionId)
+            .firstOrNull ??
+        SessionSummary.fromJson({
+          'id': result!.sessionId,
+          'workspace_id': values.workspace,
+          'agent': values.agent,
+          'title': context.strings.newSession,
+          'availability': 'readable',
+        });
+    final message = values.message.trim();
+    context.push(
+      '/conversation/${Uri.encodeComponent(session.id)}',
+      extra:
+          _promptAtCreate(values.agent) ||
+              message.isEmpty && values.images.isEmpty
+          ? session
+          : ConversationLaunch(
+              session,
+              firstMessage: message,
+              firstImages: values.images,
+            ),
+    );
+  } finally {
+    if (context.mounted && owns()) {
+      await perform(context, host.refreshPending);
+    }
+    if (context.mounted) onCreating?.call(false);
+  }
+}
+
 class _CreateSheet extends StatefulWidget {
   const _CreateSheet({
     required this.client,
     required this.computer,
     required this.host,
+    this.initialAgent,
+    this.initialWorkspace,
   });
   final AgentKibClient client;
   final SavedHost? computer;
+  final String? initialAgent, initialWorkspace;
 
   /// Holds the options read last time, shown while they are read again.
   final HostRepository host;
   @override
   State<_CreateSheet> createState() => _CreateSheetState();
-}
-
-/// Why [agent] cannot start a conversation now, in words where the
-/// computer's reason has them.
-String _createUnavailable(AppLocalizations s, String agent, String? reason) {
-  final name = agentName(agent);
-  return switch (reason) {
-    'dsh-runtime-offline' =>
-      '${s.agentNotConnected(name)}\n${s.openAgentOnComputer(name)}',
-    'dsh-create-ambiguous' =>
-      '${s.agentAmbiguous(name)}\n${s.startInOneOfThem}',
-    // AgentKib tried to start DeepSeek Harness in the background.
-    'dsh-start-failed' => s.dshStartFailed,
-    'dsh-version-unsupported' => s.dshVersionUnsupported,
-    'dsh-launcher-unavailable' => s.dshLauncherUnavailable,
-    'dsh-exited' => s.dshExited,
-    null || 'unsupported_host' => s.unsupported,
-    final other => other,
-  };
 }
 
 /// Agents that start a session with its first message, sent once with it.
@@ -652,8 +663,11 @@ class _CreateSheetState extends State<_CreateSheet> {
     'smart',
     'dangerous',
   ];
-  String agent = 'codex';
-  String? workspace, model, effort, permission, preset;
+  late String agent = _agents.contains(widget.initialAgent)
+      ? widget.initialAgent!
+      : _agents.first;
+  late String? workspace = widget.initialWorkspace;
+  String? model, effort, permission, preset;
   bool advanced = false;
   final message = TextEditingController();
   final _options = <String, Future<ManagedOptions>>{};
@@ -746,8 +760,11 @@ class _CreateSheetState extends State<_CreateSheet> {
       final failed = snapshot.hasError && options == null && !unknownAgent;
       final available = options?.available == true;
       final workspaces = options?.workspaces ?? const <WorkspaceSummary>[];
-      final chosenWorkspace =
-          workspace ?? (workspaces.length == 1 ? workspaces.first.id : null);
+      final chosenWorkspace = workspaces.any((item) => item.id == workspace)
+          ? workspace
+          : workspaces.length == 1
+          ? workspaces.first.id
+          : null;
       final efforts =
           options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
           const <String>[];
@@ -815,11 +832,6 @@ class _CreateSheetState extends State<_CreateSheet> {
           ),
         ],
         children: [
-          Text(
-            s.newSessionHint,
-            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: 14),
           AppGroup(
             children: [
               ConstrainedBox(
@@ -914,20 +926,6 @@ class _CreateSheetState extends State<_CreateSheet> {
               child: ErrorNotice(
                 snapshot.error!,
                 retry: () => setState(() => _options.remove(agent)),
-              ),
-            )
-          else if (!available)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _createUnavailable(
-                  s,
-                  agent,
-                  unknownAgent ? null : options?.reason,
-                ),
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textSecondary,
-                ),
               ),
             ),
           const SizedBox(height: 14),

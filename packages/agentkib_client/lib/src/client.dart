@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Cookie, HttpClient, HttpDate, SecurityContext;
 import 'dart:math' show Random, min;
+import 'dart:typed_data' show BytesBuilder;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
@@ -13,6 +14,7 @@ import 'read_state.dart';
 import 'sse.dart';
 import 'storage.dart';
 import 'subagents.dart';
+import 'task_summary.dart';
 import 'direct_transport.dart';
 
 class CancellationToken {
@@ -27,6 +29,9 @@ class CancellationToken {
 /// A client is scoped to one host and owns its HTTP transport. Use a different
 /// instance when changing hosts; no credential is ever sent to preview URLs.
 class AgentKibClient {
+  static const _defaultResponseLimit = 8 * 1024 * 1024;
+  static const _taskSummaryResponseLimit = 32 * 1024 * 1024;
+
   AgentKibClient({
     required this.connection,
     http.Client? httpClient,
@@ -149,6 +154,7 @@ class AgentKibClient {
   HostInfo? _info;
   bool _closed = false;
   int _identityGeneration = 0;
+  int _taskSummaryScopeEpoch = 0;
   Access? get accessState => _access;
   HostInfo? get hostInfo => _info;
   bool get isClosed => _closed;
@@ -185,19 +191,20 @@ class AgentKibClient {
 
   void _restartStreams() {
     for (final watcher in _watchers.toList()) {
-      watcher.state = watcher.state.copyWith(ready: false);
-      watcher.immediateReconnect = true;
-      watcher.reconnectSignal.cancel();
-      watcher.reconnectSignal = CancellationToken();
-      watcher.emit(
-        const HostEvent(
-          type: 'disconnected',
-          data: {'reason': 'route_changed'},
-        ),
-        connected: false,
-      );
-      watcher.connectionToken?.cancel();
+      _restartWatcher(watcher, 'route_changed');
     }
+  }
+
+  void _restartWatcher(_SessionWatcher watcher, String reason) {
+    watcher.state = watcher.state.copyWith(ready: false);
+    watcher.immediateReconnect = true;
+    watcher.reconnectSignal.cancel();
+    watcher.reconnectSignal = CancellationToken();
+    watcher.emit(
+      HostEvent(type: 'disconnected', data: {'reason': reason}),
+      connected: false,
+    );
+    watcher.connectionToken?.cancel();
   }
 
   void _cancelProbes() {
@@ -853,10 +860,12 @@ class AgentKibClient {
     _accessVersion++;
     _cancelProbes();
     final old = _access;
-    if (old != null &&
+    final identityChanged =
+        old != null &&
         (old.bootId != next.bootId ||
             !sameJson(old.device?.json, next.device?.json) ||
-            !next.approved)) {
+            !next.approved);
+    if (identityChanged) {
       _identityGeneration++;
       if (old.bootId != next.bootId || old.device?.id != next.device?.id) {
         _acceptedInteractions.clear();
@@ -873,6 +882,18 @@ class AgentKibClient {
       }
     }
     _access = next;
+    if (old != null &&
+        (old.taskSummaryVersion == 1 || next.taskSummaryVersion == 1) &&
+        !_sameTaskSummaryGrant(old, next)) {
+      ++_taskSummaryScopeEpoch;
+      if (!identityChanged && old.approved) {
+        for (final watcher in _watchers.toList()) {
+          if (watcher.sessionId.isEmpty) {
+            _restartWatcher(watcher, 'task_summary_scope_changed');
+          }
+        }
+      }
+    }
     if (next.status == 'ended') await _endAccess();
     _configureDirect(next);
     if (next.approved &&
@@ -1238,6 +1259,7 @@ class AgentKibClient {
     bool mutation = true,
     CancellationToken? cancellation,
     int? accessRead,
+    int responseLimit = _defaultResponseLimit,
   }) async {
     await _restore();
     _checkRequest(path, body != null, mutation);
@@ -1273,6 +1295,7 @@ class AgentKibClient {
               generation: generation,
               routeEpoch: writes ? null : routeEpoch,
               accessRead: accessRead,
+              responseLimit: responseLimit,
               isCancelled: () =>
                   abort.isCancelled || cancellation?.isCancelled == true,
             );
@@ -1348,6 +1371,7 @@ class AgentKibClient {
     int? routeEpoch,
     int? accessRead,
     bool Function()? isCancelled,
+    int responseLimit = _defaultResponseLimit,
   }) async {
     if (response.statusCode >= 300 && response.statusCode < 400) {
       await response.stream.listen(null).cancel();
@@ -1358,16 +1382,16 @@ class AgentKibClient {
         requestId: requestId,
       );
     }
-    final bytes = <int>[];
+    final bytes = BytesBuilder();
     await for (final chunk in response.stream) {
-      if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+      if (bytes.length + chunk.length > responseLimit) {
         throw ApiException(
           'response_too_large',
           controlOutcome: mutation ? 'unknown' : null,
           requestId: requestId,
         );
       }
-      bytes.addAll(chunk);
+      bytes.add(chunk);
     }
     if (_closed) {
       throw ApiException(
@@ -1399,7 +1423,7 @@ class AgentKibClient {
     Object? value;
     if (bytes.isNotEmpty) {
       try {
-        value = jsonDecode(utf8.decode(bytes));
+        value = jsonDecode(utf8.decode(bytes.takeBytes()));
       } on FormatException {
         throw ApiException(
           'invalid_response',
@@ -1439,6 +1463,39 @@ class AgentKibClient {
 
   Future<ConversationCatalog> catalog() async =>
       ConversationCatalog.fromJson(await _object('catalog'));
+
+  /// Read the optional, device-scoped task projection without loading the
+  /// ordinary catalog. Older hosts are not asked to produce this projection.
+  Future<TaskSummary?> taskSummary({CancellationToken? cancellation}) async {
+    if (!_supportsTaskSummary) return null;
+    final access = _access;
+    final scopeEpoch = _taskSummaryScopeEpoch;
+    final data = await _request(
+      'catalog',
+      query: const {'taskSummary': '1'},
+      cancellation: cancellation,
+      responseLimit: _taskSummaryResponseLimit,
+    );
+    return _supportsTaskSummary &&
+            scopeEpoch == _taskSummaryScopeEpoch &&
+            _sameTaskSummaryGrant(access, _access) &&
+            data is Map<Object?, Object?>
+        ? TaskSummary.tryFromJson(data['taskSummary'])
+        : null;
+  }
+
+  bool get _supportsTaskSummary =>
+      _access?.approved == true && _access?.taskSummaryVersion == 1;
+
+  static bool _sameTaskSummaryGrant(Access? previous, Access? next) =>
+      previous?.taskSummaryVersion == next?.taskSummaryVersion &&
+      previous?.json['historySearchScope'] ==
+          next?.json['historySearchScope'] &&
+      previous?.accountLogin?.accountId == next?.accountLogin?.accountId &&
+      previous?.accountLogin?.deviceId == next?.accountLogin?.deviceId;
+
+  _TaskSummaryStreamScope get _taskSummaryStreamScope =>
+      (_identityGeneration, _routeEpoch, _taskSummaryScopeEpoch);
 
   Future<ConversationReadState> readState(String sessionId) async =>
       ConversationReadState.fromJson(
@@ -2753,7 +2810,17 @@ class AgentKibClient {
     _ensureOpen();
     final watcher = _SessionWatcher(this, sessionId);
     _watchers.add(watcher);
-    return watcher.controller.stream;
+    // An update can remain queued while the listener is paused. A payload
+    // authorized for an old device, reader scope or route cannot be delivered
+    // to the home screen after the client has switched to a new one.
+    return watcher.controller.stream
+        .where(
+          (frame) =>
+              frame.taskSummaryScope == null ||
+              _supportsTaskSummary &&
+                  frame.taskSummaryScope == _taskSummaryStreamScope,
+        )
+        .map((frame) => frame.update);
   }
 
   Future<void> _runWatcher(_SessionWatcher watcher) async {
@@ -2783,6 +2850,8 @@ class AgentKibClient {
         final query = {
           'protocolVersion': '2',
           if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
+          if (watcher.sessionId.isEmpty && _supportsTaskSummary)
+            'taskSummary': '1',
           if (watcher.state.cursor != null &&
               watcher.state.resyncRequired == null)
             'afterCursor': watcher.state.cursor!,
@@ -2803,6 +2872,9 @@ class AgentKibClient {
         request.headers['Accept'] = 'text/event-stream';
         final routeEpoch = _routeEpoch;
         final generation = _identityGeneration;
+        final taskSummaryScope = watcher.sessionId.isEmpty
+            ? _taskSummaryStreamScope
+            : null;
         final response = await _http
             .send(request)
             .timeout(
@@ -2961,7 +3033,14 @@ class AgentKibClient {
                 consecutiveResync = 0;
               }
             }
-            watcher.emit(event);
+            watcher.emit(
+              event,
+              taskSummaryScope:
+                  data.containsKey('taskSummary') ||
+                      data.containsKey('taskSummaryVersion')
+                  ? taskSummaryScope
+                  : null,
+            );
           }
           frames.clear();
         }
@@ -3145,10 +3224,16 @@ class _Resync implements Exception {
   const _Resync();
 }
 
+typedef _TaskSummaryStreamScope = (int identity, int route, int scope);
+typedef _WatcherUpdate = ({
+  ConversationUpdate update,
+  _TaskSummaryStreamScope? taskSummaryScope,
+});
+
 class _SessionWatcher {
   _SessionWatcher(this.client, this.sessionId)
     : state = ConversationState(sessionId: sessionId) {
-    controller = StreamController<ConversationUpdate>(
+    controller = StreamController<_WatcherUpdate>(
       onListen: () {
         unawaited(client._runWatcher(this));
       },
@@ -3157,18 +3242,27 @@ class _SessionWatcher {
   }
   final AgentKibClient client;
   final String sessionId;
-  late final StreamController<ConversationUpdate> controller;
+  late final StreamController<_WatcherUpdate> controller;
   ConversationState state;
   final CancellationToken stopToken = CancellationToken();
   CancellationToken? connectionToken;
   CancellationToken reconnectSignal = CancellationToken();
   bool immediateReconnect = false;
   bool stopped = false;
-  void emit(HostEvent event, {bool connected = true}) {
+  void emit(
+    HostEvent event, {
+    bool connected = true,
+    _TaskSummaryStreamScope? taskSummaryScope,
+  }) {
     if (!stopped && !controller.isClosed) {
-      controller.add(
-        ConversationUpdate(state: state, event: event, connected: connected),
-      );
+      controller.add((
+        update: ConversationUpdate(
+          state: state,
+          event: event,
+          connected: connected,
+        ),
+        taskSummaryScope: taskSummaryScope,
+      ));
     }
   }
 

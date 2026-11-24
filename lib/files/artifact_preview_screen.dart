@@ -285,10 +285,10 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       ),
       'preview_host_update_required' => PreviewStateCard(
         key: const ValueKey('preview-update'),
-        icon: Icons.system_update_alt,
+        icon: Icons.block,
         name: name,
         detail: detail,
-        message: s.previewHostUpdate,
+        message: s.contentUnavailable,
       ),
       _ => null,
     };

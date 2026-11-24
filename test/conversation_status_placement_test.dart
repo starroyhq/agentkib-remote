@@ -133,7 +133,7 @@ void main() {
         }),
       );
       expect(
-        find.textContaining('does not trust this workspace'),
+        find.textContaining('has not trusted this workspace'),
         findsOneWidget,
       );
     },
@@ -150,7 +150,7 @@ void main() {
         'reason': 'devin-workspace-untrusted',
       }),
     );
-    expect(find.textContaining('does not trust this workspace'), findsNothing);
+    expect(find.textContaining('has not trusted this workspace'), findsNothing);
   });
 
   testWidgets('working is an inline transcript tail after the last reply', (

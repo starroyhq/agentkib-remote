@@ -137,9 +137,7 @@ Future<void> _openMenu(WidgetTester tester) async {
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
 
-  testWidgets('a disabled delete explains why the host blocks it', (
-    tester,
-  ) async {
+  testWidgets('a blocked delete stays visible and disabled', (tester) async {
     await _mount(
       tester,
       session: _session(),
@@ -149,9 +147,9 @@ void main() {
       },
     );
     await _openMenu(tester);
-    // 删除项仍渲染，但禁用并给出受管占用的原因。
-    expect(find.byKey(const ValueKey('session-menu-delete')), findsOneWidget);
-    expect(find.text(en.deleteOwnerBusy), findsOneWidget);
+    final delete = find.byKey(const ValueKey('session-menu-delete'));
+    expect(tester.widget<InkWell>(delete).onTap, isNull);
+    expect(find.text(en.deleteOwnerBusy), findsNothing);
   });
 
   testWidgets('a Claude session without archive shows no archive item', (
@@ -226,8 +224,10 @@ void main() {
       features: {
         'delete': {'available': true},
       },
-      outcome: const ApiException('control_outcome_unconfirmed',
-          controlOutcome: 'unknown'),
+      outcome: const ApiException(
+        'control_outcome_unconfirmed',
+        controlOutcome: 'unknown',
+      ),
     );
     final client = host.client! as _MenuClient;
     await _openMenu(tester);

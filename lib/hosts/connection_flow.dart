@@ -393,7 +393,6 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
           key: const ValueKey('computer-revoked'),
           icon: Icons.remove_moderator_outlined,
           title: s.revokedComputerTitle,
-          message: s.revokedComputerPair,
           action: Wrap(
             spacing: 8,
             runSpacing: 8,

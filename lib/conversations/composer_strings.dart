@@ -8,9 +8,9 @@ extension ComposerText on AppLocalizations {
     ComposerAvailability.verifying => verifying,
     ComposerAvailability.loading => loading,
     ComposerAvailability.reconnecting => reconnecting,
-    ComposerAvailability.readOnlyProtocol => readOnlyProtocol,
-    ComposerAvailability.readOnlyHost => readOnlyHost,
-    ComposerAvailability.readOnlyPermission => readOnlyPermission,
+    ComposerAvailability.readOnlyProtocol ||
+    ComposerAvailability.readOnlyHost ||
+    ComposerAvailability.readOnlyPermission => readOnly,
     ComposerAvailability.submitting => submitting,
     ComposerAvailability.resolving => resolving,
     ComposerAvailability.uploading => composerUploading,

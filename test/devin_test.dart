@@ -33,7 +33,7 @@ void main() {
     }
     expect(
       en.hostReasonText('devin-login-required'),
-      contains('devin auth login'),
+      'Devin CLI is signed out',
     );
   });
 

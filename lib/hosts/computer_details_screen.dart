@@ -244,7 +244,6 @@ class _Details extends StatelessWidget {
               ),
             ],
           ),
-          footnote(s.verifyOnComputer),
         ],
         if (approved && device != null) ...[
           const SizedBox(height: AppSpace.section),
@@ -271,7 +270,6 @@ class _Details extends StatelessWidget {
                 icon: Icons.add_moderator_outlined,
                 label: s.permExtended,
                 granted: device.extendedApproval,
-                note: s.permExtendedOff,
               ),
               _PermissionRow(
                 icon: Icons.folder_outlined,
@@ -290,7 +288,6 @@ class _Details extends StatelessWidget {
               ),
             ],
           ),
-          footnote(s.permissionsNote),
         ],
         const SizedBox(height: AppSpace.section),
         AppGroup(
@@ -424,22 +421,16 @@ class _InfoRow extends StatelessWidget {
   }
 }
 
-/// One permission: granted shows a check mark, otherwise a dash with the
-/// row dimmed and a note on how to get it.
+/// One permission: granted shows a check mark, otherwise the row is dimmed.
 class _PermissionRow extends StatelessWidget {
   const _PermissionRow({
     required this.icon,
     required this.label,
     required this.granted,
-    this.note,
   });
   final IconData icon;
   final String label;
   final bool granted;
-
-  /// Shown when the permission is off; by default, to turn it on on the
-  /// computer.
-  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -448,7 +439,6 @@ class _PermissionRow extends StatelessWidget {
     return Semantics(
       container: true,
       label: '$label, ${granted ? s.allowed : s.notAllowed}',
-      hint: granted ? null : note ?? s.permOffHint,
       excludeSemantics: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
@@ -459,27 +449,13 @@ class _PermissionRow extends StatelessWidget {
               Icon(icon, size: AppIconSize.small, color: color),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: AppText.rowTitle.copyWith(
-                        fontWeight: FontWeight.w400,
-                        fontSize: 16,
-                        color: granted
-                            ? colors.textPrimary
-                            : colors.textSecondary,
-                      ),
-                    ),
-                    if (!granted)
-                      Text(
-                        note ?? s.permOffHint,
-                        style: AppText.meta.copyWith(
-                          color: colors.textTertiary,
-                        ),
-                      ),
-                  ],
+                child: Text(
+                  label,
+                  style: AppText.rowTitle.copyWith(
+                    fontWeight: FontWeight.w400,
+                    fontSize: 16,
+                    color: granted ? colors.textPrimary : colors.textSecondary,
+                  ),
                 ),
               ),
               Icon(

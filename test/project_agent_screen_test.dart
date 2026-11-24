@@ -320,7 +320,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('says when the conversation cannot be a Project Agent', (
+  testWidgets('omits the designate control when the session cannot lead', (
     tester,
   ) async {
     when(() => client.projectAgent('s')).thenAnswer(
@@ -328,22 +328,20 @@ void main() {
           ProjectAgentStatus.fromJson({'lead': null, 'capable': false}),
     );
     await pump(tester);
-    expect(find.textContaining('cannot be a Project Agent'), findsOneWidget);
+    expect(find.text('Make Project Agent'), findsNothing);
     expect(find.text('Make Project Agent…'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
-    'asks for a newer AgentKib on a computer from before Project Agents, once',
+    'disables designation on an older host and checks availability once',
     (tester) async {
       when(() => client.projectAgent('s')).thenAnswer(
         (_) async => throw const ApiException('not_found', statusCode: 404),
       );
       await pump(tester);
-      expect(
-        find.text('Update AgentKib on the computer to use Project Agents.'),
-        findsOneWidget,
-      );
+      final designate = find.widgetWithText(FilledButton, 'Make Project Agent');
+      expect(tester.widget<FilledButton>(designate).onPressed, isNull);
       expect(find.byType(ErrorNotice), findsNothing);
       await tester.pump(const Duration(seconds: 12));
       verify(() => client.projectAgent('s')).called(1);
@@ -352,16 +350,14 @@ void main() {
   );
 
   testWidgets(
-    'says why a local network connection offers no Project Agent, without asking',
+    'disables designation over a local network without asking the host',
     (tester) async {
       when(
         () => client.connection,
       ).thenReturn(HostConnection.lan(Uri.parse('http://192.168.1.20:8787')));
       await pump(tester);
-      expect(
-        find.textContaining('not available over a local network'),
-        findsOneWidget,
-      );
+      final designate = find.widgetWithText(FilledButton, 'Make Project Agent');
+      expect(tester.widget<FilledButton>(designate).onPressed, isNull);
       verifyNever(() => client.projectAgent(any()));
       await tester.pumpWidget(const SizedBox.shrink());
     },

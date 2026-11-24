@@ -10,6 +10,7 @@ import '../conversations/conversation_controller.dart';
 import '../conversations/session_activity.dart';
 import '../hosts/host_repository.dart';
 import '../ui/approval_card.dart' show ApprovalDecisionRole;
+import 'inbox_task_groups.dart' show InboxTaskDirectory, pendingTasks;
 
 /// What the person just decided on the inbox, shown briefly once the
 /// computer has accepted it.
@@ -76,6 +77,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 上次处理过的 [HostRepository.catalogChanges]。
   int? _changes;
+  String? _summaryVersion;
 
   /// 上一轮重读后的间隔。间隔内又有变化时 [_rereadPending] 为真。
   Timer? _rereadCooldown;
@@ -99,7 +101,8 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   List<ConversationController> get sessions => _sessions.values.toList();
 
   /// Waiting conversations beyond [limit], handled from the conversation.
-  int get overflow => _waiting > limit ? _waiting - limit : 0;
+  int get overflow =>
+      host.taskSummary == null && _waiting > limit ? _waiting - limit : 0;
 
   /// The computer did not report whether some conversations wait for you, so
   /// only their newest readable conversations can be checked.
@@ -111,10 +114,24 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Conversations whose live state holds an open approval or question, for
   /// lists that cannot rely on the catalog's mark.
-  Set<String> get waitingSessionIds => {
-    for (final c in _sessions.values)
-      if (_hasOpenRequest(c)) c.session.id,
-  };
+  Set<String> get waitingSessionIds {
+    final summary = host.taskSummary;
+    if (summary != null) {
+      return {
+        for (final kind in [TaskKind.pendingApproval, TaskKind.pendingAnswer])
+          for (final entry in summary.group(kind).entries)
+            if (!host.isSessionExcluded(entry.sessionId)) entry.sessionId,
+      };
+    }
+    return {
+      for (final c in _sessions.values)
+        if (_hasOpenRequest(c)) c.session.id,
+    };
+  }
+
+  int _reportedWaiting(TaskSummary summary) =>
+      summary.group(TaskKind.pendingApproval).count +
+      summary.group(TaskKind.pendingAnswer).count;
 
   bool _hasOpenRequest(ConversationController c) {
     bool open(Object requestId) =>
@@ -133,6 +150,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   bool get hasItems =>
       _done.isNotEmpty ||
       host.pending.isNotEmpty ||
+      (host.taskSummary != null && _reportedWaiting(host.taskSummary!) > 0) ||
       overflow > 0 ||
       _sessions.values.any(
         (c) => c.live == null
@@ -167,34 +185,39 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// once until its live state has loaded, and so does each one beyond
   /// [limit]. A decision the computer has accepted no longer counts, even
   /// before its live state drops the request.
-  int get count =>
-      host.pending.length +
-      _sessions.values.fold<int>(0, (sum, c) {
-        final live = c.live;
-        if (live == null) {
-          return sum + (c.valid && c.error == null && !checking(c) ? 1 : 0);
-        }
-        bool open(Object requestId) =>
-            !_done.containsKey((c.session.id, requestId));
-        return sum +
-            live.approvals
-                .where(
-                  (v) =>
-                      !c.approvalResolved(v) &&
-                      !c.approvalChecking(v) &&
-                      open(v.requestId),
-                )
-                .length +
-            live.questions
-                .where(
-                  (v) =>
-                      !c.questionResolved(v) &&
-                      !c.questionChecking(v) &&
-                      open(v.requestId),
-                )
-                .length;
-      }) +
-      overflow;
+  int get count {
+    final summary = host.taskSummary;
+    if (summary != null) {
+      return _reportedWaiting(summary) + host.pending.length;
+    }
+    return host.pending.length +
+        _sessions.values.fold<int>(0, (sum, c) {
+          final live = c.live;
+          if (live == null) {
+            return sum + (c.valid && c.error == null && !checking(c) ? 1 : 0);
+          }
+          bool open(Object requestId) =>
+              !_done.containsKey((c.session.id, requestId));
+          return sum +
+              live.approvals
+                  .where(
+                    (v) =>
+                        !c.approvalResolved(v) &&
+                        !c.approvalChecking(v) &&
+                        open(v.requestId),
+                  )
+                  .length +
+              live.questions
+                  .where(
+                    (v) =>
+                        !c.questionResolved(v) &&
+                        !c.questionChecking(v) &&
+                        open(v.requestId),
+                  )
+                  .length;
+        }) +
+        overflow;
+  }
 
   bool get _catalogCurrent =>
       host.access?.approved == true &&
@@ -239,10 +262,18 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     );
     bool reported(SessionSummary v) =>
         v.reportsPendingInteraction || reportsWaiting(v);
-    final waiting = visible.where(reportsWaiting).toList()..sort(newest);
-    final unreported = visible
-        .where((v) => !reported(v) && !v.archived)
-        .toList();
+    final summary = host.taskSummary;
+    final directory = summary == null ? null : InboxTaskDirectory(host);
+    final waiting = summary == null
+        ? (visible.where(reportsWaiting).toList()..sort(newest))
+        : pendingTasks(summary)
+              .map((task) => directory!.session(task.$2))
+              .whereType<SessionSummary>()
+              .where((session) => session.readable)
+              .toList();
+    final unreported = summary == null
+        ? visible.where((v) => !reported(v) && !v.archived).toList()
+        : const <SessionSummary>[];
     final checkable = unreported.where((v) => v.readable).toList()
       ..sort(newest);
     _waiting = waiting.length;
@@ -250,17 +281,36 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     // Metadata without a pending report is unknown even though it cannot be
     // read live. It must not make the inbox look like a successful empty check.
     _uncheckable = unreported.any((v) => !v.readable);
-    final followed = [...waiting, ...checkable].take(limit);
-    final keep = {for (final v in followed) v.id: v};
+    final seen = <String>{};
+    final keep = {
+      for (final v in [
+        ...waiting,
+        ...checkable,
+      ].where((v) => seen.add(v.id)).take(limit))
+        v.id: v,
+    };
+    if (summary != null) {
+      // The stream can remove a waiting task before its submitted decision
+      // returns. Keep the controller alive to receive that result.
+      for (final controller in _sessions.values) {
+        if (controller.acting && controller.valid) {
+          keep.putIfAbsent(controller.session.id, () => controller.session);
+        }
+      }
+    }
     _checking
       ..clear()
       ..addAll([
-        for (final v in followed)
-          if (!reported(v)) v.id,
+        for (final v in keep.values)
+          if (summary == null && !reported(v)) v.id,
       ]);
     // 电脑报告了变化：已关注的会话重读实时状态，新关注的照常加载。
-    final changed = _changes != null && _changes != host.catalogChanges;
+    final changed =
+        _changes != null &&
+        (_changes != host.catalogChanges ||
+            _summaryVersion != summary?.version);
     _changes = host.catalogChanges;
+    _summaryVersion = summary?.version;
     for (final id in _sessions.keys.toList()) {
       if (!keep.containsKey(id) || !_sessions[id]!.valid) {
         _forget(id);
@@ -428,6 +478,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _clear() {
     _catalogPaused = false;
+    _summaryVersion = null;
     _resumePending.clear();
     for (final controller in _sessions.values) {
       controller
@@ -484,6 +535,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// Reloads the catalog, then every followed conversation.
   Future<void> refresh() async {
     await host.refresh();
+    await host.refreshTaskSummary();
     if (_disposed) return;
     await _reload();
   }
@@ -556,6 +608,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       // An unknown outcome is recorded by the client; show it to verify.
       if (!_disposed && generation == host.generation) {
+        if (host.taskSummary != null) _sync();
         unawaited(host.refreshPending().catchError((Object _) {}));
         // 没有事件流，结果要靠重读才能落到卡片上；只读不重发。
         if (controller.valid) _track(controller, controller.refreshLive());

@@ -243,7 +243,6 @@ void main() {
       ),
     ]);
     expect(find.text(onboarding.noSessionsTitle), findsOneWidget);
-    expect(find.text(onboarding.noSessionsHint), findsOneWidget);
     expect(find.byKey(const ValueKey('catalog-empty-refresh')), findsOneWidget);
     expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
     expect(find.text('Internal workspace'), findsNothing);

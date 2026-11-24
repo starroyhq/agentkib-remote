@@ -80,13 +80,7 @@ void main() {
     'a conversation the computer will not take says why, not that the computer is unreachable',
     (tester) async {
       await open(tester, blocked('codex-session-directory-missing'));
-      expect(
-        find.text(
-          "The conversation's folder no longer exists. This conversation is "
-          'view only. Restore the folder, then refresh to retry',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('The session folder no longer exists'), findsOneWidget);
       expect(
         find.text('The computer cannot accept a message right now'),
         findsNothing,

@@ -170,7 +170,14 @@ class HostRepository extends ChangeNotifier {
   clientFactory;
   AgentKibClient? client;
   SavedHost? current;
-  Access? access;
+  Access? _access;
+  Access? get access => _access;
+  set access(Access? value) {
+    final previous = _access;
+    _access = value;
+    if (!_sameTaskSummaryScope(previous, value)) _resetTaskSummary();
+  }
+
   ConversationCatalog? _catalog;
   Set<String> _excludedSessionIds = {};
   ConversationCatalog? get catalog => _catalog;
@@ -333,6 +340,165 @@ class HostRepository extends ChangeNotifier {
       restoringSelection ||
       routeState == ConnectionRouteState.recovering ||
       busy && (catalog == null || catalogIsStale);
+
+  TaskSummary? _taskSummary;
+  bool _taskSummaryFresh = false;
+  String? _taskSummaryVersionHint;
+  int _taskSummaryReadEpoch = 0;
+  Future<void>? _taskSummaryFlight;
+  CancellationToken? _taskSummaryCancellation;
+  bool _taskSummaryReadAgain = false;
+
+  bool get supportsTaskSummary =>
+      client != null &&
+      access?.approved == true &&
+      access?.taskSummaryVersion == 1;
+
+  /// Last observed summary for the authorized host, never persisted.
+  TaskSummary? get taskSummary =>
+      supportsTaskSummary && _sameTaskSummaryScope(access, client?.accessState)
+      ? _taskSummary
+      : null;
+
+  bool get taskSummaryCurrent =>
+      taskSummary != null &&
+      _taskSummaryFresh &&
+      _foreground &&
+      routeState != ConnectionRouteState.recovering;
+
+  static bool _sameTaskSummaryScope(Access? previous, Access? next) =>
+      previous?.approved == true &&
+      next?.approved == true &&
+      previous?.taskSummaryVersion == next?.taskSummaryVersion &&
+      previous?.bootId == next?.bootId &&
+      previous?.historySearchScope == next?.historySearchScope &&
+      sameJson(previous?.device?.json, next?.device?.json) &&
+      previous?.accountLogin?.accountId == next?.accountLogin?.accountId &&
+      previous?.accountLogin?.deviceId == next?.accountLogin?.deviceId;
+
+  void _cancelTaskSummaryRead() {
+    ++_taskSummaryReadEpoch;
+    _taskSummaryCancellation?.cancel();
+    _taskSummaryCancellation = null;
+    _taskSummaryFlight = null;
+    _taskSummaryReadAgain = false;
+  }
+
+  void _resetTaskSummary({bool retain = false}) {
+    _cancelTaskSummaryRead();
+    _taskSummaryFresh = false;
+    _taskSummaryVersionHint = null;
+    if (!retain) _taskSummary = null;
+  }
+
+  void _publishTaskSummary(TaskSummary? summary) {
+    final changed =
+        _taskSummaryFresh != (summary != null) ||
+        summary != null && _taskSummary?.version != summary.version;
+    _taskSummaryFresh = summary != null;
+    if (summary != null) {
+      if (_taskSummary?.version != summary.version) _taskSummary = summary;
+      _taskSummaryVersionHint = null;
+    }
+    if (changed) _changed();
+  }
+
+  /// Reads only the optional summary. Ordinary catalog refreshes retain their
+  /// existing shape. A stream snapshot or version notice supersedes an older GET.
+  Future<void> refreshTaskSummary() {
+    final connection = client, identity = access;
+    if (_disposed ||
+        !_foreground ||
+        connection == null ||
+        !supportsTaskSummary ||
+        routeState == ConnectionRouteState.recovering) {
+      return Future<void>.value();
+    }
+    final existing = _taskSummaryFlight;
+    if (existing != null) return existing;
+    final epoch = _taskSummaryReadEpoch;
+    final cancellation = CancellationToken();
+    _taskSummaryCancellation = cancellation;
+    bool current() =>
+        !_disposed &&
+        _foreground &&
+        epoch == _taskSummaryReadEpoch &&
+        identical(client, connection) &&
+        _sameTaskSummaryScope(identity, access) &&
+        routeState != ConnectionRouteState.recovering;
+    final operation = () async {
+      try {
+        final summary = await connection.taskSummary(
+          cancellation: cancellation,
+        );
+        if (current()) {
+          if (_sameTaskSummaryScope(identity, connection.accessState)) {
+            _publishTaskSummary(summary);
+          } else {
+            synchronizeAccess();
+          }
+        }
+      } catch (failure) {
+        if (!current()) return;
+        if (!_sameTaskSummaryScope(identity, connection.accessState)) {
+          synchronizeAccess();
+          return;
+        }
+        diagnostics.recordError(
+          failure,
+          source: DiagnosticErrorSource.host,
+          hostKey: connection.connection.baseUri.origin,
+        );
+        _publishTaskSummary(null);
+      }
+    }();
+    _taskSummaryFlight = operation;
+    return operation.whenComplete(() {
+      if (!identical(_taskSummaryFlight, operation)) return;
+      _taskSummaryFlight = null;
+      _taskSummaryCancellation = null;
+      if (_taskSummaryReadAgain) {
+        _taskSummaryReadAgain = false;
+        unawaited(refreshTaskSummary());
+      }
+    });
+  }
+
+  void _receiveTaskSummaryEvent(HostEvent event) {
+    if (!supportsTaskSummary || routeState == ConnectionRouteState.recovering) {
+      return;
+    }
+    if (!_sameTaskSummaryScope(access, client?.accessState)) {
+      synchronizeAccess();
+      unawaited(refreshTaskSummary());
+      return;
+    }
+    final summary = event.taskSummary;
+    if (summary != null) {
+      _cancelTaskSummaryRead();
+      _publishTaskSummary(summary);
+      return;
+    }
+    final hint = event.taskSummaryVersion;
+    if (hint != null) {
+      if (_taskSummary?.version == hint) {
+        _cancelTaskSummaryRead();
+        _publishTaskSummary(_taskSummary);
+        return;
+      }
+      if (_taskSummaryVersionHint != hint) {
+        _taskSummaryVersionHint = hint;
+        ++_taskSummaryReadEpoch;
+        _taskSummaryReadAgain = _taskSummaryFlight != null;
+        _taskSummaryCancellation?.cancel();
+        _publishTaskSummary(null);
+      }
+      unawaited(refreshTaskSummary());
+    } else if (event.type == 'session-ready' && !taskSummaryCurrent) {
+      unawaited(refreshTaskSummary());
+    }
+  }
+
   List<PendingControl> pending = [];
   List<SavedHost> saved = [];
 
@@ -514,6 +680,7 @@ class HostRepository extends ChangeNotifier {
     _foreground = value;
     client?.setForeground(value);
     if (!value) {
+      _resetTaskSummary(retain: true);
       _stopBackgroundRetry();
       if (_refreshVisible) busy = false;
       _refreshVisible = false;
@@ -555,7 +722,9 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _watchCatalog() {
-    final connection = client, epoch = generation;
+    final connection = client,
+        epoch = generation,
+        foregroundEpoch = _foregroundEpoch;
     if (!_foreground ||
         connection == null ||
         access?.approved != true ||
@@ -564,15 +733,26 @@ class HostRepository extends ChangeNotifier {
         _catalogSubscription != null) {
       return;
     }
+    bool observing() =>
+        !_disposed &&
+        _foreground &&
+        epoch == generation &&
+        foregroundEpoch == _foregroundEpoch &&
+        identical(client, connection);
     // 断开期间的变化不会补发：重新订阅成功（session-ready）后按变化处理一次。
     var interrupted = false;
     _catalogSubscription = connection
         .watchSession('')
         .listen(
           (update) {
-            if (epoch != generation) return;
+            if (!observing()) return;
             final type = update.event.type;
             if (type == 'disconnected') interrupted = true;
+            if (type == 'disconnected' || type == 'unavailable') {
+              final wasCurrent = taskSummaryCurrent;
+              _resetTaskSummary(retain: true);
+              if (wasCurrent) _changed();
+            }
             final resumed = type == 'session-ready' && interrupted;
             if (resumed) interrupted = false;
             final state = switch (update.event.type) {
@@ -595,7 +775,11 @@ class HostRepository extends ChangeNotifier {
               'access-ended',
               'access-changed',
             ].contains(update.event.type)) {
+              _resetTaskSummary();
               synchronizeAccess();
+            }
+            if (type == 'session-ready' || type == 'catalog-invalidated') {
+              _receiveTaskSummaryEvent(update.event);
             }
             if (resumed ||
                 [
@@ -607,7 +791,7 @@ class HostRepository extends ChangeNotifier {
               _catalogDebounce = Timer(
                 const Duration(milliseconds: 250),
                 () async {
-                  if (epoch != generation) return;
+                  if (!observing()) return;
                   ++_catalogChanges;
                   _changed();
                   try {
@@ -620,7 +804,8 @@ class HostRepository extends ChangeNotifier {
             }
           },
           onError: (Object e) {
-            if (epoch == generation) {
+            if (observing()) {
+              _resetTaskSummary(retain: true);
               _catalogStale = true;
               refreshError = e;
               _refreshFailed(e, accessConfirmed: false);
@@ -629,7 +814,8 @@ class HostRepository extends ChangeNotifier {
             }
           },
           onDone: () {
-            if (epoch == generation) {
+            if (observing()) {
+              _resetTaskSummary(retain: true);
               _catalogSubscription = null;
               synchronizeAccess();
             }
@@ -803,7 +989,10 @@ class HostRepository extends ChangeNotifier {
     _routeSubscription = next.routeChanges.listen((route) {
       if (_disposed || epoch != generation || !identical(client, next)) return;
       _updateRoutePresentation(route);
-      if (route == ConnectionRouteState.recovering) _catalogStale = true;
+      if (route == ConnectionRouteState.recovering) {
+        _resetTaskSummary(retain: true);
+        _catalogStale = true;
+      }
       final recovered =
           lastRoute == ConnectionRouteState.recovering &&
           route != ConnectionRouteState.recovering;
@@ -871,6 +1060,7 @@ class HostRepository extends ChangeNotifier {
         if (_confirmCatalog(result)) _changed();
         await _remember();
         if (epoch != generation) return;
+        unawaited(refreshTaskSummary());
         final data = await next.catalog();
         if (epoch == generation) {
           await _receiveCatalog(data, result);
@@ -1019,6 +1209,7 @@ class HostRepository extends ChangeNotifier {
         if (_confirmCatalog(identity)) _changed();
         await _remember();
         if (!current()) return;
+        if (!taskSummaryCurrent) unawaited(refreshTaskSummary());
         final next = await connection.catalog();
         if (current()) {
           await _receiveCatalog(next, identity);
@@ -1085,6 +1276,7 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _resetCatalog() {
+    _resetTaskSummary();
     _stopBackgroundRetry();
     _hasVerifiedCatalog = false;
     _connectionFailures = 0;
@@ -1645,6 +1837,7 @@ class HostRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _resetTaskSummary();
     _stopBackgroundRetry();
     _recoveryIndicator?.cancel();
     ++generation;

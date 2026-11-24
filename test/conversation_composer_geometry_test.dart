@@ -279,13 +279,14 @@ void main() {
     },
   );
 
-  testWidgets('read-only notices retain the full bottom safety area', (
+  testWidgets('disabled composers retain the full bottom safety area', (
     tester,
   ) async {
     await open(tester, readOnly: true);
     final notice = find.byKey(const ValueKey('composer-read-only'));
     expect(notice, findsOneWidget);
-    expect(surface, findsNothing);
+    expect(surface, findsOneWidget);
+    expect(tester.widget<TextField>(field).enabled, isFalse);
     expect(tester.getRect(notice).bottom, lessThanOrEqualTo(windowHeight - 34));
     expect(find.text('One synthetic reply remains readable.'), findsOneWidget);
     expect(tester.takeException(), isNull);

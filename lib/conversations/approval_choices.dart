@@ -101,18 +101,17 @@ class ApprovalChoices {
         );
       }
     } else if (approval.decisionOptions.isNotEmpty) {
-      if (extended) {
-        for (final option in approval.decisionOptions) {
-          all.add(
-            ApprovalChoice._(
-              id: option.id,
-              label: option.label,
-              role: approvalOptionRole(option),
-              scope: option.scope,
-              nativeDecision: option.decision,
-            ),
-          );
-        }
+      for (final option in approval.decisionOptions) {
+        all.add(
+          ApprovalChoice._(
+            id: option.id,
+            label: option.label,
+            role: approvalOptionRole(option),
+            scope: option.scope,
+            nativeDecision: option.decision,
+            canUseInteraction: extended,
+          ),
+        );
       }
     } else {
       for (final decision in approval.availableDecisions) {

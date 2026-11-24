@@ -85,31 +85,6 @@ class ConversationControls extends ChangeNotifier {
           c.capabilities?.allows(managed ? 'release' : 'adopt') == true) &&
       c.live?.activity != 'compacting';
 
-  /// Why [action] cannot be used, when the reason is lasting: the computer
-  /// has not granted the permission or does not offer the action. Busy or
-  /// changing states return null; the row is simply disabled until they pass.
-  String? unavailableReason(AppLocalizations s, String action) {
-    final device = c.host.access?.device;
-    final permission = {'rename', 'archive', 'unarchive'}.contains(action)
-        ? device?.organize
-        : action == 'fork'
-        ? device?.manage == true && device?.organize == true
-        : {'adopt', 'release'}.contains(action)
-        ? device?.manage
-        : action == 'settings'
-        ? device?.settings
-        : device?.advancedControl;
-    if (permission != true || c.host.access?.experimentalEnabled != true) {
-      return s.enableOnComputer;
-    }
-    if (!{'adopt', 'release'}.contains(action) &&
-        c.capabilities?.sessionId == c.session.id &&
-        c.capabilities?.allows(action) != true) {
-      return s.unsupported;
-    }
-    return null;
-  }
-
   void _changed() {
     if (_disposed) return;
     if (!c.valid) {

@@ -380,7 +380,11 @@ void main() {
       'read-only permission boundary', (tester) async {
     await open(tester, events: _turn, live: _live(), device: {'send': false});
     expectNoQuickReplyEntry();
-    expect(find.byType(ChatComposer), findsNothing);
+    expect(
+      tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
+      isFalse,
+    );
+    expect(composerField(tester).enabled, isFalse);
     expect(client.sends, 0);
   });
 
