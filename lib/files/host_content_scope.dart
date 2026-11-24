@@ -20,6 +20,7 @@ abstract class HostContentScope extends ChangeNotifier {
   late final String _identity;
   Timer? _timer;
   bool ended = false, disposed = false;
+  bool _fileReadDenied = false;
   Future<bool>? _accessFlight;
   Object? error;
 
@@ -53,6 +54,13 @@ abstract class HostContentScope extends ChangeNotifier {
       _identity.isNotEmpty &&
       _key(host.access) == _identity &&
       (client!.accessState == null || _key(client!.accessState) == _identity);
+  bool get fileReadDenied =>
+      !history &&
+      client != null &&
+      identical(host.client, client) &&
+      host.generation == hostGeneration &&
+      host.access?.approved == true &&
+      (_fileReadDenied || host.access?.device?.files != true);
   void changed() {
     if (!disposed) notifyListeners();
   }
@@ -98,6 +106,9 @@ abstract class HostContentScope extends ChangeNotifier {
   }
 
   void fail(Object value) {
+    if (!history && value is ApiException && value.statusCode == 403) {
+      _fileReadDenied = true;
+    }
     if (!current ||
         value is ApiException && [401, 403].contains(value.statusCode)) {
       invalidate();

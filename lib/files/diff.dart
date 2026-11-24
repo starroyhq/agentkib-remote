@@ -3,7 +3,7 @@ import 'dart:convert';
 /// How a file changed in a diff.
 enum DiffFileStatus { modified, added, deleted, renamed, copied }
 
-enum DiffLineKind { context, added, removed, note }
+enum DiffLineKind { context, hostContext, added, removed, note }
 
 /// One line of a hunk with its numbers in the old and new file. A note is
 /// git's "\ No newline at end of file" and has neither number.
@@ -12,6 +12,40 @@ class DiffLine {
   final DiffLineKind kind;
   final String text;
   final int? oldLine, newLine;
+}
+
+/// Supplemental lines carried alongside the exact workspace diff response.
+/// They are separate from the Git patch and never become additions, removals,
+/// or part of the text exported for copying and sharing.
+Map<String, List<DiffLine>> parseDiffContext(Object? context) {
+  if (context case {'lines': final List<Object?> lines}) {
+    final result = <String, List<DiffLine>>{};
+    for (final value in lines) {
+      if (value
+          case {
+            'path': final String path,
+            'oldLine': final int oldLine,
+            'newLine': final int newLine,
+            'text': final String text,
+            'source': 'host',
+          }
+          when path.isNotEmpty &&
+              oldLine > 0 &&
+              newLine > 0 &&
+              !text.contains('\n')) {
+        (result[path] ??= []).add(
+          DiffLine(
+            DiffLineKind.hostContext,
+            _withoutCr(text),
+            oldLine: oldLine,
+            newLine: newLine,
+          ),
+        );
+      }
+    }
+    return result;
+  }
+  return const {};
 }
 
 /// One "@@ -a,b +c,d @@" block. [section] is the text git prints after the
@@ -28,6 +62,10 @@ class DiffHunk {
   final int oldStart, oldCount, newStart, newCount;
   final String header, section;
   final List<DiffLine> lines = [];
+
+  // A zero-length side of a hunk starts after the numbered line.
+  int get firstOldLine => oldStart + (oldCount == 0 ? 1 : 0);
+  int get firstNewLine => newStart + (newCount == 0 ? 1 : 0);
 }
 
 /// One file of a unified diff, as `git diff` prints it.

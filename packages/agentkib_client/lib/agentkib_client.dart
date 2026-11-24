@@ -16,3 +16,4 @@ export 'src/subagents.dart';
 export 'src/sse.dart';
 export 'src/task_summary.dart';
 export 'src/direct_transport.dart';
+export 'src/turn_presentation.dart';

@@ -66,6 +66,12 @@ class ArtifactPreviewController extends HostContentScope {
     busy = true;
     changed();
     try {
+      if (entry.size > artifactByteLimit) {
+        if (await verifyAccess() && request == _request) {
+          throw const ApiException('artifact_too_large');
+        }
+        return;
+      }
       if (entry.previewKind == 'text') {
         String? result;
         try {
@@ -76,10 +82,7 @@ class ArtifactPreviewController extends HostContentScope {
             cancellation: cancel,
           );
         } on ApiException catch (e) {
-          if (e.code != 'artifact_too_large' ||
-              entry.size > artifactByteLimit) {
-            rethrow;
-          }
+          if (e.code != 'artifact_too_large') rethrow;
         }
         if (request == _request &&
             await verifyAccess() &&
@@ -102,9 +105,6 @@ class ArtifactPreviewController extends HostContentScope {
         Uint8List? data;
         if (!_usesBridge(result) &&
             ['image', 'video', 'audio'].contains(result.kind)) {
-          if (entry.size > artifactByteLimit) {
-            throw const ApiException('artifact_too_large');
-          }
           data = await transport.download(result.url, cancellation: cancel);
         }
         if (request != _request ||

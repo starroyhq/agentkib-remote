@@ -14,13 +14,20 @@ import '../ui/tokens.dart';
 /// The licences one package ships with, as [LicenseRegistry] reports them.
 @immutable
 class LicensePackage {
-  const LicensePackage(this.name, this.entries);
+  const LicensePackage(this.name, this.entries, {this.identifier});
   final String name;
   final List<LicenseEntry> entries;
+  final String? identifier;
+
+  String get label => switch (name) {
+    'flutter' => 'Flutter',
+    'dart' => 'Dart SDK',
+    _ => name,
+  };
 }
 
-/// Every registered licence grouped by package: the app's own entries first,
-/// then the rest by name.
+/// Every registered licence grouped by package, with the app and platform
+/// entries before the rest.
 Future<List<LicensePackage>> loadLicensePackages() async {
   final entries = <String, List<LicenseEntry>>{};
   await for (final entry in LicenseRegistry.licenses) {
@@ -28,19 +35,55 @@ Future<List<LicensePackage>> loadLicensePackages() async {
       (entries[name] ??= []).add(entry);
     }
   }
-  int rank(String name) => name.startsWith('AgentKib') ? 0 : 1;
+  int rank(String name) => switch (name.toLowerCase()) {
+    'agentkib agent icons' => 0,
+    'flutter_adaptive_liquid_glass' => 1,
+    'flutter' => 2,
+    'dart' || 'dart sdk' => 3,
+    _ => 4,
+  };
   final names = entries.keys.toList()
     ..sort(
       (a, b) => rank(a) != rank(b)
           ? rank(a) - rank(b)
           : a.toLowerCase().compareTo(b.toLowerCase()),
     );
-  return [for (final name in names) LicensePackage(name, entries[name]!)];
+  return [
+    for (final name in names)
+      LicensePackage(
+        name,
+        entries[name]!,
+        identifier: _licenseIdentifier(entries[name]!),
+      ),
+  ];
 }
 
-/// About AgentKib: the app, its version and the open-source licences of
-/// everything it ships. The registry has no licence types, so each package
-/// says how many licences it has, as Flutter's own licence page does.
+String? _licenseIdentifier(List<LicenseEntry> entries) {
+  final types = {
+    for (final entry in entries)
+      if (entry is LicenseEntryWithLineBreaks)
+        _noticeIdentifier(entry.text)
+      else
+        null,
+  };
+  return types.length == 1 ? types.single : null;
+}
+
+String? _noticeIdentifier(String notice) {
+  final headings = notice.split(RegExp(r'\s*\r?\n\s*'));
+  final named = {
+    for (final heading in headings)
+      switch (heading) {
+        'MIT License' || 'SPDX-License-Identifier: MIT' => 'MIT',
+        'BSD 3-Clause License' ||
+        'SPDX-License-Identifier: BSD-3-Clause' => 'BSD-3-Clause',
+        _ => null,
+      },
+  }..remove(null);
+  return named.length == 1 ? named.single : null;
+}
+
+/// About AgentKib: the app version and the notices for everything it ships.
 class AboutScreen extends ConsumerStatefulWidget {
   const AboutScreen({super.key});
 
@@ -72,8 +115,8 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               borderRadius: BorderRadius.circular(AppRadius.lg),
               child: Image.asset(
                 'assets/app/app_icon.png',
-                width: 96,
-                height: 96,
+                width: 76,
+                height: 76,
                 excludeFromSemantics: true,
               ),
             ),
@@ -126,13 +169,18 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                   for (final package in packages)
                     SettingsRow(
                       key: ValueKey('license:${package.name}'),
-                      icon: package.name.startsWith('AgentKib')
-                          ? Icons.image_outlined
-                          : Icons.code,
-                      label: package.name,
-                      value: material.licensesPackageDetailText(
-                        package.entries.length,
-                      ),
+                      icon: switch (package.name) {
+                        'AgentKib agent icons' => Icons.image_outlined,
+                        'flutter_adaptive_liquid_glass' =>
+                          Icons.layers_outlined,
+                        _ => Icons.code,
+                      },
+                      label: package.label,
+                      value:
+                          package.identifier ??
+                          material.licensesPackageDetailText(
+                            package.entries.length,
+                          ),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => LicenseTextScreen(package: package),
@@ -180,10 +228,12 @@ class _LicenseTextScreenState extends State<LicenseTextScreen> {
     return Scaffold(
       appBar: appNavigationBar(
         context,
-        title: package.name,
-        subtitle: MaterialLocalizations.of(
-          context,
-        ).licensesPackageDetailText(package.entries.length),
+        title: package.label,
+        subtitle:
+            package.identifier ??
+            MaterialLocalizations.of(
+              context,
+            ).licensesPackageDetailText(package.entries.length),
       ),
       body: ListView.builder(
         key: const ValueKey('license-text'),
@@ -227,7 +277,14 @@ class _LicenseTextScreenState extends State<LicenseTextScreen> {
                       child: Text(
                         paragraph.text,
                         textAlign: centered ? TextAlign.center : null,
-                        style: style,
+                        style: switch (paragraph.text) {
+                          'MIT License' ||
+                          'BSD 3-Clause License' => style.copyWith(
+                            color: colors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          _ => style,
+                        },
                       ),
                     ),
             ),

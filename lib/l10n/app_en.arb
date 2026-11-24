@@ -116,10 +116,6 @@
   "@attachmentStorageFull": {
     "description": "Error attachment_storage_full."
   },
-  "computerOnlyAddress": "This address is on the computer itself, so it does not open on the phone",
-  "@computerOnlyAddress": {
-    "description": "Shown when a reply links to a page on the computer's own address, such as http://localhost:5173."
-  },
   "planChip": "Plan",
   "@planChip": {
     "description": "Shown in the composer while plan mode is on."
@@ -647,6 +643,22 @@
   "clearDiagnostics": "Clear events",
   "buildInformation": "Build information",
   "recentEvents": "Recent events",
+  "diagnosticRecentSample": "Latest {shown} of {total}",
+  "@diagnosticRecentSample": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticConnectionRestored": "Connection restored",
+  "diagnosticNotDispatched": "Not sent",
+  "diagnosticRequestTimeout": "Request timed out",
+  "diagnosticForeground": "Returned to foreground",
+  "diagnosticBackground": "Moved to background",
   "noDiagnostics": "No events recorded in this account scope",
   "appVersion": "App version",
   "systemVersion": "System",
@@ -847,6 +859,7 @@
   "queueAdd": "Add to queue",
   "draftActions": "Message actions",
   "artifacts": "Artifacts",
+  "artifactsLoadMore": "Load more",
   "directory": "Files",
   "changes": "Changes",
   "worktree": "Working tree",
@@ -856,6 +869,8 @@
   "parent": "Parent folder",
   "more": "Load more",
   "previewExpired": "Preview expired. Refresh to reopen",
+  "previewReadUnknown": "The file could not be verified. Refresh to check again",
+  "previewFailed": "The file could not be previewed",
   "fileChanged": "File changed. Return and reload the list",
   "previewLimited": "The app can't show this file. Open, save or share it instead",
   "saveFile": "Save file",
@@ -1052,6 +1067,17 @@
   "folder": "Folder",
   "switchWorkspace": "Switch workspace",
   "changeSource": "Changes from",
+  "expandDiffContext": "Expand unchanged lines",
+  "collapseDiffContext": "Collapse unchanged lines",
+  "diffContextFromHost": "Read-only context",
+  "diffContextOmitted": "{n, plural, =1{1 unchanged line omitted} other{{n} unchanged lines omitted}}",
+  "@diffContextOmitted": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "worktreeHint": "Changes not yet staged",
   "stagedHint": "Added with git add, waiting to be committed",
   "chooseCommit": "Specific commit…",
@@ -1216,6 +1242,39 @@
   "quickReplyExplain": "Explain this change",
   "quickReplySummarize": "Summarize progress so far",
   "turnCompleted": "Turn complete",
+  "turnPlanProgress": "Plan {done}/{total}",
+  "@turnPlanProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "turnPlanCompleted": "Completed {done}/{total}",
+  "@turnPlanCompleted": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "turnChecks": "Checks",
+  "turnCheckPassed": "Passed",
+  "turnCheckUnknown": "Result unknown",
+  "turnFileEdits": "{n, plural, =1{1 file edit} other{{n} file edits}}",
+  "@turnFileEdits": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "turnEnded": "Turn ended",
   "turnTook": "took {duration}",
   "@turnTook": {
@@ -1275,6 +1334,14 @@
   "viewFullLog": "View full log",
   "askAgentToFix": "Ask agent to fix",
   "fixCommandPrompt": "The command above failed. Please find out why and fix it",
+  "fixNamedCommandPrompt": "The command {command} failed. Please find out why and fix it",
+  "@fixNamedCommandPrompt": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
   "fixFileChangePrompt": "The file change above failed. Please find out why and fix it",
   "fixToolPrompt": "The {tool} call above failed. Please find out why and fix it",
   "@fixToolPrompt": {

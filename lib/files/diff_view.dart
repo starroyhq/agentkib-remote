@@ -11,6 +11,7 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
+import 'content_strings.dart';
 import 'diff.dart';
 import 'files_controller.dart';
 
@@ -216,10 +217,12 @@ class DiffScreen extends StatefulWidget {
     required this.files,
     required this.index,
     required this.source,
+    this.contextLines = const {},
   });
   final FilesController model;
   final List<DiffFile> files;
   final int index;
+  final Map<String, List<DiffLine>> contextLines;
 
   /// Where the changes come from, such as "Working tree".
   final String source;
@@ -249,6 +252,7 @@ class _DiffScreenState extends State<DiffScreen> {
   }
 
   Future<void> _share(BuildContext anchor, DiffFile file) async {
+    if (!await widget.model.verifyAccess() || !anchor.mounted) return;
     final box = anchor.findRenderObject() as RenderBox?;
     await SharePlus.instance.share(
       ShareParams(
@@ -265,6 +269,10 @@ class _DiffScreenState extends State<DiffScreen> {
     final s = context.strings;
     final file = widget.files[index];
     final current = widget.model.current;
+    // Keep navigation and both export actions visible on compact screens.
+    final showFileLabels =
+        MediaQuery.sizeOf(context).width >= 480 &&
+        MediaQuery.textScalerOf(context).scale(17) <= 20;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -287,7 +295,7 @@ class _DiffScreenState extends State<DiffScreen> {
               ],
             ),
             if (!current)
-              const Expanded(child: HostChangedState())
+              Expanded(child: fileAccessState(context, widget.model))
             else ...[
               _DiffMeta(
                 file: file,
@@ -295,7 +303,17 @@ class _DiffScreenState extends State<DiffScreen> {
                 source: widget.source,
               ),
               Expanded(
-                child: DiffBody(key: ValueKey(index), file: file, wrap: wrap),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.lg),
+                  ),
+                  child: DiffBody(
+                    key: ValueKey(index),
+                    file: file,
+                    contextLines: widget.contextLines[file.path] ?? const [],
+                    wrap: wrap,
+                  ),
+                ),
               ),
               SafeArea(
                 top: false,
@@ -307,6 +325,9 @@ class _DiffScreenState extends State<DiffScreen> {
                       LiquidGlassAction(
                         id: 'diff-previous',
                         label: s.previousFile,
+                        icon: Icons.chevron_left,
+                        sfSymbol: 'chevron.left',
+                        showLabel: showFileLabels,
                         onPressed: index > 0
                             ? () => setState(() => index--)
                             : null,
@@ -314,6 +335,9 @@ class _DiffScreenState extends State<DiffScreen> {
                       LiquidGlassAction(
                         id: 'diff-next',
                         label: s.nextFile,
+                        icon: Icons.chevron_right,
+                        sfSymbol: 'chevron.right',
+                        showLabel: showFileLabels,
                         onPressed: index + 1 < widget.files.length
                             ? () => setState(() => index++)
                             : null,
@@ -330,6 +354,10 @@ class _DiffScreenState extends State<DiffScreen> {
                           icon: Icons.copy,
                           sfSymbol: 'doc.on.doc',
                           onPressed: () async {
+                            if (!await widget.model.verifyAccess() ||
+                                !context.mounted) {
+                              return;
+                            }
                             await Clipboard.setData(
                               ClipboardData(text: file.patch),
                             );
@@ -448,7 +476,14 @@ class _HunkRow extends _Row {
 }
 
 class _GapRow extends _Row {
-  const _GapRow(this.count);
+  const _GapRow(this.index, this.count, this.lines);
+  final int index;
+  final int? count;
+  final List<DiffLine> lines;
+}
+
+class _OmittedContextRow extends _Row {
+  const _OmittedContextRow(this.count);
   final int count;
 }
 
@@ -457,23 +492,34 @@ class _LineRow extends _Row {
   final DiffLine line;
 }
 
-class DiffBody extends StatelessWidget {
+class DiffBody extends StatefulWidget {
   const DiffBody({
     super.key,
     required this.file,
     required this.wrap,
     this.previewLines,
+    this.contextLines = const [],
   });
   final DiffFile file;
   final bool wrap;
+  final List<DiffLine> contextLines;
 
   /// Limits an inline preview to the first lines of the supplied patch.
   final int? previewLines;
 
+  @override
+  State<DiffBody> createState() => _DiffBodyState();
+}
+
+class _DiffBodyState extends State<DiffBody> {
+  final _expanded = <int>{};
+  DiffFile get file => widget.file;
+  bool get wrap => widget.wrap;
+
   static const _textStyle = TextStyle(fontSize: 13, height: 1.6);
 
   List<_Row> _rows() {
-    if (previewLines case final limit?) {
+    if (widget.previewLines case final limit?) {
       return file.hunks
           .expand((hunk) => hunk.lines)
           .take(limit)
@@ -481,20 +527,107 @@ class DiffBody extends StatelessWidget {
           .toList();
     }
     final rows = <_Row>[];
-    DiffHunk? previous;
-    for (final hunk in file.hunks) {
-      // Lines between hunks are not part of the patch; say how many.
-      final gap = previous == null
-          ? hunk.oldStart - 1
-          : hunk.oldStart - (previous.oldStart + previous.oldCount);
-      if (gap > 0 && hunk.oldCount > 0) rows.add(_GapRow(gap));
+    var oldFrom = 1, newFrom = 1;
+    for (final (index, hunk) in file.hunks.indexed) {
+      final gap = hunk.firstOldLine - oldFrom;
+      if (gap > 0) {
+        final lines = gap == hunk.firstNewLine - newFrom
+            ? _gapLines(oldFrom, newFrom, count: gap)
+            : const <DiffLine>[];
+        _addGap(rows, index, gap, oldFrom, lines);
+      }
       rows.add(_HunkRow(hunk));
       for (final line in hunk.lines) {
         rows.add(_LineRow(line));
       }
-      previous = hunk;
+      oldFrom = hunk.firstOldLine + hunk.oldCount;
+      newFrom = hunk.firstNewLine + hunk.newCount;
+    }
+    final tail = _gapLines(oldFrom, newFrom);
+    if (tail.isNotEmpty) {
+      _addGap(rows, file.hunks.length, null, oldFrom, tail);
     }
     return rows;
+  }
+
+  List<DiffLine> _gapLines(int oldFrom, int newFrom, {int? count}) {
+    final lines = <int, DiffLine>{};
+    for (final line in widget.contextLines) {
+      if (line.kind != DiffLineKind.hostContext || line.oldLine == null) {
+        continue;
+      }
+      final index = line.oldLine! - oldFrom;
+      if (index >= 0 &&
+          (count == null || index < count) &&
+          line.newLine == newFrom + index) {
+        if (lines.containsKey(index)) return const [];
+        lines[index] = line;
+      }
+    }
+    final positions = lines.keys.toList()..sort();
+    return [for (final position in positions) lines[position]!];
+  }
+
+  void _addGap(
+    List<_Row> rows,
+    int index,
+    int? count,
+    int oldFrom,
+    List<DiffLine> lines,
+  ) {
+    rows.add(_GapRow(index, count, lines));
+    if (!_expanded.contains(index) || lines.isEmpty) return;
+    var nextLine = oldFrom;
+    for (final line in lines) {
+      final number = line.oldLine!;
+      if (number > nextLine) rows.add(_OmittedContextRow(number - nextLine));
+      rows.add(_LineRow(line));
+      nextLine = number + 1;
+    }
+    if (count != null && nextLine < oldFrom + count) {
+      rows.add(_OmittedContextRow(oldFrom + count - nextLine));
+    }
+  }
+
+  Widget _gap(BuildContext context, _GapRow row) {
+    final colors = AppColors.of(context), s = context.strings;
+    final expanded = _expanded.contains(row.index);
+    final enabled = row.lines.isNotEmpty;
+    void toggle() => setState(() {
+      if (!_expanded.remove(row.index)) _expanded.add(row.index);
+    });
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: expanded ? s.collapseDiffContext : s.expandDiffContext,
+      child: InkWell(
+        key: ValueKey('diff-context:${row.index}'),
+        onTap: enabled ? toggle : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                expanded ? Icons.unfold_less : Icons.unfold_more,
+                size: AppIconSize.tiny,
+                color: enabled ? colors.textSecondary : colors.textTertiary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  expanded || row.count == null
+                      ? s.diffContextFromHost
+                      : s.unchangedLines(row.count!),
+                  style: AppText.rowSubtitle.copyWith(
+                    color: enabled ? colors.textSecondary : colors.textTertiary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -516,8 +649,18 @@ class DiffBody extends StatelessWidget {
     final mono = appMono.merge(_textStyle).copyWith(color: colors.textPrimary);
     final numbers = mono.copyWith(color: colors.textTertiary);
     final last = file.hunks.last;
-    final digits = math
-        .max(last.oldStart + last.oldCount, last.newStart + last.newCount)
+    final digits = rows
+        .whereType<_LineRow>()
+        .fold(
+          math.max(
+            last.oldStart + last.oldCount,
+            last.newStart + last.newCount,
+          ),
+          (value, row) => math.max(
+            value,
+            math.max(row.line.oldLine ?? 0, row.line.newLine ?? 0),
+          ),
+        )
         .toString()
         .length;
     double measure(String text) {
@@ -549,29 +692,19 @@ class DiffBody extends StatelessWidget {
             style: mono.copyWith(color: colors.textSecondary),
           ),
         ),
-        _GapRow(:final count) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                Icons.unfold_more,
-                size: AppIconSize.tiny,
-                color: colors.textTertiary,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                s.unchangedLines(count),
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-            ],
+        _GapRow() => _gap(context, row),
+        _OmittedContextRow(:final count) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Text(
+            s.diffContextOmitted(count),
+            style: AppText.rowSubtitle.copyWith(color: colors.textTertiary),
           ),
         ),
         _LineRow(:final line) => ColoredBox(
           color: switch (line.kind) {
             DiffLineKind.added => colors.completed.soft,
             DiffLineKind.removed => colors.failed.soft,
+            DiffLineKind.hostContext => colors.surface2,
             _ => colors.surface,
           },
           child: Row(
@@ -647,7 +780,7 @@ class DiffBody extends StatelessWidget {
               switch (row) {
                 _LineRow(:final line) => line.text,
                 _HunkRow(:final hunk) => hunk.header,
-                _GapRow() => '',
+                _GapRow() || _OmittedContextRow() => '',
               },
           ]..sort((a, b) => b.length.compareTo(a.length));
           final textWidth = longest

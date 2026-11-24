@@ -9,6 +9,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/strings.dart';
@@ -19,8 +20,10 @@ import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/preview_parts.dart';
 import '../ui/toast.dart';
+import '../ui/web_page_screen.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
+import 'content_strings.dart';
 import 'files_screen.dart' show formatBytes;
 import '../ui/tokens.dart';
 
@@ -226,10 +229,58 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       _limited ||
       RegExp(r'\.(csv|tsv)$', caseSensitive: false).hasMatch(widget.entry.name);
 
-  /// The card for a preview that cannot be shown, or null to show it.
-  Widget? _stateCard(BuildContext context, String code, bool busy) {
+  bool get _markdown => RegExp(
+    r'\.(md|markdown|mdown)$',
+    caseSensitive: false,
+  ).hasMatch(widget.entry.name);
+
+  Future<void> _openLink(String? href) async {
+    final text = model.text;
+    if (!model.current || text == null) return;
+    final s = context.strings, uri = Uri.tryParse(href ?? '');
+    if (uri == null ||
+        !WebPageScreen.opens(uri) ||
+        WebPageScreen.onComputer(uri)) {
+      showAppToast(context, s.webPageUnavailable, success: false);
+      return;
+    }
+    if (!await confirmAction(
+          context,
+          s.openInBrowser,
+          uri.authority,
+          confirmLabel: s.openInBrowser,
+        ) ||
+        !mounted ||
+        model.text != text ||
+        !await model.verifyAccess() ||
+        !mounted ||
+        !model.current ||
+        model.text != text) {
+      return;
+    }
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // The device might not have a browser that can open this link.
+    }
+    if (mounted) showAppToast(context, s.webPageUnavailable, success: false);
+  }
+
+  /// The card for a preview that cannot be shown.
+  Widget _stateCard(BuildContext context, Object error, bool busy) {
     final s = context.strings, name = widget.entry.name;
     final detail = _typeDetail();
+    final code = error is ApiException ? error.code : null;
+    final unknown = fileReadUnknown(error);
+    final refresh = LiquidGlassButton(
+      key: const ValueKey('preview-refresh'),
+      id: 'preview-refresh',
+      prominent: true,
+      icon: Icons.refresh,
+      sfSymbol: 'arrow.clockwise',
+      label: s.refresh,
+      onPressed: busy ? null : model.load,
+    );
     return switch (code) {
       'artifact_expired' => PreviewStateCard(
         key: const ValueKey('preview-expired'),
@@ -237,15 +288,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         name: name,
         detail: detail,
         message: s.previewExpired,
-        action: LiquidGlassButton(
-          key: const ValueKey('preview-refresh'),
-          id: 'preview-refresh',
-          prominent: true,
-          icon: Icons.refresh,
-          sfSymbol: 'arrow.clockwise',
-          label: s.refresh,
-          onPressed: busy ? null : model.load,
-        ),
+        action: refresh,
       ),
       'artifact_changed' => PreviewStateCard(
         key: const ValueKey('preview-changed'),
@@ -277,10 +320,17 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                 icon: Icons.copy_outlined,
                 sfSymbol: 'doc.on.doc',
                 label: s.copyPath,
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: widget.path!));
-                  if (context.mounted) showAppToast(context, s.copied);
-                },
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (!await model.verifyAccess() || !model.current) {
+                          return;
+                        }
+                        await Clipboard.setData(
+                          ClipboardData(text: widget.path!),
+                        );
+                        if (context.mounted) showAppToast(context, s.copied);
+                      },
               ),
       ),
       'preview_host_update_required' => PreviewStateCard(
@@ -290,7 +340,14 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         detail: detail,
         message: s.contentUnavailable,
       ),
-      _ => null,
+      _ => PreviewStateCard(
+        key: ValueKey(unknown ? 'preview-unknown' : 'preview-failed'),
+        icon: unknown ? Icons.help_outline : Icons.error_outline,
+        name: name,
+        detail: detail,
+        message: unknown ? s.previewReadUnknown : s.previewFailed,
+        action: refresh,
+      ),
     };
   }
 
@@ -299,11 +356,11 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      final code = model.error is ApiException
-          ? (model.error as ApiException).code
-          : '';
       final busy = model.busy || model.exporting || _exporting;
-      final state = model.current ? _stateCard(context, code, busy) : null;
+      final error = model.error;
+      final state = model.current && error != null
+          ? _stateCard(context, error, busy)
+          : null;
       final actions = FileActionBar(
         saveLabel: s.saveFile,
         shareLabel: s.shareFile,
@@ -318,6 +375,9 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
           !model.busy &&
           (model.text != null || model.ticket != null || model.textTooLarge);
       return Scaffold(
+        backgroundColor: model.text != null && _markdown && ready
+            ? AppColors.of(context).surface
+            : null,
         appBar: appNavigationBar(
           context,
           title: model.current ? widget.entry.name : s.files,
@@ -326,7 +386,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
               : null,
         ),
         body: !model.current
-            ? const HostChangedState()
+            ? fileAccessState(context, model)
             : Column(
                 children: [
                   if (model.busy) const LinearProgressIndicator(minHeight: 2),
@@ -336,14 +396,6 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                       value: model.totalBytes == null || model.totalBytes == 0
                           ? null
                           : model.loadedBytes / model.totalBytes!,
-                    ),
-                  if (model.error != null && state == null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                      child: ErrorNotice(
-                        model.error!,
-                        retry: busy ? null : model.load,
-                      ),
                     ),
                   Expanded(
                     child:
@@ -378,10 +430,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
   Widget _preview(BuildContext context) {
     final colors = AppColors.of(context);
     if (model.text case final text?) {
-      if (RegExp(
-        r'\.(md|markdown|mdown)$',
-        caseSensitive: false,
-      ).hasMatch(widget.entry.name)) {
+      if (_markdown) {
         return Markdown(
           data: text,
           styleSheet: appMarkdownStyle(context),
@@ -392,7 +441,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
             24,
           ),
           selectable: true,
-          onTapLink: (_, _, _) {},
+          onTapLink: (_, href, _) => unawaited(_openLink(href)),
           imageBuilder: (_, _, _) =>
               const Icon(Icons.image_not_supported_outlined),
         );
@@ -419,6 +468,9 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                   key: ValueKey(url),
                   url: url,
                   documentUrl: model.bridge!.documentUrl,
+                  onFailure: () {
+                    if (model.previewUrl == url) _previewFailed();
+                  },
                 ),
               );
       }
@@ -429,8 +481,12 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
               child: Center(
                 child: Image.memory(
                   bytes,
-                  errorBuilder: (_, _, _) =>
-                      const Icon(Icons.broken_image_outlined),
+                  errorBuilder: (_, _, _) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (identical(model.bytes, bytes)) _previewFailed();
+                    });
+                    return const SizedBox.shrink();
+                  },
                 ),
               ),
             ),
@@ -442,11 +498,20 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
             bytes: bytes,
             name: safeArtifactName(widget.entry.name),
             audio: ticket.kind == 'audio',
+            onFailure: () {
+              if (identical(model.bytes, bytes)) _previewFailed();
+            },
           );
         }
       }
     }
     return const SizedBox.shrink();
+  }
+
+  void _previewFailed() {
+    if (mounted && model.current && model.error == null) {
+      model.fail(const ArtifactDownloadException('artifact_download_failed'));
+    }
   }
 }
 
@@ -476,9 +541,11 @@ class _IsolatedHtml extends StatefulWidget {
     super.key,
     required this.url,
     required this.documentUrl,
+    required this.onFailure,
   });
   final Uri url;
   final Uri documentUrl;
+  final VoidCallback onFailure;
   @override
   State<_IsolatedHtml> createState() => _IsolatedHtmlState();
 }
@@ -486,7 +553,6 @@ class _IsolatedHtml extends StatefulWidget {
 class _IsolatedHtmlState extends State<_IsolatedHtml> {
   late final WebViewController controller;
   bool ready = false;
-  Object? error;
   @override
   void initState() {
     super.initState();
@@ -540,12 +606,7 @@ class _IsolatedHtmlState extends State<_IsolatedHtml> {
   }
 
   void _readFailed() {
-    if (mounted) {
-      setState(
-        () =>
-            error = const ArtifactDownloadException('artifact_download_failed'),
-      );
-    }
+    if (mounted) widget.onFailure();
   }
 
   @override
@@ -559,9 +620,7 @@ class _IsolatedHtmlState extends State<_IsolatedHtml> {
   }
 
   @override
-  Widget build(BuildContext context) => error != null
-      ? ErrorNotice(error!)
-      : ready
+  Widget build(BuildContext context) => ready
       ? WebViewWidget(controller: controller)
       : const Center(child: CircularProgressIndicator());
 }
@@ -572,10 +631,12 @@ class _MediaPreview extends StatefulWidget {
     required this.bytes,
     required this.name,
     required this.audio,
+    required this.onFailure,
   });
   final Uint8List bytes;
   final String name;
   final bool audio;
+  final VoidCallback onFailure;
   @override
   State<_MediaPreview> createState() => _MediaPreviewState();
 }
@@ -584,7 +645,6 @@ class _MediaPreviewState extends State<_MediaPreview>
     with WidgetsBindingObserver {
   VideoPlayerController? player;
   Directory? directory;
-  Object? error;
   @override
   void initState() {
     super.initState();
@@ -611,8 +671,8 @@ class _MediaPreviewState extends State<_MediaPreview>
       temporary = null;
       next = null;
       setState(() {});
-    } catch (e) {
-      if (mounted) setState(() => error = e);
+    } catch (_) {
+      if (mounted) widget.onFailure();
     } finally {
       await next?.dispose();
       await temporary?.delete(recursive: true);
@@ -638,12 +698,6 @@ class _MediaPreviewState extends State<_MediaPreview>
   @override
   Widget build(BuildContext context) {
     final s = context.strings, value = player;
-    if (error != null) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: ErrorNotice(error!),
-      );
-    }
     if (value == null) return const Center(child: CircularProgressIndicator());
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: value,

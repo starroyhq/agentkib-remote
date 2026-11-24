@@ -136,6 +136,7 @@ class PreviewStateCard extends StatelessWidget {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppSpace.gutter),
         child: Container(
+          width: double.infinity,
           constraints: const BoxConstraints(maxWidth: 420),
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
           decoration: BoxDecoration(

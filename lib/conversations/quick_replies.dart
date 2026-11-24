@@ -51,9 +51,9 @@ class QuickReplies extends ChangeNotifier {
   static List<String> normalize(Iterable<String> items) {
     final result = <String>[];
     for (final item in items) {
-      final text = item.trim();
+      final text = String.fromCharCodes(item.trim().runes.take(maxLength));
       if (text.isEmpty || result.contains(text)) continue;
-      result.add(String.fromCharCodes(text.runes.take(maxLength)));
+      result.add(text);
       if (result.length == maxCount) break;
     }
     return result;
@@ -173,10 +173,11 @@ class _QuickReplyEditorState extends ConsumerState<_QuickReplyEditor> {
   Future<void> _restore() async {
     final s = context.strings;
     if (!await confirmAction(
-      context,
-      s.quickRepliesRestore,
-      s.quickRepliesRestoreHint,
-    )) {
+          context,
+          s.quickRepliesRestore,
+          s.quickRepliesRestoreHint,
+        ) ||
+        !mounted) {
       return;
     }
     _field.clear();

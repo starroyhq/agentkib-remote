@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../account/computer_names.dart';
+import '../conversations/session_activity.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
@@ -10,8 +11,10 @@ import '../ui/common.dart';
 import '../ui/file_rows.dart';
 import '../ui/group.dart';
 import '../ui/popover_menu.dart';
+import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
 import 'artifact_preview_screen.dart';
+import 'content_strings.dart';
 import 'diff_view.dart';
 import 'files_controller.dart';
 import '../ui/tokens.dart';
@@ -94,7 +97,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
           ],
         ),
         body: !model.current
-            ? const HostChangedState()
+            ? fileAccessState(context, model)
             : RefreshIndicator(
                 onRefresh: model.load,
                 child: ListView(
@@ -107,8 +110,12 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
                   ),
                   children: [
                     if (model.busy) const LinearProgressIndicator(minHeight: 2),
-                    if (model.error != null)
-                      ErrorNotice(model.error!, retry: model.load),
+                    if (model.error case final error?)
+                      _fileReadError(
+                        context,
+                        error,
+                        model.busy ? null : model.load,
+                      ),
                     if (model.workspaces.isNotEmpty)
                       AppGroup(
                         separatorIndent: SettingsRow.textInset,
@@ -150,6 +157,16 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
 /// Where the changes come from: unstaged changes, staged changes or one
 /// commit.
 enum _Source { worktree, staged, commit }
+
+Widget _fileReadError(
+  BuildContext context,
+  Object error,
+  VoidCallback? refresh,
+) => ErrorNotice(
+  error,
+  message: fileReadUnknown(error) ? context.strings.previewReadUnknown : null,
+  retry: refresh,
+);
 
 /// The files of one workspace: the changes Git reports, first; the
 /// conversation's artifacts; and the workspace's files. All read only.
@@ -194,7 +211,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   }
 
   Future<void> _load() => switch (tab) {
-    'directory' => model.list(directoryId: model.listing?.directoryId),
+    'directory' => model.list(directoryId: _path.lastOrNull?.id),
     'artifacts' => model.loadArtifacts(),
     _ => model.loadDiff(kind: source.name, oid: oid),
   };
@@ -209,11 +226,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
     final s = context.strings;
     final detail = tab == 'directory'
         ? _folderDetail(s)
-        : widget.host.catalog?.sessions
-              .where((value) => value.id == widget.sessionId)
-              .firstOrNull
-              ?.title
-              .trim();
+        : _currentSession?.title.trim();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ArtifactPreviewScreen(
@@ -303,17 +316,22 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   /// The workspace's name and, when opened from a conversation, that
   /// conversation's branch as the catalog reports it.
   String? _detail() {
-    final catalog = widget.host.catalog;
-    String? name, branch;
-    for (final workspace in catalog?.workspaces ?? <WorkspaceSummary>[]) {
-      if (workspace.id == widget.workspaceId) name = workspace.name;
-    }
-    for (final session in catalog?.sessions ?? <SessionSummary>[]) {
-      if (session.id == widget.sessionId) branch = session.gitBranch;
-    }
+    final name = widget.host.catalog?.workspaces
+        ?.where((workspace) => workspace.id == widget.workspaceId)
+        .firstOrNull
+        ?.name;
+    final branch = _currentSession?.gitBranch;
     final parts = [?name, if (branch != null && branch.isNotEmpty) branch];
     return parts.isEmpty ? null : parts.join(' · ');
   }
+
+  SessionSummary? get _currentSession => widget.host.catalog?.sessions
+      .where(
+        (session) =>
+            session.id == widget.sessionId &&
+            session.workspaceId == widget.workspaceId,
+      )
+      .firstOrNull;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -352,7 +370,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 ],
               ),
               if (!model.current)
-                const Expanded(child: HostChangedState())
+                Expanded(child: fileAccessState(context, model))
               else ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
@@ -451,7 +469,8 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
             ],
           ),
           const SizedBox(height: 12),
-          if (model.error != null) ErrorNotice(model.error!, retry: _load),
+          if (model.error case final error?)
+            _fileReadError(context, error, model.busy ? null : _load),
           if (patch != null)
             for (final (flag, text) in [
               (patch.truncated, s.diffTruncated),
@@ -497,6 +516,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                           files: files,
                           index: index,
                           source: _sourceLabel(s),
+                          contextLines: model.diffContext,
                         ),
                       ),
                     ),
@@ -506,6 +526,10 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
           if (loaded != null && patch != null) ...[
             const SizedBox(height: 16),
             _readOnlyNote(context, loaded),
+            if (_currentSession case final session? when files.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.section),
+              _sessionContext(context, session),
+            ],
           ],
         ],
       ),
@@ -529,26 +553,41 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                key: const ValueKey('diff-read-only'),
-                s.diffReadOnly(
-                  widget.host.current == null
-                      ? ''
-                      : context.computerName(widget.host.current!),
-                  displayTime(context, loaded.toIso8601String()),
-                ),
-                style: note,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                s.diffEditHint,
-                style: note.copyWith(color: colors.textTertiary),
-              ),
-            ],
+          child: Text(
+            key: const ValueKey('diff-read-only'),
+            s.diffReadOnly(
+              widget.host.current == null
+                  ? ''
+                  : context.computerName(widget.host.current!),
+              displayTime(context, loaded.toIso8601String()),
+            ),
+            style: note,
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sessionContext(BuildContext context, SessionSummary session) {
+    final s = context.strings;
+    final activity = widget.host.catalogIsCached || widget.host.catalogIsStale
+        ? null
+        : sessionActivity(session);
+    final branch = session.gitBranch?.trim();
+    final details = [
+      if (branch != null && branch.isNotEmpty) branch,
+      if (session.updatedAt case final updated?) displayTime(context, updated),
+    ];
+    return AppGroup(
+      header: s.sessions,
+      children: [
+        SessionRow(
+          key: const ValueKey('diff-session-context'),
+          title: displaySessionTitle(session.title, s.untitledSession),
+          agent: session.agent,
+          status: activity?.status,
+          statusLabel: activity?.label(s),
+          meta: details.isEmpty ? null : details.join(' · '),
         ),
       ],
     );
@@ -574,11 +613,11 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         ? model.listing?.entries ?? <ArtifactEntry>[]
         : model.artifacts;
     final parent = directory ? model.listing?.parentId : null;
-    final session = widget.host.catalog?.sessions
-        .where((value) => value.id == widget.sessionId)
-        .firstOrNull;
-    String detail(ArtifactEntry entry) =>
-        '${formatBytes(entry.size)} · ${displayTime(context, entry.modifiedAt)}';
+    final session = _currentSession;
+    String detail(ArtifactEntry entry) => [
+      formatBytes(entry.size),
+      if (entry.modifiedAt case final time?) displayTime(context, time),
+    ].join(' · ');
     final rows = [
       if (parent != null)
         FileEntryRow(
@@ -628,7 +667,8 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
           24,
         ),
         children: [
-          if (model.error != null) ErrorNotice(model.error!, retry: _load),
+          if (model.error case final error?)
+            _fileReadError(context, error, model.busy ? null : _load),
           if (directory) ...[
             Breadcrumb(
               key: const ValueKey('files-path'),
@@ -666,7 +706,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 child: LiquidGlassButton(
                   key: const ValueKey('artifacts-more'),
                   id: 'artifacts-more',
-                  label: s.more,
+                  label: s.artifactsLoadMore,
                   onPressed: model.busy
                       ? null
                       : () => model.loadArtifacts(more: true),

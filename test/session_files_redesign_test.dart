@@ -7,6 +7,7 @@ import 'package:agentkib_remote/ui/preview_parts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'files_history_screen_test.dart' show shell;
@@ -43,9 +44,14 @@ Future<ContentClient> _preview(
   WidgetTester tester,
   ArtifactEntry entry, {
   Future<ArtifactTicket> Function(bool)? ticket,
+  Future<String> Function()? text,
+  Access? identity,
   String? path,
 }) async {
-  final client = ContentClient()..readTicket = ticket;
+  final client = ContentClient()
+    ..identity = identity ?? contentAccess()
+    ..readTicket = ticket
+    ..readText = text;
   final host = contentHost(client);
   await tester.pumpWidget(
     shell(
@@ -168,6 +174,117 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
+  testWidgets('listed oversized text does not request its content', (
+    tester,
+  ) async {
+    var reads = 0;
+    await _preview(
+      tester,
+      _entry('huge', 'large.log', size: 65 * 1024 * 1024),
+      text: () async {
+        reads++;
+        return 'File contents';
+      },
+    );
+    expect(reads, 0);
+    expect(find.byKey(const ValueKey('preview-large')), findsOneWidget);
+    expect(find.textContaining('64 MiB'), findsOneWidget);
+    expect(_toolbarIds(tester), isEmpty);
+  });
+
+  for (final (code, key) in [
+    ('preview_unavailable', 'preview-failed'),
+    ('outcome_unknown', 'preview-unknown'),
+  ]) {
+    testWidgets('$code refreshes only when requested and does not export', (
+      tester,
+    ) async {
+      final requests = <bool>[];
+      await _preview(
+        tester,
+        _entry('artifact', 'report.pdf', previewKind: 'pdf'),
+        ticket: (download) async {
+          requests.add(download);
+          if (requests.length == 1) throw ApiException(code);
+          return contentTicket(kind: 'download');
+        },
+      );
+      expect(find.byKey(ValueKey(key)), findsOneWidget);
+      expect(find.text(code), findsNothing);
+      expect(_toolbarIds(tester), isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(requests, [false]);
+      await tester.tap(find.byKey(const ValueKey('preview-refresh')));
+      await tester.pumpAndSettle();
+      expect(requests, [false, false]);
+      expect(find.byKey(const ValueKey('preview-limited')), findsOneWidget);
+    });
+  }
+
+  testWidgets('file denial hides the filename and any export controls', (
+    tester,
+  ) async {
+    await _preview(
+      tester,
+      _entry('denied', 'contract.md', previewKind: 'pdf'),
+      ticket: (_) async =>
+          throw const ApiException('workspace_not_authorized', statusCode: 403),
+    );
+    expect(find.byKey(const ValueKey('file-read-denied')), findsOneWidget);
+    expect(find.text('contract.md'), findsNothing);
+    expect(find.byKey(const ValueKey('preview-refresh')), findsNothing);
+    expect(_toolbarIds(tester), isEmpty);
+  });
+
+  testWidgets('known missing file permission prevents content requests', (
+    tester,
+  ) async {
+    var reads = 0;
+    await _preview(
+      tester,
+      _entry('denied', 'contract.md'),
+      identity: contentAccess(files: false),
+      text: () async {
+        reads++;
+        return 'Private';
+      },
+    );
+    expect(reads, 0);
+    expect(find.byKey(const ValueKey('file-read-denied')), findsOneWidget);
+    expect(find.text('contract.md'), findsNothing);
+  });
+
+  testWidgets('Markdown links confirm the destination and block local links', (
+    tester,
+  ) async {
+    await _preview(
+      tester,
+      _entry('markdown', 'report.md'),
+      text: () async => '[Read](https://example.test/report)',
+    );
+    final onTap = tester.widget<Markdown>(find.byType(Markdown)).onTapLink!;
+    onTap('Read', 'https://example.test/report', '');
+    await tester.pumpAndSettle();
+    expect(find.text('example.test'), findsOneWidget);
+    await tester.tap(find.text(_en.cancel));
+    await tester.pumpAndSettle();
+    expect(find.text('example.test'), findsNothing);
+
+    for (final link in [
+      'http://localhost:3000/report',
+      'https://token@example.test/report',
+      'file:///private/notes.md',
+      'javascript:alert(1)',
+    ]) {
+      onTap('Read', link, '');
+      await tester.pump();
+      expect(find.text(_en.webPageUnavailable), findsOneWidget);
+      expect(find.text(_en.openInBrowser), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+    }
+  });
+
   test('a workspace file path uses the folder and separator of its root', () {
     expect(
       workspaceFilePath('/Users/dev/app', ['lib', 'ui', 'chrome.dart']),
@@ -270,6 +387,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('chrome.dart'), findsNothing);
     expect(find.descendant(of: path, matching: find.text('lib')), findsNothing);
+  });
+
+  testWidgets('retrying a failed directory read keeps the selected folder', (
+    tester,
+  ) async {
+    final requests = <String?>[];
+    final client = ContentClient()
+      ..readFiles = (directory) async {
+        requests.add(directory);
+        if (requests.length == 2) {
+          throw const ApiException('outcome_unknown');
+        }
+        return ArtifactListing.fromJson({
+          'directoryId': directory ?? 'root',
+          if (directory != null) 'parentId': 'root',
+          'entries': [
+            if (directory == null)
+              _entry('reports', 'Reports', kind: 'directory').json
+            else
+              _entry('yesterday', 'yesterday.md').json,
+          ],
+        });
+      };
+    final host = contentHost(client);
+    await tester.pumpWidget(
+      shell(FilesScreen(host: host, workspaceId: 'workspace-a')),
+    );
+    await tester.pumpAndSettle();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      host.dispose();
+    });
+
+    await tester.tap(find.text(_en.directory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reports'));
+    await tester.pumpAndSettle();
+    expect(find.text(_en.previewReadUnknown), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('error-refresh')));
+    await tester.pumpAndSettle();
+    expect(requests, [null, 'reports', 'reports']);
+    expect(find.text('Reports'), findsOneWidget);
+    expect(find.text('yesterday.md'), findsOneWidget);
   });
 
   testWidgets('artifacts are grouped under their conversation', (tester) async {
@@ -413,7 +573,7 @@ void main() {
                 'file-d',
                 'tab-bar-demo-full.mov',
                 previewKind: 'video',
-                size: 1 << 27,
+                size: 1 << 22,
               ),
               detail: 'docs',
             ),

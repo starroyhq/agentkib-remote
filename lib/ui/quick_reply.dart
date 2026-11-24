@@ -17,7 +17,9 @@ class QuickReplyChip extends StatelessWidget {
     final colors = AppColors.of(context);
     return Semantics(
       button: true,
-      hint: context.strings.quickReplyFillHint,
+      enabled: onPressed != null,
+      onTap: onPressed,
+      hint: onPressed == null ? null : context.strings.quickReplyFillHint,
       excludeSemantics: true,
       label: text,
       child: ConstrainedBox(
@@ -43,7 +45,9 @@ class QuickReplyChip extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: AppText.rowTitle.copyWith(
                       fontWeight: FontWeight.w500,
-                      color: colors.textPrimary,
+                      color: onPressed == null
+                          ? colors.textTertiary
+                          : colors.textPrimary,
                     ),
                   ),
                 ),
@@ -62,12 +66,12 @@ class QuickReplyBar extends StatelessWidget {
   const QuickReplyBar({
     super.key,
     required this.replies,
-    required this.onSelected,
-    required this.onEdit,
+    this.onSelected,
+    this.onEdit,
   });
   final List<String> replies;
-  final ValueChanged<String> onSelected;
-  final VoidCallback onEdit;
+  final ValueChanged<String>? onSelected;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +90,9 @@ class QuickReplyBar extends StatelessWidget {
                   QuickReplyChip(
                     key: ValueKey(('quick-reply', i)),
                     text: replies[i],
-                    onPressed: () => onSelected(replies[i]),
+                    onPressed: onSelected == null
+                        ? null
+                        : () => onSelected!(replies[i]),
                   ),
                 ],
               ],
@@ -98,6 +104,7 @@ class QuickReplyBar extends StatelessWidget {
           message: s.quickRepliesEdit,
           child: LiquidGlassButton.icon(
             key: const ValueKey('quick-replies-edit'),
+            id: 'quick-replies-edit',
             icon: Icons.edit_outlined,
             sfSymbol: 'pencil',
             semanticLabel: s.quickRepliesEdit,

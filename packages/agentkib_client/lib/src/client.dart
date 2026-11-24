@@ -2967,6 +2967,7 @@ class AgentKibClient {
     String kind = 'worktree',
     String? oid,
     String? path,
+    bool includeContext = false,
   }) async {
     if (!{'worktree', 'staged', 'commit'}.contains(kind)) {
       throw const ApiException('invalid_diff_kind');
@@ -2982,6 +2983,7 @@ class AgentKibClient {
         'kind': kind,
         'oid': ?oid,
         'path': ?path,
+        if (includeContext) 'context': '1',
       },
     );
     return value == null ? null : GitDiff.fromJson(jsonObject(value));

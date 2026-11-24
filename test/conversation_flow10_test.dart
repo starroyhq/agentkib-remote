@@ -3,7 +3,9 @@ import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/quick_reply.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +20,8 @@ Map<String, Object?> _event(
   String content = '',
   String? tool,
   String? status,
+  Map<String, Object?>? detail,
+  Map<String, Object?>? turnMeta,
 }) => {
   'id': id,
   'kind': kind,
@@ -26,6 +30,8 @@ Map<String, Object?> _event(
   'content': content,
   'tool_name': ?tool,
   'tool_status': ?status,
+  'tool': ?detail,
+  'turn_meta': ?turnMeta,
 };
 
 const _patch = '''
@@ -75,12 +81,18 @@ LiveState _live({
 });
 
 class _Client extends FakeHostClient {
-  _Client(super.connection, {Map<String, Object?> device = const {}}) {
+  _Client(
+    super.connection, {
+    Map<String, Object?> device = const {},
+    this.planDeclared = false,
+  }) {
     identity = Access.fromJson({
       ...approvedAccess().json,
       'device': {...approvedAccess().device!.json, 'organize': true, ...device},
     });
   }
+
+  final bool planDeclared;
 
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -88,6 +100,7 @@ class _Client extends FakeHostClient {
     String agent = 'codex',
   }) async => SessionCapabilities.fromJson({
     'sessionId': sessionId,
+    if (planDeclared) 'planProgress': {'live': true},
     'features': {
       'archive': {'available': true},
     },
@@ -113,11 +126,12 @@ void main() {
     Map<String, Object?> device = const {},
     Size? size,
     double textScale = 1,
+    bool planDeclared = false,
   }) async {
     host = HostRepository(
       MemorySecrets(),
       clientFactory: (connection, _, _) {
-        client = _Client(connection, device: device)
+        client = _Client(connection, device: device, planDeclared: planDeclared)
           ..page = ConversationEventPage.fromJson({'events': events});
         if (live != null) client.state = live;
         return client;
@@ -197,8 +211,7 @@ void main() {
     expect(find.text('−1'), findsOneWidget);
     expect(find.byKey(const ValueKey('turn-archive')), findsOneWidget);
     expect(find.byKey(const ValueKey('turn-changes')), findsOneWidget);
-    // A completed turn does not bring the removed shortcut row back.
-    expectNoQuickReplyEntry();
+    expect(replies, findsOneWidget);
     // The next run takes the card away.
     await report(tester, _live(status: 'running'));
     expect(summary, findsNothing);
@@ -214,7 +227,7 @@ void main() {
       live: _live(outcome: 'succeeded'),
     );
     expect(summary, findsNothing);
-    expectNoQuickReplyEntry();
+    expect(replies, findsOneWidget);
   });
 
   testWidgets('without a reported outcome the turn only ended', (tester) async {
@@ -250,8 +263,10 @@ void main() {
     );
     await report(tester, _live(outcome: 'succeeded'));
     await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
-    expect(find.byKey(const ValueKey('turn-archive')), findsNothing);
-    expect(find.byKey(const ValueKey('turn-changes')), findsNothing);
+    for (final id in ['turn-archive', 'turn-changes']) {
+      final button = tester.widget<LiquidGlassButton>(find.byKey(ValueKey(id)));
+      expect(button.onPressed, isNull);
+    }
   });
 
   testWidgets('a failed last command offers a fix that only fills the draft', (
@@ -329,57 +344,85 @@ void main() {
     expect(find.byKey(const ValueKey('turn-failure-fix')), findsOneWidget);
   });
 
-  testWidgets('idle, running and approval states have no shortcut row and keep '
-      'manual drafts editable', (tester) async {
-    await open(tester, events: _turn, live: _live());
-    expectNoQuickReplyEntry();
-    final field = find.descendant(
-      of: find.byType(ChatComposer),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(field, 'Draft while idle');
-    await tester.pumpAndSettle();
-    expect(composerField(tester).controller!.text, 'Draft while idle');
-    await report(tester, _live(status: 'running'));
-    expectNoQuickReplyEntry();
-    expect(composerField(tester).controller!.text, 'Draft while idle');
-    await tester.enterText(field, 'Draft while running');
-    await tester.pumpAndSettle();
-    await report(
-      tester,
-      _live(
-        extra: {
-          'approvals': [
-            {
-              'requestId': 'a1',
-              'turnId': 'turn-a',
-              'method': 'item/commandExecution/requestApproval',
-              'supported': true,
-              'command': 'flutter build ios',
-              'availableDecisions': ['accept', 'decline'],
-            },
-          ],
-        },
-      ),
-    );
-    expectNoQuickReplyEntry();
-    expect(composerField(tester).controller!.text, 'Draft while running');
-    await tester.enterText(field, 'Draft while approval is pending');
-    await tester.pumpAndSettle();
-    await report(tester, _live());
-    expectNoQuickReplyEntry();
-    expect(
-      composerField(tester).controller!.text,
-      'Draft while approval is pending',
-    );
-    expect(client.sends, 0);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'shortcuts fill only while idle and manual drafts remain editable',
+    (tester) async {
+      await open(tester, events: _turn, live: _live());
+      expect(replies, findsOneWidget);
+      final field = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      );
+      final editor = find.descendant(
+        of: field,
+        matching: find.byType(EditableText),
+      );
+      final focus = tester.widget<EditableText>(editor).focusNode;
+      await tester.enterText(field, 'Draft while idle');
+      await tester.pumpAndSettle();
+      expect(composerField(tester).controller!.text, 'Draft while idle');
+      await tester.tap(find.byKey(const ValueKey(('quick-reply', 1))));
+      await tester.pumpAndSettle();
+      expect(
+        composerField(tester).controller!.text,
+        'Draft while idle\nRun the tests first',
+      );
+      expect(client.sends, 0);
+      await report(tester, _live(status: 'running'));
+      expectNoQuickReplyEntry();
+      expect(tester.widget<EditableText>(editor).focusNode, same(focus));
+      expect(
+        composerField(tester).controller!.text,
+        'Draft while idle\nRun the tests first',
+      );
+      await tester.enterText(field, 'Draft while running');
+      await tester.pumpAndSettle();
+      await report(
+        tester,
+        _live(
+          extra: {
+            'approvals': [
+              {
+                'requestId': 'a1',
+                'turnId': 'turn-a',
+                'method': 'item/commandExecution/requestApproval',
+                'supported': true,
+                'command': 'flutter build ios',
+                'availableDecisions': ['accept', 'decline'],
+              },
+            ],
+          },
+        ),
+      );
+      expectNoQuickReplyEntry();
+      expect(composerField(tester).controller!.text, 'Draft while running');
+      await tester.enterText(field, 'Draft while approval is pending');
+      await tester.pumpAndSettle();
+      await report(tester, _live());
+      expect(replies, findsOneWidget);
+      expect(tester.widget<EditableText>(editor).focusNode, same(focus));
+      expect(
+        composerField(tester).controller!.text,
+        'Draft while approval is pending',
+      );
+      expect(client.sends, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('a read-only device has no shortcut entry and retains its '
-      'read-only permission boundary', (tester) async {
+  testWidgets('a read-only device has disabled shortcut controls', (
+    tester,
+  ) async {
     await open(tester, events: _turn, live: _live(), device: {'send': false});
-    expectNoQuickReplyEntry();
+    expect(replies, findsOneWidget);
+    expect(
+      tester.widget<QuickReplyBar>(find.byType(QuickReplyBar)).onSelected,
+      isNull,
+    );
+    expect(
+      tester.widget<QuickReplyBar>(find.byType(QuickReplyBar)).onEdit,
+      isNull,
+    );
     expect(
       tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
       isFalse,
@@ -415,62 +458,218 @@ void main() {
     expect(client.sends, 1);
   });
 
-  testWidgets('removing shortcut entry points does not delete previously saved '
-      'quick-reply preferences', (tester) async {
+  testWidgets('shortcuts open the editor and load existing custom replies', (
+    tester,
+  ) async {
     const storageKey = 'quickReplies';
     const saved = '["Keep local workflow","Run pre-existing tests"]';
     SharedPreferences.setMockInitialValues({storageKey: saved});
     final preferences = await SharedPreferences.getInstance();
     await open(tester, events: _turn, live: _live());
-    expectNoQuickReplyEntry();
-    expect(find.text('Keep local workflow'), findsNothing);
-    expect(find.text('Run pre-existing tests'), findsNothing);
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(ChatComposer),
-        matching: find.byType(TextField),
-      ),
-      'Typed directly into the composer',
-    );
+    expect(replies, findsOneWidget);
+    expect(find.text('Keep local workflow'), findsOneWidget);
+    final edit = find.byKey(const ValueKey('quick-replies-edit'));
+    await tester.tap(edit);
     await tester.pumpAndSettle();
-    await report(tester, _live(status: 'running'));
-    await report(tester, _live());
-    expectNoQuickReplyEntry();
-    expect(
-      composerField(tester).controller!.text,
-      'Typed directly into the composer',
-    );
+    expect(find.byKey(const ValueKey('quick-reply-add')), findsOneWidget);
+    expect(find.text('Run pre-existing tests'), findsWidgets);
     expect(client.sends, 0);
-    await tester.pumpWidget(const SizedBox.shrink());
     await preferences.reload();
     expect(preferences.getString(storageKey), saved);
   });
 
-  testWidgets(
-    'the failure card fits 320 points at 1.8x text without a shortcut '
-    'row',
-    (tester) async {
-      await open(
-        tester,
-        events: [
-          ..._turn.take(1),
-          _event(
-            'f',
-            'tool-summary',
-            tool: 'exec_command',
-            status: 'failed',
-            content: 'error: a long line of output that keeps going and going',
-          ),
-        ],
-        live: _live(),
-        size: const Size(320, 640),
-        textScale: 1.8,
-      );
-      await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
-      expectNoQuickReplyEntry();
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('the plan is disabled if the host declares no live steps', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      events: _turn,
+      live: _live(status: 'running'),
+    );
+    final plan = find.byKey(const ValueKey('turn-plan-progress'));
+    await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
+    expect(tester.widget<LiquidGlassButton>(plan).onPressed, isNull);
+    client.updates.add(
+      ConversationUpdate(
+        state: ConversationState(sessionId: 'session-test', live: client.state),
+        event: const HostEvent(type: 'disconnected'),
+        connected: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Connection lost, restoring…'), findsOneWidget);
+    expect(plan, findsNothing);
+  });
+
+  testWidgets('the checklist updates live and never crosses turns', (
+    tester,
+  ) async {
+    const snapshot = {
+      'turnId': 'turn-a',
+      'steps': [
+        {'id': '1', 'text': 'Update navigation', 'status': 'completed'},
+        {'id': '2', 'text': 'Build iOS', 'status': 'in_progress'},
+        {'id': '3', 'text': 'Verify build', 'status': 'pending'},
+      ],
+      'currentStepId': '2',
+    };
+    await open(
+      tester,
+      planDeclared: true,
+      events: _turn,
+      live: _live(status: 'running', extra: {'planProgress': snapshot}),
+    );
+    final plan = find.byKey(const ValueKey('turn-plan-progress'));
+    await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
+    expect(tester.widget<LiquidGlassButton>(plan).label, 'Plan 1/3');
+    await tester.tap(plan);
+    await tester.pumpAndSettle();
+    expect(find.text('Build iOS'), findsOneWidget);
+    expect(find.text('Completed 1/3'), findsOneWidget);
+    await report(
+      tester,
+      _live(
+        status: 'running',
+        extra: {
+          'planProgress': {
+            'turnId': 'turn-a',
+            'steps': [
+              {'id': '1', 'text': 'Update navigation', 'status': 'completed'},
+              {'id': '2', 'text': 'Build iOS', 'status': 'completed'},
+              {'id': '3', 'text': 'Verify build', 'status': 'in_progress'},
+            ],
+            'currentStepId': '3',
+          },
+        },
+      ),
+    );
+    expect(find.text('Completed 2/3'), findsOneWidget);
+    await report(
+      tester,
+      _live(
+        status: 'running',
+        extra: {'turnId': 'turn-b', 'planProgress': snapshot},
+      ),
+    );
+    expect(find.text('Build iOS'), findsNothing);
+  });
+
+  testWidgets('a reported summary is visible when opening the finished turn', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      events: [
+        ..._turn.take(3),
+        _event(
+          'm',
+          'agent-message',
+          content: 'Done',
+          turnMeta: {
+            'duration_ms': 420000,
+            'outcome': 'completed',
+            'summary': {
+              'files': [
+                {'path': 'lib/new.dart', 'added': 12, 'removed': 3},
+              ],
+              'checks': [
+                {'name': 'swift test', 'status': 'passed', 'exit_code': 0},
+                {'name': 'git diff --check', 'status': 'unknown'},
+              ],
+            },
+          },
+        ),
+      ],
+      live: _live(extra: {'turnId': null, 'completedTurnId': 'turn-a'}),
+    );
+    await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
+    expect(find.text('Turn complete · took 7 min'), findsOneWidget);
+    expect(find.text('+12'), findsOneWidget);
+    expect(find.text('−3'), findsOneWidget);
+    expect(find.text('swift test'), findsOneWidget);
+    expect(find.text('Result unknown'), findsOneWidget);
+    final files = find.byKey(const ValueKey('turn-summary-files'));
+    await tester.ensureVisible(files);
+    await tester.tap(files);
+    await tester.pumpAndSettle();
+    expect(find.text('lib/new.dart'), findsOneWidget);
+  });
+
+  testWidgets('failure uses the terminal command and the explicit exit code', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      events: [
+        ..._turn.take(1),
+        _event(
+          'f',
+          'tool-summary',
+          tool: 'Bash',
+          status: 'failed',
+          detail: {
+            'kind': 'execute',
+            'content': [
+              {
+                'type': 'terminal',
+                'command': 'flutter build ios',
+                'output': 'Build failed. An earlier subprocess had exit code 1',
+                'exit_code': 17,
+              },
+            ],
+          },
+        ),
+      ],
+      live: _live(outcome: 'succeeded'),
+    );
+    await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
+    expect(find.text(r'$ flutter build ios'), findsOneWidget);
+    expect(
+      find.descendant(of: failure, matching: find.text('Exit code 17')),
+      findsOneWidget,
+    );
+    final log = find.byKey(const ValueKey('turn-failure-log'));
+    await tester.ensureVisible(log);
+    await tester.tap(log);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('details-tool')), findsOneWidget);
+    Navigator.pop(tester.element(find.byKey(const ValueKey('details-tool'))));
+    await tester.pumpAndSettle();
+    final fix = find.byKey(const ValueKey('turn-failure-fix'));
+    await tester.ensureVisible(fix);
+    await tester.tap(fix);
+    await tester.pumpAndSettle();
+    expect(
+      composerField(tester).controller!.text,
+      'The command flutter build ios failed. Please find out why and fix it',
+    );
+    expect(client.sends, 0);
+  });
+
+  testWidgets('the failure card and shortcuts fit 320 points at 1.8x text', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      events: [
+        ..._turn.take(1),
+        _event(
+          'f',
+          'tool-summary',
+          tool: 'exec_command',
+          status: 'failed',
+          content: 'error: a long line of output that keeps going and going',
+        ),
+      ],
+      live: _live(),
+      size: const Size(320, 640),
+      textScale: 1.8,
+    );
+    await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
+    expect(replies, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the summary card fits 320 points at 1.8x text', (tester) async {
     await open(

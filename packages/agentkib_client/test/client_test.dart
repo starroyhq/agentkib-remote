@@ -677,6 +677,12 @@ void main() {
       expect(await h.client.fileText('w1', 'artifact-1', 'r1'), 'abc');
       expect((await h.client.diff('w1'))!.patch, '+fixture');
       expect(h.requests.last.url.queryParameters['kind'], 'worktree');
+      expect(h.requests.last.url.queryParameters['context'], isNull);
+      expect(
+        (await h.client.diff('w1', includeContext: true))!.patch,
+        '+fixture',
+      );
+      expect(h.requests.last.url.queryParameters['context'], '1');
       expect(
         (await h.client.artifactTicket('w1', 'artifact-1')).url.host,
         'preview.example.invalid',

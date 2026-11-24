@@ -20,9 +20,12 @@ class TurnFacts {
     this.turnId,
     this.duration,
     this.endedAt,
+    this.distinctFiles,
     this.additions,
     this.deletions,
     this.failure,
+    this.outcome,
+    this.report,
   });
 
   /// The turn's messages and tool calls, oldest first.
@@ -43,8 +46,14 @@ class TurnFacts {
   /// folded tool row does.
   final int fileChanges;
 
-  /// Added and removed lines, only when every file-changing call carries a
-  /// whole patch the app can read.
+  /// Number of distinct changed paths when each edit identifies its files.
+  final int? distinctFiles;
+
+  /// An explicit outcome and optional R30 summary from this turn's metadata.
+  final String? outcome;
+  final TurnSummaryReport? report;
+
+  /// Added and removed lines, when each observed edit reports line counts.
   final int? additions, deletions;
 
   /// The turn's last tool call, when it failed.
@@ -56,69 +65,97 @@ class TurnFacts {
 /// the tool's output. It is never read as the command itself.
 class ToolFailure {
   ToolFailure(this.item) {
+    final terminal = _terminal(item);
+    command = terminal?.command;
+    kind = terminal != null ? ToolKind.command : toolKind(item);
+    final text = terminal == null ? item.content : terminal.output ?? '';
     final lines = const LineSplitter()
-        .convert(item.content)
+        .convert(text)
         .map((line) => line.trimRight())
         .where((line) => line.trim().isNotEmpty)
         .toList();
     output = lines.length <= 3 ? lines : lines.sublist(lines.length - 3);
-    final codes = _exitCode.allMatches(item.content);
-    exitCode = codes.isEmpty ? null : int.tryParse(codes.last.group(1)!);
+    final codes = _exitCode.allMatches(text);
+    exitCode = terminal?.hasExitCode == true
+        ? terminal!.exitCode
+        : codes.isEmpty
+        ? null
+        : int.tryParse(codes.last.group(1)!);
   }
 
   final ConversationItem item;
+  late final String? command;
 
   /// Up to the last three non-empty lines of the reported content.
   late final List<String> output;
 
-  /// The exit code when the content states one.
+  /// The explicit terminal exit code, or one in the legacy output.
   late final int? exitCode;
 
-  ToolKind get kind => toolKind(item);
+  late final ToolKind kind;
 
-  /// Whether there is content to open as the full log.
-  bool get hasLog => item.content.trim().isNotEmpty;
+  bool get hasLog => output.isNotEmpty;
 }
+
+ConversationToolTerminalContent? _terminal(ConversationItem item) =>
+    item.tool?.content.whereType<ConversationToolTerminalContent>().lastOrNull;
 
 final _exitCode = RegExp(
   r'(?:exit(?:ed with)? code|exit status)[:\s]+(-?\d+)',
   caseSensitive: false,
 );
 
-const _failedStatuses = {'failed', 'error'};
+bool _toolFailed(ConversationItem item) {
+  if (isFailed(item.toolStatus)) return true;
+  if (item.toolStatus != null && item.toolStatus != 'unknown') return false;
+  final code = _terminal(item)?.exitCode;
+  return code != null && code != 0;
+}
 
-/// The facts of the latest turn in [items], or null when there is no turn
-/// after the person's last message yet, or when the turn may have begun
-/// before the loaded page ([hasOlder]).
+/// The facts of the latest turn in [items]. When it may have begun before
+/// the loaded page ([hasOlder]), only an explicit turn report can summarize it.
 TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
   if (items.isEmpty) return null;
   final turnId = items.last.turnId;
   final List<ConversationItem> turn;
+  final bool startsBeforePage;
   if (turnId != null) {
     final first = items.indexWhere((v) => v.turnId == turnId);
     // A turn starts with the person's message; without it at the top of
     // the page, earlier calls may sit on an older page.
-    if (first == 0 && hasOlder && items.first.kind != 'user-message') {
-      return null;
-    }
+    startsBeforePage =
+        first == 0 && hasOlder && items.first.kind != 'user-message';
     turn = [
       for (final item in items.skip(first))
         if (item.turnId == null || item.turnId == turnId) item,
     ];
   } else {
     final lastMessage = items.lastIndexWhere((v) => v.kind == 'user-message');
-    if (lastMessage < 0 && hasOlder) return null;
+    startsBeforePage = lastMessage < 0 && hasOlder;
     turn = items.sublist(lastMessage + 1);
   }
-  final work = turn.where((v) => v.kind != 'user-message').toList();
-  if (work.isEmpty) return null;
+  if (!turn.any((item) => item.kind != 'user-message')) return null;
+
+  String? outcome;
+  TurnSummaryReport? report;
+  for (final item in turn.reversed) {
+    final meta = item.turnMeta;
+    outcome ??= meta?.outcome;
+    if (turnId != null && item.turnId == turnId) {
+      report ??= TurnSummaryReport.fromJson(meta?.json['summary']);
+    }
+    if (outcome != null && report != null) break;
+  }
+  // R30's own report covers the whole turn even if part of its transcript is
+  // not loaded yet. Do not derive any legacy totals from that partial page.
+  if (startsBeforePage && report == null) return null;
 
   Duration? duration;
   // 优先采用 host 报告的每轮用时；缺失时回退到时间戳推算。
   final meta = turnDurationOf(turn);
   if (meta != null) {
     duration = Duration(milliseconds: meta);
-  } else if (turnId != null) {
+  } else if (!startsBeforePage && turnId != null) {
     final times = [
       for (final item in items)
         if (item.turnId == turnId && item.timestamp != null) item.timestamp!,
@@ -133,41 +170,76 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
   ]..sort();
 
   final changes = [
-    for (final item in turn)
-      if (isToolItem(item) && toolKind(item) == ToolKind.fileChange) item,
+    if (!startsBeforePage)
+      for (final item in turn)
+        if (isToolItem(item) &&
+            !isFailed(item.toolStatus) &&
+            !const {
+              'declined',
+              'cancelled',
+              'running',
+            }.contains(item.toolStatus) &&
+            (toolKind(item) == ToolKind.fileChange ||
+                item.tool?.content.any(
+                      (entry) => entry is ConversationToolDiffContent,
+                    ) ==
+                    true))
+          item,
   ];
-  int? additions, deletions;
-  if (changes.isNotEmpty) {
-    var added = 0, removed = 0;
-    var whole = true;
-    for (final change in changes) {
-      final files = change.truncated
-          ? const <DiffFile>[]
-          : parseUnifiedDiff(change.content);
-      if (files.isEmpty || files.any((file) => file.binary)) {
-        whole = false;
-        break;
+  final paths = <String>{};
+  var added = 0, removed = 0;
+  var completePaths = true, completeCounts = true;
+  for (final change in changes) {
+    final structured = change.tool?.content
+        .whereType<ConversationToolDiffContent>()
+        .toList();
+    if (structured != null && structured.isNotEmpty) {
+      for (final file in structured) {
+        final path = file.movePath ?? file.path;
+        if (path.isEmpty) completePaths = false;
+        paths.add(path);
+        if (!file.json.containsKey('added') ||
+            !file.json.containsKey('removed') ||
+            file.added < 0 ||
+            file.removed < 0 ||
+            (file.added == 0 && file.removed == 0 && file.preview == null)) {
+          completeCounts = false;
+        } else {
+          added += file.added;
+          removed += file.removed;
+        }
       }
-      for (final file in files) {
-        added += file.additions;
-        removed += file.deletions;
-      }
+      continue;
     }
-    if (whole) (additions, deletions) = (added, removed);
+    final files = change.truncated
+        ? const <DiffFile>[]
+        : parseUnifiedDiff(change.content);
+    if (files.isEmpty || files.any((file) => file.path.isEmpty)) {
+      completePaths = false;
+      completeCounts = false;
+    }
+    for (final file in files) {
+      paths.add(file.path);
+      if (file.binary) completeCounts = false;
+      added += file.additions;
+      removed += file.deletions;
+    }
   }
 
   final lastTool = turn.lastWhere(isToolItem, orElse: () => turn.first);
-  final failed =
-      isToolItem(lastTool) && _failedStatuses.contains(lastTool.toolStatus);
+  final failed = isToolItem(lastTool) && _toolFailed(lastTool);
   return TurnFacts(
     items: turn,
     turnId: turnId,
     duration: duration,
     endedAt: stamps.lastOrNull,
     fileChanges: changes.length,
-    additions: additions,
-    deletions: deletions,
+    distinctFiles: completePaths && !startsBeforePage ? paths.length : null,
+    additions: changes.isNotEmpty && completeCounts ? added : null,
+    deletions: changes.isNotEmpty && completeCounts ? removed : null,
     failure: failed ? ToolFailure(lastTool) : null,
+    outcome: outcome,
+    report: report,
   );
 }
 

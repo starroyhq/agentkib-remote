@@ -29,6 +29,7 @@ class DiagnosticsScreen extends ConsumerStatefulWidget {
 }
 
 class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
+  static const _visibleEventLimit = 5;
   bool _exporting = false;
 
   Future<void> _export(AppDiagnostics log, BuildContext buttonContext) async {
@@ -153,9 +154,11 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       body: ListenableBuilder(
         listenable: log,
         builder: (context, _) {
-          final events = (log.snapshot()['events'] as List)
-              .cast<Map<String, dynamic>>();
-          final connectionErrors = events.reversed
+          final latestEvents = (log.snapshot()['events'] as List)
+              .cast<Map<String, dynamic>>()
+              .reversed;
+          final events = latestEvents.take(_visibleEventLimit);
+          final connectionErrors = latestEvents
               .where(_isConnectionError)
               .take(4);
           return ListView(
@@ -261,7 +264,8 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
               AppGroup(
                 key: const Key('diagnostics-events'),
                 header:
-                    '${s.recentEvents} · ${log.length}/${AppDiagnostics.capacity}',
+                    '${s.recentEvents} · '
+                    '${s.diagnosticRecentSample(events.length, log.length)}',
                 separatorIndent: ActivityRow.textInset,
                 children: [
                   if (events.isEmpty)
@@ -274,7 +278,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                         ),
                       ),
                     ),
-                  for (final event in events.reversed) _event(event),
+                  for (final event in events) _event(event),
                 ],
               ),
             ],
@@ -321,12 +325,53 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     );
   }
 
-  /// One recorded event: its kind, the typed fields it carries, and the local
-  /// time. Errors and failed routes are marked red. Pseudonymous computer and
-  /// conversation ids stay in the export.
+  /// The event preview uses localized statuses. The export keeps the complete
+  /// typed fields, including pseudonymous computer and conversation IDs.
   Widget _event(Map<String, dynamic> event) {
     final s = context.strings;
     final kind = event['kind'], state = event['state'];
+    final category = switch (kind) {
+      'connection' || 'route' || 'routeFailure' => s.diagnosticConnection,
+      'receipt' => s.diagnosticReceipt,
+      'error' => s.diagnosticError,
+      _ => s.diagnosticLifecycle,
+    };
+    final title = switch (kind) {
+      'connection' => switch (state) {
+        'connecting' => s.connecting,
+        'connected' || 'ready' => s.online,
+        'disconnected' || 'unavailable' || 'closed' => s.offline,
+        'accessEnded' => s.revoked,
+        'resumed' => s.diagnosticConnectionRestored,
+        _ => category,
+      },
+      'routeFailure' || 'error' => switch (event['category']) {
+        'timeout' => s.diagnosticRequestTimeout,
+        'permission' => s.permissionDeniedError,
+        'outcomeUnknown' => s.responseUnknown,
+        'cancelled' => s.cancelled,
+        _ => s.failed,
+      },
+      'receipt' => switch (event['outcome']) {
+        'accepted' => s.accepted,
+        'notDispatched' => s.diagnosticNotDispatched,
+        'unknown' || 'notFound' => s.responseUnknown,
+        'pending' => s.pending,
+        _ => category,
+      },
+      'lifecycle' => switch (state) {
+        'resumed' => s.diagnosticForeground,
+        'hidden' || 'paused' => s.diagnosticBackground,
+        _ => category,
+      },
+      'route' => switch (state) {
+        'lan' => s.routeLan,
+        'public' => s.routePublic,
+        'recovering' => s.routeRecovering,
+        _ => category,
+      },
+      _ => category,
+    };
     return ActivityRow(
       icon: switch (kind) {
         'connection' => switch (state) {
@@ -342,22 +387,8 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         'error' => Icons.error_outline,
         _ => Icons.web_asset,
       },
-      title: switch (kind) {
-        'connection' || 'route' || 'routeFailure' => s.diagnosticConnection,
-        'receipt' => s.diagnosticReceipt,
-        'error' => s.diagnosticError,
-        _ => s.diagnosticLifecycle,
-      },
-      subtitle: [
-        state,
-        event['reason'],
-        event['route'],
-        event['stage'],
-        event['operation'],
-        event['outcome'],
-        event['source'],
-        event['category'],
-      ].whereType<String>().join(' · '),
+      title: title,
+      subtitle: title == category ? null : category,
       time: _clock(event['at']),
       warning: kind == 'error' || kind == 'routeFailure',
     );

@@ -33,14 +33,18 @@ void main() {
     LicenseRegistry.reset();
     LicenseRegistry.addLicense(
       () => Stream.fromIterable(const [
-        LicenseEntryWithLineBreaks([
-          'synthetic_package',
-        ], 'Synthetic licence first paragraph\n\nSynthetic second paragraph'),
+        LicenseEntryWithLineBreaks(
+          ['synthetic_package'],
+          'MIT License\n\nSynthetic licence first paragraph\n\nSynthetic second paragraph',
+        ),
         LicenseEntryWithLineBreaks([
           'synthetic_package',
           'another_package',
         ], 'Shared synthetic licence'),
         LicenseEntryWithLineBreaks(['AgentKib agent icons'], 'Icon licence'),
+        LicenseEntryWithLineBreaks([
+          'flutter_adaptive_liquid_glass',
+        ], 'MIT License\n\nSynthetic MIT notice'),
       ]),
     );
   });
@@ -60,8 +64,14 @@ void main() {
         ))
           row.label,
       ],
-      ['AgentKib agent icons', 'another_package', 'synthetic_package'],
+      [
+        'AgentKib agent icons',
+        'flutter_adaptive_liquid_glass',
+        'another_package',
+        'synthetic_package',
+      ],
     );
+    expect(find.text('MIT'), findsOneWidget);
     expect(find.text('2 licenses'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('license:synthetic_package')));
     await tester.pumpAndSettle();
@@ -75,6 +85,20 @@ void main() {
       expect(find.text(paragraph), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a declared licence identifier leads to the complete notice', (
+    tester,
+  ) async {
+    await _pump(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('license:flutter_adaptive_liquid_glass')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('MIT'), findsOneWidget);
+    expect(find.text('MIT License'), findsOneWidget);
+    expect(find.text('Synthetic MIT notice'), findsOneWidget);
   });
 
   for (final locale in appLocales) {

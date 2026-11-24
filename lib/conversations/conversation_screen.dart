@@ -24,6 +24,7 @@ import '../ui/group.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import '../ui/popover_menu.dart';
+import '../ui/quick_reply.dart';
 import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
@@ -38,6 +39,7 @@ import 'slash_command_menu.dart';
 import 'tool_details.dart';
 import 'conversation_status.dart';
 import 'request_prompts.dart';
+import 'quick_replies.dart';
 import 'conversation_state_store.dart';
 import 'file_references.dart';
 import 'turn_summary.dart';
@@ -541,10 +543,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   void _trackTurn() {
-    final status = controller.live?.status;
-    if (status == null) return;
-    if (status != 'idle') {
-      _sawRun = true;
+    final live = controller.live;
+    if (live == null) return;
+    if (live.status != 'idle' || live.externalTurn?.running == true) {
+      _sawRun =
+          const {
+            'running',
+            'awaiting-approval',
+            'waiting-approval',
+            'waiting-input',
+          }.contains(live.status) ||
+          live.externalTurn?.running == true;
       _turnFinished = false;
     } else if (_sawRun) {
       _sawRun = false;
@@ -631,7 +640,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _bottomScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bottomScheduled = false;
-      if (!mounted || !scroll.hasClients) return;
+      // The reader may have moved away after a layout change queued a follow.
+      if (!mounted || !scroll.hasClients || !_nearBottom) return;
       if (animated && !MediaQuery.disableAnimationsOf(context)) {
         scroll.animateTo(
           scroll.position.maxScrollExtent,
@@ -1169,18 +1179,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   label: s.files,
                   sfSymbol: 'folder',
                   icon: Icons.folder_open_outlined,
-                  onPressed: !controller.valid || access?.files != true
+                  onPressed: access?.files != true || !controller.valid
                       ? null
-                      : () => Navigator.push<void>(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => FilesScreen(
-                              host: controller.host,
-                              workspaceId: widget.session.workspaceId,
-                              sessionId: widget.session.id,
+                      : () {
+                          if (!controller.valid ||
+                              controller.host.access?.device?.files != true) {
+                            return;
+                          }
+                          Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => FilesScreen(
+                                host: controller.host,
+                                workspaceId: widget.session.workspaceId,
+                                sessionId: widget.session.id,
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                 ),
               ],
             ),
@@ -1378,9 +1394,35 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  bool get _idleForQuickReplies {
+    final live = controller.live;
+    return live != null &&
+        live.status == 'idle' &&
+        live.externalTurn?.running != true &&
+        live.activity != 'compacting' &&
+        !live.cancelling &&
+        live.approvals.isEmpty &&
+        live.questions.isEmpty;
+  }
+
+  bool get _canFill =>
+      _idleForQuickReplies &&
+      controller.composerAvailability == ComposerAvailability.ready;
+
+  bool get _showQuickReplies =>
+      _canFill ||
+      _idleForQuickReplies &&
+          controller.connected &&
+          const {
+            ComposerAvailability.readOnlyProtocol,
+            ComposerAvailability.readOnlyHost,
+            ComposerAvailability.readOnlyPermission,
+          }.contains(controller.composerAvailability);
+
   /// Adds [text] to the draft without sending it. Text already typed stays;
   /// the addition goes on a new line after it.
   void _fill(String text) {
+    if (!_canFill) return;
     final next = appendToDraft(composer.text, text);
     if (!validMessage(next)) {
       showAppToast(
@@ -1399,9 +1441,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   /// The card after the conversation's last item: a failed last tool call
-  /// of the latest turn, or the summary of a turn that finished while the
-  /// page was open. Nothing while the conversation runs or waits on the
-  /// person.
+  /// or a reported turn summary. Legacy hosts can summarize a turn that
+  /// finished while this page was open.
   Widget? _endCard(BuildContext context) {
     final live = controller.live;
     if (live == null ||
@@ -1411,21 +1452,39 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.visibleStreamText.isNotEmpty) {
       return null;
     }
-    final facts = latestTurn(
+    if (live.externalTurn?.running == true) return null;
+    final sessionTurn = live.completedTurnId ?? live.turnId;
+    final historyTurn = latestTurn(
       controller.items,
       hasOlder: controller.nextCursor != null,
     );
-    if (facts == null) return null;
+    if (historyTurn == null ||
+        (sessionTurn != null &&
+            historyTurn.turnId != null &&
+            sessionTurn != historyTurn.turnId)) {
+      return null;
+    }
+    final facts = historyTurn;
     final s = context.strings;
-    final ready = controller.composerAvailability == ComposerAvailability.ready;
     String? time(DateTime? value) =>
         value == null ? null : displayTime(context, value.toIso8601String());
+    final outcome = facts.outcome ?? live.lastOutcome;
+    if ({'cancelled', 'aborted'}.contains(outcome)) return null;
+    final completed = outcome == 'succeeded' || outcome == 'completed';
     if (facts.failure case final failure?) {
       final tool = failure.item.toolName;
       final kind = failure.kind;
+      final command = failure.command?.trim();
+      final namedCommand =
+          command != null &&
+              command.length <= 120 &&
+              !command.contains('\n') &&
+              !command.contains('\r')
+          ? command
+          : null;
       final detail = [
         if (failure.exitCode != null) s.exitCode(failure.exitCode!),
-        ?tool,
+        if (command == null || command.isEmpty) ?tool,
         ?time(failure.item.timestamp),
       ].join(' · ');
       return FailureCard(
@@ -1435,6 +1494,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ToolKind.other => s.toolFailed,
         },
         subtitle: detail.isEmpty ? null : detail,
+        command: command,
         output: failure.output,
         onViewLog: failure.hasLog
             ? () => showMessageDetails(
@@ -1443,20 +1503,45 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 controller: controller,
               )
             : null,
-        onFix: ready
+        onFix: _canFill
             ? () => _fill(switch (kind) {
-                ToolKind.command => s.fixCommandPrompt,
+                ToolKind.command =>
+                  namedCommand == null || namedCommand.isEmpty
+                      ? s.fixCommandPrompt
+                      : s.fixNamedCommandPrompt(namedCommand),
                 ToolKind.fileChange => s.fixFileChangePrompt,
                 ToolKind.other => s.fixToolPrompt(tool ?? s.toolFailed),
               })
             : null,
       );
     }
-    if (!_turnFinished || live.lastOutcome == 'cancelled') return null;
-    final completed = live.lastOutcome == 'succeeded';
+    final report = facts.report;
+    if (!_turnFinished && report == null) return null;
     final duration = facts.duration;
-    final archived = controls.session.archived;
     final files = controller.host.access?.device?.files == true;
+    final reportedFiles = report?.files;
+    final fileCount = reportedFiles?.length ?? facts.distinctFiles;
+    final (additions, deletions) = switch (reportedFiles) {
+      null => (facts.additions, facts.deletions),
+      final files
+          when report?.partial != true &&
+              files.every(
+                (file) => file.additions != null && file.deletions != null,
+              ) =>
+        (
+          files.fold(0, (total, file) => total + file.additions!),
+          files.fold(0, (total, file) => total + file.deletions!),
+        ),
+      _ => (null, null),
+    };
+    final changes = fileCount != null
+        ? fileCount > 0
+              ? s.toolFiles(fileCount)
+              : null
+        : facts.fileChanges > 0
+        ? s.turnFileEdits(facts.fileChanges)
+        : null;
+    final showArchive = !controls.session.archived && controls.has('archive');
     return TurnSummaryCard(
       completed: completed,
       title: [
@@ -1467,23 +1552,33 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         agentName(widget.session.agent),
         ?time(facts.endedAt),
       ].join(' · '),
-      changes: facts.fileChanges > 0 ? s.toolFiles(facts.fileChanges) : null,
-      additions: facts.additions,
-      deletions: facts.deletions,
-      onArchive: !archived && controls.allowed('archive')
+      changes: changes,
+      additions: additions,
+      deletions: deletions,
+      files: files ? reportedFiles ?? const [] : const [],
+      checks: report?.checks ?? const [],
+      partial: report?.partial == true,
+      showArchive: showArchive,
+      onArchive: showArchive && controls.allowed('archive')
           ? () => controls.toggleArchive(context)
           : null,
-      onViewChanges: facts.fileChanges > 0 && files
-          ? () => Navigator.push<void>(
-              context,
-              MaterialPageRoute(
-                builder: (_) => FilesScreen(
-                  host: controller.host,
-                  workspaceId: widget.session.workspaceId,
-                  sessionId: widget.session.id,
+      onViewChanges: changes != null && files
+          ? () {
+              if (!controller.valid ||
+                  controller.host.access?.device?.files != true) {
+                return;
+              }
+              Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => FilesScreen(
+                    host: controller.host,
+                    workspaceId: widget.session.workspaceId,
+                    sessionId: widget.session.id,
+                  ),
                 ),
-              ),
-            )
+              );
+            }
           : null,
     );
   }
@@ -1875,6 +1970,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             !sendable && (controller.canStop || running && !_hasDraftContent));
     final plan = _plan;
     final composerWidget = ChatComposer(
+      key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
       onPlanOff: !readOnly && plan.available
@@ -1978,8 +2074,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _commandNoticeReason != null && _commandNoticeDraft == draft
         ? _commandNoticeReason
         : null;
-    if (!menuOpen && noticeReason == null) return composerWidget;
-    final colors = AppColors.of(context);
+    final showReplies = _showQuickReplies && !menuOpen;
+    // A live update may hide shortcuts while the keyboard is open. Keep the
+    // editor mounted to preserve its focus and selection.
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2008,6 +2105,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ),
           const SizedBox(height: 8),
         ],
+        if (showReplies)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 5),
+            child: QuickReplyBar(
+              replies: ref.watch(quickRepliesProvider).items(s),
+              onSelected: _canFill ? _fill : null,
+              onEdit: _canFill
+                  ? () {
+                      if (_canFill) showQuickReplyEditor(context);
+                    }
+                  : null,
+            ),
+          ),
         composerWidget,
         if (noticeReason != null)
           Padding(
@@ -2017,7 +2127,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               child: Text(
                 commandRefusalText(s, noticeReason),
                 key: const ValueKey('composer-command-notice'),
-                style: AppText.meta.copyWith(color: colors.textTertiary),
+                style: AppText.meta.copyWith(
+                  color: AppColors.of(context).textTertiary,
+                ),
               ),
             ),
           ),
