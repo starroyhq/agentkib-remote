@@ -184,7 +184,13 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
             in capabilities?.features.entries ??
                 <MapEntry<String, FeatureAvailability>>[])
           if (!entry.value.available &&
-              !const {'adopt', 'release', 'resume'}.contains(entry.key))
+              !const {'adopt', 'release', 'resume'}.contains(entry.key) &&
+              (!controls.terminalClaude ||
+                  !const {
+                    'adopt-terminal',
+                    'handover-terminal',
+                    'open-model-picker',
+                  }.contains(entry.key)))
             s.featureName(entry.key),
       };
 
@@ -253,6 +259,14 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                               ? '—'
                               : s.executionModeName(capabilities.executionMode),
                         ),
+                        if (controls.terminalHandoverReady)
+                          SettingsRow(
+                            key: const ValueKey('terminal-handover'),
+                            icon: Icons.swap_horiz,
+                            label: s.terminalHandover,
+                            chevron: false,
+                            onTap: () => controls.handoverTerminal(context),
+                          ),
                         if (managed)
                           SettingsRow(
                             key: const ValueKey('managed-reconcile'),

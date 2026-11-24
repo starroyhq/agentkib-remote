@@ -7,7 +7,7 @@
 1. 手机登录账号后，把 APNs 令牌登记在这次登录下（`POST /v1/account/push`）：提醒令牌，以及 iOS 17.2+ 的实时活动 push-to-start 令牌。登记时附带 `reportKey`（32 字节随机数，存在钥匙串，中继只存哈希）。
 2. 手机连上一台提供通知的电脑时（`GET access` 带 `push`，需要经官方中继配对并绑定同一账号），用 `POST push/subscribe` 把自己的 X25519 公钥和选择交给电脑，`ref` 是电脑的中继设备 ID。每次启动对每台电脑订阅一次；电脑对同样的选择不做改动。没连过的电脑不会通知这台手机。
 3. 电脑决定何时通知，提醒内容用手机公钥加密后经中继交给 APNs；实时活动的内容按 Apple 规定是明文，只有数量、时间和至多一个会话标题。格式见桌面仓库 `docs/remote/phone-access.md` 的“手机通知”。
-4. 通知服务扩展（`ios/NotificationService`）用钥匙串里的私钥打开提醒，显示会话标题、电脑名称和状态；打不开时显示 App 自带的通用文字（`AGENTKIB_PUSH_TITLE`／`AGENTKIB_PUSH_BODY`）。点按提醒切换到那台电脑并打开会话。正在看的那个会话的提醒不弹横幅。
+4. 通知服务扩展（`ios/NotificationService`）用钥匙串里的私钥打开提醒，显示会话标题、电脑名称和状态。终端 Claude 的只读提问与审批可显示主机提供的摘要，缺少有效摘要时显示相应状态。只读通知的操作为点按后打开该会话。打不开提醒时显示 App 自带的通用文字（`AGENTKIB_PUSH_TITLE`／`AGENTKIB_PUSH_BODY`）。正在看的那个会话的提醒不弹横幅。
 5. 电脑远程开始实时活动后，iOS 在后台唤醒 App 交出这个活动的更新令牌。这时 Flutter 可能没有运行、账号令牌也不能用（刷新令牌会轮换），所以由原生代码（`PushBridge.swift` 的 `ActivityReporter`）凭 `reportKey` 调用 `POST /v1/push/activity`；活动被移除或结束时调用 `/v1/push/activity/remove`。实时活动小组件在 `ios/LiveActivity`。
 
 退出登录或换账号时清除原生报告设置并立即结束所有实时活动；中继的令牌随登录一起删除。

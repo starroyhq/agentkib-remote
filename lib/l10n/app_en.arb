@@ -1552,6 +1552,8 @@
     }
   },
   "terminalConnected": "Running in terminal · Connected",
+  "terminalHandover": "Transfer to AgentKib",
+  "terminalHandoverConfirmation": "This ends the Claude Code session in your computer’s terminal. AgentKib will continue the same conversation after the terminal session exits.",
   "connectedIn": "Running in {agent} · Connected",
   "@connectedIn": {
     "description": "Status of a conversation the agent's own app runs while this phone follows it and can send to it.",

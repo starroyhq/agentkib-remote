@@ -842,6 +842,8 @@
   "inUseIn": "{agent} で使用中",
   "quitToContinue": "{agent} を完全に終了すると、ここで続けられます",
   "terminalConnected": "ターミナルで実行中 · 接続済み",
+  "terminalHandover": "AgentKib に移して続ける",
+  "terminalHandoverConfirmation": "コンピューターのターミナルにあるこの Claude Code セッションを終了します。ターミナルセッションの終了後、AgentKib が同じ会話を続けます。",
   "connectedIn": "{agent} で実行中 · 接続済み",
   "agentNotConnected": "{agent} に接続していません",
   "agentAmbiguous": "{agent} が複数実行されています",

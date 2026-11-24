@@ -2445,6 +2445,7 @@ class AgentKibClient {
     'usage-limit-cancel',
     // Arms the automatic continue again after a stop or the desktop setting.
     'usage-limit-continue',
+    'handover-terminal',
   };
   static const actionParameters = {
     'handoffConfirmed',
@@ -2485,7 +2486,24 @@ class AgentKibClient {
       final inspection = await managedInspect(context.sessionId, agent: agent);
       return ControlResult.fromJson({'context': inspection.json});
     }
-    _guard(context);
+    _guard(
+      context,
+      permission: action == 'handover-terminal' ? 'advancedControl' : null,
+    );
+    if (action == 'handover-terminal') {
+      _guard(context, permission: 'send');
+      final live = _live[context.sessionId];
+      if (agent != 'claude-code' ||
+          parameters.length != 1 ||
+          parameters['handoffConfirmed'] != true ||
+          live?.remoteTerminalHandoverAvailable != true ||
+          live?.turnId != context.turnId) {
+        throw const ApiException(
+          'operation_unavailable',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+    }
     if (agent == 'codex' &&
         ({'queue-pause', 'queue-resume'}.contains(action) ||
             parameters.containsKey('effort') && parameters['effort'] == null)) {
@@ -2498,6 +2516,7 @@ class AgentKibClient {
     return _control(path, action, {
       ...parameters,
       ...context.toJson(),
+      if (action == 'handover-terminal') 'turnId': ?context.turnId,
       if (agent != 'codex') 'agent': agent,
       if (agent != 'codex') 'operation': action,
     }, agent: agent);

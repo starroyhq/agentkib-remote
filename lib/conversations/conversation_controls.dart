@@ -148,7 +148,18 @@ class ConversationControls extends ChangeNotifier {
   bool get managed =>
       c.live?.executionMode == 'codex-managed' ||
       c.live?.executionMode == 'claude-managed' && c.live?.status != 'released';
+  bool get terminalClaude =>
+      c.session.agent == 'claude-code' && c.live?.isTerminalClaude == true;
+  bool get legacyOwnershipVisible =>
+      c.session.agent != 'claude-code' || c.live != null && !terminalClaude;
+  bool get terminalHandoverReady =>
+      terminalClaude &&
+      c.live?.remoteTerminalHandoverAvailable == true &&
+      c.canControl &&
+      c.host.access?.device?.send == true &&
+      c.host.access?.device?.advancedControl == true;
   bool get manageReady =>
+      legacyOwnershipVisible &&
       c.canControl &&
       c.host.access?.experimentalEnabled == true &&
       c.host.access?.device?.manage == true &&
@@ -452,6 +463,36 @@ class ConversationControls extends ChangeNotifier {
     if (context.mounted && c.valid && result != null) {
       await c.initialize();
       if (context.mounted) await load();
+    }
+  }
+
+  Future<void> handoverTerminal(BuildContext context) async {
+    final live = c.live, bootId = c.host.access?.bootId;
+    if (live == null || !terminalHandoverReady) return;
+    final s = context.strings;
+    if (!await confirmAction(
+          context,
+          s.terminalHandover,
+          s.terminalHandoverConfirmation,
+          destructive: true,
+        ) ||
+        !context.mounted ||
+        !terminalHandoverReady ||
+        c.host.access?.bootId != bootId ||
+        c.live?.revision != live.revision ||
+        c.live?.turnId != live.turnId ||
+        c.live?.json['runtimeBootId'] != live.json['runtimeBootId']) {
+      return;
+    }
+    final result = await perform(
+      context,
+      () => c.commandAction(
+        'handover-terminal',
+        parameters: {'handoffConfirmed': true},
+      ),
+    );
+    if (context.mounted && c.valid && result?.accepted == true) {
+      await c.initialize();
     }
   }
 

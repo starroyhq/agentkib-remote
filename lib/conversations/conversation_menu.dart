@@ -14,6 +14,7 @@ enum _MenuAction {
   rename,
   archive,
   fork,
+  terminalHandover,
   context,
   controls,
   projectAgent,
@@ -82,6 +83,13 @@ Future<void> showConversationMenu(
           icon: Icons.call_split,
           enabled: ready('fork'),
         ),
+        if (controls.terminalHandoverReady)
+          PopoverMenuItem(
+            id: 'menu-terminal-handover',
+            value: _MenuAction.terminalHandover,
+            label: s.terminalHandover,
+            icon: Icons.swap_horiz,
+          ),
       ],
       // On older hosts the project page still checks the session's eligibility.
       if (controls.session.projectAgent?.lead ?? controls.supported)
@@ -126,6 +134,8 @@ Future<void> showConversationMenu(
       await controls.toggleArchive(context);
     case _MenuAction.fork:
       await controls.run(context, 'fork');
+    case _MenuAction.terminalHandover:
+      await controls.handoverTerminal(context);
     case _MenuAction.context:
       await showContextUsage(context, c, usage!);
     case _MenuAction.projectAgent:

@@ -330,7 +330,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         live?.reason ??
         capabilities?.features['send']?.reason ??
         capabilities?.reason;
-    final hostReason = availability == ComposerAvailability.unavailable
+    final terminalClaude =
+        controller.session.agent == 'claude-code' &&
+        live?.isTerminalClaude == true;
+    final hostReason =
+        availability == ComposerAvailability.unavailable &&
+            !(terminalClaude && reason == 'open-in-original-client')
         ? _hostReason(s, agent, reason)
         : null;
     final readOnly = {

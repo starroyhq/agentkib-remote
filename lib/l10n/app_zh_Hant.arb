@@ -842,6 +842,8 @@
   "inUseIn": "正在 {agent} 中使用",
   "quitToContinue": "完全結束 {agent} 後可在這裡繼續",
   "terminalConnected": "在終端中執行 · 已連線",
+  "terminalHandover": "轉到 AgentKib 繼續",
+  "terminalHandoverConfirmation": "這會結束電腦終端中的這個 Claude Code 對話。終端對話結束後，AgentKib 會繼續同一個對話。",
   "connectedIn": "在 {agent} 中執行 · 已連線",
   "agentNotConnected": "{agent} 未連線",
   "agentAmbiguous": "有多個 {agent} 正在執行",
