@@ -415,6 +415,70 @@ void main() {
     expect(find.text('conversation codex-1'), findsNothing);
   });
 
+  for (final reason in ['usage-limit', 'report-undelivered']) {
+    testWidgets(
+      'shows automatic recovery for $reason without asking to resume',
+      (tester) async {
+        when(() => client.projectAgent('s')).thenAnswer(
+          (_) async => ProjectAgentStatus.fromJson({
+            'lead': {
+              ..._lead,
+              'paused': true,
+              'reason': reason,
+              'recovering': true,
+              'workers': [],
+            },
+          }),
+        );
+
+        await pump(tester);
+
+        expect(find.text('Resuming delegation…'), findsOneWidget);
+        expect(find.text('Resume delegation'), findsNothing);
+        expect(
+          find.text('No workers yet. Ask this conversation to open one.'),
+          findsNothing,
+        );
+      },
+    );
+  }
+
+  testWidgets(
+    'shows automatic recovery in the delegation mark and keeps it out of Needs you',
+    (tester) async {
+      final catalog = _catalog([
+        {
+          'id': 'lead-1',
+          'title': 'Release',
+          'orchestration': {
+            'role': 'lead',
+            'paused': true,
+            'reason': 'report-undelivered',
+            'recovering': true,
+          },
+        },
+      ]);
+      late DelegationMark mark;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Builder(
+            builder: (context) {
+              mark = delegationMark(
+                catalog.sessions.single.orchestration,
+                AppLocalizations.of(context),
+              )!;
+              return Scaffold(body: InboxDelegation(catalog: catalog));
+            },
+          ),
+        ),
+      );
+
+      expect(mark.text, 'Project Agent · Resuming delegation…');
+      expect(find.byKey(const ValueKey('inbox-delegation')), findsNothing);
+    },
+  );
+
   testWidgets(
     'marks a Worker with its Project Agent in lists, and lists a paused one under Needs you',
     (tester) async {

@@ -51,6 +51,19 @@ void main() {
     );
   });
 
+  test('auto-recovering delegation does not need the person', () {
+    final lead = {
+      'role': 'lead',
+      'paused': true,
+      'reason': 'report-undelivered',
+    };
+    expect(SessionOrchestration.fromJson(lead).needsPerson, isTrue);
+    expect(
+      SessionOrchestration.fromJson({...lead, 'recovering': true}).needsPerson,
+      isFalse,
+    );
+  });
+
   test(
     'reads, sets up and manages a Project Agent in this device\'s name',
     () async {

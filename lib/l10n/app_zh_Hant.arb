@@ -937,6 +937,7 @@
   "projectAgentPausedUndelivered": "回報沒有送達，已暫停委派。",
   "projectAgentFailed": "沒能完成，請再試一次。",
   "delegationPaused": "委派已暫停",
+  "delegationRecovering": "正在恢復委派",
   "workerMark": "Worker {name}",
   "workerOf": "Worker {name} · 委派自 {lead}",
   "projectAgentEdit": "修改設定…",

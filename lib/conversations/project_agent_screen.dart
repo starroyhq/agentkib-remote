@@ -261,6 +261,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       if (lead.scope.answers) s.projectAgentAnswers,
     ];
     final paused = switch (lead.reason) {
+      _ when lead.recovering => s.delegationRecovering,
       'restart-confirmation-required' => s.projectAgentPausedRestart,
       'authorization-changed' => s.projectAgentPausedAuthorization,
       'auto-turn-limit' => s.projectAgentPausedLimit,
@@ -297,9 +298,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       if (lead.paused)
         Padding(padding: const EdgeInsets.only(top: 8), child: Text(paused)),
       const SizedBox(height: 16),
-      if (lead.workers.isEmpty)
+      if (!lead.recovering && lead.workers.isEmpty)
         Text(s.projectAgentNone)
-      else
+      else if (lead.workers.isNotEmpty)
         AppGroup(
           children: [
             for (final worker in lead.workers)
@@ -328,7 +329,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           ],
         ),
       const SizedBox(height: 16),
-      if (lead.paused ? mayResume : mayPause)
+      if (!lead.recovering && (lead.paused ? mayResume : mayPause))
         OutlinedButton(
           onPressed: _busy
               ? null
