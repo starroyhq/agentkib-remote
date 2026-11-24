@@ -849,6 +849,7 @@ class ReviewClient extends FakeHostClient {
     String? model,
     String? effort,
     String? permissionMode,
+    String? policyId,
     String? agentPreset,
     String? prompt,
     int? expectedRevision,

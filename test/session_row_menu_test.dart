@@ -2,6 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/session_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,18 +19,28 @@ class _MenuClient extends FakeHostClient {
     required this.sessionJson,
     required this.featureSpec,
     this.outcome,
+    this.pinOutcome,
   });
 
   final JsonMap sessionJson;
   final Map<String, Map<String, Object?>> featureSpec;
 
   /// null 表示接收成功；否则下发时抛出该异常。
-  ApiException? outcome;
+  ApiException? outcome, pinOutcome;
+  final pinCalls = <(String, bool)>[];
   int manageCalls = 0;
   String? lastAction, lastName;
 
   /// 删除成功后，host 的目录不再列出该会话（模拟后端已删除）。
   bool _deleted = false;
+
+  @override
+  Future<bool> setSessionPinned(String sessionId, bool pinned) async {
+    pinCalls.add((sessionId, pinned));
+    if (pinOutcome != null) throw pinOutcome!;
+    sessionJson['pinned'] = pinned;
+    return pinned;
+  }
 
   @override
   Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
@@ -69,6 +80,8 @@ Future<HostRepository> _mount(
   required JsonMap session,
   required Map<String, Map<String, Object?>> features,
   ApiException? outcome,
+  ApiException? pinOutcome,
+  bool organize = false,
 }) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
@@ -76,12 +89,18 @@ Future<HostRepository> _mount(
   addTearDown(tester.view.resetDevicePixelRatio);
   final host = HostRepository(
     MemorySecrets(),
-    clientFactory: (connection, _, _) => _MenuClient(
-      connection,
-      sessionJson: session,
-      featureSpec: features,
-      outcome: outcome,
-    ),
+    clientFactory: (connection, _, _) =>
+        _MenuClient(
+            connection,
+            sessionJson: session,
+            featureSpec: features,
+            outcome: outcome,
+            pinOutcome: pinOutcome,
+          )
+          ..identity = Access.fromJson({
+            ...approvedAccess().json,
+            'device': {...approvedAccess().device!.json, 'organize': organize},
+          }),
   );
   await host.connect('https://synthetic.example.test');
   final router = GoRouter(
@@ -136,6 +155,95 @@ Future<void> _openMenu(WidgetTester tester) async {
 
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
+
+  testWidgets('pinning follows the host on an agent without other actions', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      session: {
+        ..._session(agent: 'deepseek-harness'),
+        'pinned': false,
+        'pinningAvailable': true,
+      },
+      features: {},
+      organize: true,
+    );
+    final client = host.client! as _MenuClient;
+    const pinKey = ValueKey('session-menu-pin');
+    await _openMenu(tester);
+    expect(find.byKey(const ValueKey('session-menu-rename')), findsNothing);
+    expect(find.text(en.pinSession), findsOneWidget);
+    await tester.tap(find.byKey(pinKey));
+    await tester.pumpAndSettle();
+    expect(client.pinCalls, [('S1', true)]);
+    expect(
+      tester.widget<SessionRow>(find.byType(SessionRow)).pinnedLabel,
+      en.pinnedSession,
+    );
+    await _openMenu(tester);
+    expect(find.text(en.unpinSession), findsOneWidget);
+    await tester.tap(find.byKey(pinKey));
+    await tester.pumpAndSettle();
+    expect(client.pinCalls, [('S1', true), ('S1', false)]);
+    expect(
+      tester.widget<SessionRow>(find.byType(SessionRow)).pinnedLabel,
+      isNull,
+    );
+  });
+
+  testWidgets('pin remains disabled when the host omits its availability', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      session: _session(),
+      features: {},
+      organize: true,
+    );
+    await _openMenu(tester);
+    final pin = find.byKey(const ValueKey('session-menu-pin'));
+    expect(tester.widget<InkWell>(pin).onTap, isNull);
+    expect((host.client! as _MenuClient).pinCalls, isEmpty);
+  });
+
+  testWidgets('pin remains disabled when organize was not granted', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      session: {..._session(), 'pinningAvailable': true},
+      features: {},
+    );
+    await _openMenu(tester);
+    final pin = find.byKey(const ValueKey('session-menu-pin'));
+    expect(tester.widget<InkWell>(pin).onTap, isNull);
+  });
+
+  testWidgets('an uncertain pin stays as last reported without replay', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      session: {..._session(), 'pinned': false, 'pinningAvailable': true},
+      features: {},
+      organize: true,
+      pinOutcome: const ApiException(
+        'outcome_unknown',
+        controlOutcome: 'unknown',
+      ),
+    );
+    final client = host.client! as _MenuClient;
+    await _openMenu(tester);
+    await tester.tap(find.byKey(const ValueKey('session-menu-pin')));
+    await tester.pumpAndSettle();
+    expect(client.pinCalls, [('S1', true)]);
+    expect(
+      tester.widget<SessionRow>(find.byType(SessionRow)).pinnedLabel,
+      isNull,
+    );
+    expect(find.text(en.uncertain), findsOneWidget);
+  });
 
   testWidgets('a blocked delete stays visible and disabled', (tester) async {
     await _mount(

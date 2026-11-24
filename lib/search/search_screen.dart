@@ -73,6 +73,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   /// The text of the last full-text search, null before the first.
   String? searched;
   Timer? _debounce;
+  late int _hostGeneration;
 
   bool get _fullText => scope == _Scope.fullText;
 
@@ -80,6 +81,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _hostGeneration = widget.host.generation;
     widget.host.addListener(_hostChanged);
     query.text = widget.initialQuery?.trim() ?? '';
     // A page bound to one computer keeps its controller, which reports the
@@ -148,6 +150,15 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
 
   void _hostChanged() {
     if (!mounted) return;
+    if (!widget.fullTextOnly) {
+      if (widget.host.generation != _hostGeneration) {
+        _hostGeneration = widget.host.generation;
+        filters = const HistoryFilters();
+        searched = null;
+        _debounce?.cancel();
+      }
+      if (!_historyAllowed) scope = _Scope.titles;
+    }
     if ((history != null && !_historyAllowed) ||
         (!widget.fullTextOnly &&
             _fullText &&
@@ -186,6 +197,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
         text.isEmpty) {
       return;
     }
+    if (more && searched != text) return;
     if (!more) setState(() => searched = text);
     model.search(filters.query(query.text), more: more);
   }
@@ -199,7 +211,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   }
 
   void _scopeChanged(_Scope value) {
-    if (value == scope) return;
+    if (value == scope || value == _Scope.fullText && !_historyAllowed) return;
     setState(() => scope = value);
     if (value == _Scope.fullText) {
       if (history == null || !history!.current) {
@@ -223,6 +235,11 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
 
   List<String> get _agents =>
       (widget.host.catalog?.sessions ?? const <SessionSummary>[])
+          .where(
+            (item) =>
+                isSessionVisible(item) &&
+                !widget.host.isSessionExcluded(item.id),
+          )
           .map((v) => v.agent)
           .toSet()
           .toList()
@@ -234,20 +251,30 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
       ? !_historyAllowed || history == null || !history!.current
       : !widget.host.hasCatalogSnapshot;
 
-  Future<void> _openFilters() => showHistoryFilters(
-    context,
-    value: filters,
-    workspaces: _workspaces,
-    agents: _agents,
-    kinds: _fullText,
-    onChanged: _filtersChanged,
-    changes: Listenable.merge([widget.host, ?history]),
-    available: () => mounted && !_unavailable,
-  );
+  Future<void> _openFilters() {
+    final generation = widget.host.generation;
+    return showHistoryFilters(
+      context,
+      value: filters,
+      workspaces: _workspaces,
+      agents: _agents,
+      kinds: _fullText,
+      onChanged: _filtersChanged,
+      changes: Listenable.merge([widget.host, ?history]),
+      available: () =>
+          mounted && !_unavailable && generation == widget.host.generation,
+    );
+  }
 
   Future<void> _openHit(int index) async {
     final model = history;
-    if (!_historyAllowed || model == null || !model.current || model.busy) {
+    if (!_historyAllowed ||
+        model == null ||
+        !model.current ||
+        model.busy ||
+        searched != query.text.trim() ||
+        index < 0 ||
+        index >= model.hits.length) {
       return;
     }
     final reference = await Navigator.push<HistoryReference>(
@@ -304,6 +331,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                             : s.historySearch)
                       : null,
                   scope: scope,
+                  fullTextAvailable: _historyAllowed,
                   onScopeChanged: _scopeChanged,
                   filters: filters.count(kinds: _fullText),
                   onFilters: _openFilters,
@@ -349,7 +377,10 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     if (text.isEmpty) return const [];
     final lower = text.toLowerCase();
     return (widget.host.catalog?.sessions ?? const <SessionSummary>[])
-        .where(isSessionVisible)
+        .where(
+          (item) =>
+              isSessionVisible(item) && !widget.host.isSessionExcluded(item.id),
+        )
         .where(filters.includes)
         .where((v) => v.title.toLowerCase().contains(lower))
         .toList()
@@ -450,30 +481,15 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     }
     final model = history;
     if (!_historyAllowed || model == null) {
-      return ListView(
-        padding: padding,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              widget.host.catalogIsStale
-                  ? s.computerConnectionUnavailable
-                  : s.fullTextUnavailable,
-              key: const ValueKey('search-full-text-unavailable'),
-              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-            ),
-          ),
-          ...?sessions,
-        ],
-      );
+      return ListView(padding: padding, children: sessions ?? const []);
     }
     final status = model.status;
     final error = model.error;
-    final hits = searched == null || text.isEmpty
+    final hits = searched != text || text.isEmpty
         ? const <HistorySearchHit>[]
         : model.hits;
     final noResults =
-        searched != null &&
+        searched == text &&
         text.isNotEmpty &&
         !model.busy &&
         error == null &&
@@ -583,12 +599,14 @@ class _SearchHeader extends StatelessWidget {
   const _SearchHeader({
     required this.title,
     required this.scope,
+    required this.fullTextAvailable,
     required this.onScopeChanged,
     required this.filters,
     required this.onFilters,
   });
   final String? title;
   final _Scope scope;
+  final bool fullTextAvailable;
   final ValueChanged<_Scope> onScopeChanged;
   final int filters;
   final VoidCallback onFilters;
@@ -605,6 +623,29 @@ class _SearchHeader extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: AppText.sectionTitle.copyWith(color: colors.textPrimary),
             ),
+          )
+        : !fullTextAvailable
+        ? Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  selected: true,
+                  child: LiquidGlassButton(
+                    label: s.searchTitles,
+                    prominent: true,
+                    onPressed: () => onScopeChanged(_Scope.titles),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: LiquidGlassButton(
+                  key: const ValueKey('search-full-text-disabled'),
+                  id: 'search-full-text-disabled',
+                  label: s.searchFullText,
+                ),
+              ),
+            ],
           )
         : LiquidGlassSegmentedControl<_Scope>(
             key: const ValueKey('search-scope'),

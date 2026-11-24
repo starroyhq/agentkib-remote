@@ -187,7 +187,11 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
     for (final session
         in history.host.catalog?.sessions ?? const <SessionSummary>[]) {
       if (session.id == value.location.sessionId) {
-        return session.readable && isSessionVisible(session) ? session : null;
+        return session.readable &&
+                isSessionVisible(session) &&
+                !history.host.isSessionExcluded(session.id)
+            ? session
+            : null;
       }
     }
     return null;
@@ -208,7 +212,17 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
     if (!history.current || index >= hits.length) {
       return Scaffold(
         appBar: appNavigationBar(context, title: s.historySearch),
-        body: const HostChangedState(),
+        body: !history.current
+            ? const HostChangedState()
+            : EmptyState(
+                icon: Icons.search_off,
+                title: s.invalidReference,
+                action: LiquidGlassButton(
+                  id: 'record-close-expired',
+                  label: s.close,
+                  onPressed: () => Navigator.maybePop(context),
+                ),
+              ),
       );
     }
     final hit = hits[index], value = record;
@@ -260,7 +274,9 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
               ),
             Expanded(
               child: value == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? history.busy
+                        ? const Center(child: CircularProgressIndicator())
+                        : const SizedBox.shrink()
                   : _RecordBody(
                       record: value,
                       content: content,

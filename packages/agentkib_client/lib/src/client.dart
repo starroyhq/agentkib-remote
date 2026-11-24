@@ -1464,6 +1464,25 @@ class AgentKibClient {
   Future<ConversationCatalog> catalog() async =>
       ConversationCatalog.fromJson(await _object('catalog'));
 
+  /// Changes the host's pin state for a session in the paired workspace.
+  Future<bool> setSessionPinned(String sessionId, bool pinned) async {
+    if (_access?.approved != true || _access?.device?.organize != true) {
+      throw const ApiException(
+        'permission_denied',
+        statusCode: 403,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    final result = await _object(
+      'session-pin',
+      body: {'sessionId': sessionId, 'pinned': pinned},
+    );
+    if (result['pinned'] != pinned) {
+      throw const ApiException('outcome_unknown', controlOutcome: 'unknown');
+    }
+    return pinned;
+  }
+
   /// Read the optional, device-scoped task projection without loading the
   /// ordinary catalog. Older hosts are not asked to produce this projection.
   Future<TaskSummary?> taskSummary({CancellationToken? cancellation}) async {
@@ -2146,13 +2165,18 @@ class AgentKibClient {
     'sessionId': sessionId,
     if (_agent(agent) != 'codex') 'agent': agent,
   };
-  Future<ManagedOptions> managedOptions({String agent = 'codex'}) async =>
-      ManagedOptions.fromJson(
-        await _object(
-          'managed/options',
-          query: {if (_agent(agent) != 'codex') 'agent': agent},
-        ),
-      );
+  Future<ManagedOptions> managedOptions({
+    String agent = 'codex',
+    String? workspaceId,
+  }) async => ManagedOptions.fromJson(
+    await _object(
+      'managed/options',
+      query: {
+        if (_agent(agent) != 'codex') 'agent': agent,
+        'workspaceId': ?workspaceId,
+      },
+    ),
+  );
   Future<ManagedInspection> managedInspect(
     String sessionId, {
     String agent = 'codex',
@@ -2327,6 +2351,7 @@ class AgentKibClient {
     String? model,
     String? effort,
     String? permissionMode,
+    String? policyId,
     String? agentPreset,
     // Devin starts a session with its first message, so the create carries it.
     String? prompt,
@@ -2382,6 +2407,7 @@ class AgentKibClient {
       'model': ?model,
       'effort': ?effort,
       'permissionMode': ?permissionMode,
+      'policyId': ?policyId,
       'agentPreset': ?agentPreset,
       'prompt': ?prompt,
       'expectedRevision': ?expectedRevision,

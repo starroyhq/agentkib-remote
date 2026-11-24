@@ -17,6 +17,7 @@ class SettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.destructive = false,
+    this.disabled = false,
     this.chevron,
   });
 
@@ -31,6 +32,7 @@ class SettingsRow extends StatelessWidget {
   }) : value = null,
        onTap = null,
        destructive = false,
+       disabled = false,
        chevron = false,
        trailing = LiquidGlassSwitch(
          value: selected,
@@ -51,6 +53,7 @@ class SettingsRow extends StatelessWidget {
 
   /// Colours the label as a risk, for actions such as signing out.
   final bool destructive;
+  final bool disabled;
 
   /// Shows the chevron of a row that opens another page. By default a row
   /// with [onTap], no [trailing] control and not [destructive] has one; pass
@@ -63,17 +66,18 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final foreground = disabled
+        ? colors.textTertiary
+        : destructive
+        ? colors.failed.main
+        : colors.textPrimary;
     final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
             if (icon != null) ...[
-              Icon(
-                icon,
-                size: AppIconSize.small,
-                color: destructive ? colors.failed.main : colors.textPrimary,
-              ),
+              Icon(icon, size: AppIconSize.small, color: foreground),
               const SizedBox(width: 12),
             ],
             Expanded(
@@ -84,9 +88,7 @@ class SettingsRow extends StatelessWidget {
                     label,
                     style: AppText.rowTitle.copyWith(
                       fontWeight: FontWeight.w400,
-                      color: destructive
-                          ? colors.failed.main
-                          : colors.textPrimary,
+                      color: foreground,
                     ),
                   ),
                   if (subtitle != null)
@@ -140,6 +142,9 @@ class SettingsRow extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 48),
       child: row,
     );
+    if (disabled) {
+      return Semantics(button: true, enabled: false, child: body);
+    }
     if (onTap == null) return body;
     return MergeSemantics(
       child: Semantics(

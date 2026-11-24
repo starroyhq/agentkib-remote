@@ -127,7 +127,12 @@ void main() {
   testWidgets('an archived waiting session shows no status', (tester) async {
     await _mount(tester, _session(pending: true, archived: true));
     // 归档分段下仍可见，但不渲染等待状态。
-    await tester.tap(find.byKey(const ValueKey('catalog-archive')));
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('catalog-archive')),
+        matching: find.text('Archived'),
+      ),
+    );
     await tester.pumpAndSettle();
     final row = tester.widget<SessionRow>(
       find.byKey(const ValueKey('session:S1')),

@@ -8,7 +8,7 @@ import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/popover_menu.dart';
 
-/// 可受管的 agent（与 conversation_controls 的口径一致）：只有它们才给出会话行菜单。
+/// Agents whose older management route offers rename, archive and delete.
 const _managedAgents = ['codex', 'claude-code'];
 
 /// 工作树指示的无障碍/悬浮文案：状态一律用文字写明，不靠颜色传达。移植自 TS
@@ -57,10 +57,19 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   SessionSummary get session => widget.session;
   HostRepository get host => widget.host;
   bool get _isClaude => session.agent == 'claude-code';
+  bool get _canManage => _managedAgents.contains(session.agent);
+
+  bool _canPin(AgentKibClient client) =>
+      client.supportsControl &&
+      host.access?.approved == true &&
+      host.access?.device?.organize == true &&
+      !host.catalogIsStale &&
+      !host.catalogIsCached &&
+      host.routeState != ConnectionRouteState.recovering &&
+      session.pinningAvailable == true;
 
   @override
   Widget build(BuildContext context) {
-    if (!_managedAgents.contains(session.agent)) return const SizedBox.shrink();
     final s = context.strings, colors = AppColors.of(context);
     return Semantics(
       button: true,
@@ -82,12 +91,25 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     final s = context.strings;
     final client = host.client;
     if (client == null) return;
+    final generation = host.generation;
+    final bootId = host.access?.bootId;
+    final deviceId = host.access?.device?.id;
+    final original = session;
+    bool current() =>
+        mounted &&
+        host.generation == generation &&
+        host.access?.bootId == bootId &&
+        host.access?.device?.id == deviceId &&
+        identical(host.client, client) &&
+        session.id == original.id &&
+        session.workspaceId == original.workspaceId &&
+        session.agent == original.agent;
     final supportsControl = client.supportsControl;
     final experimental = host.access?.experimentalEnabled == true;
     // access 级门控：没有远程控制或未开启实验功能时所有项禁用。
     final readOnly = !supportsControl || !experimental;
     var features = const <String, FeatureAvailability>{};
-    if (!readOnly) {
+    if (!readOnly && _canManage) {
       try {
         features = await client.sessionManagementFeatures(
           session.id,
@@ -98,7 +120,7 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
         features = const {};
       }
     }
-    if (!mounted) return;
+    if (!mounted || !current()) return;
 
     bool enabled(String action) =>
         !readOnly && features[action]?.available == true;
@@ -106,14 +128,23 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     final archiveAction = session.archived ? 'unarchive' : 'archive';
     final hasArchive =
         features['archive'] != null || features['unarchive'] != null;
+    final wasPinned = session.pinned == true;
     final manage = <PopoverMenuItem<String>>[
       PopoverMenuItem(
-        value: 'rename',
-        id: 'session-menu-rename',
-        label: s.rename,
-        icon: Icons.edit_outlined,
-        enabled: enabled('rename'),
+        value: 'pin',
+        id: 'session-menu-pin',
+        label: wasPinned ? s.unpinSession : s.pinSession,
+        icon: wasPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        enabled: _canPin(client),
       ),
+      if (_canManage)
+        PopoverMenuItem(
+          value: 'rename',
+          id: 'session-menu-rename',
+          label: s.rename,
+          icon: Icons.edit_outlined,
+          enabled: enabled('rename'),
+        ),
       if (hasArchive)
         PopoverMenuItem(
           value: archiveAction,
@@ -142,14 +173,53 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
       semanticLabel: s.sessionMenu,
       sections: [manage, destructive],
     );
-    if (choice == null || !mounted) return;
+    if (choice == null || !current()) return;
     switch (choice) {
+      case 'pin':
+        if (_canPin(client) && wasPinned == (session.pinned == true)) {
+          await _togglePin(client, session.id, !wasPinned, current);
+        }
       case 'rename':
         await _rename();
       case 'delete':
         await _delete();
       default:
         await _toggleArchive(choice);
+    }
+  }
+
+  Future<void> _togglePin(
+    AgentKibClient client,
+    String sessionId,
+    bool pinned,
+    bool Function() current,
+  ) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final s = context.strings;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      try {
+        await client.setSessionPinned(sessionId, pinned);
+      } on ApiException catch (error) {
+        if (!current()) return;
+        final message = switch (error.code) {
+          'session_pin_busy' ||
+          'session_pin_unavailable' => s.operationUnavailable,
+          _ when error.outcomeUnknown => s.uncertain,
+          _ => s.errorText(error),
+        };
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      }
+      // Re-read the host after a confirmed change or an uncertain outcome.
+      // A read never resends the pin request.
+      if (current()) await host.refresh();
+    } catch (error) {
+      if (current()) {
+        messenger.showSnackBar(SnackBar(content: Text(s.errorText(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 

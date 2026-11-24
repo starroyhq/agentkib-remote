@@ -13,6 +13,7 @@ import '../ui/group.dart';
 import '../ui/queue_item_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
+import '../ui/verify_card.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 
@@ -82,11 +83,86 @@ class _QueueSheetState extends State<_QueueSheet> {
     if (!mounted) return;
     setState(() {
       _adding = false;
-      if (result != null) {
+      if (result?.accepted == true) {
         _draft.clear();
         _draftRevision = null;
       }
     });
+  }
+
+  Widget _itemRow(
+    BuildContext context,
+    SessionQueue queue,
+    QueueItem item,
+    int index,
+    bool Function(String) can,
+  ) {
+    final s = context.strings;
+    final order = can('queue-reorder')
+        ? controls.moveUpOrder(queue, item.id)
+        : const <String>[];
+    final itemParameters = {'queuedSubmissionId': item.id};
+    return QueueItemRow(
+      key: ValueKey('queue-item-${item.id}'),
+      position: index + 1,
+      text: item.text.isNotEmpty || !item.containsAttachments
+          ? item.text
+          : s.permAttachments,
+      status: switch (item.status) {
+        'claimed' => s.running,
+        'dispatched' || 'unknown' => s.statusVerify,
+        _ => s.advancedStatus(item.status),
+      },
+      attachmentNote: item.containsAttachments ? s.queueAttachments : null,
+      editLabel: s.edit,
+      moveUpLabel: s.moveUp,
+      removeLabel: s.remove,
+      steerLabel: controls.queueOffers('steer') ? s.steer : null,
+      onSteer: can('queue-steer') && controls.queueItemAllows(item, 'steer')
+          ? () => controls.runQueue(
+              context,
+              queue,
+              'queue-steer',
+              parameters: itemParameters,
+            )
+          : null,
+      onEdit: can('queue-update') && controls.queueItemAllows(item, 'update')
+          ? () => controls.textAction(
+              context,
+              'queue-update',
+              s.edit,
+              initial: item.text,
+              item: item,
+            )
+          : null,
+      onMoveUp: order.isNotEmpty
+          ? () => controls.runQueue(
+              context,
+              queue,
+              'queue-reorder',
+              parameters: {'queuedSubmissionIds': order},
+            )
+          : null,
+      onRemove: can('queue-delete') && controls.queueItemAllows(item, 'delete')
+          ? () async {
+              if (await confirmAction(
+                    context,
+                    s.remove,
+                    s.deleteQueueHint,
+                    destructive: true,
+                    confirmLabel: s.remove,
+                  ) &&
+                  context.mounted) {
+                await controls.runQueue(
+                  context,
+                  queue,
+                  'queue-delete',
+                  parameters: itemParameters,
+                );
+              }
+            }
+          : null,
+    );
   }
 
   @override
@@ -95,43 +171,39 @@ class _QueueSheetState extends State<_QueueSheet> {
     builder: (context, _) {
       final s = context.strings, colors = AppColors.of(context);
       final c = controls.c, q = controls.queue;
-      final revision = controls.queueRevision, fresh = controls.queueFresh;
-      final pending = controls.pendingQueue;
-      final claude = c.session.agent == 'claude-code';
-      final toggle = q != null && (q.paused || q.requiresResume)
-          ? 'queue-resume'
-          : 'queue-pause';
+      final fresh = controls.queueFresh;
+      final paused = q?.paused == true || q?.requiresResume == true;
+      final toggle = paused ? 'resume' : 'pause';
       bool can(String action) =>
-          fresh && controls.allowed(action, revision: revision);
+          fresh && controls.allowed(action, revision: controls.queueRevision);
+      final items = q?.items ?? const <QueueItem>[];
+      final canAdd = controls.allowed('queue-add');
+      final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
       Widget? control;
-      if (c.session.agent == 'codex' && q?.items.isNotEmpty == true) {
+      if (controls.queueOffers(toggle)) {
+        final id = 'queue-$toggle';
+        control = LiquidGlassButton(
+          key: ValueKey(id),
+          id: id,
+          icon: paused ? Icons.play_arrow : Icons.pause,
+          sfSymbol: paused ? 'play' : 'pause',
+          label: paused ? s.resume : s.pause,
+          onPressed: q != null && (paused || items.isNotEmpty) && can(id)
+              ? () => controls.runQueue(context, q, id)
+              : null,
+        );
+      } else if (controls.queueOffers('start') && items.isNotEmpty) {
         control = LiquidGlassButton(
           key: const ValueKey('queue-start'),
           id: 'queue-start',
           icon: Icons.play_arrow,
           sfSymbol: 'play',
           label: s.start,
-          onPressed: c.live?.status == 'idle' && can('queue-start')
-              ? () => controls.run(context, 'queue-start', revision: revision)
-              : null,
-        );
-      } else if (claude &&
-          q != null &&
-          (q.paused || q.requiresResume || q.items.isNotEmpty)) {
-        final resume = toggle == 'queue-resume';
-        control = LiquidGlassButton(
-          key: ValueKey(toggle),
-          id: toggle,
-          icon: resume ? Icons.play_arrow : Icons.pause,
-          sfSymbol: resume ? 'play' : 'pause',
-          label: resume ? s.resume : s.pause,
-          onPressed: can(toggle)
-              ? () => controls.run(context, toggle, revision: revision)
+          onPressed: q != null && c.live?.status == 'idle' && can('queue-start')
+              ? () => controls.runQueue(context, q, 'queue-start')
               : null,
         );
       }
-      final items = q?.items ?? const <QueueItem>[];
-      final canAdd = controls.allowed('queue-add');
       return AppSheetPage(
         actions: [
           LiquidGlassAction(
@@ -167,7 +239,20 @@ class _QueueSheetState extends State<_QueueSheet> {
           else ...[
             if (controls.error != null)
               ErrorNotice(controls.error!, retry: controls.load),
-            if (q?.requiresResume == true || q?.paused == true)
+            if (verifying)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: VerifyCard(
+                  key: const ValueKey('queue-verify'),
+                  onVerify: c.acting
+                      ? null
+                      : () async {
+                          await perform(context, c.reconcile);
+                          if (context.mounted) await controls.load();
+                        },
+                ),
+              ),
+            if (paused)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: InlineNotice(
@@ -177,7 +262,10 @@ class _QueueSheetState extends State<_QueueSheet> {
                   text: q!.requiresResume ? s.queueRecovery : s.queuePaused,
                 ),
               ),
-            if (q != null && !fresh)
+            if (q != null &&
+                !fresh &&
+                !controls.loading &&
+                controls.error == null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: InlineNotice(
@@ -205,85 +293,7 @@ class _QueueSheetState extends State<_QueueSheet> {
                   separatorIndent: 14,
                   children: [
                     for (final (index, item) in items.indexed)
-                      QueueItemRow(
-                        key: ValueKey('queue-item-${item.id}'),
-                        position: index + 1,
-                        text: item.text,
-                        status: s.advancedStatus(item.status),
-                        attachmentNote:
-                            item.hasAttachments || item.attachmentIds.isNotEmpty
-                            ? s.queueAttachments
-                            : null,
-                        editLabel: s.edit,
-                        moveUpLabel: s.moveUp,
-                        removeLabel: s.remove,
-                        // Hosts that can move a waiting message into the
-                        // running turn say so; the others show no button.
-                        steerLabel: controls.has('queue-steer')
-                            ? s.steer
-                            : null,
-                        onSteer:
-                            controls.pendingItem(item) && can('queue-steer')
-                            ? () => controls.run(
-                                context,
-                                'queue-steer',
-                                revision: revision,
-                                parameters: {'queuedSubmissionId': item.id},
-                              )
-                            : null,
-                        onEdit:
-                            controls.pendingItem(item) &&
-                                !item.hasAttachments &&
-                                item.attachmentIds.isEmpty &&
-                                can('queue-update')
-                            ? () => controls.textAction(
-                                context,
-                                'queue-update',
-                                s.edit,
-                                initial: item.text,
-                                item: item,
-                              )
-                            : null,
-                        onMoveUp:
-                            pending.indexWhere((v) => v.id == item.id) > 0 &&
-                                can('queue-reorder')
-                            ? () {
-                                final ids = pending.map((v) => v.id).toList(),
-                                    index = pending.indexWhere(
-                                      (v) => v.id == item.id,
-                                    );
-                                final previous = ids[index - 1];
-                                ids[index - 1] = ids[index];
-                                ids[index] = previous;
-                                controls.run(
-                                  context,
-                                  'queue-reorder',
-                                  revision: revision,
-                                  parameters: {'queuedSubmissionIds': ids},
-                                );
-                              }
-                            : null,
-                        onRemove:
-                            controls.pendingItem(item) && can('queue-delete')
-                            ? () async {
-                                if (await confirmAction(
-                                      context,
-                                      s.remove,
-                                      s.deleteQueueHint,
-                                      destructive: true,
-                                      confirmLabel: s.remove,
-                                    ) &&
-                                    context.mounted) {
-                                  await controls.run(
-                                    context,
-                                    'queue-delete',
-                                    revision: revision,
-                                    parameters: {'queuedSubmissionId': item.id},
-                                  );
-                                }
-                              }
-                            : null,
-                      ),
+                      _itemRow(context, q!, item, index, can),
                   ],
                 ),
               ),

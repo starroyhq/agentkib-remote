@@ -40,6 +40,8 @@ class ChatComposer extends StatefulWidget {
     this.onAdd,
     this.model,
     this.onModel,
+    this.permission,
+    this.onPermission,
     this.onStop,
     this.showStop = false,
     this.onSend,
@@ -64,6 +66,8 @@ class ChatComposer extends StatefulWidget {
   /// The model and effort of the conversation, null when it has none.
   final String? model;
   final VoidCallback? onModel;
+  final String? permission;
+  final VoidCallback? onPermission;
   final VoidCallback? onStop;
 
   /// Shows stop in the place of send: the agent is running and there is
@@ -264,22 +268,46 @@ class _ChatComposerState extends State<ChatComposer> {
                         onPressed: composer.enabled ? composer.onPlanOff : null,
                       ),
                     ],
-                    // The capsule may use all the free width and shrinks to its
-                    // label; stop and send keep their place at the end.
-                    if (_expanded && composer.model != null) ...[
-                      const SizedBox(width: 8),
+                    if (_expanded &&
+                        (composer.model != null || composer.permission != null))
                       Expanded(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: _ModelCapsule(
-                            label: composer.model!,
-                            onPressed: composer.enabled
-                                ? composer.onModel
-                                : null,
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8),
+                          child: Row(
+                            children: [
+                              if (composer.permission case final permission?)
+                                Flexible(
+                                  child: _ModelCapsule(
+                                    label: permission,
+                                    controlKey: const ValueKey(
+                                      'composer-permission',
+                                    ),
+                                    icon: Icons.shield_outlined,
+                                    onPressed: composer.enabled
+                                        ? composer.onPermission
+                                        : null,
+                                  ),
+                                ),
+                              if (composer.permission != null &&
+                                  composer.model != null)
+                                const SizedBox(width: 6),
+                              if (composer.model case final model?)
+                                Flexible(
+                                  child: _ModelCapsule(
+                                    label: model,
+                                    controlKey: const ValueKey(
+                                      'composer-model',
+                                    ),
+                                    onPressed: composer.enabled
+                                        ? composer.onModel
+                                        : null,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                      ),
-                    ] else
+                      )
+                    else
                       const Spacer(),
                     const SizedBox(width: 8),
                     if (composer.showStop)
@@ -378,8 +406,15 @@ class _ChatComposerState extends State<ChatComposer> {
 
 /// The current model and effort; opens the conversation settings.
 class _ModelCapsule extends StatelessWidget {
-  const _ModelCapsule({required this.label, this.onPressed});
+  const _ModelCapsule({
+    required this.label,
+    required this.controlKey,
+    this.icon,
+    this.onPressed,
+  });
   final String label;
+  final Key controlKey;
+  final IconData? icon;
   final VoidCallback? onPressed;
 
   @override
@@ -391,7 +426,7 @@ class _ModelCapsule extends StatelessWidget {
       shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        key: const ValueKey('composer-model'),
+        key: controlKey,
         onTap: onPressed,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
@@ -400,6 +435,10 @@ class _ModelCapsule extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (icon != null) ...[
+                  Icon(icon, size: AppIconSize.tiny, color: color),
+                  const SizedBox(width: 4),
+                ],
                 Flexible(
                   child: Text(
                     label,
@@ -411,8 +450,10 @@ class _ModelCapsule extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 4),
-                Icon(Icons.expand_more, size: AppIconSize.tiny, color: color),
+                if (icon == null) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_more, size: AppIconSize.tiny, color: color),
+                ],
               ],
             ),
           ),

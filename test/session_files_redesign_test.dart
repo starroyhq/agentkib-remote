@@ -320,6 +320,31 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('a projected tool without legacy text can be copied', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        ConversationItem.fromJson({
+          'id': 'structured',
+          'kind': 'tool-summary',
+          'content': '',
+          'tool': {
+            'kind': 'execute',
+            'content': [
+              {
+                'type': 'terminal',
+                'command': 'flutter test',
+                'output': 'Passed',
+              },
+            ],
+          },
+        }),
+      );
+      expect(find.byKey(const ValueKey('details-tool')), findsOneWidget);
+      expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
+    });
+
     testWidgets('missing output is said, not drawn as an empty box', (
       tester,
     ) async {

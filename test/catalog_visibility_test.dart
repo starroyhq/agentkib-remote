@@ -100,13 +100,53 @@ Future<void> _segment(WidgetTester tester, String label) async {
     matching: find.text('Archived'),
   );
   expect(title, label == 'Archived' ? findsNothing : findsOneWidget);
-  await tester.tap(find.byKey(const ValueKey('catalog-archive')));
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(const ValueKey('catalog-archive')),
+      matching: find.text(label),
+    ),
+  );
   await tester.pumpAndSettle();
   expect(title, label == 'Archived' ? findsOneWidget : findsNothing);
 }
 
 void main() {
   final onboarding = lookupAppLocalizations(const Locale('en'));
+
+  testWidgets('a pin changes row order without changing workspace recency', (
+    tester,
+  ) async {
+    await _mount(tester, [
+      {..._session('Other workspace'), 'updated_at': '2026-11-24T08:08:00Z'},
+      {
+        ..._session('Recent row', workspace: 'internal'),
+        'updated_at': '2026-11-24T08:10:00Z',
+      },
+      {
+        ..._session('Older pinned row', workspace: 'internal'),
+        'updated_at': '2026-11-24T08:01:00Z',
+        'pinned': true,
+        'pinningAvailable': true,
+      },
+      {
+        ..._session('Newest pinned row', workspace: 'internal'),
+        'updated_at': '2026-11-24T08:02:00Z',
+        'pinned': true,
+        'pinningAvailable': true,
+      },
+    ]);
+    expect(
+      tester
+          .widgetList<SessionRow>(find.byType(SessionRow))
+          .map((row) => row.title),
+      [
+        'Newest pinned row',
+        'Older pinned row',
+        'Recent row',
+        'Other workspace',
+      ],
+    );
+  });
 
   testWidgets('internal sessions do not create rows, groups or agent filters', (
     tester,

@@ -588,6 +588,11 @@ void main() {
     'adjacent actions share one glass capsule and retain real navigation and attachment actions',
     (tester) async {
       client.composerFeatures = true;
+      client.identity = Access.fromJson({
+        ...client.identity!.json,
+        'device': {...client.identity!.device!.json, 'advancedControl': true},
+      });
+      host.synchronizeAccess();
       await chat(tester);
       final header = find.byKey(const ValueKey('conversation-actions'));
       expect(
@@ -639,18 +644,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ResourcePicker), findsNothing);
       expect(picker.controller.resourceIds, ['resource-one']);
-      // The queue length for the "More" menu is read once with the page.
-      expect(client.queueReads, 1);
+      // The menu has a current count after initial load and the stream baseline.
+      expect(client.queueReads, 2);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
       for (final label in [
         'Conversation settings',
-        'Goal',
         'Queue',
         'Rename',
         'Archive',
         'Fork conversation',
-        'Conversation controls',
+        'Details',
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
       }
@@ -659,7 +663,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('menu-controls')));
       await tester.pumpAndSettle();
       expect(find.byType(AdvancedScreen), findsOneWidget);
-      expect(client.queueReads, 2);
+      expect(client.queueReads, 3);
       expect(tester.takeException(), isNull);
     },
   );

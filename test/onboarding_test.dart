@@ -543,7 +543,12 @@ void main() {
       await host.connect('https://synthetic.example.test');
       await _mount(tester, host, location: '/sessions');
       final o = lookupAppLocalizations(const Locale('en'));
-      await tester.tap(find.byKey(const ValueKey('catalog-archive')));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('catalog-archive')),
+          matching: find.text('Archived'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text(o.noFilterResults), findsOneWidget);
       // "Show all" opens the tab that has conversations.

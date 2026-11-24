@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/chrome.dart';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/core/providers.dart';
@@ -173,7 +174,11 @@ void main() {
         'historySearch': true,
       });
     await _mount(tester, host);
-    expect(find.byKey(const ValueKey('catalog-create')), findsNothing);
+    final create = tester
+        .widget<AppLargeTitle>(find.byType(AppLargeTitle))
+        .actions
+        .singleWhere((action) => action.id == 'catalog-create');
+    expect(create.onPressed, isNull);
     expect(find.byKey(const ValueKey('catalog-verify')), findsNothing);
     expect(
       tester
@@ -255,7 +260,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Cached conversation'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('search-full-text-unavailable')),
+        find.byKey(const ValueKey('search-full-text-disabled')),
         findsOneWidget,
       );
       expect(host.uiClient.historyReads, 0);

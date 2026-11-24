@@ -16,6 +16,7 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/fold_transition.dart';
+import '../ui/form_fields.dart' show InlineNotice;
 import '../ui/group.dart';
 import '../ui/pickers.dart';
 import '../ui/popover_menu.dart';
@@ -29,6 +30,7 @@ import 'catalog_folds.dart';
 import 'conversation_screen.dart' show ConversationLaunch;
 import 'delegation.dart';
 import 'photo_picking.dart';
+import 'policy_labels.dart';
 import 'session_activity.dart';
 import 'session_row_menu.dart';
 
@@ -111,39 +113,22 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 
-  /// The page title with its actions. [withArchive] adds the switch between
-  /// the conversations and the archived ones, beside creating one; the title
-  /// then says which of the two the list shows.
-  Widget _header(HostRepository host, {bool withArchive = false}) {
+  Widget _header(HostRepository host, {LiquidGlassAction? foldAll}) {
     final s = context.strings;
-    final archived = withArchive && archive == 'archived';
-    final canCreate =
-        _canUseComputer(host) &&
-        host.access?.experimentalEnabled == true &&
-        host.access?.device?.manage == true &&
-        host.client?.supportsControl == true;
     return AppLargeTitle(
-      archived ? s.archived : s.sessions,
+      archive == 'archived' ? s.archived : s.sessions,
       showSidebar: widget.sidebarPath == null,
       actions: [
-        if (withArchive)
-          LiquidGlassAction(
-            id: 'catalog-archive',
-            icon: archived ? Icons.archive : Icons.archive_outlined,
-            sfSymbol: archived ? 'archivebox.fill' : 'archivebox',
-            label: archived ? s.showActive : s.showArchived,
-            onPressed: () =>
-                setState(() => archive = archived ? 'active' : 'archived'),
-          ),
-        if (canCreate)
+        ?foldAll,
+        if (host.current != null)
           LiquidGlassAction(
             id: 'catalog-create',
             icon: Icons.add,
             sfSymbol: 'plus',
             label: s.newSession,
-            onPressed: creating || host.pending.isNotEmpty || host.busy
-                ? null
-                : _create,
+            onPressed: !creating && canCreateConversation(host)
+                ? _create
+                : null,
           ),
       ],
     );
@@ -272,12 +257,28 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final computer = host.current?.address;
     bool unfolded(SessionGroup group) =>
         computer == null || !folds.isFolded(computer, group.id);
+    final anyOpen = groups.any(unfolded);
+    final foldAll = groups.isEmpty
+        ? null
+        : LiquidGlassAction(
+            id: 'catalog-fold-all',
+            icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
+            sfSymbol: anyOpen
+                ? 'rectangle.compress.vertical'
+                : 'rectangle.expand.vertical',
+            label: anyOpen ? s.collapseAll : s.expandAll,
+            onPressed: computer == null
+                ? null
+                : () => folds.setFoldedAll(computer, [
+                    for (final group in groups) group.id,
+                  ], anyOpen),
+          );
     return RefreshIndicator(
       onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(child: _header(host, withArchive: true)),
+          SliverToBoxAdapter(child: _header(host, foldAll: foldAll)),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
@@ -317,63 +318,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 else if (live)
                   ConnectionRouteLabel(host: host),
                 const SizedBox(height: 12),
-                Builder(
-                  builder: (context) {
-                    if (groups.isEmpty && agents.isEmpty) {
-                      return const SizedBox.shrink();
-                    }
-                    // Collapses every group while one is open, else expands
-                    // them all.
-                    final anyOpen = groups.any(unfolded);
-                    final foldAll = LiquidGlassButton(
-                      key: const ValueKey('catalog-fold-all'),
-                      id: 'catalog-fold-all',
-                      icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
-                      sfSymbol: anyOpen
-                          ? 'rectangle.compress.vertical'
-                          : 'rectangle.expand.vertical',
-                      label: anyOpen ? s.collapseAll : s.expandAll,
-                      onPressed: computer == null
-                          ? null
-                          : () => folds.setFoldedAll(computer, [
-                              for (final group in groups) group.id,
-                            ], anyOpen),
-                    );
-                    final menu = agents.isEmpty
-                        ? null
-                        : LiquidGlassMenuButton<String>(
-                            key: const ValueKey('catalog-agent'),
-                            label: agent.isEmpty
-                                ? s.allAgents
-                                : agentName(agent),
-                            icon: Icons.filter_list,
-                            sfSymbol: 'line.3.horizontal.decrease',
-                            semanticLabel: s.filterConversations,
-                            menuIndicator: true,
-                            onSelected: (value) =>
-                                setState(() => agent = value),
-                            items: [
-                              for (final name in ['', ...agents])
-                                LiquidGlassMenuItem<String>(
-                                  value: name,
-                                  label: name.isEmpty
-                                      ? s.allAgents
-                                      : agentName(name),
-                                  selected: agent == name,
-                                ),
-                            ],
-                          );
-                    // On one line when both fit, the menu at the end; with large
-                    // text or on a narrow screen the menu moves below.
-                    return Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: groups.isEmpty
-                          ? WrapAlignment.end
-                          : WrapAlignment.spaceBetween,
-                      children: [if (groups.isNotEmpty) foldAll, ?menu],
-                    );
-                  },
+                _CatalogFilters(
+                  archive: archive,
+                  onArchive: (value) => setState(() => archive = value),
+                  agent: agent,
+                  onAgent: (value) => setState(() => agent = value),
+                  agents: agents,
                 ),
               ],
             ),
@@ -460,6 +410,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                           // with what the inbox read live.
                           status: activities[item.id]?.status,
                           statusLabel: activities[item.id]?.label(s),
+                          pinnedLabel: item.pinned == true
+                              ? s.pinnedSession
+                              : null,
                           worktreeName: item.worktree?.name,
                           worktreeDeleted: item.worktree?.status == 'deleted',
                           worktreeLabel: item.worktree == null
@@ -493,6 +446,80 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   }
 }
 
+/// Workspace folding stays on the header; the active and archived scopes
+/// remain at the top of the directory alongside the Agent filter.
+class _CatalogFilters extends StatelessWidget {
+  const _CatalogFilters({
+    required this.archive,
+    required this.onArchive,
+    required this.agent,
+    required this.onAgent,
+    required this.agents,
+  });
+
+  final String archive, agent;
+  final ValueChanged<String> onArchive, onAgent;
+  final List<String> agents;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final scopes = LiquidGlassSegmentedControl<String>(
+      key: const ValueKey('catalog-archive'),
+      segments: [
+        LiquidGlassSegment(value: 'active', label: s.active),
+        LiquidGlassSegment(value: 'archived', label: s.archived),
+      ],
+      selected: archive,
+      onChanged: onArchive,
+    );
+    if (agents.isEmpty) return scopes;
+    final filter = LiquidGlassMenuButton<String>(
+      key: const ValueKey('catalog-agent'),
+      label: agent.isEmpty ? s.allAgents : agentName(agent),
+      icon: Icons.filter_list,
+      sfSymbol: 'line.3.horizontal.decrease',
+      semanticLabel: s.filterConversations,
+      menuIndicator: true,
+      onSelected: onAgent,
+      items: [
+        for (final name in ['', ...agents])
+          LiquidGlassMenuItem<String>(
+            value: name,
+            label: name.isEmpty ? s.allAgents : agentName(name),
+            selected: agent == name,
+          ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final roomy =
+            constraints.maxWidth >= 330 &&
+            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+        return roomy
+            ? Row(
+                children: [
+                  Expanded(child: scopes),
+                  const SizedBox(width: 8),
+                  filter,
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  scopes,
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: filter,
+                  ),
+                ],
+              );
+      },
+    );
+  }
+}
+
 class _NewConversation {
   const _NewConversation({
     required this.agent,
@@ -501,11 +528,14 @@ class _NewConversation {
     this.model,
     this.effort,
     this.permission,
+    this.policyId,
+    required this.withFirstMessage,
     this.preset,
     this.images = const [],
   });
   final String agent, workspace, message;
-  final String? model, effort, permission;
+  final String? model, effort, permission, policyId;
+  final bool withFirstMessage;
 
   /// Sent with [message] once the conversation exists.
   final List<XFile> images;
@@ -548,51 +578,68 @@ Future<void> createConversation(
       identical(client, host.client) &&
       host.access?.bootId == boot &&
       host.access?.device?.id == device;
-  final values = await showAppSheet<_NewConversation>(
+  final created = await showAppSheet<(_NewConversation, String)>(
     context,
     title: context.strings.newSession,
+    dismissible: false,
     builder: (_) => _CreateSheet(
       client: client,
       computer: host.current,
       host: host,
       initialAgent: agent,
       initialWorkspace: workspaceId,
+      create: (values) async {
+        if (!owns() || !canCreateConversation(host)) {
+          throw const ApiException('operation_unavailable');
+        }
+        final full = host.access?.device?.accessMode == 'full';
+        if (!full &&
+            _requiresFullAccess(
+              values.agent,
+              values.policyId,
+              values.permission,
+            )) {
+          throw const ApiException('permission_denied');
+        }
+        final result = await client.managedAction(
+          'create',
+          agent: values.agent,
+          workspaceId: values.workspace,
+          model: values.model,
+          effort: values.effort,
+          permissionMode: values.permission,
+          policyId: values.policyId,
+          agentPreset: values.preset,
+          prompt: values.withFirstMessage ? values.message.trim() : null,
+        );
+        if (!owns()) throw const ApiException('connection_closed');
+        if (!result.accepted || result.sessionId == null) {
+          throw const ApiException(
+            'outcome_unconfirmed',
+            controlOutcome: 'unknown',
+          );
+        }
+        if (values.agent != 'codex' &&
+            values.policyId != null &&
+            result.policyId != values.policyId) {
+          throw const ApiException('create-permission-unconfirmed');
+        }
+        return result.sessionId!;
+      },
     ),
   );
-  if (!context.mounted ||
-      values == null ||
-      !owns() ||
-      !canCreateConversation(host)) {
-    return;
-  }
+  if (!context.mounted || created == null || !owns()) return;
+  final (values, sessionId) = created;
   onCreating?.call(true);
   try {
-    final result = await perform(
-      context,
-      () => client.managedAction(
-        'create',
-        agent: values.agent,
-        workspaceId: values.workspace,
-        model: values.model,
-        effort: values.effort,
-        permissionMode: values.permission,
-        agentPreset: values.preset,
-        // Devin and Antigravity start a session with its first message; it is
-        // not sent again.
-        prompt: _promptAtCreate(values.agent) ? values.message.trim() : null,
-      ),
-    );
-    if (!context.mounted || !owns()) return;
     await perform(context, host.refresh);
-    if (!context.mounted || !owns() || result?.sessionId == null) {
-      return;
-    }
+    if (!context.mounted || !owns()) return;
     final session =
         host.catalog?.sessions
-            .where((session) => session.id == result!.sessionId)
+            .where((session) => session.id == sessionId)
             .firstOrNull ??
         SessionSummary.fromJson({
-          'id': result!.sessionId,
+          'id': sessionId,
           'workspace_id': values.workspace,
           'agent': values.agent,
           'title': context.strings.newSession,
@@ -601,9 +648,7 @@ Future<void> createConversation(
     final message = values.message.trim();
     context.push(
       '/conversation/${Uri.encodeComponent(session.id)}',
-      extra:
-          _promptAtCreate(values.agent) ||
-              message.isEmpty && values.images.isEmpty
+      extra: values.withFirstMessage || message.isEmpty && values.images.isEmpty
           ? session
           : ConversationLaunch(
               session,
@@ -626,9 +671,11 @@ class _CreateSheet extends StatefulWidget {
     required this.host,
     this.initialAgent,
     this.initialWorkspace,
+    required this.create,
   });
   final AgentKibClient client;
   final SavedHost? computer;
+  final Future<String> Function(_NewConversation) create;
   final String? initialAgent, initialWorkspace;
 
   /// Holds the options read last time, shown while they are read again.
@@ -640,6 +687,21 @@ class _CreateSheet extends StatefulWidget {
 /// Agents that start a session with its first message, sent once with it.
 bool _promptAtCreate(String agent) =>
     agent == 'devin' || agent == 'antigravity';
+
+bool _requiresFullAccess(String agent, String? policy, String? mode) =>
+    policy != null &&
+        (agent != 'codex' || policy != 'workspace-write-on-request') ||
+    agent == 'devin' && const {'smart', 'dangerous'}.contains(mode) ||
+    agent == 'antigravity' && mode == 'auto';
+
+const _permissionFailures = {
+  'create-permission-unconfirmed',
+  'dsh-create-permission-selection-unsupported',
+  'dsh-create-permission-not-applied',
+  'invalid-policy',
+  'unsupported_policy',
+  'unsupported_permission_mode',
+};
 
 class _CreateSheetState extends State<_CreateSheet> {
   static const _agents = [
@@ -668,17 +730,50 @@ class _CreateSheetState extends State<_CreateSheet> {
       : _agents.first;
   late String? workspace = widget.initialWorkspace;
   String? model, effort, permission, preset;
-  bool advanced = false;
+  bool advanced = false, submitting = false, outcomeUnknown = false;
+  Object? submitError;
   final message = TextEditingController();
-  final _options = <String, Future<ManagedOptions>>{};
+  final _options = <(String, String?), Future<ManagedOptions>>{};
 
-  Future<ManagedOptions> _load(String agent) => _options.putIfAbsent(
-    agent,
-    () => widget.client.managedOptions(agent: agent).then((value) {
-      widget.host.rememberManagedOptions(agent, value);
-      return value;
-    }),
-  );
+  Future<ManagedOptions> _load(String agent, [String? workspaceId]) =>
+      _options.putIfAbsent((agent, workspaceId), () async {
+        final value = await widget.client.managedOptions(
+          agent: agent,
+          workspaceId: workspaceId,
+        );
+        if (workspaceId == null &&
+            identical(widget.host.client, widget.client)) {
+          widget.host.rememberManagedOptions(agent, value);
+        }
+        return value;
+      });
+
+  Future<void> _submit(_NewConversation values) async {
+    if (submitting || outcomeUnknown) return;
+    setState(() {
+      submitting = true;
+      submitError = null;
+    });
+    try {
+      final id = await widget.create(values);
+      if (mounted) Navigator.pop(context, (values, id));
+    } catch (error) {
+      if (!mounted) return;
+      if (error case ApiException e) {
+        outcomeUnknown = e.outcomeUnknown;
+        if (_permissionFailures.contains(e.code)) {
+          _options.remove((values.agent, null));
+          _options.remove((values.agent, values.workspace));
+        }
+      }
+      setState(() => submitError = error);
+    } finally {
+      if (mounted) setState(() => submitting = false);
+      if (identical(widget.client, widget.host.client)) {
+        widget.host.refreshPending().ignore();
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -695,6 +790,7 @@ class _CreateSheetState extends State<_CreateSheet> {
 
   Future<void> _addImages(BuildContext anchor) async {
     final s = context.strings;
+    final selectedAgent = agent;
     final choice = await showPopoverMenu<String>(
       context,
       anchorContext: anchor,
@@ -716,7 +812,7 @@ class _CreateSheetState extends State<_CreateSheet> {
         ],
       ],
     );
-    if (!mounted || choice == null) return;
+    if (!mounted || selectedAgent != agent || choice == null) return;
     final picked = await perform(context, () async {
       final photos = await pickPhotos(
         ImagePicker(),
@@ -727,7 +823,12 @@ class _CreateSheetState extends State<_CreateSheet> {
         for (final photo in photos) (photo, await photoWasCompressed(photo)),
       ];
     });
-    if (!mounted || picked == null || picked.isEmpty) return;
+    if (!mounted ||
+        selectedAgent != agent ||
+        picked == null ||
+        picked.isEmpty) {
+      return;
+    }
     setState(() {
       for (final (photo, scaled) in picked.take(_maxImages - images.length)) {
         images.add(photo);
@@ -739,92 +840,183 @@ class _CreateSheetState extends State<_CreateSheet> {
   void _choose(String value) => setState(() {
     agent = value;
     workspace = model = effort = permission = preset = null;
+    submitError = null;
   });
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<ManagedOptions>(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.host,
+    builder: (context, _) => _agentOptions(context),
+  );
+
+  Widget _agentOptions(BuildContext context) => FutureBuilder<ManagedOptions>(
     // One builder per agent: a switch never shows the other agent's options.
     key: ValueKey(agent),
     future: _load(agent),
     builder: (context, snapshot) {
-      final s = context.strings, colors = AppColors.of(context);
-      // The options read last time show at once and stay if this read fails.
-      final cached = widget.host.cachedManagedOptions(agent);
-      final options = snapshot.data ?? cached;
-      final reading =
-          snapshot.connectionState != ConnectionState.done && options == null;
-      // AgentKib on a computer older than the agent does not know it.
-      final unknownAgent =
-          snapshot.error is ApiException &&
-          (snapshot.error! as ApiException).code == 'invalid_agent';
-      final failed = snapshot.hasError && options == null && !unknownAgent;
-      final available = options?.available == true;
-      final workspaces = options?.workspaces ?? const <WorkspaceSummary>[];
+      final bootstrap =
+          snapshot.data ?? widget.host.cachedManagedOptions(agent);
+      final workspaces = bootstrap?.workspaces ?? const <WorkspaceSummary>[];
       final chosenWorkspace = workspaces.any((item) => item.id == workspace)
           ? workspace
           : workspaces.length == 1
           ? workspaces.first.id
           : null;
-      final efforts =
-          options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
-          const <String>[];
-      final devin = agent == 'devin';
-      final antigravity = agent == 'antigravity';
-      final permissions = (options?.permissionModes ?? const <NamedOption>[])
-          .where(
-            (v) =>
-                (devin
+      if (bootstrap?.create?.workspaceScoped == true &&
+          chosenWorkspace != null) {
+        return FutureBuilder<ManagedOptions>(
+          key: ValueKey((agent, chosenWorkspace)),
+          future: _load(agent, chosenWorkspace),
+          builder: (context, scoped) => _form(
+            context,
+            scoped,
+            workspaces,
+            chosenWorkspace,
+            optionsWorkspace: chosenWorkspace,
+          ),
+        );
+      }
+      return _form(
+        context,
+        snapshot,
+        workspaces,
+        chosenWorkspace,
+        fallback: bootstrap?.create?.workspaceScoped == true ? null : bootstrap,
+        chooseWorkspaceFirst: bootstrap?.create?.workspaceScoped == true,
+      );
+    },
+  );
+
+  Widget _form(
+    BuildContext context,
+    AsyncSnapshot<ManagedOptions> snapshot,
+    List<WorkspaceSummary> workspaces,
+    String? chosenWorkspace, {
+    ManagedOptions? fallback,
+    String? optionsWorkspace,
+    bool chooseWorkspaceFirst = false,
+  }) {
+    final s = context.strings, colors = AppColors.of(context);
+    final options = snapshot.data ?? fallback;
+    final reading = snapshot.connectionState != ConnectionState.done;
+    final failed =
+        snapshot.hasError &&
+        !(snapshot.error is ApiException &&
+            (snapshot.error! as ApiException).code == 'invalid_agent');
+    final canChoose =
+        !submitting &&
+        !outcomeUnknown &&
+        identical(widget.client, widget.host.client) &&
+        canCreateConversation(widget.host);
+    final available =
+        canChoose &&
+        !reading &&
+        !failed &&
+        !chooseWorkspaceFirst &&
+        options?.available == true;
+    final withFirstMessage =
+        options?.create?.withFirstMessage ?? _promptAtCreate(agent);
+    final canAttachImages =
+        widget.host.access?.device?.attachments == true &&
+        options?.create?.attachments == true &&
+        !withFirstMessage;
+    final efforts =
+        options?.models.where((v) => v.id == model).firstOrNull?.efforts ??
+        const <String>[];
+    final devin = agent == 'devin';
+    final antigravity = agent == 'antigravity';
+    final policy = options?.policies.isNotEmpty == true;
+    final fullAccess = widget.host.access?.device?.accessMode == 'full';
+    final permissions = options?.create?.permissionPicker == false
+        ? const <NamedOption>[]
+        : (policy
+                  ? options!.policies
+                  : options?.permissionModes ?? const <NamedOption>[])
+              .where((v) {
+                if (policy) {
+                  return agent != 'codex' ||
+                      const {
+                        'workspace-write-on-request',
+                        'workspace-write-auto-review',
+                        'full-access-on-request',
+                      }.contains(v.id);
+                }
+                return (devin
                         ? _devinPermissions
                         : antigravity
                         ? _antigravityPermissions
                         : const ['default', 'plan', 'acceptEdits'])
-                    .contains(v.id),
-          )
-          .toList();
-      String permissionName(NamedOption v) => devin
-          ? s.devinPermissionName(v.id)
-          : antigravity
-          ? s.antigravityPermissionName(v.id)
-          : v.name;
-      // A preset DSH could not load cannot be chosen.
-      final presets = (options?.agentPresets ?? const <AgentPreset>[])
-          .where((v) => v.broken == null)
-          .toList();
-      final defaultPreset = presets.where((v) => v.isDefault).firstOrNull?.id;
-      final summary = [
-        if (model != null)
-          options?.models.where((v) => v.id == model).firstOrNull?.name ??
-              model!,
-        if (effort != null) s.effortLabel(effort!),
-        if (permission != null)
-          permissions
-                  .where((v) => v.id == permission)
-                  .map(permissionName)
-                  .firstOrNull ??
-              permission!,
-      ];
-      return AppSheetPage(
+                    .contains(v.id);
+              })
+              .where(
+                (v) =>
+                    fullAccess ||
+                    !_requiresFullAccess(
+                      agent,
+                      policy ? v.id : null,
+                      policy ? null : v.id,
+                    ),
+              )
+              .toList();
+    final permissionValid =
+        permission == null || permissions.any((v) => v.id == permission);
+    String permissionName(NamedOption v) => policy
+        ? policyLabel(v.id, Localizations.localeOf(context))?.name ?? v.name
+        : devin
+        ? s.devinPermissionName(v.id)
+        : antigravity
+        ? s.antigravityPermissionName(v.id)
+        : v.name;
+    final canChooseModel =
+        available &&
+        options?.create?.modelPicker != false &&
+        options?.models.isNotEmpty == true;
+    // A preset DSH could not load cannot be chosen.
+    final presets = (options?.agentPresets ?? const <AgentPreset>[])
+        .where((v) => v.broken == null)
+        .toList();
+    final defaultPreset = presets.where((v) => v.isDefault).firstOrNull?.id;
+    final summary = [
+      if (model != null)
+        options?.models.where((v) => v.id == model).firstOrNull?.name ?? model!,
+      if (effort != null) s.effortLabel(effort!),
+      if (permission != null)
+        permissions
+                .where((v) => v.id == permission)
+                .map(permissionName)
+                .firstOrNull ??
+            permission!,
+    ];
+    return PopScope(
+      canPop: !submitting,
+      child: AppSheetPage(
         title: s.newSession,
         actions: [
           LiquidGlassAction(
             id: 'create-cancel',
             label: s.cancel,
-            onPressed: () => Navigator.pop(context),
+            onPressed: submitting ? null : () => Navigator.pop(context),
           ),
           LiquidGlassAction(
             id: 'create-submit',
             label: s.start,
-            onPressed: !available || chosenWorkspace == null
+            onPressed:
+                !available ||
+                    chosenWorkspace == null ||
+                    !permissionValid ||
+                    (!canAttachImages && images.isNotEmpty) ||
+                    (withFirstMessage && message.text.trim().isEmpty)
                 ? null
-                : () => Navigator.pop(
-                    context,
+                : () => _submit(
                     _NewConversation(
                       agent: agent,
                       workspace: chosenWorkspace,
                       message: message.text,
                       model: model,
                       effort: effort,
-                      permission: permission,
+                      permission: policy ? null : permission,
+                      policyId: policy ? permission : null,
+                      withFirstMessage: withFirstMessage,
                       preset: preset == defaultPreset ? null : preset,
                       images: List.unmodifiable(images),
                     ),
@@ -874,8 +1066,12 @@ class _CreateSheetState extends State<_CreateSheet> {
                 label: s.workspace,
                 value: chosenWorkspace,
                 choices: {for (final v in workspaces) v.id: v.name},
-                onChanged: available
-                    ? (v) => setState(() => workspace = v)
+                onChanged: canChoose && workspaces.isNotEmpty
+                    ? (v) => setState(() {
+                        workspace = v;
+                        model = effort = preset = null;
+                        submitError = null;
+                      })
                     : null,
               ),
             ],
@@ -886,14 +1082,46 @@ class _CreateSheetState extends State<_CreateSheet> {
             style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
           ),
           const SizedBox(height: 8),
-          LiquidGlassSegmentedControl<String>(
+          Wrap(
             key: const ValueKey('create-agent'),
-            segments: [
+            spacing: 8,
+            runSpacing: 6,
+            children: [
               for (final name in _agents)
-                LiquidGlassSegment(value: name, label: agentName(name)),
+                LiquidGlassButton(
+                  key: ValueKey('create-agent:$name'),
+                  id: 'create-agent:$name',
+                  label: agentName(name),
+                  prominent: name == agent,
+                  onPressed: canChoose
+                      ? () {
+                          if (name != agent) _choose(name);
+                        }
+                      : null,
+                ),
             ],
-            selected: agent,
-            onChanged: _choose,
+          ),
+          const SizedBox(height: 12),
+          AppGroup(
+            children: [
+              AppPickerRow<String>(
+                key: const ValueKey('create-permission'),
+                icon: Icons.shield_outlined,
+                label: s.permission,
+                value: permission ?? '',
+                choices: {
+                  '': s.inherit,
+                  for (final v in permissions) v.id: permissionName(v),
+                },
+                onChanged:
+                    available && (permissions.isNotEmpty || permission != null)
+                    ? (value) => setState(() {
+                        permission = value.isEmpty ? null : value;
+                        submitError = null;
+                      })
+                    : null,
+              ),
+            ],
           ),
           // As on DSH's new-session screen, the preset is chosen with the
           // session; it cannot change once the session starts.
@@ -925,9 +1153,26 @@ class _CreateSheetState extends State<_CreateSheet> {
               padding: const EdgeInsets.only(top: 12),
               child: ErrorNotice(
                 snapshot.error!,
-                retry: () => setState(() => _options.remove(agent)),
+                retry: () =>
+                    setState(() => _options.remove((agent, optionsWorkspace))),
               ),
             ),
+          if (outcomeUnknown)
+            VerifyCard(
+              key: const ValueKey('create-verify'),
+              onVerify: identical(widget.host.client, widget.client)
+                  ? () => perform(context, widget.host.reconcile)
+                  : null,
+            )
+          else if (submitError case final error?)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: InlineNotice(
+                icon: Icons.error_outline,
+                text: s.errorText(error),
+              ),
+            ),
+          if (submitting) const LinearProgressIndicator(),
           const SizedBox(height: 14),
           Text(
             s.firstMessage,
@@ -945,11 +1190,13 @@ class _CreateSheetState extends State<_CreateSheet> {
                   TextField(
                     key: const ValueKey('create-message'),
                     controller: message,
+                    enabled: canChoose,
+                    onChanged: (_) => setState(() {}),
                     minLines: 3,
                     maxLines: 6,
                     maxLength: 16000,
                     decoration: InputDecoration(
-                      hintText: s.firstMessageHint,
+                      hintText: withFirstMessage ? null : s.firstMessageHint,
                       counterText: '',
                       filled: false,
                       border: InputBorder.none,
@@ -957,21 +1204,25 @@ class _CreateSheetState extends State<_CreateSheet> {
                       focusedBorder: InputBorder.none,
                     ),
                   ),
-                  // Devin and Antigravity take text only here; no attachments.
-                  if (widget.host.access?.device?.attachments == true &&
-                      !_promptAtCreate(agent))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: _ChosenImages(
-                        images: images,
-                        compressed: images.any(compressed.contains),
-                        onAdd: images.length < _maxImages ? _addImages : null,
-                        onRemove: (image) => setState(() {
-                          images.remove(image);
-                          compressed.remove(image);
-                        }),
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _ChosenImages(
+                      images: images,
+                      compressed: images.any(compressed.contains),
+                      onAdd:
+                          available &&
+                              canAttachImages &&
+                              images.length < _maxImages
+                          ? _addImages
+                          : null,
+                      onRemove: submitting
+                          ? null
+                          : (image) => setState(() {
+                              images.remove(image);
+                              compressed.remove(image);
+                            }),
                     ),
+                  ),
                   if (summary.isNotEmpty)
                     Text(
                       summary.join(' · '),
@@ -985,8 +1236,8 @@ class _CreateSheetState extends State<_CreateSheet> {
           // Codex always takes a model; another agent only shows what the
           // computer offers to choose (DeepSeek Harness offers nothing here).
           if (agent == 'codex' ||
-              (options?.models.isNotEmpty ?? false) ||
-              permissions.isNotEmpty) ...[
+              options?.create?.modelPicker == true ||
+              (options?.models.isNotEmpty ?? false)) ...[
             const SizedBox(height: 14),
             AppGroup(
               children: [
@@ -996,11 +1247,11 @@ class _CreateSheetState extends State<_CreateSheet> {
                   label: s.advancedSettings,
                   value: summary.isEmpty ? s.inherit : summary.join(' · '),
                   chevron: true,
-                  onTap: available
+                  onTap: canChooseModel
                       ? () => setState(() => advanced = !advanced)
                       : null,
                 ),
-                if (advanced && available) ...[
+                if (advanced && canChooseModel) ...[
                   AppPickerRow<String>(
                     label: s.model,
                     value: model ?? '',
@@ -1025,26 +1276,15 @@ class _CreateSheetState extends State<_CreateSheet> {
                       onChanged: (v) =>
                           setState(() => effort = v.isEmpty ? null : v),
                     ),
-                  if (permissions.isNotEmpty)
-                    AppPickerRow<String>(
-                      label: s.permission,
-                      value: permission ?? '',
-                      choices: {
-                        '': s.inherit,
-                        for (final v in permissions) v.id: permissionName(v),
-                      },
-                      onChanged: (v) =>
-                          setState(() => permission = v.isEmpty ? null : v),
-                    ),
                 ],
               ],
             ),
           ],
           const SizedBox(height: 8),
         ],
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 /// The images chosen for a new conversation's first message, each removable,
@@ -1062,7 +1302,7 @@ class _ChosenImages extends StatelessWidget {
   /// Some of [images] were large and are sent scaled down.
   final bool compressed;
   final void Function(BuildContext anchor)? onAdd;
-  final ValueChanged<XFile> onRemove;
+  final ValueChanged<XFile>? onRemove;
 
   static const _size = 56.0;
 
@@ -1131,7 +1371,7 @@ class _ChosenImages extends StatelessWidget {
                     excludeSemantics: true,
                     child: GestureDetector(
                       key: ValueKey('create-remove-${image.name}'),
-                      onTap: () => onRemove(image),
+                      onTap: onRemove == null ? null : () => onRemove!(image),
                       child: Container(
                         decoration: const BoxDecoration(
                           color: Colors.black54,

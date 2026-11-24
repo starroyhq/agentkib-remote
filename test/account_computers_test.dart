@@ -279,40 +279,69 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Me groups the account, computers, preferences and support', (
-    tester,
-  ) async {
+  testWidgets('Me opens separate account and settings pages', (tester) async {
     await _mount(tester);
+    final profile = find.byKey(const ValueKey('account-profile'));
     expect(find.text('tester'), findsOneWidget);
-    expect(find.text('AgentKib account · Signed in'), findsOneWidget);
-    expect(find.text('1 / 5'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);
     expect(find.text('Online · Current'), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-security')), findsNothing);
+    expect(find.byKey(const ValueKey('account-appearance')), findsNothing);
+
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountDetailScreen), findsOneWidget);
     expect(find.text('Two-step verification on'), findsOneWidget);
-    for (final header in ['Preferences', 'Support']) {
-      await _scrollTo(tester, find.text(header), AccountScreen);
-    }
-    await _scrollTo(
-      tester,
-      find.byKey(const ValueKey('account-about')),
-      AccountScreen,
-    );
-    await tester.tap(find.byKey(const ValueKey('account-about')));
+    expect(find.byKey(const ValueKey('account-logout')), findsOneWidget);
+    expect(find.text('Studio'), findsNothing);
+
+    await Navigator.of(
+      tester.element(find.byType(AccountDetailScreen)),
+    ).maybePop();
+    await tester.pumpAndSettle();
+    final settings = find.byKey(const ValueKey('account-settings'));
+    await _scrollTo(tester, settings, AccountScreen);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-appearance')), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-security')), findsNothing);
+    final about = find.byKey(const ValueKey('account-about'));
+    await _scrollTo(tester, about, SettingsScreen);
+    await tester.tap(about);
     await tester.pumpAndSettle();
     expect(find.byType(AboutScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('signed out, Me offers sign-in and keeps preferences', (
-    tester,
-  ) async {
+  testWidgets('signed out Me can still reach settings', (tester) async {
     await _mount(tester, signedIn: false, connected: false);
     expect(find.text('Not signed in'), findsOneWidget);
     expect(find.text('Sign in / Create account'), findsOneWidget);
     expect(find.byKey(const ValueKey('account-no-computer')), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-profile')), findsNothing);
+    final settings = find.byKey(const ValueKey('account-settings'));
+    await _scrollTo(tester, settings, AccountScreen);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
     expect(find.byKey(const ValueKey('account-logout')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('account page clears previous details when the account changes', (
+    tester,
+  ) async {
+    final account = _Account();
+    await _mount(tester, accountRepository: account);
+    await tester.tap(find.byKey(const ValueKey('account-profile')));
+    await tester.pumpAndSettle();
+    expect(find.text('tester'), findsOneWidget);
+    await account.forgetLocalLogin();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('account-security')), findsNothing);
+    expect(find.byKey(const ValueKey('account-logout')), findsNothing);
+    expect(find.text('tester'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -389,20 +418,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final page in ['me', 'details']) {
+  for (final (page, widget, entry) in [
+    ('me', AccountScreen, null),
+    ('details', ComputerDetailsScreen, 'account-current-computer'),
+    ('account', AccountDetailScreen, 'account-profile'),
+    ('settings', SettingsScreen, 'account-settings'),
+  ]) {
     testWidgets('$page fits a narrow screen with large text', (tester) async {
       await _mount(tester, size: const Size(320, 720), scale: 1.8);
-      if (page == 'details') {
-        final row = find.byKey(const ValueKey('account-current-computer'));
+      if (entry != null) {
+        final row = find.byKey(ValueKey(entry));
         await _scrollTo(tester, row, AccountScreen);
         await tester.tap(row);
         await tester.pumpAndSettle();
       }
       final scrollable = find
           .descendant(
-            of: find.byType(
-              page == 'me' ? AccountScreen : ComputerDetailsScreen,
-            ),
+            of: find.byType(widget),
             matching: find.byType(Scrollable),
           )
           .first;
@@ -416,13 +448,17 @@ void main() {
 
   testWidgets('the appearance segments change the theme', (tester) async {
     await _mount(tester);
+    final settings = find.byKey(const ValueKey('account-settings'));
+    await _scrollTo(tester, settings, AccountScreen);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
     final control = find.byKey(const ValueKey('account-appearance'));
-    await _scrollTo(tester, control, AccountScreen);
+    await _scrollTo(tester, control, SettingsScreen);
     tester.widget<LiquidGlassSegmentedControl<ThemeMode>>(control).onChanged!(
       ThemeMode.dark,
     );
     await tester.pumpAndSettle();
-    final context = tester.element(find.byType(AccountScreen));
+    final context = tester.element(find.byType(SettingsScreen));
     expect(Theme.of(context).brightness, Brightness.dark);
     expect(tester.takeException(), isNull);
   });

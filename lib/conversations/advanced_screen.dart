@@ -81,7 +81,22 @@ bool advancedActionAvailable(
             ? device?.manage
             : device?.send)
       : device?.advancedControl;
-  if (permission != true) return false;
+  if (permission != true &&
+      !(action == 'queue-delete' &&
+          controller.session.agent == 'codex' &&
+          device?.send == true &&
+          controller.client.connection.isLan)) {
+    return false;
+  }
+  final needsQueueSend =
+      action == 'queue-steer' ||
+      const {'queue-add', 'queue-update', 'queue-resume'}.contains(action) &&
+          const {
+            'devin-print',
+            'acp-managed',
+            'antigravity-acp-managed',
+          }.contains(controller.capabilities?.executionMode);
+  if (needsQueueSend && device?.send != true) return false;
   if (action.startsWith('goal-') && device?.accessMode != 'full') return false;
   if (controller.live?.activity == 'compacting' &&
       ({
@@ -126,9 +141,7 @@ Future<void> showGoalSheet(
   );
 }
 
-/// What the conversation's "More" menu does not cover: operations to
-/// verify, execution ownership and its verification, a Codex handoff
-/// resume, and the host's capabilities with an inspection.
+/// The conversation's execution mode, capabilities and receipt verification.
 class AdvancedScreen extends StatefulWidget {
   const AdvancedScreen({super.key, required this.controller, this.controls});
   final ConversationController controller;
@@ -166,55 +179,19 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
           c.host.access?.device?.manage == true &&
           c.host.access?.experimentalEnabled == true;
       final capabilities = c.capabilities;
-      final unavailable = [
+      final unavailable = {
         for (final entry
             in capabilities?.features.entries ??
                 <MapEntry<String, FeatureAvailability>>[])
-          if (!entry.value.available) entry,
-      ];
-      Widget ownershipButtons() {
-        if (!managed) {
-          return LiquidGlassButton(
-            key: const ValueKey('managed-adopt'),
-            id: 'managed-adopt',
-            icon: Icons.pan_tool_outlined,
-            sfSymbol: 'hand.raised',
-            label: s.adopt,
-            onPressed: controls.manageReady
-                ? () => controls.manage(context)
-                : null,
-          );
-        }
-        final release = LiquidGlassButton(
-          key: const ValueKey('managed-release'),
-          id: 'managed-release',
-          icon: Icons.undo,
-          sfSymbol: 'arrow.uturn.backward',
-          label: s.release,
-          onPressed: controls.manageReady
-              ? () => controls.manage(context)
-              : null,
-        );
-        final reconcile = LiquidGlassButton(
-          key: const ValueKey('managed-reconcile'),
-          id: 'managed-reconcile',
-          icon: Icons.sync,
-          sfSymbol: 'arrow.triangle.2.circlepath',
-          label: s.reconcileManaged,
-          onPressed: c.acting ? null : () => controls.reconcileManaged(context),
-        );
-        // Stacked: "Verify execution state" does not fit half the width in
-        // any language, and a cut-off action label is ambiguous.
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [release, const SizedBox(height: 8), reconcile],
-        );
-      }
+          if (!entry.value.available &&
+              !const {'adopt', 'release', 'resume'}.contains(entry.key))
+            s.featureName(entry.key),
+      };
 
       return Scaffold(
         appBar: appNavigationBar(
           context,
-          title: s.controls,
+          title: s.details,
           subtitle: c.valid
               ? [
                   if (c.title.trim().isNotEmpty) c.title.trim(),
@@ -261,64 +238,6 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       ),
                       const SizedBox(height: AppSpace.section),
                     ],
-                    AppGroup(
-                      header: s.ownership,
-                      footer: managed || !canManage ? null : s.adoptHint,
-                      separatorIndent: SettingsRow.textInset,
-                      children: [
-                        SettingsRow(
-                          key: const ValueKey('ownership-state'),
-                          icon: managed
-                              ? Icons.phone_iphone
-                              : Icons.laptop_mac_outlined,
-                          label: managed ? s.managed : s.externalControl,
-                        ),
-                        if (canManage)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-                            child: ownershipButtons(),
-                          ),
-                        if (c.session.agent == 'codex' &&
-                            controls.has('resume'))
-                          SettingsRow(
-                            key: const ValueKey('handoff-resume'),
-                            icon: Icons.restart_alt,
-                            label: s.resume,
-                            chevron: false,
-                            onTap: controls.allowed('resume')
-                                ? () async {
-                                    final revision = c.live?.revision;
-                                    if (await confirmAction(
-                                          context,
-                                          s.resume,
-                                          s.handoffConfirm,
-                                        ) &&
-                                        context.mounted) {
-                                      await controls.run(
-                                        context,
-                                        'resume',
-                                        revision: revision,
-                                        parameters: {'handoffConfirmed': true},
-                                      );
-                                    }
-                                  }
-                                : null,
-                          ),
-                      ],
-                    ),
-                    if (controls.managedReconciled != null) ...[
-                      const SizedBox(height: 12),
-                      controls.managedReconciled!
-                          ? InlineNotice(
-                              key: const ValueKey('managed-confirmed'),
-                              tone: NoticeTone.success,
-                              text: s.managedConfirmed,
-                            )
-                          : OutcomeBanner(
-                              key: const ValueKey('managed-unconfirmed'),
-                              message: s.managedUnconfirmed,
-                            ),
-                    ],
                     const SizedBox(height: AppSpace.section),
                     AppGroup(
                       header: s.advancedDiagnostics,
@@ -334,10 +253,36 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                               ? '—'
                               : s.executionModeName(capabilities.executionMode),
                         ),
+                        if (managed)
+                          SettingsRow(
+                            key: const ValueKey('managed-reconcile'),
+                            icon: Icons.sync,
+                            label: s.reconcileManaged,
+                            chevron: false,
+                            disabled: !canManage || c.acting,
+                            onTap: canManage && !c.acting
+                                ? () => controls.reconcileManaged(context)
+                                : null,
+                          ),
                         if (unavailable.isNotEmpty)
                           _UnavailableActions(entries: unavailable),
                       ],
                     ),
+                    if (managed &&
+                        canManage &&
+                        controls.managedReconciled != null) ...[
+                      const SizedBox(height: 12),
+                      controls.managedReconciled!
+                          ? InlineNotice(
+                              key: const ValueKey('managed-confirmed'),
+                              tone: NoticeTone.success,
+                              text: s.managedConfirmed,
+                            )
+                          : OutcomeBanner(
+                              key: const ValueKey('managed-unconfirmed'),
+                              message: s.managedUnconfirmed,
+                            ),
+                    ],
                     if (controls.has('inspect')) ...[
                       const SizedBox(height: AppSpace.section),
                       OverflowBar(
@@ -396,11 +341,10 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
   );
 }
 
-/// The host's actions that cannot be used right now, folded into one row
-/// with their count; expanded, each shows its reason.
+/// The host's unavailable actions, collapsed under their count.
 class _UnavailableActions extends StatefulWidget {
   const _UnavailableActions({required this.entries});
-  final List<MapEntry<String, FeatureAvailability>> entries;
+  final Set<String> entries;
 
   @override
   State<_UnavailableActions> createState() => _UnavailableActionsState();
@@ -445,23 +389,13 @@ class _UnavailableActionsState extends State<_UnavailableActions> {
                 for (final entry in widget.entries)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: MergeSemantics(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.featureName(entry.key),
-                            style: AppText.rowTitle.copyWith(
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          SelectableText(
-                            entry.value.reason ?? s.unsupported,
-                            style: AppText.rowSubtitle.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ],
+                    child: Semantics(
+                      enabled: false,
+                      child: Text(
+                        entry,
+                        style: AppText.rowTitle.copyWith(
+                          color: colors.textSecondary,
+                        ),
                       ),
                     ),
                   ),

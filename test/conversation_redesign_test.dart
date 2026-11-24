@@ -492,6 +492,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'the add menu uses the host file and image capabilities independently',
+    (tester) async {
+      await open(
+        tester,
+        features: {
+          'attachments': {
+            'available': true,
+            'attachmentKinds': {'files': true, 'image': false},
+          },
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pumpAndSettle();
+      InkWell item(String id) => tester.widget(find.byKey(ValueKey(id)));
+      expect(item('add-file').onTap, isNotNull);
+      expect(item('add-photo').onTap, isNull);
+      expect(item('add-camera').onTap, isNull);
+      expect(item('add-plan').onTap, isNull);
+      expect(item('add-goal').onTap, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the header, strip and composer fit 320 wide with large text', (
     tester,
   ) async {
