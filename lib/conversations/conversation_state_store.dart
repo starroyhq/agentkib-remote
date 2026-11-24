@@ -28,6 +28,15 @@ class ConversationStateStore {
   final _attached = <ConversationController>{};
   bool _disposed = false;
 
+  /// Borrows the visible page's controller without taking ownership of its
+  /// history, draft or live stream.
+  ConversationController? attachedController(SessionSummary session) {
+    final controller = _states['${session.agent}:${session.id}'];
+    return controller?.valid == true && _attached.contains(controller)
+        ? controller
+        : null;
+  }
+
   /// [session]'s state for the page that shows it. Only a visible
   /// conversation owns a stream, so the others give theirs up: here, or, with
   /// [exclusive] false, when the page calls [releaseOthers]. A page takes its

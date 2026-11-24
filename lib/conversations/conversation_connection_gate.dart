@@ -14,6 +14,7 @@ import '../hosts/host_repository.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import 'conversation_screen.dart';
+import 'conversation_inspector.dart';
 
 /// Cached rows carry navigation intent only. Conversation state is acquired
 /// after the selected computer has supplied a current, authorized catalog.
@@ -235,12 +236,15 @@ class _ConversationConnectionGateState
         _session != null &&
         !authorization &&
         !host.isSessionExcluded(widget.sessionId)) {
-      return ConversationScreen(
+      return ConversationInspector(
         key: ValueKey('$_hostGeneration:${widget.sessionId}'),
         session: _session!,
-        firstMessage: _firstMessage,
-        firstImages: _firstImages,
-        reviewState: widget.reviewState,
+        child: ConversationScreen(
+          session: _session!,
+          firstMessage: _firstMessage,
+          firstImages: _firstImages,
+          reviewState: widget.reviewState,
+        ),
       );
     }
     final connecting = sameIdentity && _connecting && !authorization;
