@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../core/strings.dart';
 import '../inbox/inbox_controller.dart';
 import '../ui/adaptive_layout.dart';
+import '../ui/app_theme.dart';
 import 'catalog_screen.dart';
 
 class AppSidebar extends ConsumerWidget {
@@ -23,6 +24,79 @@ class AppSidebar extends ConsumerWidget {
     void go(String path) {
       scope.dismissOverlay();
       if (path != location) context.go(path);
+    }
+
+    void search() {
+      scope.dismissOverlay();
+      context.push('/search');
+    }
+
+    // The Conversations tab already shows the catalog in the detail pane.
+    final catalog = location == '/sessions'
+        ? const SizedBox.shrink()
+        : CatalogScreen(sidebarPath: location, selectedSessionId: sessionId);
+
+    if (scope.usesNavigationRail) {
+      final colors = AppColors.of(context);
+      const paths = ['/inbox', '/sessions', '/account'];
+      final index = sessionId != null ? 1 : paths.indexOf(location);
+      return Row(
+        children: [
+          SizedBox(
+            width: androidNavigationRailWidth,
+            child: NavigationRail(
+              backgroundColor: colors.surface2,
+              indicatorColor: colors.separator,
+              minWidth: androidNavigationRailWidth,
+              scrollable: true,
+              leadingAtTop: false,
+              selectedIndex: index < 0 ? null : index,
+              onDestinationSelected: (index) => go(paths[index]),
+              leading: IconButton(
+                tooltip: strings.search,
+                icon: const Icon(Icons.search),
+                onPressed: search,
+              ),
+              destinations: [
+                NavigationRailDestination(
+                  icon: Badge.count(
+                    count: waiting,
+                    isLabelVisible: waiting > 0,
+                    child: const Icon(Icons.home_outlined),
+                  ),
+                  label: Text(strings.home),
+                ),
+                NavigationRailDestination(
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: Text(strings.sessions),
+                ),
+                NavigationRailDestination(
+                  icon: const Icon(Icons.person_outline),
+                  label: Text(strings.account),
+                ),
+              ],
+            ),
+          ),
+          if (scope.showsCatalog)
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (scope.overlaysDetail)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: IconButton(
+                        tooltip: strings.hideSidebar,
+                        onPressed: scope.dismissOverlay,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  Expanded(child: catalog),
+                ],
+              ),
+            ),
+        ],
+      );
     }
 
     return Column(
@@ -47,10 +121,7 @@ class AppSidebar extends ConsumerWidget {
                   label: strings.search,
                   icon: Icons.search,
                   sfSymbol: 'magnifyingglass',
-                  onPressed: () {
-                    scope.dismissOverlay();
-                    context.push('/search');
-                  },
+                  onPressed: search,
                 ),
               ],
             ),
@@ -63,15 +134,7 @@ class AppSidebar extends ConsumerWidget {
           trailing: waiting > 0 ? Text('$waiting') : null,
           onTap: () => go('/inbox'),
         ),
-        Expanded(
-          // The Conversations tab already shows this list in the detail.
-          child: location == '/sessions'
-              ? const SizedBox.shrink()
-              : CatalogScreen(
-                  sidebarPath: location,
-                  selectedSessionId: sessionId,
-                ),
-        ),
+        Expanded(child: catalog),
         ListTile(
           leading: const Icon(Icons.person_outline),
           title: Text(strings.account),

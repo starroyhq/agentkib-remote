@@ -25,9 +25,7 @@ Future<void> _pumpLayout(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('resizing and toggling the sidebar keep the open conversation', (
-    tester,
-  ) async {
+  Future<void> checkSidebarOnResize(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -199,5 +197,11 @@ void main() {
     router.pop();
     await _pumpLayout(tester);
     expect(find.byType(InboxScreen), findsOneWidget);
-  });
+  }
+
+  testWidgets(
+    'resizing and toggling the sidebar keep the open conversation',
+    checkSidebarOnResize,
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 }

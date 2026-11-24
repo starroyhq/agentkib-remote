@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 import 'support/images.dart';
+import 'support/primary_navigation.dart';
 import 'support/real_io.dart';
 import 'support/sheet_actions.dart';
 
@@ -177,12 +178,7 @@ Future<_CreateClient> _openCreateSheet(
     ),
   );
   await tester.pumpAndSettle();
-  await tester.tap(
-    find.descendant(
-      of: find.byType(LiquidGlassTabBar),
-      matching: find.text('Conversations'),
-    ),
-  );
+  await tester.tap(primaryNavigationIcon(Icons.chat_bubble_outline));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('catalog-create')));
   await tester.pumpAndSettle();

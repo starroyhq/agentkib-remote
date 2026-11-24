@@ -470,7 +470,7 @@ class _AppShell extends ConsumerWidget {
           ),
         ),
       ),
-      bottomNavigationBar: regular
+      bottomNavigationBar: regular || usesAndroidNavigationRail(context)
           ? null
           : LiquidGlassTabBar(
               selectedIndex: index,

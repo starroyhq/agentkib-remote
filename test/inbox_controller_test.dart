@@ -10,11 +10,11 @@ import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/primary_navigation.dart';
 import 'support/sheet_actions.dart';
 
 /// A catalog row; [pending] null leaves the mark out, as current computers do.
@@ -366,10 +366,8 @@ Future<(HostRepository, _InboxClient)> _mount(
   return (host, client);
 }
 
-Finder _badge(String value) => find.descendant(
-  of: find.byType(LiquidGlassTabBar),
-  matching: find.text(value),
-);
+Finder _badge(String value) =>
+    find.descendant(of: primaryNavigation, matching: find.text(value));
 
 InboxController _inbox(WidgetTester tester) => ProviderScope.containerOf(
   tester.element(find.byType(AgentKibApp)),
@@ -1453,12 +1451,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('inbox-unreported')), findsOneWidget);
       // The conversation list marks what the inbox read live.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(LiquidGlassTabBar),
-          matching: find.text('Conversations'),
-        ),
-      );
+      await tester.tap(primaryNavigationIcon(Icons.chat_bubble_outline));
       await tester.pumpAndSettle();
       expect(
         find.descendant(
