@@ -10,6 +10,7 @@ Future<T?> perform<T>(
   BuildContext context,
   Future<T> Function() action, {
   bool showSuccess = false,
+  String? Function(Object error)? errorMessage,
 }) async {
   try {
     final result = await action();
@@ -21,9 +22,14 @@ Future<T?> perform<T>(
     return result;
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.errorText(e))));
+      final message = errorMessage == null
+          ? context.strings.errorText(e)
+          : errorMessage(e);
+      if (message != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
     }
     return null;
   }

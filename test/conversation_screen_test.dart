@@ -88,7 +88,7 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         isEmpty,
       );
-      expect(find.text('Accepted by computer'), findsOneWidget);
+      expect(find.text('Accepted by computer'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -125,50 +125,53 @@ void main() {
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
   });
 
-  testWidgets(
-    'uncertain send preserves draft and exposes verification, without retry',
-    (tester) async {
-      await chat(tester);
-      client.onSend = () async {
-        client.pending = [
-          const PendingControl(
-            requestId: '6a44f107-15e7-41ab-a66d-f85bd9a84ace',
-            kind: 'send',
-            sessionId: 'session-test',
-          ),
-        ];
-        throw const ApiException('network_unknown', controlOutcome: 'unknown');
-      };
-      await tester.enterText(find.byType(TextField), 'Only once');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pumpAndSettle();
-      expect(client.sends, 1);
-      expect(
-        tester.widget<TextField>(find.byType(TextField)).controller!.text,
-        'Only once',
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-verify')),
-          matching: find.widgetWithText(OutlinedButton, 'Verify result'),
+  testWidgets('uncertain send preserves the draft and shows a passive check', (
+    tester,
+  ) async {
+    await chat(tester);
+    client.onSend = () async {
+      client.pending = [
+        const PendingControl(
+          requestId: '6a44f107-15e7-41ab-a66d-f85bd9a84ace',
+          kind: 'send',
+          sessionId: 'session-test',
         ),
-        findsOneWidget,
-      );
-      expect(
-        tester
-            .widget<LiquidGlassButton>(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is LiquidGlassButton &&
-                    widget.semanticLabel == 'Send',
-              ),
-            )
-            .onPressed,
-        isNull,
-      );
-    },
-  );
+      ];
+      throw const ApiException('network_unknown', controlOutcome: 'unknown');
+    };
+    await tester.enterText(find.byType(TextField), 'Only once');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Only once',
+    );
+    final verify = find.byKey(const ValueKey('conversation-verify'));
+    expect(verify, findsOneWidget);
+    expect(
+      find.descendant(
+        of: verify,
+        matching: find.text('Checking the result automatically'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Verify result'), findsNothing);
+    expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      tester
+          .widget<LiquidGlassButton>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is LiquidGlassButton && widget.semanticLabel == 'Send',
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
   testWidgets('revocation removes messages and composer immediately', (
     tester,
   ) async {
@@ -326,7 +329,7 @@ void main() {
   );
   for (final edited in [false, true]) {
     testWidgets(
-      'receipt verification consumes only the original draft (edited=$edited)',
+      'reconnection verifies only the submitted draft (edited=$edited)',
       (tester) async {
         await chat(tester);
         client.onSend = () async {
@@ -351,19 +354,113 @@ void main() {
           await tester.enterText(find.byType(TextField), 'new thought');
           await tester.pump();
         }
-        client.acceptedReceipt = true;
+        client.disconnect();
+        await tester.pumpAndSettle();
+        await tester.pump(ConversationStatusStrip.settleDelay);
+        await settle(tester);
+        expect(find.text('Connection lost, restoring…'), findsOneWidget);
+        expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+        expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          edited ? 'new thought' : 'original',
+        );
+        client.receiptStatus = 'accepted';
         client.pending = [];
-        await tester.tap(find.widgetWithText(OutlinedButton, 'Verify result'));
+        client.ready();
         await tester.pumpAndSettle();
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
           edited ? 'new thought' : '',
         );
         expect(client.sends, 1);
-        expect(find.byTooltip('Verify result'), findsNothing);
+        expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+        expect(find.text('Connection lost, restoring…'), findsNothing);
       },
     );
   }
+
+  testWidgets('not dispatched leaves the original draft for a manual send', (
+    tester,
+  ) async {
+    await chat(tester);
+    client.onSend = () async {
+      client.pending = [
+        const PendingControl(
+          requestId: 'not-executed',
+          kind: 'send',
+          sessionId: 'session-test',
+        ),
+      ];
+      client.disconnect();
+      throw const ApiException(
+        'request_timeout',
+        controlOutcome: 'unknown',
+        requestId: 'not-executed',
+      );
+    };
+    await tester.enterText(find.byType(TextField), 'Keep this message');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    await settle(tester);
+    expect(find.text('Connection lost, restoring…'), findsOneWidget);
+    expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    client.receiptStatus = 'not-dispatched';
+    client.pending = [];
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Keep this message',
+    );
+    expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+    expect(
+      tester
+          .widget<LiquidGlassButton>(
+            find.byKey(const ValueKey('composer-send')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(client.sends, 1);
+    client.onSend = null;
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect(client.sends, 2);
+  });
+
+  testWidgets('a generic conversation error has no refresh action', (
+    tester,
+  ) async {
+    await chat(tester);
+    client.onSend = () async => throw const ApiException(
+      'reported_failure',
+      controlOutcome: 'not-dispatched',
+    );
+    await tester.enterText(find.byType(TextField), 'Keep despite rejection');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    final tail = find.byKey(const ValueKey('conversation-transcript-tail'));
+    expect(
+      find.descendant(
+        of: tail,
+        matching: find.text('The request could not be completed'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
+    expect(find.textContaining('Try refreshing'), findsNothing);
+    expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Keep despite rejection',
+    );
+  });
   testWidgets(
     'tool activity opens full details and revocation removes private details',
     (tester) async {
@@ -542,6 +639,7 @@ void main() {
       host.synchronizeAccess();
       client.state = LiveState.fromJson({
         ...idleLive().json,
+        'executionLocation': 'terminal',
         'usage': {
           'available': true,
           'state': 'ready',
@@ -550,12 +648,16 @@ void main() {
         },
       });
       await chat(tester);
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('conversation-controls')));
       await tester.pumpAndSettle();
-      expect(find.text('20%'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const ValueKey('menu-context')));
+      expect(find.text('20%'), findsNothing);
+      await tester.ensureVisible(find.byKey(const ValueKey('menu-controls')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('menu-context')));
+      await tester.tap(find.byKey(const ValueKey('menu-controls')));
+      await tester.pumpAndSettle();
+      expect(find.text('20%'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('details-context')));
       await tester.pumpAndSettle();
       expect(find.text('20 / 100 (20%)'), findsOneWidget);
       client.identity = Access.fromJson({'status': 'ended'});
@@ -637,8 +739,14 @@ void main() {
             .widget<LiquidGlassButtonGroup>(header)
             .actions
             .map((action) => action.id),
-        ['conversation-files', 'conversation-controls'],
+        ['conversation-files'],
       );
+      final title = tester.widget<Semantics>(
+        find.byKey(const ValueKey('conversation-controls')),
+      );
+      expect(title.properties.button, isTrue);
+      expect(title.properties.label, isNotEmpty);
+      expect(title.properties.value, contains('Synthetic conversation'));
       expect(
         find.descendant(of: header, matching: find.byType(LiquidGlassSurface)),
         findsOneWidget,
@@ -1047,7 +1155,7 @@ void main() {
       );
       // A fixed-height header used to overflow by 19 pixels here.
       expect(tester.takeException(), isNull);
-      for (final id in ['conversation-files', 'conversation-controls']) {
+      for (final id in ['conversation-files']) {
         expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
       }
       expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
@@ -1118,14 +1226,22 @@ class ScreenClient extends FakeHostClient {
     );
   }
 
-  bool acceptedReceipt = false;
+  void disconnect() => updates.add(
+    ConversationUpdate(
+      state: ConversationState(sessionId: 'session-test', live: state),
+      event: const HostEvent(type: 'disconnected'),
+      connected: false,
+    ),
+  );
+
+  String? receiptStatus;
   @override
   Future<ControlReceipt> receipt(String requestId) async =>
       ControlReceipt.fromJson({
-        'found': acceptedReceipt,
+        'found': receiptStatus != null,
         'requestId': requestId,
         'sessionId': 'session-test',
         'operation': 'send',
-        'status': 'accepted',
+        'status': ?receiptStatus,
       });
 }

@@ -35,6 +35,26 @@ class _BetaClient extends FakeHostClient {
   }
   final features = <String, Object?>{};
   final actions = <(String, ControlContext, JsonMap)>[];
+  final _routes = StreamController<ConnectionRouteState>.broadcast();
+  ConnectionRouteState _route = ConnectionRouteState.public;
+
+  @override
+  ConnectionRouteState get routeState => _route;
+
+  @override
+  Stream<ConnectionRouteState> get routeChanges => _routes.stream;
+
+  void changeRoute(ConnectionRouteState route) {
+    _route = route;
+    _routes.add(route);
+  }
+
+  @override
+  void close() {
+    if (!closed) unawaited(_routes.close());
+    super.close();
+  }
+
   bool offline = false;
   int accessReads = 0;
   Completer<HistoryReferencesResult>? pendingReferences;
@@ -68,7 +88,7 @@ class _BetaClient extends FakeHostClient {
   @override
   Future<Access> access() async {
     accessReads++;
-    if (offline) throw const ApiException('network_unknown');
+    if (offline) throw const ApiException('request_failed', statusCode: 502);
     return identity!;
   }
 
@@ -333,7 +353,7 @@ void main() {
           of: find.byKey(const ValueKey('conversation-status')),
           matching: find.text('Draft kept'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.descendant(
@@ -485,33 +505,30 @@ void main() {
   );
 
   testWidgets(
-    'offline re-entry retains draft, reports failure and retries host refresh',
+    'offline re-entry retains draft and refreshes when the route recovers',
     (tester) async {
       await _mount(tester, host);
       await _open(tester, client);
       await tester.enterText(find.byType(TextField), 'Offline draft');
       await _back(tester);
       client.offline = true;
+      client.changeRoute(ConnectionRouteState.recovering);
       await _open(tester, client, ready: false);
       expect(_composer(tester).controller!.text, 'Offline draft');
-      expect(find.byType(ErrorNotice), findsOneWidget);
+      expect(find.byType(ErrorNotice), findsNothing);
+      expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
       await tester.pump(ConversationStatusStrip.settleDelay);
       await tester.pumpAndSettle();
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Connecting'),
+          matching: find.text('Connection lost, restoring…'),
         ),
         findsOneWidget,
       );
       final failedReads = client.accessReads;
       client.offline = false;
-      await tester.tap(
-        find.descendant(
-          of: find.byType(ErrorNotice),
-          matching: find.byKey(const ValueKey('error-refresh')),
-        ),
-      );
+      client.changeRoute(ConnectionRouteState.public);
       await tester.pumpAndSettle();
       await _settleHostRefresh(tester);
       client.publish();

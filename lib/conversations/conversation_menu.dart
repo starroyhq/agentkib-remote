@@ -15,7 +15,6 @@ enum _MenuAction {
   archive,
   fork,
   terminalHandover,
-  context,
   controls,
   projectAgent,
 }
@@ -35,8 +34,6 @@ Future<void> showConversationMenu(
   final archive = archived ? 'unarchive' : 'archive';
   final pending = controls.queue == null ? null : controls.pendingQueue.length;
   final open = c.valid && !c.loading && !readOnly;
-  usage?.observe(c);
-  final percent = usage?.status(c) == 'ready' ? usage!.percent : null;
   final choice = await showPopoverMenu<_MenuAction>(
     context,
     anchorContext: anchorContext,
@@ -103,15 +100,6 @@ Future<void> showConversationMenu(
           ),
         ],
       [
-        if (usage != null)
-          PopoverMenuItem(
-            id: 'menu-context',
-            value: _MenuAction.context,
-            label: s.contextUsage,
-            icon: Icons.data_usage,
-            trailing: percent == null ? null : '${percent.round()}%',
-            enabled: c.valid,
-          ),
         PopoverMenuItem(
           id: 'menu-controls',
           value: _MenuAction.controls,
@@ -136,8 +124,6 @@ Future<void> showConversationMenu(
       await controls.run(context, 'fork');
     case _MenuAction.terminalHandover:
       await controls.handoverTerminal(context);
-    case _MenuAction.context:
-      await showContextUsage(context, c, usage!);
     case _MenuAction.projectAgent:
       await Navigator.push<void>(
         context,
@@ -147,7 +133,8 @@ Future<void> showConversationMenu(
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => AdvancedScreen(controller: c, controls: controls),
+          builder: (_) =>
+              AdvancedScreen(controller: c, controls: controls, usage: usage),
         ),
       );
   }

@@ -235,6 +235,9 @@ class ConversationController extends ChangeNotifier {
   bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
   int _resumeEpoch = 0;
+  bool _streamWasReady = false;
+  bool _recoveryRefresh = false, _controlRefresh = false;
+  bool _refreshScheduled = false;
   int _routeRecovery;
   int _loadEpoch = 0,
       _referenceEpoch = 0,
@@ -253,6 +256,10 @@ class ConversationController extends ChangeNotifier {
   String get draftText => _draftText;
   bool get suspended => _suspended;
   bool get resuming => _resumeFlight != null;
+  bool get connectionRestoring =>
+      _suspended ||
+      !connected ||
+      client.routeState == ConnectionRouteState.recovering;
   bool get hasDraft =>
       _draftText.isNotEmpty ||
       attachments.isNotEmpty ||
@@ -271,9 +278,7 @@ class ConversationController extends ChangeNotifier {
     if (host.access?.device?.send != true) {
       return ComposerAvailability.readOnlyPermission;
     }
-    if (_suspended ||
-        !connected ||
-        client.routeState == ConnectionRouteState.recovering) {
+    if (connectionRestoring) {
       return ComposerAvailability.reconnecting;
     }
     if (acting) return ComposerAvailability.submitting;
@@ -479,7 +484,9 @@ class ConversationController extends ChangeNotifier {
   }
 
   void _changed() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    notifyListeners();
+    _scheduleConnectedRefresh();
   }
 
   bool _current(int epoch) => valid && !_suspended && epoch == _loadEpoch;
@@ -489,11 +496,6 @@ class ConversationController extends ChangeNotifier {
 
   void _setPending(List<PendingControl> entries) {
     pending = _sessionPending(entries);
-    final receipt = _interactionReceipt;
-    if (receipt != null &&
-        !pending.any((entry) => entry.requestId == receipt.id)) {
-      _interactionReceipt = null;
-    }
   }
 
   void _end() {
@@ -524,6 +526,7 @@ class ConversationController extends ChangeNotifier {
     resourceIds = [];
     pending = [];
     _uncertainSend = null;
+    _interactionReceipt = null;
     _draftText = '';
     acknowledgedDraft = null;
     streamText = '';
@@ -558,6 +561,8 @@ class ConversationController extends ChangeNotifier {
       } else {
         unawaited(resume(preserveLive: _resumePreserveLive));
       }
+    } else if (valid && watch && recovered && _streamWasReady) {
+      _recoveryRefresh = true;
     }
     _changed();
   }
@@ -573,6 +578,8 @@ class ConversationController extends ChangeNotifier {
     _initialized = true;
     _suspended = false;
     _liveAgain = false;
+    _streamWasReady = false;
+    _recoveryRefresh = _controlRefresh = false;
     final epoch = ++_loadEpoch;
     ++_historyReloadEpoch;
     _historyReloadFlight = null;
@@ -602,7 +609,11 @@ class ConversationController extends ChangeNotifier {
               },
               onError: (Object e) {
                 if (_current(epoch)) {
-                  _recordConnectionFailure(e);
+                  // The client emits the structured terminal failure first.
+                  if (e is! ApiException ||
+                      e.code != 'stream_recovery_failed') {
+                    _recordConnectionFailure(e);
+                  }
                   error = e;
                   connected = false;
                   _changed();
@@ -665,6 +676,8 @@ class ConversationController extends ChangeNotifier {
             if (!_current(epoch)) return;
             await _checkUncertainDraft();
             if (!_current(epoch)) return;
+            await _checkInteractionReceipt();
+            if (!_current(epoch)) return;
             final nextPending = await client.reconcilePending();
             if (!_current(epoch)) return;
             _setPending(nextPending);
@@ -679,7 +692,19 @@ class ConversationController extends ChangeNotifier {
         connected = true;
       }
     } catch (e) {
-      if (_current(epoch)) error = e;
+      if (_current(epoch)) {
+        error = e;
+        // A ready frame can precede a failed initial read. In that case the
+        // connection is already available for one recovery read.
+        final category = ConnectionRouteFailureCategory.fromError(e);
+        if (watch &&
+            connected &&
+            (e is ApiException && e.code == 'request_failed' ||
+                category == ConnectionRouteFailureCategory.network ||
+                category == ConnectionRouteFailureCategory.timeout)) {
+          _recoveryRefresh = true;
+        }
+      }
     } finally {
       if (!_disposed && epoch == _loadEpoch) {
         loading = false;
@@ -761,18 +786,21 @@ class ConversationController extends ChangeNotifier {
     final diagnosticState = switch (update.event.type) {
       'connected' => DiagnosticConnectionState.connected,
       'session-ready' => DiagnosticConnectionState.ready,
-      'disconnected' => DiagnosticConnectionState.disconnected,
       'access-ended' => DiagnosticConnectionState.accessEnded,
       _ => null,
     };
-    if (diagnosticState != null) {
+    if (update.event.type == 'disconnected' ||
+        update.event.type == 'unavailable') {
+      host.diagnostics.recordStreamDisconnect(
+        hostKey: client.connection.baseUri.origin,
+        sessionKey: session.id,
+        event: update.event,
+      );
+    } else if (diagnosticState != null) {
       host.diagnostics.recordConnection(
         hostKey: client.connection.baseUri.origin,
         sessionKey: session.id,
         state: diagnosticState,
-        reason: DiagnosticDisconnectReason.fromWire(
-          update.event.data['reason'],
-        ),
       );
     }
     if (update.event.type == 'access-changed' ||
@@ -786,13 +814,19 @@ class ConversationController extends ChangeNotifier {
         update.state.ready &&
         update.state.resyncRequired == null;
     if (connected) relaySendFailure = null;
-    if (connected && !previouslyConnected && _uncertainSend?.viaRelay == true) {
-      unawaited(_checkRelayReceipt());
+    if (connected && !previouslyConnected) {
+      _recoveryRefresh =
+          _streamWasReady ||
+          error != null ||
+          pending.isNotEmpty ||
+          hasUncertainSend ||
+          hasUncertainInteraction;
+      _streamWasReady = true;
     }
     if (update.event.type == 'control-changed' &&
         (update.event.data['sessionId'] == null ||
             update.event.data['sessionId'] == session.id)) {
-      unawaited(_reconcileFromEvent());
+      _controlRefresh = true;
     }
     final event = update.event.sessionEvent;
     if (event != null) {
@@ -839,16 +873,46 @@ class ConversationController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> _reconcileFromEvent() async {
-    try {
-      await reconcile();
-      await refreshCapabilities();
-    } catch (e) {
-      if (valid) {
-        error = e;
-        _changed();
-      }
+  bool get _canRefreshConnected =>
+      valid &&
+      watch &&
+      !connectionRestoring &&
+      host.isForeground &&
+      client.supportsControl &&
+      !loading &&
+      !acting &&
+      !resolvingReferences;
+
+  void _scheduleConnectedRefresh() {
+    if (_refreshScheduled ||
+        !(_recoveryRefresh || _controlRefresh) ||
+        !_canRefreshConnected) {
+      return;
     }
+    _refreshScheduled = true;
+    // Let the operation that just finished publish its uncertain request ID
+    // before checking any receipt. If it is still acting, leave the read queued.
+    Timer.run(() async {
+      final epoch = _loadEpoch;
+      try {
+        if (!_canRefreshConnected) return;
+        final refreshHistory = _recoveryRefresh && loadHistory;
+        _recoveryRefresh = _controlRefresh = false;
+        await Future.wait<void>([
+          reconcile(),
+          refreshCapabilities(),
+          if (refreshHistory) _refreshHistory(),
+        ]);
+      } catch (e) {
+        if (_current(epoch) && !connectionRestoring) {
+          error = e;
+          _changed();
+        }
+      } finally {
+        _refreshScheduled = false;
+        _scheduleConnectedRefresh();
+      }
+    });
   }
 
   Future<void> _refreshHistory() {
@@ -1237,6 +1301,12 @@ class ConversationController extends ChangeNotifier {
 
   Future<ControlResult> send(String text) => submitDraft('send', text);
 
+  void recordDraftFailure(Object failure) {
+    if (!valid || error != null || relaySendFailure != null) return;
+    error = failure;
+    _changed();
+  }
+
   /// 斜杠命令触发的无参会话动作（Codex `/compact`、`/stop`）。走 [run]，
   /// 结果未知时只记录、绝不自动重发。
   Future<ControlResult> commandAction(
@@ -1340,8 +1410,9 @@ class ConversationController extends ChangeNotifier {
         draft.requestId = result.requestId;
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
+        if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
-        if (viaRelay) unawaited(_checkRelayReceipt());
+        if (viaRelay && connectionRestoring) unawaited(_checkRelayReceipt());
       }
       return result;
     } catch (e) {
@@ -1365,8 +1436,9 @@ class ConversationController extends ChangeNotifier {
             ?.requestId;
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
+        if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
-        if (viaRelay) unawaited(_checkRelayReceipt());
+        if (viaRelay && connectionRestoring) unawaited(_checkRelayReceipt());
       }
       rethrow;
     } finally {
@@ -1429,11 +1501,12 @@ class ConversationController extends ChangeNotifier {
   Future<void> _checkUncertainDraft() async {
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
     if (draft == null || requestId == null) return;
+    final epoch = _loadEpoch;
     final receipt = await client.receipt(requestId);
-    if (valid && identical(draft, _uncertainSend) && !receipt.found) {
+    if (_current(epoch) && identical(draft, _uncertainSend) && !receipt.found) {
       _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
     }
-    if (!valid ||
+    if (!_current(epoch) ||
         !identical(draft, _uncertainSend) ||
         !receipt.found ||
         receipt.requestId != requestId) {
@@ -1471,6 +1544,7 @@ class ConversationController extends ChangeNotifier {
   Future<void> reconcile() async {
     if (!valid || _suspended || acting || resolvingReferences) return;
     final epoch = _loadEpoch;
+    final previousError = error;
     acting = true;
     _changed();
     try {
@@ -1480,10 +1554,21 @@ class ConversationController extends ChangeNotifier {
       final value = await client.reconcilePending();
       if (!_current(epoch)) return;
       _setPending(value);
+      final delivered = _liveDelivery;
       final state = await client.live(session.id);
       if (_current(epoch) && state.sessionId == session.id) {
-        if (state.revision >= (live?.revision ?? -1)) live = state;
-        error = null;
+        final previousBoot = live?.json['runtimeBootId'];
+        final nextBoot = state.json['runtimeBootId'];
+        if (delivered == _liveDelivery &&
+            (state.revision >= (live?.revision ?? -1) ||
+                previousBoot is String &&
+                    nextBoot is String &&
+                    nextBoot != previousBoot)) {
+          live = state;
+          streamText = state.streamText;
+        }
+        _controlsInitialized = client.supportsControl;
+        if (identical(error, previousError)) error = null;
       }
       if (_current(epoch)) await _revalidateAttachments(epoch);
     } finally {
@@ -1823,6 +1908,7 @@ class ConversationController extends ChangeNotifier {
         _expiredInteractions[key] = binding;
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
         _interactionReceipt = (key: key, id: error.requestId!);
+        if (watch && !connectionRestoring) _controlRefresh = true;
       }
       rethrow;
     }
@@ -1836,12 +1922,19 @@ class ConversationController extends ChangeNotifier {
   Future<void> _checkInteractionReceipt() async {
     final checking = _interactionReceipt;
     if (checking == null) return;
+    final epoch = _loadEpoch;
     final receipt = await client.receipt(checking.id);
-    if (!valid ||
+    if (!_current(epoch) ||
         _interactionReceipt != checking ||
         !receipt.found ||
-        receipt.requestId != checking.id ||
-        receipt.sessionId != session.id ||
+        receipt.requestId != checking.id) {
+      return;
+    }
+    if (receipt.isLegacyPrepared) {
+      _interactionReceipt = null;
+      return;
+    }
+    if (receipt.sessionId != session.id ||
         receipt.operation != checking.key.$1 ||
         receipt.json['recovery'] != null) {
       return;

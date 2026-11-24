@@ -1,5 +1,6 @@
 import 'dart:convert' show jsonEncode;
 import 'dart:math';
+import 'direct_transport.dart';
 import 'models.dart';
 import 'task_summary.dart';
 
@@ -23,11 +24,67 @@ class SessionStreamEvent extends WireModel {
   JsonMap get payload => jsonObject(json['payload']);
 }
 
+enum StreamDisconnectPhase {
+  routeChange,
+  connect,
+  headers,
+  firstBytes,
+  firstFrame,
+  readiness,
+  idle,
+  read,
+  close,
+  validation,
+}
+
+/// Local stream observations. No response body, cursor, URL or error text is
+/// included. The retry delay is the scheduled wait, which can be interrupted
+/// by a route change or by closing the subscription.
+class StreamDisconnectDetails {
+  const StreamDisconnectDetails({
+    required this.reason,
+    required this.phase,
+    required this.wasReady,
+    this.httpStatus,
+    this.retryDelayMs,
+    this.transportCategory,
+  });
+
+  final String reason;
+  final StreamDisconnectPhase phase;
+  final bool wasReady;
+  final int? httpStatus, retryDelayMs;
+  final ConnectionRouteFailureCategory? transportCategory;
+
+  JsonMap toJson() => {
+    'reason': reason,
+    'phase': phase.name,
+    'wasReady': wasReady,
+    'httpStatus': ?httpStatus,
+    'retryDelayMs': ?retryDelayMs,
+    'transportCategory': ?transportCategory?.name,
+  };
+}
+
 class HostEvent {
-  const HostEvent({required this.type, this.data = const {}, this.cursor});
+  const HostEvent({
+    required this.type,
+    this.data = const {},
+    this.cursor,
+    this.streamDisconnect,
+  });
+
+  HostEvent.disconnected(StreamDisconnectDetails details)
+    : this(
+        type: 'disconnected',
+        data: {'reason': details.reason},
+        streamDisconnect: details,
+      );
+
   final String type;
   final JsonMap data;
   final String? cursor;
+  final StreamDisconnectDetails? streamDisconnect;
   SessionStreamEvent? get sessionEvent =>
       type == 'session-event' ? SessionStreamEvent.fromJson(data) : null;
 
