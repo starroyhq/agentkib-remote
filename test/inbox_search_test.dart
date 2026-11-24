@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/primary_navigation.dart';
 
 class _SearchClient extends FakeHostClient {
   _SearchClient(super.connection, {bool historySearch = false}) : super() {
@@ -109,10 +110,7 @@ Future<HostRepository> _mount(
   return host;
 }
 
-final _search = find.descendant(
-  of: find.byType(LiquidGlassTabBar),
-  matching: find.byIcon(Icons.search),
-);
+final _search = primaryNavigationIcon(Icons.search);
 
 void main() {
   testWidgets('inbox without a computer explains how to connect one', (

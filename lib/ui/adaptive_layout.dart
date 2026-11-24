@@ -14,6 +14,9 @@ bool usesSidebar(BuildContext context) {
 bool _isAndroid(BuildContext context) =>
     Theme.of(context).platform == TargetPlatform.android;
 
+bool usesAndroidNavigationRail(BuildContext context) =>
+    _isAndroid(context) && MediaQuery.sizeOf(context).width >= 600;
+
 const androidNavigationRailWidth = 72.0;
 
 /// The detail keeps the same element and Navigator when the window changes.
@@ -38,7 +41,7 @@ class _AppSplitViewState extends State<AppSplitView> {
     final window = media.size;
     final regular = usesSidebar(context);
     final android = _isAndroid(context);
-    final rail = regular && android;
+    final rail = usesAndroidNavigationRail(context);
     final windowBounds = Offset.zero & window;
     final leadingAtLeft = Directionality.of(context) == TextDirection.ltr;
     final fold = android ? _separatingFold(media) : null;
@@ -63,7 +66,7 @@ class _AppSplitViewState extends State<AppSplitView> {
             : Rect.fromLTRB(0, fold.bottom, window.width, window.height),
     };
     final docked =
-        regular && (splitAtFold || available.width >= (rail ? 840 : 900));
+        splitAtFold || (regular && available.width >= (rail ? 840 : 900));
     final overlay = regular && !docked && _overlayOpen;
     final visible = (docked && (splitAtFold || _dockOpen)) || overlay;
     final width = splitAtFold

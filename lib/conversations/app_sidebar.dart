@@ -49,6 +49,7 @@ class AppSidebar extends ConsumerWidget {
               indicatorColor: colors.separator,
               minWidth: androidNavigationRailWidth,
               scrollable: true,
+              leadingAtTop: false,
               selectedIndex: index < 0 ? null : index,
               onDestinationSelected: (index) => go(paths[index]),
               leading: IconButton(

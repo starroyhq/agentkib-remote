@@ -17,6 +17,7 @@ import 'package:go_router/go_router.dart';
 import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
+import 'support/primary_navigation.dart';
 
 void main() {
   testWidgets(
@@ -73,18 +74,22 @@ void main() {
       expect(bottomBar, findsOneWidget);
       expect(rail, findsNothing);
 
-      tester.view.physicalSize = const Size(650, 800);
+      // Short Android windows still use their width class for navigation.
+      tester.view.physicalSize = const Size(600, 320);
       await _pumpLayout(tester);
       expect(bottomBar, findsNothing);
       expect(rail, findsOneWidget);
       final router = GoRouter.of(tester.element(find.byType(InboxScreen)));
-      tester.widget<NavigationRail>(rail).onDestinationSelected!(1);
+      await tester.tap(primaryNavigationIcon(Icons.chat_bubble_outline));
       await _pumpLayout(tester);
       expect(tester.widget<NavigationRail>(rail).selectedIndex, 1);
-      tester.widget<NavigationRail>(rail).onDestinationSelected!(0);
+      await tester.tap(primaryNavigationIcon(Icons.home_outlined));
       await _pumpLayout(tester);
       expect(tester.widget<NavigationRail>(rail).selectedIndex, 0);
+      expect(tester.takeException(), isNull);
 
+      tester.view.physicalSize = const Size(650, 800);
+      await _pumpLayout(tester);
       unawaited(router.push<void>('/conversation/session-test'));
       await _pumpLayout(tester);
       client.ready();
