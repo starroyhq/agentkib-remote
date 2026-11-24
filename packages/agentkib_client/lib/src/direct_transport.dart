@@ -197,8 +197,17 @@ class RoutedHostHttpClient extends http.BaseClient {
       throw http.ClientException('Control origin mismatch');
     }
     final pool = _pool;
+    // A stalled relay stream does not establish that finite HTTP is down.
+    // Leave the public pool alone while the watcher backs off and reconnects.
+    final relayStream =
+        candidate == null &&
+        HostConnection.isOfficialRelayOrigin(controlOrigin) &&
+        request.method == 'GET' &&
+        request.url.path == '/api/web/v1/stream';
     return pool.send(request, (category) {
-      if (!_closed && identical(pool, _pool)) onFailure(category);
+      if (!relayStream && !_closed && identical(pool, _pool)) {
+        onFailure(category);
+      }
     });
   }
 

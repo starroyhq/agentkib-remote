@@ -300,6 +300,95 @@ void main() {
     await settle();
   }
 
+  Future<void> openRelay() async {
+    controller.dispose();
+    await host.connect('https://${'a' * 32}.control.remote.agentkib.com');
+    client.relaySnapshotAllowed = true;
+    controller = ConversationController(host, testSession());
+    await controller.initialize();
+  }
+
+  test('only Send uses the relay snapshot until the stream is ready', () async {
+    await openRelay();
+    expect(controller.connected, isFalse);
+    expect(controller.canSend, isTrue);
+    expect(controller.canControl, isFalse);
+    expect(controller.canStop, isFalse);
+    expect(controller.canSubmitDraft('queue-add'), isFalse);
+    final result = await controller.send('Send using the fresh snapshot');
+    expect(result.accepted, isTrue);
+    expect(client.relaySends, ['Send using the fresh snapshot']);
+    expect(client.sends, 0);
+
+    client.ready();
+    await settle();
+    expect(controller.canSendViaRelaySnapshot, isFalse);
+    await controller.send('Send with live state');
+    expect(client.relaySends, hasLength(1));
+    expect(client.sends, 1);
+  });
+
+  test(
+    'relay fallback never resends an unknown write while checking receipts',
+    () async {
+      await openRelay();
+      const requestId = 'relay-send-1';
+      const draft = 'Do this once';
+      controller.updateDraft(draft);
+      client.onRelaySend = () async {
+        client.pending = [
+          const PendingControl(
+            requestId: requestId,
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: requestId,
+        );
+      };
+      await expectLater(controller.send(draft), throwsA(isA<ApiException>()));
+      await settle();
+      expect(controller.hasUncertainSend, isTrue);
+      expect(controller.canSend, isFalse);
+      expect(controller.draftText, draft);
+
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': requestId,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      client.onReconcile = () async => client.pending = [];
+      client.ready();
+      await settle();
+      expect(controller.hasUncertainSend, isFalse);
+      expect(controller.draftText, isEmpty);
+      expect(client.relaySends, [draft]);
+      expect(client.sends, 0);
+    },
+  );
+
+  test('failed relay preflight preserves an editable draft', () async {
+    await openRelay();
+    controller.updateDraft('Preserve this message');
+    client.onRelaySend = () async => throw const ApiException(
+      'control_not_ready',
+      controlOutcome: 'not-dispatched',
+    );
+    await expectLater(
+      controller.send(controller.draftText),
+      throwsA(isA<ApiException>()),
+    );
+    expect(controller.relaySendFailure?.code, 'control_not_ready');
+    expect(controller.hasUncertainSend, isFalse);
+    expect(controller.draftText, 'Preserve this message');
+    expect(client.sends, 0);
+  });
+
   test(
     'authorization loss permanently ends the page despite same identity reapproval',
     () async {
@@ -782,6 +871,26 @@ UploadedAttachment uploaded() => UploadedAttachment.fromJson({
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
   ConnectionRouteState route = ConnectionRouteState.public;
+  bool relaySnapshotAllowed = false;
+  final relaySends = <String>[];
+  Future<ControlResult> Function()? onRelaySend;
+  @override
+  bool get canSendWithHttpSnapshot => relaySnapshotAllowed;
+  @override
+  Future<ControlResult> sendWithHttpSnapshot(
+    String sessionId, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+    bool Function()? isCurrent,
+  }) async {
+    expect(sessionId, 'session-test');
+    expect(isCurrent?.call(), isTrue);
+    relaySends.add(text);
+    return onRelaySend?.call() ?? ControlResult.fromJson({'accepted': true});
+  }
+
   @override
   ConnectionRouteState get routeState => route;
   Future<LiveState> Function()? onLive;

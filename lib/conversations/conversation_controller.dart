@@ -224,6 +224,7 @@ class ConversationController extends ChangeNotifier {
       : '';
   String? get nextCursor => history.nextCursor;
   Object? error;
+  ApiException? relaySendFailure;
   bool loading = false,
       loadingMore = false,
       acting = false,
@@ -404,12 +405,34 @@ class ConversationController extends ChangeNotifier {
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       live?.sessionId == session.id;
+  bool get canSendViaRelaySnapshot =>
+      relayConnectionInterrupted &&
+      valid &&
+      !_suspended &&
+      !loading &&
+      host.isForeground &&
+      !acting &&
+      !resolvingReferences &&
+      pending.isEmpty &&
+      !hasUncertainSend &&
+      !hasUncertainInteraction &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.send == true &&
+      AgentKibClient.controlledAgents.contains(session.agent) &&
+      client.canSendWithHttpSnapshot;
+
+  bool get relayConnectionInterrupted =>
+      watch &&
+      client.connection.isOfficialRelay &&
+      (!connected || client.routeState == ConnectionRouteState.recovering);
+
   bool get canSend =>
       canControl &&
-      live!.sendEnabled &&
-      live!.status == 'idle' &&
-      live!.activity != 'compacting' &&
-      host.access?.device?.send == true;
+          live!.sendEnabled &&
+          live!.status == 'idle' &&
+          live!.activity != 'compacting' &&
+          host.access?.device?.send == true ||
+      canSendViaRelaySnapshot;
   bool get canStop =>
       canControl &&
       live!.stopEnabled &&
@@ -506,6 +529,7 @@ class ConversationController extends ChangeNotifier {
     streamText = '';
     _controlsInitialized = false;
     connected = loading = loadingMore = acting = resolvingReferences = false;
+    relaySendFailure = null;
     error = 'hostChanged';
   }
 
@@ -556,6 +580,7 @@ class ConversationController extends ChangeNotifier {
     loading = true;
     _controlsInitialized = false;
     error = null;
+    relaySendFailure = null;
     connected = false;
     if (!preserveLive) {
       live = null;
@@ -577,6 +602,7 @@ class ConversationController extends ChangeNotifier {
               },
               onError: (Object e) {
                 if (_current(epoch)) {
+                  _recordConnectionFailure(e);
                   error = e;
                   connected = false;
                   _changed();
@@ -754,10 +780,15 @@ class ConversationController extends ChangeNotifier {
       host.synchronizeAccess();
       if (!valid) return;
     }
+    final previouslyConnected = connected;
     connected =
         update.connected &&
         update.state.ready &&
         update.state.resyncRequired == null;
+    if (connected) relaySendFailure = null;
+    if (connected && !previouslyConnected && _uncertainSend?.viaRelay == true) {
+      unawaited(_checkRelayReceipt());
+    }
     if (update.event.type == 'control-changed' &&
         (update.event.data['sessionId'] == null ||
             update.event.data['sessionId'] == session.id)) {
@@ -1036,12 +1067,19 @@ class ConversationController extends ChangeNotifier {
   Future<ControlResult> run(
     Future<ControlResult> Function(ControlContext context) action,
   ) async {
-    final context = controlContext, epoch = _loadEpoch;
+    final context = controlContext;
+    return _runOperation(() => action(context));
+  }
+
+  Future<ControlResult> _runOperation(
+    Future<ControlResult> Function() action,
+  ) async {
+    final epoch = _loadEpoch;
     acting = true;
     error = null;
     _changed();
     try {
-      final result = await action(context);
+      final result = await action();
       if (!valid) throw const ApiException('connection_closed');
       final next = result.live;
       if (_current(epoch) &&
@@ -1220,22 +1258,25 @@ class ConversationController extends ChangeNotifier {
         controlOutcome: 'not-dispatched',
       );
     }
+    final viaRelay = operation == 'send' && canSendViaRelaySnapshot;
     final draft = _SubmittedDraft(
       operation,
       text,
       [...attachments],
       [...references],
       [...resourceIds],
+      viaRelay: viaRelay,
     );
     final turnId = live?.turnId, revision = live?.revision;
     final epoch = _loadEpoch;
+    final context = viaRelay ? null : controlContext;
+    if (viaRelay) relaySendFailure = null;
     var dispatched = false;
     try {
-      final result = await run((context) async {
+      final result = await _runOperation(() async {
         await _resolve(draft.references, text);
         if (!_current(epoch) ||
-            !connected ||
-            live?.revision != revision ||
+            (!viaRelay && (!connected || live?.revision != revision)) ||
             (operation == 'steer' && live?.turnId != turnId) ||
             (operation == 'send'
                 ? host.access?.device?.send != true
@@ -1254,30 +1295,41 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        final attachmentIds = draft.attachments
+            .map((value) => value.id)
+            .toList();
+        final historyReferences = draft.references
+            .map((value) => value.json)
+            .toList();
+        if (viaRelay) {
+          return client.sendWithHttpSnapshot(
+            session.id,
+            text: text,
+            attachmentIds: attachmentIds,
+            resourceIds: draft.resources,
+            historyReferences: draft.references,
+            isCurrent: () => _current(epoch) && host.isForeground,
+          );
+        }
         if (operation != 'send') {
           return client.sessionAction(
             operation,
-            context,
+            context!,
             agent: session.agent,
             parameters: {
               'text': text,
               if (operation == 'steer') 'turnId': turnId,
-              if (draft.attachments.isNotEmpty)
-                'attachmentIds': draft.attachments
-                    .map((value) => value.id)
-                    .toList(),
+              if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
               if (draft.resources.isNotEmpty) 'resourceIds': draft.resources,
-              if (draft.references.isNotEmpty)
-                'historyReferences': draft.references
-                    .map((value) => value.json)
-                    .toList(),
+              if (historyReferences.isNotEmpty)
+                'historyReferences': historyReferences,
             },
           );
         }
         return client.send(
-          context,
+          context!,
           text: text,
-          attachmentIds: draft.attachments.map((value) => value.id).toList(),
+          attachmentIds: attachmentIds,
           resourceIds: draft.resources,
           historyReferences: draft.references,
         );
@@ -1289,9 +1341,18 @@ class ConversationController extends ChangeNotifier {
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         _changed();
+        if (viaRelay) unawaited(_checkRelayReceipt());
       }
       return result;
     } catch (e) {
+      if (viaRelay && valid) _recordConnectionFailure(e);
+      if (viaRelay && valid && e is ApiException && !e.outcomeUnknown) {
+        relaySendFailure = e;
+        _changed();
+      } else if (viaRelay && valid && !dispatched) {
+        relaySendFailure = const ApiException('operation_unavailable');
+        _changed();
+      }
       if (valid &&
           dispatched &&
           (e is! ApiException || e.controlOutcome != 'not-dispatched')) {
@@ -1305,8 +1366,35 @@ class ConversationController extends ChangeNotifier {
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         _changed();
+        if (viaRelay) unawaited(_checkRelayReceipt());
       }
       rethrow;
+    } finally {
+      if (viaRelay && identical(host.client, client)) host.synchronizeAccess();
+    }
+  }
+
+  void _recordConnectionFailure(Object error) => host.diagnostics.recordError(
+    error,
+    source: DiagnosticErrorSource.conversation,
+    hostKey: client.connection.baseUri.origin,
+    sessionKey: session.id,
+  );
+
+  Future<void> _checkRelayReceipt() async {
+    if (_uncertainSend?.viaRelay != true ||
+        !valid ||
+        _suspended ||
+        !host.isForeground ||
+        (!connected && !client.canSendWithHttpSnapshot)) {
+      return;
+    }
+    try {
+      // The POST is never replayed. Pending or unavailable receipts keep the
+      // existing send guard, and can be checked again when the stream is ready.
+      await reconcile();
+    } catch (e) {
+      if (valid) _recordConnectionFailure(e);
     }
   }
 
@@ -1854,12 +1942,14 @@ class _SubmittedDraft {
     this.text,
     this.attachments,
     this.references,
-    this.resources,
-  );
+    this.resources, {
+    required this.viaRelay,
+  });
   final String operation, text;
   final List<UploadedAttachment> attachments;
   final List<HistoryReference> references;
   final List<String> resources;
+  final bool viaRelay;
   String? requestId;
 }
 

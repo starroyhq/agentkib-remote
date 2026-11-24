@@ -658,6 +658,7 @@
   "profile": "Profile",
   "diagnosticRelease": "Release",
   "diagnosticConnection": "Connection",
+  "diagnosticConnectionErrors": "Recent connection errors",
   "diagnosticReceipt": "Operation receipt",
   "diagnosticError": "Error category",
   "diagnosticLifecycle": "App lifecycle",
@@ -863,6 +864,7 @@
   "sessionSettingsHint": "Applies to this conversation only. Defaults come from AgentKib on the computer",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
+  "relaySendUnavailable": "Remote access temporarily unavailable",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
   "@toolCommands": {
     "placeholders": {

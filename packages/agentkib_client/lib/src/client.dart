@@ -160,6 +160,46 @@ class AgentKibClient {
   bool get isClosed => _closed;
   bool get supportsControl => _access?.protocolVersion == 2;
 
+  bool get _publicOfficialRelay =>
+      connection.isOfficialRelay && _routed?.candidate == null;
+
+  /// After a stream interruption the app can offer an explicit send over
+  /// finite requests. The send obtains its own fresh grant and live state.
+  bool get canSendWithHttpSnapshot =>
+      !_closed &&
+      _foreground &&
+      _publicOfficialRelay &&
+      _relaySendGrant(_access);
+
+  bool _relaySendGrant(Access? access) {
+    if (access?.status != 'approved' ||
+        access!.experimentalEnabled != true ||
+        access.protocolVersion != 2 ||
+        access.bootId.isEmpty ||
+        access.csrfToken.isEmpty ||
+        access.device?.id.isNotEmpty != true ||
+        access.device?.send != true) {
+      return false;
+    }
+    try {
+      final binding = access.accountLogin;
+      return binding?.bound == true &&
+          connection.baseUri.host ==
+              '${binding!.deviceId}.control.remote.agentkib.com';
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static bool _relaySendAvailable(LiveState live) =>
+      live.sendEnabled &&
+      live.status == 'idle' &&
+      live.activity != 'compacting' &&
+      const ['approvals', 'questions', 'pendingInteractions'].every((key) {
+        final value = live.json[key];
+        return value == null || value is List && value.isEmpty;
+      });
+
   http.Client createPreviewHttpClient() {
     if (_closed) throw http.ClientException('Connection closed');
     if (_routed case final routed?) return routed.createPreviewClient();
@@ -1199,13 +1239,20 @@ class AgentKibClient {
     await _saveCredentials();
   }
 
-  void _checkRequest(String path, bool hasBody, bool mutation) {
+  void _checkRequest(
+    String path,
+    bool hasBody,
+    bool mutation, {
+    bool verifiedHttpSend = false,
+  }) {
     _ensureOpen();
     if (_routed != null &&
         hasBody &&
         mutation &&
         !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
-        (!_foreground || _routeState == ConnectionRouteState.recovering)) {
+        (!_foreground ||
+            (_routeState == ConnectionRouteState.recovering &&
+                !verifiedHttpSend))) {
       throw const ApiException(
         'control_not_ready',
         controlOutcome: 'not-dispatched',
@@ -1240,6 +1287,7 @@ class AgentKibClient {
     bool mutation = true,
     CancellationToken? cancellation,
     int? accessRead,
+    void Function()? checkHttpSend,
   }) async {
     final value = await _request(
       path,
@@ -1248,6 +1296,7 @@ class AgentKibClient {
       mutation: mutation,
       cancellation: cancellation,
       accessRead: accessRead,
+      checkHttpSend: checkHttpSend,
     );
     return value == null ? const {} : jsonObject(value);
   }
@@ -1260,9 +1309,15 @@ class AgentKibClient {
     CancellationToken? cancellation,
     int? accessRead,
     int responseLimit = _defaultResponseLimit,
+    void Function()? checkHttpSend,
   }) async {
     await _restore();
-    _checkRequest(path, body != null, mutation);
+    _checkRequest(
+      path,
+      body != null,
+      mutation,
+      verifiedHttpSend: path == 'send' && checkHttpSend != null,
+    );
     final uri = connection.endpoint(path, query);
     final abort = CancellationToken();
     final writes = body != null && mutation;
@@ -1286,6 +1341,7 @@ class AgentKibClient {
                 ..headers.addAll(_headers(uri, body: body != null));
           if (body != null) request.body = jsonEncode(body);
           try {
+            checkHttpSend?.call();
             final response = await _http.send(request);
             final value = await _decode(
               response,
@@ -1701,10 +1757,14 @@ class AgentKibClient {
             (watcher) => watcher.sessionId == sessionId && !watcher.state.ready,
           ));
 
-  void _guard(ControlContext context, {String? permission}) {
+  void _guard(
+    ControlContext context, {
+    String? permission,
+    void Function()? checkHttpSend,
+  }) {
     _ensureOpen();
     final access = _access;
-    if (!_routeReadyForControl(context.sessionId)) {
+    if (checkHttpSend == null && !_routeReadyForControl(context.sessionId)) {
       throw const ApiException(
         'control_not_ready',
         controlOutcome: 'not-dispatched',
@@ -1737,6 +1797,7 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
+    checkHttpSend?.call();
   }
 
   Future<ControlResult> _control(
@@ -1745,6 +1806,7 @@ class AgentKibClient {
     JsonMap body, {
     String? agent,
     String? interactionMethod,
+    void Function()? checkHttpSend,
   }) async {
     final scope = _scope();
     final generation = _identityGeneration;
@@ -1830,13 +1892,17 @@ class AgentKibClient {
       if (_closed ||
           generation != _identityGeneration ||
           _access?.approved != true ||
-          !_routeReadyForControl(sessionId)) {
+          (checkHttpSend == null && !_routeReadyForControl(sessionId))) {
         throw const ApiException(
           'control_not_ready',
           controlOutcome: 'not-dispatched',
         );
       }
-      final data = await _object(path, body: {...body, 'requestId': id});
+      final data = await _object(
+        path,
+        body: {...body, 'requestId': id},
+        checkHttpSend: checkHttpSend,
+      );
       _settleInteraction(scope, id, data['accepted'] == true);
       await _forget(scope, id);
       return ControlResult.fromJson({...data, 'requestId': id});
@@ -1875,8 +1941,126 @@ class AgentKibClient {
     List<String> attachmentIds = const [],
     List<String> resourceIds = const [],
     List<HistoryReference> historyReferences = const [],
+  }) => _send(
+    context,
+    text: text,
+    attachmentIds: attachmentIds,
+    resourceIds: resourceIds,
+    historyReferences: historyReferences,
+  );
+
+  /// One explicit send when the official relay's session stream is unavailable.
+  /// An access check and live snapshot are both fetched from the same public
+  /// route. Only the resulting send may use this proof, which is checked again
+  /// after writing the pending receipt and immediately before dispatch.
+  Future<ControlResult> sendWithHttpSnapshot(
+    String sessionId, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+    bool Function()? isCurrent,
+  }) async {
+    const notReady = ApiException(
+      'control_not_ready',
+      controlOutcome: 'not-dispatched',
+    );
+    if (!canSendWithHttpSnapshot ||
+        sessionId.isEmpty ||
+        _watchers.any((w) => w.sessionId == sessionId && w.state.ready)) {
+      throw notReady;
+    }
+    final original = _access!;
+    final generation = _identityGeneration, route = _routeEpoch;
+    final accountId = original.accountLogin?.accountId;
+    void checkRoute() {
+      if (!canSendWithHttpSnapshot ||
+          isCurrent?.call() == false ||
+          generation != _identityGeneration ||
+          route != _routeEpoch ||
+          _access?.bootId != original.bootId ||
+          _access?.device?.id != original.device?.id ||
+          _access?.accountLogin?.accountId != accountId) {
+        throw notReady;
+      }
+    }
+
+    late final LiveState snapshot;
+    late final int publication;
+    try {
+      checkRoute();
+      // Do not join a previously issued access read or substitute a cached
+      // live state when an SSE publication supersedes this read.
+      await _readAccess();
+      checkRoute();
+      publication = _livePublications[sessionId] ?? 0;
+      final read = (_liveReadsIssued[sessionId] ?? 0) + 1;
+      _liveReadsIssued[sessionId] = read;
+      final raw = await _object('live', query: {'sessionId': sessionId});
+      checkRoute();
+      if (raw['sessionId'] != sessionId ||
+          raw['revision'] is! int ||
+          (raw['revision'] as int) < 0 ||
+          raw['runtimeBootId'] is! String ||
+          (raw['runtimeBootId'] as String).isEmpty ||
+          (raw['turnId'] != null &&
+              (raw['turnId'] is! String ||
+                  (raw['turnId'] as String).isEmpty)) ||
+          publication != (_livePublications[sessionId] ?? 0) ||
+          read < (_liveReadsApplied[sessionId] ?? 0)) {
+        throw notReady;
+      }
+      snapshot = LiveState.fromJson(raw);
+      if (!_relaySendAvailable(snapshot)) {
+        throw const ApiException('send_unavailable');
+      }
+      _live[sessionId] = snapshot;
+      _liveReadsApplied[sessionId] = read;
+    } on ApiException catch (error) {
+      throw ApiException(
+        error.code,
+        statusCode: error.statusCode,
+        controlOutcome: 'not-dispatched',
+      );
+    } on FormatException {
+      throw const ApiException(
+        'invalid_response',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+
+    void checkSnapshot() {
+      checkRoute();
+      final live = _live[sessionId];
+      if (live == null ||
+          publication != (_livePublications[sessionId] ?? 0) ||
+          live.revision != snapshot.revision ||
+          live.turnId != snapshot.turnId ||
+          live.json['runtimeBootId'] != snapshot.json['runtimeBootId'] ||
+          !_relaySendAvailable(live)) {
+        throw notReady;
+      }
+    }
+
+    return _send(
+      ControlContext.from(original, snapshot),
+      text: text,
+      attachmentIds: attachmentIds,
+      resourceIds: resourceIds,
+      historyReferences: historyReferences,
+      checkHttpSend: checkSnapshot,
+    );
+  }
+
+  Future<ControlResult> _send(
+    ControlContext context, {
+    required String text,
+    required List<String> attachmentIds,
+    required List<String> resourceIds,
+    required List<HistoryReference> historyReferences,
+    void Function()? checkHttpSend,
   }) {
-    _guard(context, permission: 'send');
+    _guard(context, permission: 'send', checkHttpSend: checkHttpSend);
     if (!validMessage(text) ||
         text.trim().isEmpty &&
             attachmentIds.isEmpty &&
@@ -1908,7 +2092,7 @@ class AgentKibClient {
       if (resourceIds.isNotEmpty) 'resourceIds': resourceIds,
       if (historyReferences.isNotEmpty)
         'historyReferences': historyReferences.map((v) => v.toJson()).toList(),
-    });
+    }, checkHttpSend: checkHttpSend);
   }
 
   Future<ControlResult> stop(ControlContext context) {
@@ -2928,7 +3112,7 @@ class AgentKibClient {
                 disconnectReason = 'stream_connect_timeout';
                 final active = !token.isCancelled && !watcher.stopped;
                 token.cancel();
-                if (active) {
+                if (active && !_publicOfficialRelay) {
                   _transportFailed(
                     routeEpoch: routeEpoch,
                     category: ConnectionRouteFailureCategory.timeout,
@@ -3014,7 +3198,7 @@ class AgentKibClient {
                   sink.close();
                   final active = !token.isCancelled && !watcher.stopped;
                   token.cancel();
-                  if (active) {
+                  if (active && !_publicOfficialRelay) {
                     _transportFailed(
                       routeEpoch: routeEpoch,
                       category: ConnectionRouteFailureCategory.timeout,

@@ -174,6 +174,51 @@ void main() {
     },
   );
 
+  test('only known connection codes and timestamps are retained', () {
+    const secret = 'connection_failed/private.example?token=hidden';
+    final log = AppDiagnostics(now: () => DateTime.utc(2026, 11, 24, 8, 42));
+    addTearDown(log.dispose);
+    log
+      ..recordConnection(
+        hostKey: secret,
+        sessionKey: secret,
+        state: DiagnosticConnectionState.disconnected,
+        reason: DiagnosticDisconnectReason.fromWire('stream_connect_timeout'),
+      )
+      ..recordError(
+        TimeoutException('request_timeout'),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException('outcome_unknown', requestId: secret),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException('send_unavailable'),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException(secret),
+        hostKey: secret,
+        source: DiagnosticErrorSource.conversation,
+      );
+    expect(events(log).map((event) => event['code']), [
+      'stream_connect_timeout',
+      'request_timeout',
+      'outcome_unknown',
+      'send_unavailable',
+      null,
+    ]);
+    expect(events(log).first['at'], '2026-11-24T08:42:00.000Z');
+    expect(events(log).first['reason'], 'connectTimeout');
+    expect(events(log)[2]['category'], 'outcomeUnknown');
+    expect(log.exportJson(), isNot(contains(secret)));
+    expect(log.exportJson(), isNot(contains('requestId')));
+  });
+
   test(
     'ring retains only 200 events and snapshots cannot poison saved fields',
     () {
@@ -369,6 +414,53 @@ void main() {
     },
   );
 
+  testWidgets('the latest safe connection codes and times are visible', (
+    tester,
+  ) async {
+    final at = DateTime(2026, 11, 24, 8, 42, 9);
+    final log = AppDiagnostics(now: () => at)
+      ..recordConnection(
+        hostKey: 'private.example',
+        state: DiagnosticConnectionState.disconnected,
+        reason: DiagnosticDisconnectReason.fromWire('stream_idle_timeout'),
+      )
+      ..recordError(
+        const ApiException('stream_recovery_failed'),
+        source: DiagnosticErrorSource.conversation,
+      )
+      ..recordError(
+        const ApiException('private.example?token=secret'),
+        source: DiagnosticErrorSource.conversation,
+      );
+    addTearDown(log.dispose);
+    await pumpDiagnostics(tester, log);
+    await tester.pumpAndSettle();
+    final recent = find.byKey(const Key('diagnostics-connection-errors'));
+    expect(recent, findsOneWidget);
+    expect(
+      find.descendant(
+        of: recent,
+        matching: find.text('Recent connection errors'),
+      ),
+      findsOneWidget,
+    );
+    final newest = find.descendant(
+      of: recent,
+      matching: find.text('stream_recovery_failed'),
+    );
+    final older = find.descendant(
+      of: recent,
+      matching: find.text('stream_idle_timeout'),
+    );
+    expect(tester.getTopLeft(newest).dy, lessThan(tester.getTopLeft(older).dy));
+    expect(
+      find.descendant(of: recent, matching: find.text('08:42:09')),
+      findsNWidgets(2),
+    );
+    expect(find.textContaining('private.example'), findsNothing);
+    expect(find.textContaining('token=secret'), findsNothing);
+  });
+
   testWidgets(
     'events read by kind with local time; preview shows the export; clear empties',
     (tester) async {
@@ -400,8 +492,11 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text(
-          '${two(local.hour)}:${two(local.minute)}:${two(local.second)}',
+        find.descendant(
+          of: find.byKey(const Key('diagnostics-events')),
+          matching: find.text(
+            '${two(local.hour)}:${two(local.minute)}:${two(local.second)}',
+          ),
         ),
         findsNWidgets(2),
       );
