@@ -2,6 +2,9 @@ import 'package:agentkib_client/agentkib_client.dart';
 
 import '../ui/approval_card.dart';
 
+export '../ui/approval_file_changes.dart'
+    show ApprovalFileChange, approvalFileChanges;
+
 /// One decision the app can send for an approval: a native decision option
 /// (with its scope) or one of the approval's available decision strings.
 class ApprovalChoice {
@@ -12,6 +15,9 @@ class ApprovalChoice {
     this.scope,
     this.decision,
     this.nativeDecision,
+    this.interactionDecision,
+    this.requiresVerification = false,
+    this.canUseInteraction = true,
   });
 
   final String id;
@@ -25,15 +31,28 @@ class ApprovalChoice {
   final String? scope;
   final String? decision;
   final Object? nativeDecision;
+  final InteractionDecision? interactionDecision;
+
+  final bool requiresVerification, canUseInteraction;
+  bool get available =>
+      canUseInteraction &&
+      !requiresVerification &&
+      (interactionDecision?.available ?? true);
 
   /// A grant beyond this one request, which needs a separate confirmation.
   bool get broad => role == ApprovalDecisionRole.allowBroad;
+  bool get needsConfirmation =>
+      broad ||
+      interactionDecision?.verification == InteractionVerification.confirmation;
 
   /// A refusal of this request and nothing more, which the app may label
   /// itself. Other refusals, such as one that also stops the turn, keep the
   /// computer's label.
   bool get plainDeny {
     if (role != ApprovalDecisionRole.deny) return false;
+    if (interactionDecision != null) {
+      return interactionDecision?.kind == InteractionDecisionKind.deny;
+    }
     final native = nativeDecision;
     final name =
         decision ??
@@ -42,7 +61,7 @@ class ApprovalChoice {
             : native is Map && native.length == 1
             ? native.keys.single
             : null);
-    return const {'decline', 'deny', 'reject'}.contains(name);
+    return const {'decline', 'deny', 'reject', 'reject_once'}.contains(name);
   }
 }
 
@@ -52,9 +71,45 @@ class ApprovalChoice {
 class ApprovalChoices {
   ApprovalChoices._(this.once, this.broader, this.deny);
 
-  factory ApprovalChoices.of(Approval approval, {required bool extended}) {
+  factory ApprovalChoices.of(
+    Approval approval, {
+    required bool extended,
+    PendingInteraction? interaction,
+    bool authoritative = false,
+  }) {
     final all = <ApprovalChoice>[];
-    if (approval.decisionOptions.isNotEmpty) {
+    if (interaction != null || authoritative) {
+      for (final decision
+          in interaction?.decisions ?? const <InteractionDecision>[]) {
+        if (decision.kind == InteractionDecisionKind.answer) continue;
+        final scope = decision.scope;
+        if (!extended &&
+            (scope != InteractionScope.once ||
+                decision.verification ==
+                    InteractionVerification.confirmation)) {
+          continue;
+        }
+        all.add(
+          ApprovalChoice._(
+            id: decision.id,
+            label: null,
+            role: decision.kind != InteractionDecisionKind.allow
+                ? ApprovalDecisionRole.deny
+                : scope == InteractionScope.once
+                ? ApprovalDecisionRole.allow
+                : ApprovalDecisionRole.allowBroad,
+            scope: scope.name,
+            interactionDecision: decision,
+            requiresVerification:
+                decision.verification ==
+                    InteractionVerification.deviceUserVerification ||
+                (decision.kind == InteractionDecisionKind.allow &&
+                    interaction?.risk?.level == InteractionRiskLevel.high),
+            canUseInteraction: authoritative,
+          ),
+        );
+      }
+    } else if (approval.decisionOptions.isNotEmpty) {
       if (extended) {
         for (final option in approval.decisionOptions) {
           all.add(
@@ -83,10 +138,12 @@ class ApprovalChoices {
         );
       }
     }
+    final once = all.where((v) => v.role == ApprovalDecisionRole.allow);
+    final deny = all.where((v) => v.role == ApprovalDecisionRole.deny);
     return ApprovalChoices._(
-      all.where((v) => v.role == ApprovalDecisionRole.allow).firstOrNull,
+      once.where((v) => v.available).firstOrNull ?? once.firstOrNull,
       all.where((v) => v.broad).toList(),
-      all.where((v) => v.role == ApprovalDecisionRole.deny).toList(),
+      [...deny.where((v) => v.available), ...deny.where((v) => !v.available)],
     );
   }
 
@@ -98,42 +155,7 @@ class ApprovalChoices {
   final List<ApprovalChoice> deny;
 
   bool get isEmpty => once == null && broader.isEmpty && deny.isEmpty;
-}
-
-/// One file an approval would change.
-class ApprovalFileChange {
-  const ApprovalFileChange(this.path, this.kind);
-  final String path;
-
-  /// `add`, `delete`, `update` or another value the computer reports.
-  final String? kind;
-}
-
-/// The files listed in an approval's `changes`, as a map from path to change
-/// or a list of changes with a `path`. Other shapes give no files.
-List<ApprovalFileChange> approvalFileChanges(Approval approval) {
-  String? kind(Object? change) {
-    if (change is! Map) return null;
-    final value = change['type'] ?? change['kind'];
-    return value is String && value.isNotEmpty ? value : null;
-  }
-
-  final changes = approval.changes;
-  if (changes is Map) {
-    return [
-      for (final entry in changes.entries)
-        if (entry.key is String && (entry.key as String).isNotEmpty)
-          ApprovalFileChange(entry.key as String, kind(entry.value)),
-    ];
-  }
-  if (changes is List) {
-    return [
-      for (final change in changes)
-        if (change is Map &&
-            change['path'] is String &&
-            (change['path'] as String).isNotEmpty)
-          ApprovalFileChange(change['path'] as String, kind(change)),
-    ];
-  }
-  return const [];
+  bool get canDecide => [?once, ...broader, ...deny].any((v) => v.available);
+  bool get requiresVerification =>
+      [?once, ...broader, ...deny].any((v) => v.requiresVerification);
 }

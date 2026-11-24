@@ -115,9 +115,15 @@ class DiffCounts extends StatelessWidget {
 /// One changed file in a list: its status, name and folder, the lines it
 /// added and removed, and a chevron to its changes.
 class FileChangeRow extends StatelessWidget {
-  const FileChangeRow({super.key, required this.file, this.onTap});
+  const FileChangeRow({
+    super.key,
+    required this.file,
+    this.onTap,
+    this.showCounts = true,
+  });
   final DiffFile file;
   final VoidCallback? onTap;
+  final bool showCounts;
 
   /// Separator indent of an `AppGroup` of these rows: the text's start.
   static const double textInset = 16 + 28 + 12;
@@ -135,7 +141,7 @@ class FileChangeRow extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final roomy = roomyRow(context, constraints);
-                final counts = file.binary
+                final counts = file.binary || !showCounts
                     ? null
                     : DiffCounts(
                         additions: file.additions,
@@ -289,7 +295,7 @@ class _DiffScreenState extends State<DiffScreen> {
                 source: widget.source,
               ),
               Expanded(
-                child: _DiffBody(key: ValueKey(index), file: file, wrap: wrap),
+                child: DiffBody(key: ValueKey(index), file: file, wrap: wrap),
               ),
               SafeArea(
                 top: false,
@@ -451,14 +457,29 @@ class _LineRow extends _Row {
   final DiffLine line;
 }
 
-class _DiffBody extends StatelessWidget {
-  const _DiffBody({super.key, required this.file, required this.wrap});
+class DiffBody extends StatelessWidget {
+  const DiffBody({
+    super.key,
+    required this.file,
+    required this.wrap,
+    this.previewLines,
+  });
   final DiffFile file;
   final bool wrap;
+
+  /// Limits an inline preview to the first lines of the supplied patch.
+  final int? previewLines;
 
   static const _textStyle = TextStyle(fontSize: 13, height: 1.6);
 
   List<_Row> _rows() {
+    if (previewLines case final limit?) {
+      return file.hunks
+          .expand((hunk) => hunk.lines)
+          .take(limit)
+          .map(_LineRow.new)
+          .toList();
+    }
     final rows = <_Row>[];
     DiffHunk? previous;
     for (final hunk in file.hunks) {
@@ -613,6 +634,7 @@ class _DiffBody extends StatelessWidget {
           if (wrap) {
             return ListView.builder(
               key: const ValueKey('diff-lines'),
+              primary: false,
               padding: const EdgeInsets.only(bottom: 12),
               itemCount: rows.length,
               itemBuilder: (_, i) => line(rows[i], null),
@@ -639,6 +661,7 @@ class _DiffBody extends StatelessWidget {
               width: width,
               child: ListView.builder(
                 key: const ValueKey('diff-lines'),
+                primary: false,
                 padding: const EdgeInsets.only(bottom: 12),
                 itemCount: rows.length,
                 itemBuilder: (_, i) => line(rows[i], width - gutter - 12),

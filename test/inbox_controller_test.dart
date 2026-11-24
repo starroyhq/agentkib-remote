@@ -8,6 +8,7 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -474,6 +475,24 @@ void main() {
       'nativeDecision': 'acceptForSession',
       'confirmExtendedScope': true,
     });
+  });
+
+  testWidgets('two taps on the same approval dispatch the decision once', (
+    tester,
+  ) async {
+    final (_, client) = await _mount(tester);
+    final allow = find.text('Allow once');
+    await tester.tap(allow);
+    await tester.tap(allow);
+    await tester.pumpAndSettle();
+    expect(client.calls, hasLength(1));
+    expect(client.calls.single.kind, 'approve');
+    expect(find.text('Allowed · Received by the computer'), findsOneWidget);
+    // The synthetic live endpoint still repeats the same request.
+    await tester.pump(InboxController.doneDuration);
+    await tester.pumpAndSettle();
+    expect(allow, findsNothing);
+    expect(client.calls, hasLength(1));
   });
 
   testWidgets('the sheet starts at this request only', (tester) async {
@@ -1285,10 +1304,14 @@ void main() {
     );
     await tester.tap(find.text('More options'));
     await tester.pumpAndSettle();
-    expect(find.text('2 files'), findsOneWidget);
-    expect(find.text('sheets.dart'), findsOneWidget);
-    expect(find.text('new_widget.dart'), findsOneWidget);
-    expect(find.text('lib/ui'), findsNWidgets(2));
+    Finder withinSheet(String text) => find.descendant(
+      of: find.byType(AppSheetPage),
+      matching: find.text(text),
+    );
+    expect(withinSheet('2 files'), findsOneWidget);
+    expect(withinSheet('sheets.dart'), findsOneWidget);
+    expect(withinSheet('new_widget.dart'), findsOneWidget);
+    expect(withinSheet('lib/ui'), findsNWidgets(2));
     expect(
       find.text('lib/ui/sheets.dart lib/ui/new_widget.dart'),
       findsNothing,
@@ -1304,11 +1327,14 @@ void main() {
     // Native options need the computer's grant; the card offers nothing to
     // send and the sheet says why.
     expect(find.text('Allow once'), findsNothing);
-    await tester.tap(find.text('More options'));
+    await tester.tap(find.text('Details').first);
     await tester.pumpAndSettle();
     expect(
-      find.text(
-        'The computer has not allowed handling this approval from the phone',
+      find.descendant(
+        of: find.byType(AppSheetPage),
+        matching: find.text(
+          'The computer has not allowed handling this approval from the phone',
+        ),
       ),
       findsOneWidget,
     );

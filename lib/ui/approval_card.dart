@@ -4,10 +4,13 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
 import '../core/strings.dart';
-import 'agent_identity.dart';
+import 'approval_file_changes.dart';
 import 'app_theme.dart';
+import 'request_card.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
+
+export 'request_card.dart' show RequestCardState;
 
 /// What a decision does, which decides where an [ApprovalCard] places it.
 enum ApprovalDecisionRole { allow, allowBroad, deny }
@@ -111,6 +114,11 @@ class ApprovalCard extends StatelessWidget {
     this.onMoreOptions,
     this.explanation,
     this.risk,
+    this.state = RequestCardState.pending,
+    this.stateMessage,
+    this.onCheck,
+    this.operation,
+    this.workingDirectory,
   });
   final Approval approval;
   final List<ApprovalDecision> decisions;
@@ -144,16 +152,30 @@ class ApprovalCard extends StatelessWidget {
   /// protocol support; hidden when null.
   final String? explanation;
 
-  /// Risk tag provided by the computer. Reserved for host protocol support;
-  /// hidden when null.
+  /// Risk tag provided by the computer. Hidden when null.
   final Widget? risk;
+
+  final RequestCardState state;
+  final String? stateMessage;
+  final VoidCallback? onCheck;
+
+  /// Display overrides from the host's optional interaction metadata.
+  final String? operation, workingDirectory;
 
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
     final theme = Theme.of(context);
-    final summary = approvalSummary(approval);
-    final cwd = approval.cwd;
+    final files = approvalFileChanges(approval);
+    final summary =
+        operation ?? (files.isEmpty ? approvalSummary(approval) : null);
+    final cwd = workingDirectory ?? approval.cwd;
+    final displayState = !supported && state == RequestCardState.pending
+        ? RequestCardState.readOnly
+        : state;
+    final enabled = supported && displayState == RequestCardState.pending;
+    final showDecisions =
+        supported && displayState != RequestCardState.checking;
     final main = [
       ...decisions.where((d) => d.role == ApprovalDecisionRole.deny),
       ...decisions.where((d) => d.role == ApprovalDecisionRole.allow),
@@ -167,61 +189,13 @@ class ApprovalCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            LayoutBuilder(
-              builder: (context, constraints) => Row(
-                children: [
-                  if (agent != null) ...[
-                    SizedBox.square(
-                      dimension: 32,
-                      child: Center(
-                        child: Semantics(
-                          label: agentName(agent),
-                          child: AgentMark(agent: agent),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title ?? approval.toolName ?? approval.method,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.rowTitle.copyWith(
-                            color: colors.textPrimary,
-                          ),
-                        ),
-                        if (subtitle != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 1),
-                            child: Text(
-                              subtitle!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppText.meta.copyWith(
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // A long label yields to the title, as in a list row.
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: constraints.maxWidth * .45,
-                    ),
-                    child: StatusTag(
-                      AppStatus.waiting,
-                      label: statusLabel ?? s.awaitingApproval,
-                    ),
-                  ),
-                ],
-              ),
+            RequestCardHeader(
+              state: displayState,
+              awaitingLabel: s.awaitingApproval,
+              statusLabel: statusLabel,
+              title: title ?? approval.toolName ?? approval.method,
+              subtitle: subtitle,
+              agent: agent,
             ),
             if (explanation != null)
               Padding(
@@ -238,12 +212,18 @@ class ApprovalCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 10),
                 child: CodeBox(summary, maxHeight: 160),
               ),
+            if (files.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: ApprovalFileChanges(files: files),
+              ),
             if (cwd != null || risk != null)
               Padding(
                 padding: const EdgeInsets.only(top: 5),
                 child: Row(
                   children: [
-                    if (risk != null) ...[risk!, const SizedBox(width: 6)],
+                    if (risk != null) Flexible(child: risk!),
+                    if (risk != null && cwd != null) const SizedBox(width: 6),
                     if (cwd != null) ...[
                       Icon(
                         Icons.folder_outlined,
@@ -288,15 +268,22 @@ class ApprovalCard extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 10),
-            if (!supported)
-              Text(
-                unsupportedText ?? s.unsupported,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.textSecondary,
+            if (displayState != RequestCardState.pending ||
+                stateMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: RequestCardNotice(
+                  state: displayState,
+                  message:
+                      stateMessage ??
+                      (displayState == RequestCardState.readOnly && !supported
+                          ? unsupportedText ?? s.unsupported
+                          : null),
+                  onCheck: onCheck,
                 ),
-              )
-            else ...[
+              ),
+            if (showDecisions || onMoreOptions != null) ...[
+              const SizedBox(height: 10),
               // Side by side when they fit; otherwise stacked at the end.
               OverflowBar(
                 alignment: onMoreOptions == null
@@ -315,7 +302,9 @@ class ApprovalCard extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Flexible(child: Text(s.moreOptions)),
+                          Flexible(
+                            child: Text(enabled ? s.moreOptions : s.details),
+                          ),
                           const SizedBox(width: 2),
                           const Icon(
                             Icons.chevron_right,
@@ -324,22 +313,24 @@ class ApprovalCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                  OverflowBar(
-                    spacing: 8,
-                    overflowSpacing: 8,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    children: [for (final d in main) _button(d)],
-                  ),
+                  if (showDecisions && main.isNotEmpty)
+                    OverflowBar(
+                      spacing: 8,
+                      overflowSpacing: 8,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      children: [for (final d in main) _button(d, enabled)],
+                    ),
                 ],
               ),
-              for (final decision in broad)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: _button(decision),
+              if (showDecisions)
+                for (final decision in broad)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: _button(decision, enabled),
+                    ),
                   ),
-                ),
             ],
           ],
         ),
@@ -347,13 +338,31 @@ class ApprovalCard extends StatelessWidget {
     );
   }
 
-  Widget _button(ApprovalDecision decision) =>
-      decision.role == ApprovalDecisionRole.allow
-      ? FilledButton(onPressed: decision.onPressed, child: Text(decision.label))
-      : OutlinedButton(
-          onPressed: decision.onPressed,
-          child: Text(decision.label),
-        );
+  Widget _button(ApprovalDecision decision, bool enabled) {
+    final onPressed = enabled ? decision.onPressed : null;
+    return decision.role == ApprovalDecisionRole.allow
+        ? FilledButton(onPressed: onPressed, child: Text(decision.label))
+        : OutlinedButton(onPressed: onPressed, child: Text(decision.label));
+  }
+}
+
+/// The host's reported risk. Only a high-risk notice uses a red tone.
+class ApprovalRiskTag extends StatelessWidget {
+  const ApprovalRiskTag({
+    super.key,
+    required this.label,
+    required this.highRisk,
+  });
+
+  final String label;
+  final bool highRisk;
+
+  @override
+  Widget build(BuildContext context) => StatusTag(
+    highRisk ? AppStatus.failed : AppStatus.idle,
+    label: label,
+    mark: false,
+  );
 }
 
 /// Monospaced, selectable block for commands and paths, on the secondary

@@ -4,11 +4,13 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
 import '../core/strings.dart';
-import 'agent_identity.dart';
 import 'app_theme.dart';
 import 'form_fields.dart';
+import 'request_card.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
+
+export 'request_card.dart' show RequestCardState;
 
 /// The host's limit for one answer value: 4096 characters and 8 KiB.
 bool answerWithinLimits(String value) =>
@@ -30,6 +32,12 @@ class QuestionCard extends StatefulWidget {
     this.unsupportedText,
     this.onSubmit,
     this.onCustomAnswer,
+    this.explanation,
+    this.risk,
+    this.state = RequestCardState.pending,
+    this.stateMessage,
+    this.onCheck,
+    this.onDetails,
   });
   final UserQuestionRequest request;
 
@@ -59,6 +67,11 @@ class QuestionCard extends StatefulWidget {
   /// Receives the chosen option labels by question ID.
   final ValueChanged<Map<String, List<String>>>? onSubmit;
   final VoidCallback? onCustomAnswer;
+  final String? explanation;
+  final Widget? risk;
+  final RequestCardState state;
+  final String? stateMessage;
+  final VoidCallback? onCheck, onDetails;
 
   @override
   State<QuestionCard> createState() => _QuestionCardState();
@@ -70,14 +83,19 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void didUpdateWidget(QuestionCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!sameJson(oldWidget.request.json, widget.request.json)) {
+    if (!sameJson(oldWidget.request.json, widget.request.json) ||
+        widget.state == RequestCardState.expired) {
       selected.clear();
     }
   }
 
-  bool get _answerable =>
+  bool get _interactive =>
       widget.enabled &&
       widget.supported &&
+      widget.state == RequestCardState.pending;
+
+  bool get _answerable =>
+      _interactive &&
       widget.onSubmit != null &&
       widget.request.questions.every((q) {
         final values = selected[q.id] ?? const <String>{};
@@ -96,7 +114,10 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    final interactive = widget.enabled && widget.supported;
+    final displayState =
+        !widget.supported && widget.state == RequestCardState.pending
+        ? RequestCardState.readOnly
+        : widget.state;
     final custom =
         widget.onCustomAnswer != null &&
         widget.request.questions.any((q) => q.allowCustom);
@@ -106,62 +127,47 @@ class _QuestionCardState extends State<QuestionCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            LayoutBuilder(
-              builder: (context, constraints) => Row(
-                children: [
-                  if (widget.agent != null) ...[
-                    SizedBox.square(
-                      dimension: 32,
-                      child: Center(
-                        child: Semantics(
-                          label: agentName(widget.agent),
-                          child: AgentMark(agent: widget.agent),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.title != null)
-                          Text(
-                            widget.title!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppText.rowTitle.copyWith(
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                        if (widget.subtitle != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 1),
-                            child: Text(
-                              widget.subtitle!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppText.meta.copyWith(
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: constraints.maxWidth * .45,
-                    ),
-                    child: StatusTag(
-                      AppStatus.waiting,
-                      label: widget.statusLabel ?? s.awaitingAnswer,
-                    ),
-                  ),
-                ],
-              ),
+            RequestCardHeader(
+              state: displayState,
+              awaitingLabel: s.awaitingAnswer,
+              statusLabel: widget.statusLabel,
+              title: widget.title,
+              subtitle: widget.subtitle,
+              agent: widget.agent,
             ),
+            if (widget.explanation case final explanation?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  explanation,
+                  style: AppText.rowSubtitle.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ),
+            if (widget.risk case final risk?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: risk,
+                ),
+              ),
+            if (displayState != RequestCardState.pending ||
+                widget.stateMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: RequestCardNotice(
+                  state: displayState,
+                  message:
+                      widget.stateMessage ??
+                      (displayState == RequestCardState.readOnly &&
+                              !widget.supported
+                          ? widget.unsupportedText ?? s.unsupported
+                          : null),
+                  onCheck: widget.onCheck,
+                ),
+              ),
             for (final question in widget.request.questions) ...[
               const SizedBox(height: 10),
               Text(
@@ -171,26 +177,40 @@ class _QuestionCardState extends State<QuestionCard> {
                   color: colors.textPrimary,
                 ),
               ),
+              if (question.isSecret)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: StatusTag(
+                      AppStatus.idle,
+                      label: s.secretAnswer,
+                      mark: false,
+                    ),
+                  ),
+                ),
               if (widget.supported && question.options.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 _Options(
                   question: question,
                   selected: selected[question.id] ?? const {},
-                  onToggle: interactive
+                  onToggle: _interactive
                       ? (label) => _toggle(question, label)
                       : null,
                 ),
               ],
             ],
-            const SizedBox(height: 10),
-            if (!widget.supported)
-              Text(
-                widget.unsupportedText ?? s.unsupported,
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textSecondary,
+            if (!_interactive && widget.onDetails != null)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: widget.onDetails,
+                  child: Text(s.details),
                 ),
-              )
-            else
+              ),
+            if (widget.supported &&
+                displayState != RequestCardState.checking) ...[
+              const SizedBox(height: 10),
               // Side by side when they fit; otherwise stacked at the end.
               OverflowBar(
                 alignment: MainAxisAlignment.spaceBetween,
@@ -199,7 +219,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 children: [
                   if (custom)
                     TextButton.icon(
-                      onPressed: interactive ? widget.onCustomAnswer : null,
+                      onPressed: _interactive ? widget.onCustomAnswer : null,
                       style: TextButton.styleFrom(
                         foregroundColor: colors.textSecondary,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -221,6 +241,7 @@ class _QuestionCardState extends State<QuestionCard> {
                   ),
                 ],
               ),
+            ],
           ],
         ),
       ),

@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
+import 'pending_interactions.dart';
 import 'read_state.dart';
 import 'sse.dart';
 import 'storage.dart';
@@ -134,6 +135,8 @@ class AgentKibClient {
   final CancellationToken _closedToken = CancellationToken();
   final Set<_SessionWatcher> _watchers = {};
   final Set<String> _controlFlights = {};
+  final Set<String> _acceptedInteractions = {};
+  final Map<(String, String), String> _pendingInteractionRequests = {};
   final Map<String, LiveState> _live = {};
   final Map<String, int> _livePublications = {};
   final Map<String, int> _liveReadsIssued = {}, _liveReadsApplied = {};
@@ -855,6 +858,10 @@ class AgentKibClient {
             !sameJson(old.device?.json, next.device?.json) ||
             !next.approved)) {
       _identityGeneration++;
+      if (old.bootId != next.bootId || old.device?.id != next.device?.id) {
+        _acceptedInteractions.clear();
+        _pendingInteractionRequests.clear();
+      }
       _live.clear();
       _livePublications.clear();
       _liveReadsIssued.clear();
@@ -1020,6 +1027,8 @@ class AgentKibClient {
     // In particular, a late logout response cannot delete a new pairing.
     if (_closed) return;
     _identityGeneration++;
+    _acceptedInteractions.clear();
+    _pendingInteractionRequests.clear();
     _cancelProbes();
     _directTimer?.cancel();
     _directTimer = null;
@@ -1579,6 +1588,7 @@ class AgentKibClient {
         continue;
       }
       if (result.status == 'accepted' || result.status == 'not-dispatched') {
+        _settleInteraction(scope, entry.requestId, result.status == 'accepted');
         await _forget(scope, entry.requestId);
       }
     }
@@ -1601,6 +1611,11 @@ class AgentKibClient {
     scope,
     (entries) => entries.where((v) => v.requestId != id).toList(),
   );
+
+  void _settleInteraction(String scope, String id, bool accepted) {
+    final key = _pendingInteractionRequests.remove((scope, id));
+    if (accepted && key != null) _acceptedInteractions.add(key);
+  }
 
   bool _routeReadyForControl(String? sessionId) =>
       _routed == null ||
@@ -1653,11 +1668,37 @@ class AgentKibClient {
     String kind,
     JsonMap body, {
     String? agent,
+    String? interactionMethod,
   }) async {
     final scope = _scope();
     final generation = _identityGeneration;
     final sessionId = body['sessionId'] as String?,
         workspaceId = body['workspaceId'] as String?;
+    final nativeId = switch (kind) {
+      'approve' => body['approvalId'],
+      'answer' => body['questionId'],
+      _ => null,
+    };
+    final interactionKey = nativeId == null
+        ? null
+        : jsonEncode([
+            scope,
+            body['bootId'],
+            _live[sessionId]?.json['runtimeBootId'],
+            sessionId,
+            body['turnId'],
+            kind,
+            interactionMethod,
+            nativeId,
+          ]);
+    if (interactionKey != null &&
+        _acceptedInteractions.contains(interactionKey)) {
+      throw const ApiException(
+        'interaction_already_submitted',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+      );
+    }
     final key = '$scope:${sessionId ?? 'create'}';
     if (!_controlFlights.add(key)) {
       throw const ApiException(
@@ -1699,6 +1740,9 @@ class AgentKibClient {
           ];
         });
         remembered = true;
+        if (interactionKey != null) {
+          _pendingInteractionRequests[(scope, id)] = interactionKey;
+        }
       } on ApiException {
         rethrow;
       } catch (_) {
@@ -1717,17 +1761,25 @@ class AgentKibClient {
         );
       }
       final data = await _object(path, body: {...body, 'requestId': id});
+      _settleInteraction(scope, id, data['accepted'] == true);
       await _forget(scope, id);
       return ControlResult.fromJson({...data, 'requestId': id});
     } on ApiException catch (error) {
-      if (remembered && error.controlOutcome == 'not-dispatched') {
+      // A duplicate R25 acknowledgement refers to a previous submission.
+      // Reconcile its receipt instead of dispatching it or treating it as new.
+      final outcome =
+          body.containsKey('interactionDecisionId') &&
+              error.code == 'duplicate_request'
+          ? 'unknown'
+          : error.controlOutcome;
+      if (remembered && outcome == 'not-dispatched') {
+        _settleInteraction(scope, id, false);
         await _forget(scope, id);
       }
       throw ApiException(
         error.code,
         statusCode: error.statusCode,
-        controlOutcome:
-            error.controlOutcome ?? (remembered ? 'unknown' : 'not-dispatched'),
+        controlOutcome: outcome ?? (remembered ? 'unknown' : 'not-dispatched'),
         requestId: id,
       );
     } catch (_) {
@@ -1804,16 +1856,7 @@ class AgentKibClient {
     Object? nativeDecision,
     bool confirmExtendedScope = false,
   }) {
-    _guard(context, permission: 'approve');
-    final current = _live[context.sessionId];
-    if (!approval.supported ||
-        current == null ||
-        !current.approvals.any((v) => sameJson(v.json, approval.json))) {
-      throw const ApiException(
-        'approval_changed',
-        controlOutcome: 'not-dispatched',
-      );
-    }
+    _guardApproval(context, approval);
     if (nativeDecision != null) {
       if (_access?.device?.extendedApproval != true) {
         throw const ApiException(
@@ -1859,13 +1902,127 @@ class AgentKibClient {
         'nativeDecision': nativeDecision
       else
         'decision': decision,
-    });
+    }, interactionMethod: approval.method);
+  }
+
+  Future<ControlResult> approveInteraction(
+    ControlContext context, {
+    required Approval approval,
+    required InteractionDecision interactionDecision,
+    bool confirmExtendedScope = false,
+  }) {
+    final current = _guardApproval(context, approval);
+    final interaction = _interactionEnvelope(
+      current,
+      InteractionKind.approval,
+      approval.requestId,
+      approval.turnId,
+      interactionDecision,
+      confirmExtendedScope: confirmExtendedScope,
+    );
+    return _control('approve', 'approve', {
+      ...context.toJson(),
+      'turnId': approval.turnId,
+      'approvalId': approval.requestId,
+      ...interaction,
+    }, interactionMethod: approval.method);
+  }
+
+  LiveState _guardApproval(ControlContext context, Approval approval) {
+    _guard(context, permission: 'approve');
+    final current = _live[context.sessionId];
+    if (!approval.supported ||
+        current == null ||
+        !current.approvals.any((v) => sameJson(v.json, approval.json))) {
+      throw const ApiException(
+        'approval_changed',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    return current;
+  }
+
+  JsonMap _interactionEnvelope(
+    LiveState current,
+    InteractionKind kind,
+    Object requestId,
+    String turnId,
+    InteractionDecision decision, {
+    bool confirmExtendedScope = false,
+  }) {
+    final interaction = current.interactionFor(kind, requestId, turnId);
+    if (interaction == null ||
+        !sameJson(interaction.binding.json, decision.binding.json)) {
+      throw const ApiException(
+        'interaction_expired',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (_access?.pendingInteractions == null ||
+        !decision.available ||
+        !interaction.decisions.any(decision.matches)) {
+      throw const ApiException(
+        'interaction_decision_unavailable',
+        statusCode: 403,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (decision.verification ==
+            InteractionVerification.deviceUserVerification ||
+        (decision.kind == InteractionDecisionKind.allow &&
+            interaction.risk?.level == InteractionRiskLevel.high)) {
+      throw const ApiException(
+        'interaction_verification_required',
+        statusCode: 403,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (decision.scope != InteractionScope.once ||
+        decision.verification == InteractionVerification.confirmation) {
+      if (_access?.device?.extendedApproval != true) {
+        throw const ApiException(
+          'permission_denied',
+          statusCode: 403,
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      if (!confirmExtendedScope) {
+        throw const ApiException(
+          'extended_scope_confirmation_required',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+    }
+    return {
+      'interactionDecisionId': decision.id,
+      'interactionRuntimeBootId': decision.binding.runtimeBootId,
+    };
   }
 
   Future<ControlResult> answer(
     ControlContext context, {
     required UserQuestionRequest question,
     required Map<String, List<String>> answers,
+  }) => _answer(context, question: question, answers: answers);
+
+  Future<ControlResult> answerInteraction(
+    ControlContext context, {
+    required UserQuestionRequest question,
+    required Map<String, List<String>> answers,
+    required InteractionDecision interactionDecision,
+  }) => _answer(
+    context,
+    question: question,
+    answers: answers,
+    interactionDecision: interactionDecision,
+  );
+
+  Future<ControlResult> _answer(
+    ControlContext context, {
+    required UserQuestionRequest question,
+    required Map<String, List<String>> answers,
+    InteractionDecision? interactionDecision,
   }) {
     _guard(context, permission: 'send');
     final current = _live[context.sessionId];
@@ -1905,12 +2062,22 @@ class AgentKibClient {
         );
       }
     }
+    final interaction = interactionDecision == null
+        ? const <String, Object?>{}
+        : _interactionEnvelope(
+            current,
+            InteractionKind.question,
+            question.requestId,
+            question.turnId,
+            interactionDecision,
+          );
     return _control('answer', 'answer', {
       ...context.toJson(),
       'turnId': question.turnId,
       'questionId': question.requestId,
       'answers': answers,
-    });
+      ...interaction,
+    }, interactionMethod: question.method);
   }
 
   /// Agents whose sessions the host controls through the managed routes. What

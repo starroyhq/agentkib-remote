@@ -196,6 +196,18 @@ class ConversationController extends ChangeNotifier {
   /// How many times the computer said this conversation's queue changed.
   int queueChanges = 0;
   List<PendingControl> pending = [];
+  // Only native request identities are kept. Answers and approval parameters
+  // never become part of a receipt record.
+  final _finishedInteractions = <(String, Object, String)>{};
+  final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
+  ({(String, Object, String) key, String id})? _interactionReceipt;
+  bool get hasUncertainInteraction => _interactionReceipt != null;
+  String? get interactionReceiptId => _interactionReceipt?.id;
+  bool get interactionReceiptVisible =>
+      _interactionReceipt != null &&
+      ((live?.approvals.any(approvalChecking) ?? false) ||
+          (live?.questions.any(questionChecking) ?? false));
+
   List<UploadedAttachment> attachments = [];
   List<HistoryReference> references = [];
   List<ResolvedHistoryReference> resolvedReferences = [];
@@ -247,7 +259,7 @@ class ConversationController extends ChangeNotifier {
       resourceIds.isNotEmpty;
   ComposerAvailability get composerAvailability {
     if (!valid) return ComposerAvailability.ended;
-    if (pending.isNotEmpty || hasUncertainSend) {
+    if (pending.isNotEmpty || hasUncertainSend || hasUncertainInteraction) {
       return ComposerAvailability.verifying;
     }
     if (loading) return ComposerAvailability.loading;
@@ -384,6 +396,7 @@ class ConversationController extends ChangeNotifier {
       !resolvingReferences &&
       pending.isEmpty &&
       !hasUncertainSend &&
+      !hasUncertainInteraction &&
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       live?.sessionId == session.id;
@@ -429,6 +442,16 @@ class ConversationController extends ChangeNotifier {
   List<PendingControl> _sessionPending(List<PendingControl> entries) => entries
       .where((item) => item.sessionId == session.id || item.sessionId == null)
       .toList();
+
+  void _setPending(List<PendingControl> entries) {
+    pending = _sessionPending(entries);
+    final receipt = _interactionReceipt;
+    if (receipt != null &&
+        !pending.any((entry) => entry.requestId == receipt.id)) {
+      _interactionReceipt = null;
+    }
+  }
+
   void _end() {
     if (_ended || _disposed) return;
     _ended = true;
@@ -597,7 +620,7 @@ class ConversationController extends ChangeNotifier {
             if (!_current(epoch)) return;
             final nextPending = await client.reconcilePending();
             if (!_current(epoch)) return;
-            pending = _sessionPending(nextPending);
+            _setPending(nextPending);
             if (resuming) await _revalidateAttachments(epoch);
           }(),
       ]);
@@ -661,7 +684,7 @@ class ConversationController extends ChangeNotifier {
         try {
           final entries = await client.pendingControls();
           if (!_current(epoch)) continue;
-          pending = _sessionPending(entries);
+          _setPending(entries);
           final next = await client.live(session.id);
           if (!_current(epoch)) continue;
           if (next.sessionId != session.id) {
@@ -1007,7 +1030,7 @@ class ConversationController extends ChangeNotifier {
       if (valid) {
         try {
           final next = await client.pendingControls();
-          if (valid) pending = _sessionPending(next);
+          if (valid) _setPending(next);
         } catch (e) {
           if (valid) error = e;
         }
@@ -1335,10 +1358,11 @@ class ConversationController extends ChangeNotifier {
     _changed();
     try {
       await _checkUncertainDraft();
+      await _checkInteractionReceipt();
       if (!_current(epoch)) return;
       final value = await client.reconcilePending();
       if (!_current(epoch)) return;
-      pending = _sessionPending(value);
+      _setPending(value);
       final state = await client.live(session.id);
       if (_current(epoch) && state.sessionId == session.id) {
         if (state.revision >= (live?.revision ?? -1)) live = state;
@@ -1394,7 +1418,7 @@ class ConversationController extends ChangeNotifier {
           controlOutcome: 'not-dispatched',
         );
       }
-      pending = _sessionPending(entries);
+      _setPending(entries);
       await _revalidateAttachments(epoch);
       if (!_current(epoch) || !_canReconcileManaged) {
         throw const ApiException(
@@ -1430,7 +1454,7 @@ class ConversationController extends ChangeNotifier {
       if (valid) {
         try {
           final entries = await client.pendingControls();
-          if (valid) pending = _sessionPending(entries);
+          if (valid) _setPending(entries);
         } catch (e) {
           if (valid) error = e;
         }
@@ -1584,51 +1608,194 @@ class ConversationController extends ChangeNotifier {
     _changed();
   }
 
-  bool approvalCurrent(Approval value) =>
-      canControl &&
+  bool get hasInteractionContract => host.access?.pendingInteractions != null;
+
+  PendingInteraction? approvalInteraction(Approval value) => live
+      ?.interactionFor(InteractionKind.approval, value.requestId, value.turnId);
+
+  PendingInteraction? questionInteraction(UserQuestionRequest value) => live
+      ?.interactionFor(InteractionKind.question, value.requestId, value.turnId);
+
+  InteractionDecision? questionDecision(UserQuestionRequest value) =>
+      !hasInteractionContract
+      ? null
+      : questionInteraction(value)?.decisions
+            .where(
+              (decision) =>
+                  decision.kind == InteractionDecisionKind.answer &&
+                  decision.scope == InteractionScope.once &&
+                  decision.verification == InteractionVerification.none &&
+                  decision.available,
+            )
+            .firstOrNull;
+
+  bool approvalPending(Approval value) =>
+      live?.approvals.any((item) => sameJson(item.json, value.json)) == true;
+  bool questionPending(UserQuestionRequest value) =>
+      live?.questions.any((item) => sameJson(item.json, value.json)) == true;
+
+  bool approvalResolved(Approval value) => _finishedInteractions.contains((
+    'approve',
+    value.requestId,
+    value.turnId,
+  ));
+  bool questionResolved(UserQuestionRequest value) =>
+      _finishedInteractions.contains(('answer', value.requestId, value.turnId));
+  bool approvalExpired(Approval value) =>
+      _isExpired(('approve', value.requestId, value.turnId));
+  bool questionExpired(UserQuestionRequest value) =>
+      _isExpired(('answer', value.requestId, value.turnId));
+  bool _isExpired((String, Object, String) key) =>
+      _expiredInteractions[key] ==
+      (live?.revision, live?.json['runtimeBootId']);
+
+  bool approvalChecking(Approval value) =>
+      _interactionReceipt?.key == ('approve', value.requestId, value.turnId);
+  bool questionChecking(UserQuestionRequest value) =>
+      _interactionReceipt?.key == ('answer', value.requestId, value.turnId);
+
+  bool approvalOffered(Approval value) =>
+      client.supportsControl &&
+      host.access?.experimentalEnabled == true &&
       host.access?.device?.approve == true &&
-      approvalRenderable(value) &&
-      live!.approvals.any((item) => sameJson(item.json, value.json));
-  bool questionCurrent(UserQuestionRequest value) =>
-      canControl &&
+      approvalRenderable(value);
+
+  bool questionOffered(UserQuestionRequest value) =>
+      client.supportsControl &&
+      host.access?.experimentalEnabled == true &&
       host.access?.device?.send == true &&
       questionRenderable(value) &&
-      live!.questions.any((item) => sameJson(item.json, value.json));
+      (!hasInteractionContract && questionInteraction(value) == null ||
+          questionDecision(value) != null);
+
+  bool approvalCurrent(Approval value) =>
+      canControl &&
+      approvalOffered(value) &&
+      approvalPending(value) &&
+      !approvalResolved(value) &&
+      !approvalExpired(value);
+
+  bool questionCurrent(UserQuestionRequest value) =>
+      canControl &&
+      questionOffered(value) &&
+      questionPending(value) &&
+      !questionResolved(value) &&
+      !questionExpired(value);
+
+  Future<ControlResult> _runInteraction(
+    (String, Object, String) key,
+    InteractionDecision? choice,
+    Future<ControlResult> Function(ControlContext) action,
+  ) => run((context) async {
+    final binding = (
+      choice?.binding.revision ?? context.expectedRevision,
+      choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
+    );
+    try {
+      final result = await action(context);
+      if (valid && result.accepted) _finishedInteractions.add(key);
+      return result;
+    } on ApiException catch (error) {
+      if (valid && error.code == 'interaction_expired') {
+        _expiredInteractions[key] = binding;
+      } else if (valid && error.outcomeUnknown && error.requestId != null) {
+        _interactionReceipt = (key: key, id: error.requestId!);
+      }
+      rethrow;
+    }
+  });
+
+  Future<void> verifyInteraction() async {
+    await reconcile();
+    if (valid) await host.refreshPending();
+  }
+
+  Future<void> _checkInteractionReceipt() async {
+    final checking = _interactionReceipt;
+    if (checking == null) return;
+    final receipt = await client.receipt(checking.id);
+    if (!valid ||
+        _interactionReceipt != checking ||
+        !receipt.found ||
+        receipt.requestId != checking.id ||
+        receipt.sessionId != session.id ||
+        receipt.operation != checking.key.$1 ||
+        receipt.json['recovery'] != null) {
+      return;
+    }
+    if (receipt.status == 'accepted') {
+      _finishedInteractions.add(checking.key);
+      _interactionReceipt = null;
+    } else if (receipt.status == 'not-dispatched') {
+      _interactionReceipt = null;
+    }
+  }
+
   Future<ControlResult> approve(
     Approval value, {
     String? decision,
     Object? nativeDecision,
+    InteractionDecision? interactionDecision,
     bool confirmExtendedScope = false,
   }) {
-    if (!approvalCurrent(value)) {
+    if (!approvalCurrent(value) ||
+        interactionDecision == null &&
+            (hasInteractionContract || approvalInteraction(value) != null)) {
       throw const ApiException(
         'approval_changed',
         controlOutcome: 'not-dispatched',
       );
     }
-    return run(
-      (context) => client.approve(
-        context,
-        approval: value,
-        decision: decision,
-        nativeDecision: nativeDecision,
-        confirmExtendedScope: confirmExtendedScope,
-      ),
+    return _runInteraction(
+      ('approve', value.requestId, value.turnId),
+      interactionDecision,
+      (context) {
+        if (interactionDecision != null) {
+          return client.approveInteraction(
+            context,
+            approval: value,
+            interactionDecision: interactionDecision,
+            confirmExtendedScope: confirmExtendedScope,
+          );
+        }
+        return client.approve(
+          context,
+          approval: value,
+          decision: decision,
+          nativeDecision: nativeDecision,
+          confirmExtendedScope: confirmExtendedScope,
+        );
+      },
     );
   }
 
   Future<ControlResult> answer(
     UserQuestionRequest value,
-    Map<String, List<String>> answers,
-  ) {
-    if (!questionCurrent(value)) {
+    Map<String, List<String>> answers, {
+    InteractionDecision? interactionDecision,
+  }) {
+    if (!questionCurrent(value) ||
+        interactionDecision == null &&
+            (hasInteractionContract || questionInteraction(value) != null)) {
       throw const ApiException(
         'question_changed',
         controlOutcome: 'not-dispatched',
       );
     }
-    return run(
-      (context) => client.answer(context, question: value, answers: answers),
+    return _runInteraction(
+      ('answer', value.requestId, value.turnId),
+      interactionDecision,
+      (context) {
+        if (interactionDecision != null) {
+          return client.answerInteraction(
+            context,
+            question: value,
+            answers: answers,
+            interactionDecision: interactionDecision,
+          );
+        }
+        return client.answer(context, question: value, answers: answers);
+      },
     );
   }
 

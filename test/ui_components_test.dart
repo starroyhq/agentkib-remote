@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/approval_card.dart';
 import 'package:agentkib_remote/ui/computer_switcher.dart';
+import 'package:agentkib_remote/ui/form_fields.dart' show ChoiceOption;
 import 'package:agentkib_remote/ui/group.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/session_row.dart';
@@ -367,6 +368,47 @@ void main() {
       );
       expect(find.byType(FilledButton), findsNothing);
       expect(find.text('Native tab bar'), findsNothing);
+    });
+
+    testWidgets('an expired question preserves context but clears selection', (
+      tester,
+    ) async {
+      final key = GlobalKey();
+      var details = 0, submitted = 0;
+      await pumpComponent(
+        tester,
+        QuestionCard(
+          key: key,
+          request: _question(),
+          onSubmit: (_) => submitted++,
+        ),
+      );
+      await tester.tap(find.text('Native tab bar'));
+      await tester.pump();
+      await pumpComponent(
+        tester,
+        QuestionCard(
+          key: key,
+          request: _question(),
+          state: RequestCardState.expired,
+          onDetails: () => details++,
+          onSubmit: (_) => submitted++,
+        ),
+      );
+      expect(find.byKey(const ValueKey('request-expired')), findsOneWidget);
+      expect(find.text('Native tab bar'), findsOneWidget);
+      final option = tester.widget<ChoiceOption>(
+        find.widgetWithText(ChoiceOption, 'Native tab bar'),
+      );
+      expect(option.selected, isFalse);
+      expect(option.onTap, isNull);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.text('Details'));
+      expect(details, 1);
+      expect(submitted, 0);
     });
 
     testWidgets('custom answers are offered only where allowed', (

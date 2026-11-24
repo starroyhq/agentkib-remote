@@ -2009,5 +2009,25 @@
   "usageLimitArm": "Continue automatically after the reset",
   "@usageLimitArm": {
     "description": "A usage-limit notice above the composer."
-  }
+  },
+  "requestExpired": "Request expired",
+  "secretAnswer": "Secret answer",
+  "approvalReadOnly": "This device can view this request. Approval is unavailable here.",
+  "questionReadOnly": "This device can view the questions. Answering is unavailable here.",
+  "approvalVerificationRequired": "This decision requires device verification. Review it on the computer.",
+  "riskHigh": "High risk",
+  "riskFileModification": "File changes",
+  "riskLow": "Low risk",
+  "riskDeletion": "Deletes files",
+  "riskNetwork": "Accesses the network",
+  "riskDependencyInstall": "Installs dependencies",
+  "riskOutsideWorkspace": "Accesses a path outside the workspace",
+  "riskGitPush": "Pushes changes to a Git remote",
+  "riskUnknownOperation": "The computer could not classify this operation",
+  "riskUnknownWorkspace": "The computer could not verify the workspace",
+  "riskWorkspaceWrite": "Changes files inside the workspace",
+  "riskReadOnly": "Reads files",
+  "riskTest": "Runs tests",
+  "riskStaticCheck": "Runs a static check",
+  "riskQuestion": "Asks a question"
 }
