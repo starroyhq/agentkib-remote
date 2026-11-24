@@ -792,8 +792,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// stays in the menu, disabled with the reason.
   Future<void> _add(BuildContext anchor) async {
     final s = context.strings, device = controller.host.access?.device;
+    final restricted = controls.terminalClaude
+        ? s.readOnly
+        : s.enableOnComputer;
     final uploadReason = device?.attachments != true
-        ? s.enableOnComputer
+        ? restricted
         : controller.capabilities?.allows('attachments') != true
         ? s.unsupported
         : null;
@@ -847,7 +850,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.referenceHistory,
             icon: Icons.history,
             enabled: history && controller.valid,
-            reason: history ? null : s.enableOnComputer,
+            reason: history ? null : restricted,
           ),
         ],
       ],

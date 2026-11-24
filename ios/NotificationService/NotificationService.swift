@@ -26,9 +26,11 @@ final class NotificationService: UNNotificationServiceExtension {
     }
     content.title = message.title ?? text("AGENTKIB_PUSH_UNTITLED")
     content.subtitle = message.computer ?? ""
-    content.body = text(
+    let status = text(
       ["approval", "question", "verify", "delegation", "completed", "failed"].contains(message.kind)
         ? "AGENTKIB_PUSH_\(message.kind.uppercased())" : "AGENTKIB_PUSH_OTHER")
+    content.body = message.notificationSummary.map { "\(status)\n\($0)" } ?? status
+    if message.readOnly == true { content.categoryIdentifier = "" }
     content.threadIdentifier = message.ref
     // The envelope is not kept; a tap opens the session on that computer.
     content.userInfo = [

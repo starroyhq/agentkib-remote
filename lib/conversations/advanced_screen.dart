@@ -170,7 +170,15 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
         for (final entry
             in capabilities?.features.entries ??
                 <MapEntry<String, FeatureAvailability>>[])
-          if (!entry.value.available) entry,
+          if (!entry.value.available &&
+              (!controls.terminalClaude ||
+                  !{
+                    'adopt',
+                    'adopt-terminal',
+                    'handover-terminal',
+                    'open-model-picker',
+                  }.contains(entry.key)))
+            entry,
       ];
       Widget ownershipButtons() {
         if (!managed) {
@@ -263,7 +271,12 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                     ],
                     AppGroup(
                       header: s.ownership,
-                      footer: managed || !canManage ? null : s.adoptHint,
+                      footer:
+                          !controls.legacyOwnershipVisible ||
+                              managed ||
+                              !canManage
+                          ? null
+                          : s.adoptHint,
                       separatorIndent: SettingsRow.textInset,
                       children: [
                         SettingsRow(
@@ -273,10 +286,18 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                               : Icons.laptop_mac_outlined,
                           label: managed ? s.managed : s.externalControl,
                         ),
-                        if (canManage)
+                        if (canManage && controls.legacyOwnershipVisible)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
                             child: ownershipButtons(),
+                          ),
+                        if (controls.terminalHandoverReady)
+                          SettingsRow(
+                            key: const ValueKey('terminal-handover'),
+                            icon: Icons.swap_horiz,
+                            label: s.terminalHandover,
+                            chevron: false,
+                            onTap: () => controls.handoverTerminal(context),
                           ),
                         if (c.session.agent == 'codex' &&
                             controls.has('resume'))
