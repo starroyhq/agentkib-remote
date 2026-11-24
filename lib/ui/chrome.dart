@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'adaptive_layout.dart';
 import 'tokens.dart';
 
 /// Large inline title of a tab root. Every tab uses this so titles keep one
@@ -13,6 +14,7 @@ class AppLargeTitle extends StatelessWidget {
     this.title, {
     super.key,
     this.actions = const [],
+    this.showSidebar = true,
     this.padding = const EdgeInsets.fromLTRB(
       AppSpace.gutter,
       12,
@@ -22,35 +24,43 @@ class AppLargeTitle extends StatelessWidget {
   });
   final String title;
   final List<LiquidGlassAction> actions;
+  final bool showSidebar;
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: padding,
-    child: ConstrainedBox(
-      // The glass capsule is 48 high; reserve the same height without actions
-      // so the title does not jump between tabs.
-      constraints: const BoxConstraints(minHeight: 48),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.headlineMedium?.merge(AppText.largeTitle),
+  Widget build(BuildContext context) {
+    final sidebar = showSidebar ? SidebarScope.of(context)?.action : null;
+    return Padding(
+      padding: padding,
+      child: ConstrainedBox(
+        // The glass capsule is 48 high; reserve the same height without actions
+        // so the title does not jump between tabs.
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: [
+            if (sidebar != null) ...[
+              LiquidGlassButtonGroup(actions: [sidebar]),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.headlineMedium?.merge(AppText.largeTitle),
+                ),
               ),
             ),
-          ),
-          if (actions.isNotEmpty) LiquidGlassButtonGroup(actions: actions),
-        ],
+            if (actions.isNotEmpty) LiquidGlassButtonGroup(actions: actions),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The navigation bar of every pushed page: a glass back action, the title
@@ -67,6 +77,7 @@ LiquidGlassNavigationBar appNavigationBar(
   title: title,
   subtitle: subtitle,
   leading: [
+    ?SidebarScope.of(context)?.action,
     if (back && Navigator.canPop(context))
       LiquidGlassAction(
         id: 'back',
@@ -99,10 +110,15 @@ class AppPageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final sidebar = SidebarScope.of(context)?.action;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
         children: [
+          if (sidebar != null) ...[
+            LiquidGlassButtonGroup(actions: [sidebar]),
+            const SizedBox(width: 8),
+          ],
           LiquidGlassButton(
             id: 'page-back',
             semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,

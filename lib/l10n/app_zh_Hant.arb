@@ -43,6 +43,8 @@
   "cancel": "取消",
   "confirm": "確認",
   "close": "關閉",
+  "showSidebar": "展開側邊欄",
+  "hideSidebar": "收起側邊欄",
   "messageImage": "圖片",
   "imageOpen": "查看{name}",
   "imageLoading": "正在載入{name}",

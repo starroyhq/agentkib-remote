@@ -28,6 +28,7 @@ class SessionRow extends StatelessWidget {
     this.delegation,
     this.delegationLabel,
     this.delegationLead = false,
+    this.selected = false,
   });
   final String title;
 
@@ -73,6 +74,7 @@ class SessionRow extends StatelessWidget {
 
   /// Whether [delegation] marks a Project Agent rather than a Worker.
   final bool delegationLead;
+  final bool selected;
 
   /// Separator indent of an `AppGroup` of these rows: the text's start.
   static const double textInset = 16 + 32 + 12;
@@ -84,6 +86,7 @@ class SessionRow extends StatelessWidget {
     final row = MergeSemantics(
       child: Semantics(
         button: onTap != null,
+        selected: selected ? true : null,
         child: InkWell(
           onTap: onTap,
           child: Padding(
@@ -194,12 +197,13 @@ class SessionRow extends StatelessWidget {
         ),
       ),
     );
-    if (trailing == null) return row;
+    final content = selected ? Ink(color: colors.separator, child: row) : row;
+    if (trailing == null) return content;
     // The menu keeps its own hit area and semantics, apart from the row's
     // tap, so opening it never opens the conversation.
     return Row(
       children: [
-        Expanded(child: row),
+        Expanded(child: content),
         trailing!,
       ],
     );

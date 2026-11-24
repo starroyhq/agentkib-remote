@@ -53,6 +53,10 @@ import 'read_state_repository.dart';
 import '../inbox/inbox_review.dart' show resultLabel;
 export 'interaction_screen.dart';
 
+const _maxConversationReadingWidth = 720.0;
+const _transcriptGutter = 16.0;
+const _floatingControlGutter = 12.0;
+
 /// Opens a conversation created a moment ago together with the message the
 /// person wrote for it and the images they chose to send with it.
 class ConversationLaunch {
@@ -1172,6 +1176,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _scheduleFooterMeasure();
     return LayoutBuilder(
       builder: (context, constraints) {
+        final readingInset =
+            (constraints.maxWidth - _maxConversationReadingWidth) / 2;
+        final transcriptInset = math.max(_transcriptGutter, readingInset);
+        // The cards and composer already apply their own horizontal gutter.
+        final footerInset = math.max(
+          0.0,
+          readingInset - _floatingControlGutter,
+        );
+        final messagePaneWidth = math.min(
+          constraints.maxWidth,
+          _maxConversationReadingWidth + 2 * _transcriptGutter,
+        );
         final available = math.max(
           0.0,
           constraints.maxHeight - _footerControlsHeight,
@@ -1184,10 +1200,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         return Stack(
           fit: StackFit.expand,
           children: [
-            _messages(context),
+            _messages(
+              context,
+              horizontalInset: transcriptInset,
+              messagePaneWidth: messagePaneWidth,
+            ),
             Positioned(
-              left: 0,
-              right: 0,
+              left: footerInset,
+              right: footerInset,
               bottom: 0,
               child: KeyedSubtree(
                 key: const ValueKey('conversation-floating-footer'),
@@ -1266,9 +1286,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                   ? Duration.zero
                                   : const Duration(milliseconds: 180),
                               padding: EdgeInsets.fromLTRB(
-                                12,
+                                _floatingControlGutter,
                                 4,
-                                12,
+                                _floatingControlGutter,
                                 composerBottom,
                               ),
                               // A conversation that cannot be written to says why in the
@@ -1445,7 +1465,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   /// The conversation, with each run of consecutive tool calls folded into
   /// one row.
-  Widget _messages(BuildContext context) {
+  Widget _messages(
+    BuildContext context, {
+    required double horizontalInset,
+    required double messagePaneWidth,
+  }) {
     final s = context.strings;
     final files = controller.host.access?.device?.files == true;
     if (!identical(_transcriptItems, controller.items)) {
@@ -1499,7 +1523,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
             // Paint behind floating controls, while allowing the final result
             // to scroll fully above their current (possibly animated) height.
-            padding: EdgeInsets.fromLTRB(16, 8, 16, _footerHeight + 16),
+            padding: EdgeInsets.fromLTRB(
+              horizontalInset,
+              8,
+              horizontalInset,
+              _footerHeight + 16,
+            ),
             itemCount: blocks.length + 3,
             itemBuilder: (context, index) {
               if (index == blocks.length + 2) {
@@ -1603,6 +1632,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   key: key,
                   item: first,
                   controller: controller,
+                  paneWidth: messagePaneWidth,
                   contentKey: first.kind == 'agent-message'
                       ? _resultContentKeys.putIfAbsent(first.id, GlobalKey.new)
                       : null,
@@ -1713,7 +1743,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        padding: const EdgeInsets.fromLTRB(
+          _floatingControlGutter,
+          4,
+          _floatingControlGutter,
+          4,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2450,10 +2485,12 @@ class MessageCard extends StatelessWidget {
     required this.item,
     this.controller,
     this.contentKey,
+    this.paneWidth,
   });
   final ConversationItem item;
   final ConversationController? controller;
   final Key? contentKey;
+  final double? paneWidth;
   void _details(BuildContext context) =>
       showMessageDetails(context, item, controller: controller);
   @override
@@ -2540,7 +2577,9 @@ class MessageCard extends StatelessWidget {
         alignment: user ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * (user ? .83 : 1),
+            maxWidth:
+                (paneWidth ?? MediaQuery.sizeOf(context).width) *
+                (user ? .83 : 1),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
