@@ -227,21 +227,29 @@ class _InspectorPaneState extends State<_InspectorPane> {
                         ? const HostChangedState()
                         : AppPageHeaderActions(
                             showSidebar: false,
-                            // File previews and details push inside the pane.
-                            child: Navigator(
-                              key: ValueKey(section),
-                              onGenerateRoute: (_) => MaterialPageRoute<void>(
-                                builder: (_) => switch (section) {
-                                  _Section.files => FilesScreen(
-                                    host: controller.host,
-                                    workspaceId: controller.session.workspaceId,
-                                    sessionId: controller.session.id,
-                                  ),
-                                  _Section.tools => _InspectorTools(controller),
-                                  _Section.details => AdvancedScreen(
-                                    controller: controller,
-                                  ),
-                                },
+                            // Barriers of routes in this Navigator should
+                            // only block semantics of pages in this pane.
+                            child: Semantics(
+                              container: true,
+                              explicitChildNodes: true,
+                              child: Navigator(
+                                key: ValueKey(section),
+                                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                  builder: (_) => switch (section) {
+                                    _Section.files => FilesScreen(
+                                      host: controller.host,
+                                      workspaceId:
+                                          controller.session.workspaceId,
+                                      sessionId: controller.session.id,
+                                    ),
+                                    _Section.tools => _InspectorTools(
+                                      controller,
+                                    ),
+                                    _Section.details => AdvancedScreen(
+                                      controller: controller,
+                                    ),
+                                  },
+                                ),
                               ),
                             ),
                           ),

@@ -212,15 +212,10 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 AppGroup(
                   key: const Key('diagnostics-connection-errors'),
                   header: s.diagnosticConnectionErrors,
-                  separatorIndent: ActivityRow.textInset,
+                  separatorIndent: SettingsRow.textInset,
                   children: [
                     for (final event in connectionErrors)
-                      ActivityRow(
-                        icon: Icons.link_off,
-                        title: event['code'] as String,
-                        time: _clock(event['at']),
-                        warning: true,
-                      ),
+                      _connectionError(event),
                   ],
                 ),
                 const SizedBox(height: AppSpace.section),
@@ -292,14 +287,38 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   static bool _isConnectionError(Map<String, dynamic> event) {
     if (event['code'] is! String) return false;
     if (event['kind'] == 'connection') {
-      return event['state'] == DiagnosticConnectionState.disconnected.name ||
-          event['state'] == DiagnosticConnectionState.unavailable.name;
+      return (event['state'] == DiagnosticConnectionState.disconnected.name ||
+              event['state'] == DiagnosticConnectionState.unavailable.name) &&
+          event['code'] != DiagnosticDisconnectReason.routeChanged.code &&
+          event['code'] !=
+              DiagnosticDisconnectReason.taskSummaryScopeChanged.code;
     }
     return event['kind'] == 'error' &&
         (event['source'] == DiagnosticErrorSource.host.name ||
             event['source'] == DiagnosticErrorSource.conversation.name) &&
         event['category'] != DiagnosticErrorCategory.cancelled.name &&
         event['category'] != DiagnosticErrorCategory.storage.name;
+  }
+
+  Widget _connectionError(Map<String, dynamic> event) {
+    final s = context.strings;
+    final lines = [
+      ?_clock(event['at']),
+      if (event['phase'] case final String phase)
+        s.diagnosticStreamPhase(phase),
+      if (event['wasReady'] case final bool ready)
+        ready ? s.diagnosticStreamWasReady : s.diagnosticStreamNotReady,
+      if (event['httpStatus'] case final int status) 'HTTP $status',
+      if (event['transportCategory'] case final String category)
+        s.diagnosticStreamTransport(category),
+      if (event['retryDelayMs'] case final int delay)
+        s.diagnosticStreamRetry(delay),
+    ];
+    return SettingsRow(
+      icon: Icons.link_off,
+      label: event['code'] as String,
+      subtitle: lines.isEmpty ? null : lines.join(' · '),
+    );
   }
 
   /// One recorded event: its kind, the typed fields it carries, and the local

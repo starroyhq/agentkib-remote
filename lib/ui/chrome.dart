@@ -126,16 +126,63 @@ class AppPageHeader extends StatelessWidget {
     this.detail,
     required this.actions,
     this.actionsKey,
+    this.titleAction,
   });
   final String title;
   final String? detail;
   final List<LiquidGlassAction> Function(BuildContext anchor) actions;
   final Key? actionsKey;
+  final ({String id, String label, ValueChanged<BuildContext> onTap})?
+  titleAction;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final sidebar = _sidebarHeaderAction(context);
+    final action = titleAction;
+    final heading = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        if (action != null)
+          Icon(
+            Icons.keyboard_arrow_down,
+            size: 18,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+      ],
+    );
+    final titleContent = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        heading,
+        if (detail != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            detail!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
@@ -153,35 +200,30 @@ class AppPageHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+            child: action == null
+                ? titleContent
+                : Builder(
+                    builder: (anchor) {
+                      void open() => action.onTap(anchor);
+                      return Semantics(
+                        key: ValueKey(action.id),
+                        identifier: action.id,
+                        label: action.label,
+                        value: detail == null ? title : '$title, $detail',
+                        button: true,
+                        onTap: open,
+                        excludeSemantics: true,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          onTap: open,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 48),
+                            child: Center(child: titleContent),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                ),
-                if (detail != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    detail!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
           ),
           const SizedBox(width: 8),
           Builder(

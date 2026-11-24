@@ -151,7 +151,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// Folded tool runs the person opened, by the first call's ID.
   final _expandedTools = <String>{};
 
-  /// The context usage the status band and the "More" menu show.
+  /// Context usage stays current for the Details page.
   final _usage = ContextUsageWatch();
 
   /// The person pressed stop, or send, and the request is under way. Other
@@ -721,48 +721,91 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     });
   }
 
-  Future<void> _send() async {
-    final text = composer.text;
-    ControlResult? result;
-    if (controller.canSendViaRelaySnapshot) {
-      try {
-        result = await controller.send(text);
-      } catch (_) {
-        // The conversation status describes relay failures while the draft
-        // and existing receipt guard remain in place.
+  /// A connection or receipt failure is already represented by the
+  /// connection strip or the passive receipt card.
+  bool _recoveryCovers(Object error) {
+    if (!controller.connectionRestoring &&
+        controller.composerAvailability != ComposerAvailability.verifying) {
+      return false;
+    }
+    if (error is ApiException) {
+      if (error.outcomeUnknown) return true;
+      final s = context.strings;
+      if (controller.connectionRestoring &&
+          (error.code == 'request_failed' ||
+              const {502, 503, 504}.contains(error.statusCode) &&
+                  s.errorText(error) == s.requestFailed)) {
+        return true;
       }
-    } else {
-      result = await perform(context, () => controller.send(text));
     }
-    if (!mounted || !controller.valid) return;
-    if (result?.accepted == true) {
-      if (composer.text == text) composer.clear();
-      _bottom();
-    }
-    if (result != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.accepted
-                ? context.strings.accepted
-                : context.strings.uncertain,
-          ),
-        ),
-      );
-    }
+    final category = ConnectionRouteFailureCategory.fromError(error);
+    return category == ConnectionRouteFailureCategory.network ||
+        category == ConnectionRouteFailureCategory.timeout;
   }
 
-  /// [chosenByDefault] marks a tap that followed the preference rather than
-  /// a choice from the menu; the confirmation then says how to pick the other.
-  Future<void> _submitAlternative(
-    String operation, {
-    bool chosenByDefault = false,
-  }) async {
+  String _conversationErrorText(AppLocalizations s, Object error) {
+    final message = s.errorText(error);
+    return message == s.requestFailed ? s.conversationRequestFailed : message;
+  }
+
+  Future<T?> _performControl<T>(
+    BuildContext context,
+    Future<T> Function() action, {
+    bool showError = true,
+  }) => perform(
+    context,
+    action,
+    errorMessage: (error) {
+      if (!showError) {
+        controller.recordDraftFailure(error);
+        return null;
+      }
+      return controller.relaySendFailure != null || _recoveryCovers(error)
+          ? null
+          : _conversationErrorText(context.strings, error);
+    },
+  );
+
+  Widget? _conversationErrorNotice(BuildContext context) {
+    final error = controller.error;
+    if (error == null ||
+        controller.relaySendFailure != null ||
+        (controller.connectionRestoring && controller.client.supportsControl) ||
+        _recoveryCovers(error)) {
+      return null;
+    }
+    final s = context.strings,
+        message = _conversationErrorText(context.strings, error);
+    return ErrorNotice(
+      error,
+      message: message,
+      retry:
+          controller.acting ||
+              controller.connectionRestoring ||
+              message == s.conversationRequestFailed
+          ? null
+          : () => perform(context, _resume),
+    );
+  }
+
+  Future<void> _send() async {
+    final text = composer.text;
+    final result = await _performControl(
+      context,
+      () => controller.send(text),
+      showError: false,
+    );
+    if (!mounted || !controller.valid || result?.accepted != true) return;
+    if (composer.text == text) composer.clear();
+    _bottom();
+  }
+
+  Future<void> _submitAlternative(String operation) async {
     final text = composer.text;
     final snapshot = _draftMenuSnapshot;
     _draftMenuSnapshot = null;
     if (!mounted || !controller.valid) return;
-    final result = await perform(context, () {
+    final result = await _performControl(context, () {
       // A menu selection belongs to the turn/revision shown when it opened.
       // Never silently apply a stale choice to a newer execution state.
       if (snapshot == null ||
@@ -778,23 +821,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         );
       }
       return controller.submitDraft(operation, text);
-    });
-    if (!mounted || !controller.valid || result == null) return;
-    if (result.accepted && composer.text == text) composer.clear();
-    final s = context.strings;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          !result.accepted
-              ? s.uncertain
-              : !chosenByDefault
-              ? s.accepted
-              : operation == 'steer'
-              ? s.steeredByDefault
-              : s.queuedByDefault,
-        ),
-      ),
-    );
+    }, showError: false);
+    if (!mounted || !controller.valid || result?.accepted != true) return;
+    if (composer.text == text) composer.clear();
   }
 
   /// The "+" menu: a file, a photo or a new one from the camera, workspace
@@ -1122,38 +1151,35 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 agentName(widget.session.agent),
                 if (computer != null && computer.isNotEmpty) computer,
               ].join(' · '),
-              actions: (anchor) => [
-                if (access?.files == true)
-                  LiquidGlassAction(
-                    id: 'conversation-files',
-                    label: s.files,
-                    sfSymbol: 'folder',
-                    icon: Icons.folder_open_outlined,
-                    onPressed: !controller.valid
-                        ? null
-                        : () => Navigator.push<void>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => FilesScreen(
-                                host: controller.host,
-                                workspaceId: widget.session.workspaceId,
-                                sessionId: widget.session.id,
-                              ),
+              titleAction: controller.valid
+                  ? (
+                      id: 'conversation-controls',
+                      label: s.controls,
+                      onTap: (anchor) => showConversationMenu(
+                        context,
+                        anchorContext: anchor,
+                        controls: controls,
+                        usage: _usage,
+                      ),
+                    )
+                  : null,
+              actions: (_) => [
+                LiquidGlassAction(
+                  id: 'conversation-files',
+                  label: s.files,
+                  sfSymbol: 'folder',
+                  icon: Icons.folder_open_outlined,
+                  onPressed: !controller.valid || access?.files != true
+                      ? null
+                      : () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => FilesScreen(
+                              host: controller.host,
+                              workspaceId: widget.session.workspaceId,
+                              sessionId: widget.session.id,
                             ),
                           ),
-                  ),
-                LiquidGlassAction(
-                  id: 'conversation-controls',
-                  label: s.controls,
-                  sfSymbol: 'ellipsis',
-                  icon: Icons.more_horiz,
-                  onPressed: !controller.valid
-                      ? null
-                      : () => showConversationMenu(
-                          context,
-                          anchorContext: anchor,
-                          controls: controls,
-                          usage: _usage,
                         ),
                 ),
               ],
@@ -1585,18 +1611,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         padding: const EdgeInsets.only(top: 8, bottom: 4),
                         child: card,
                       ),
-                    if (controller.error != null &&
-                        controller.relaySendFailure == null &&
-                        !(controller.error is ApiException &&
-                            (controller.error as ApiException).outcomeUnknown &&
-                            controller.composerAvailability ==
-                                ComposerAvailability.verifying))
-                      ErrorNotice(
-                        controller.error!,
-                        retry: controller.acting
-                            ? null
-                            : () => perform(context, _resume),
-                      ),
+                    ?_conversationErrorNotice(context),
                     if (reading?.unread == true)
                       Align(
                         alignment: Alignment.centerRight,
@@ -1615,7 +1630,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ConversationStatusStrip(
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
-                      usage: _usage,
                       onOpenRequests: _openRequests,
                     ),
                   ],
@@ -1725,6 +1739,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     LiveState? live, {
     required double maxHeight,
   }) {
+    if (controller.connectionRestoring) return null;
     final s = context.strings;
     final verifying =
         controller.pending.isNotEmpty ||
@@ -1753,13 +1768,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final count = approvals.length + questions.length;
     final Widget? card =
         verifying && checkingApproval == null && checkingQuestion == null
-        ? VerifyCard(
+        ? VerifyCard.passive(
             key: const ValueKey('conversation-verify'),
             title: controller.hasUncertainSend ? s.uncertainSendTitle : null,
-            message: controller.hasUncertainSend ? s.uncertainSendHint : null,
-            onVerify: controller.acting
-                ? null
-                : () => perform(context, controller.reconcile),
+            message: s.conversationCheckingResult,
           )
         : approval != null
         ? ApprovalPrompt(
@@ -1768,7 +1780,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             approval: approval,
             title: approvalRequestTitle(s, approval),
             subtitle: approval.toolName ?? approval.method,
-            onDecide: (choice) => perform(
+            checkAutomatically: true,
+            onDecide: (choice) => _performControl(
               context,
               () => controller.approve(
                 approval,
@@ -1786,7 +1799,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             question: question,
             title: s.questionKind,
             subtitle: agentName(widget.session.agent),
-            onAnswer: (answers, decision) => perform(
+            checkAutomatically: true,
+            onAnswer: (answers, decision) => _performControl(
               context,
               () => controller.answer(
                 question,
@@ -1797,7 +1811,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           )
         : null;
     if (card == null) return null;
-    final theme = Theme.of(context);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: SingleChildScrollView(
@@ -1811,31 +1824,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             card,
-            if (verifying &&
-                checkingApproval == null &&
-                checkingQuestion == null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.lock_outline,
-                      size: AppIconSize.tiny,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        s.verifying,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.labelSmall,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (count > 1)
+            if (count > 1 &&
+                (!verifying ||
+                    checkingApproval != null ||
+                    checkingQuestion != null))
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton(
@@ -2057,7 +2049,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.live?.revision,
         controller.live?.turnId,
       );
-      return _submitAlternative(preferred, chosenByDefault: true);
+      return _submitAlternative(preferred);
     }
     return _sendOptions(anchor);
   }
@@ -2077,7 +2069,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Future<void> _stop() async {
     setState(() => _stopping = true);
     try {
-      await perform(context, () => controller.run(controller.client.stop));
+      await _performControl(
+        context,
+        () => controller.run(controller.client.stop),
+      );
     } finally {
       if (mounted) setState(() => _stopping = false);
     }
@@ -2317,43 +2312,25 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// 分派一个无参 Codex 命令动作（`/compact`、`/stop`）；未知结果由 controller
   /// 记录，绝不自动重放。
   Future<void> _runCommandAction(String action, String? keptDraft) async {
-    final result = await perform(
+    final result = await _performControl(
       context,
       () => controller.commandAction(action),
     );
-    if (!mounted || !controller.valid || result == null) return;
+    if (!mounted || !controller.valid || result?.accepted != true) return;
     _afterCommand(keptDraft);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.accepted
-              ? context.strings.accepted
-              : context.strings.uncertain,
-        ),
-      ),
-    );
   }
 
   /// 以 AgentKib 为 `/review` 或 `/init` 写好的消息发送它。
   Future<void> _sendCommandPrompt(CodexCommandPrompt prompt) async {
     final text = codexCommandPrompt(context.strings, prompt);
-    final result = await perform(context, () => controller.send(text));
-    if (!mounted || !controller.valid) return;
-    if (result?.accepted == true) {
-      _afterCommand(null);
-      _bottom();
-    }
-    if (result != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.accepted
-                ? context.strings.accepted
-                : context.strings.uncertain,
-          ),
-        ),
-      );
-    }
+    final result = await _performControl(
+      context,
+      () => controller.send(text),
+      showError: false,
+    );
+    if (!mounted || !controller.valid || result?.accepted != true) return;
+    _afterCommand(null);
+    _bottom();
   }
 
   /// 把命令草稿清空为 [keptDraft]（除非携带了 `/plan` 消息，否则为空），

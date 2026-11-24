@@ -236,13 +236,17 @@ class AgentKibClient {
   }
 
   void _restartWatcher(_SessionWatcher watcher, String reason) {
-    watcher.state = watcher.state.copyWith(ready: false);
+    final wasReady = watcher.state.ready;
     watcher.immediateReconnect = true;
     watcher.reconnectSignal.cancel();
     watcher.reconnectSignal = CancellationToken();
-    watcher.emit(
-      HostEvent(type: 'disconnected', data: {'reason': reason}),
-      connected: false,
+    watcher.disconnect(
+      StreamDisconnectDetails(
+        reason: reason,
+        phase: StreamDisconnectPhase.routeChange,
+        wasReady: wasReady,
+        retryDelayMs: 0,
+      ),
     );
     watcher.connectionToken?.cancel();
   }
@@ -3065,12 +3069,46 @@ class AgentKibClient {
         ]);
         continue;
       }
+      // A route change's wake-up applies to the abandoned attempt, not to the
+      // new one. Even a late response skipped with `continue` consumes it.
+      watcher.immediateReconnect = false;
       final token = CancellationToken();
       watcher.connectionToken = token;
       StreamIterator<String>? chunks;
       String? disconnectReason;
+      int? httpStatus;
+      var sawBytes = false, sawFrame = false, wasReady = false;
       // 本轮被 429 拒绝后的等待；其他情况仍等 reconnectDelay。
       Duration? refusalDelay;
+      StreamDisconnectPhase bodyPhase(StreamDisconnectPhase afterReady) =>
+          wasReady
+          ? afterReady
+          : !sawBytes
+          ? StreamDisconnectPhase.firstBytes
+          : !sawFrame
+          ? StreamDisconnectPhase.firstFrame
+          : StreamDisconnectPhase.readiness;
+      Duration retryDelay() => watcher.immediateReconnect
+          ? Duration.zero
+          : refusalDelay ?? reconnectDelay;
+      void disconnect(
+        String reason,
+        StreamDisconnectPhase phase, {
+        ConnectionRouteFailureCategory? category,
+        bool terminal = false,
+      }) {
+        watcher.disconnect(
+          StreamDisconnectDetails(
+            reason: reason,
+            phase: phase,
+            wasReady: wasReady,
+            httpStatus: httpStatus,
+            retryDelayMs: terminal ? null : retryDelay().inMilliseconds,
+            transportCategory: category,
+          ),
+        );
+      }
+
       unawaited(token.whenCancelled.then((_) => chunks?.cancel()));
       try {
         if (_access?.approved != true || !supportsControl) {
@@ -3125,6 +3163,8 @@ class AgentKibClient {
           await response.stream.listen(null).cancel();
           continue;
         }
+        final status = response.statusCode;
+        if (status >= 100 && status <= 599) httpStatus = status;
         if (response.statusCode == 401) {
           final code = await _refusalCode(response);
           if (watcher.stopped ||
@@ -3190,6 +3230,10 @@ class AgentKibClient {
         chunks = StreamIterator(
           response.stream
               .where((bytes) => bytes.isNotEmpty)
+              .map((bytes) {
+                sawBytes = true;
+                return bytes;
+              })
               .timeout(
                 streamIdleTimeout,
                 onTimeout: (sink) {
@@ -3213,6 +3257,7 @@ class AgentKibClient {
           parser.add(chunks.current);
           for (final frame in frames) {
             if (watcher.stopped || _closed || token.isCancelled) break;
+            sawFrame = true;
             final data = frame.data.isEmpty
                 ? const <String, Object?>{}
                 : jsonObject(jsonDecode(frame.data));
@@ -3261,6 +3306,8 @@ class AgentKibClient {
                 watcher.state = watcher.state.copyWith(ready: true);
                 consecutiveResync = 0;
               }
+              wasReady =
+                  wasReady || watcher.state.ready || watcher.sessionId.isEmpty;
             }
             watcher.emit(
               event,
@@ -3273,27 +3320,68 @@ class AgentKibClient {
           }
           frames.clear();
         }
-        if (!watcher.stopped && !_closed) {
-          watcher.state = watcher.state.copyWith(ready: false);
-          watcher.emit(
-            HostEvent(
-              type: 'disconnected',
-              data: {'reason': disconnectReason ?? 'stream_closed'},
+        if (!watcher.stopped &&
+            !_closed &&
+            (!token.isCancelled || disconnectReason != null)) {
+          disconnect(
+            disconnectReason ?? 'stream_closed',
+            bodyPhase(
+              disconnectReason == null
+                  ? StreamDisconnectPhase.close
+                  : StreamDisconnectPhase.idle,
             ),
-            connected: false,
+            category: disconnectReason == null
+                ? null
+                : ConnectionRouteFailureCategory.timeout,
           );
         }
       } on _Resync {
         // The retained state rejects old epochs; no cursor is sent until a new
         // baseline replaces the rejected projection.
+        final malformed = const {
+          'incompatible-protocol',
+          'invalid-sequence',
+          'snapshot-session-mismatch',
+          'invalid-invalidation',
+          'invalid-event',
+        }.contains(watcher.state.resyncRequired);
+        disconnect(
+          malformed ? 'stream_invalid_event' : 'stream_stale_state',
+          StreamDisconnectPhase.validation,
+          category: malformed
+              ? ConnectionRouteFailureCategory.invalidResponse
+              : null,
+        );
       } catch (error, stack) {
         if (watcher.stopped || _closed) return;
-        if (error is FormatException || error is TypeError) {
-          watcher.state = watcher.state.copyWith(
-            ready: false,
-            resyncRequired: 'invalid-event',
-          );
-          if (++consecutiveResync >= 3) {
+        final code = error is ApiException ? error.code : null;
+        // Route switches already emit their own event before cancelling the
+        // retired request. Its later abort/EOF is not another stream failure.
+        if (!token.isCancelled ||
+            disconnectReason != null ||
+            code == 'stream_recovery_failed') {
+          final malformed = error is FormatException || error is TypeError;
+          if (malformed) {
+            watcher.state = watcher.state.copyWith(
+              ready: false,
+              resyncRequired: 'invalid-event',
+            );
+          }
+          if (code == 'control_not_ready') {
+            watcher.controller.addError(error, stack);
+            watcher.stop();
+            return;
+          }
+          if (code == 'stream_recovery_failed' ||
+              malformed && ++consecutiveResync >= 3) {
+            disconnect(
+              'stream_recovery_failed',
+              StreamDisconnectPhase.validation,
+              category: malformed
+                  ? ConnectionRouteFailureCategory.invalidResponse
+                  : null,
+              terminal: true,
+            );
             watcher.controller.addError(
               const ApiException('stream_recovery_failed'),
               stack,
@@ -3301,49 +3389,61 @@ class AgentKibClient {
             watcher.stop();
             return;
           }
+          switch (disconnectReason ?? code) {
+            case 'stream_connect_timeout':
+              disconnect(
+                'stream_connect_timeout',
+                StreamDisconnectPhase.connect,
+                category: ConnectionRouteFailureCategory.timeout,
+              );
+            case 'stream_idle_timeout':
+              disconnect(
+                'stream_idle_timeout',
+                bodyPhase(StreamDisconnectPhase.idle),
+                category: ConnectionRouteFailureCategory.timeout,
+              );
+            case 'stream_authentication_unavailable' ||
+                'stream_permission_unavailable':
+              disconnect(
+                code!,
+                StreamDisconnectPhase.headers,
+                category: ConnectionRouteFailureCategory.authorization,
+              );
+            case 'stream_limit' || 'stream_rate_limited':
+              disconnect(code!, StreamDisconnectPhase.headers);
+            case 'stream_unavailable':
+              disconnect(
+                'stream_unavailable',
+                StreamDisconnectPhase.headers,
+                category: httpStatus == 200
+                    ? ConnectionRouteFailureCategory.invalidResponse
+                    : null,
+              );
+            default:
+              disconnect(
+                malformed ? 'stream_invalid_event' : 'stream_connection_failed',
+                malformed
+                    ? StreamDisconnectPhase.validation
+                    : httpStatus == null
+                    ? StreamDisconnectPhase.connect
+                    : bodyPhase(StreamDisconnectPhase.read),
+                category: malformed
+                    ? ConnectionRouteFailureCategory.invalidResponse
+                    : ConnectionRouteFailureCategory.fromError(error),
+              );
+          }
         }
-        if (error is ApiException &&
-            {
-              'control_not_ready',
-              'stream_recovery_failed',
-            }.contains(error.code)) {
-          watcher.controller.addError(error, stack);
-          watcher.stop();
-          return;
-        }
-        watcher.state = watcher.state.copyWith(ready: false);
-        watcher.emit(
-          HostEvent(
-            type: 'disconnected',
-            data: {
-              'reason':
-                  disconnectReason ??
-                  (error is FormatException || error is TypeError
-                      ? 'stream_invalid_event'
-                      : error is ApiException &&
-                            {
-                              'stream_unavailable',
-                              'stream_limit',
-                              'stream_rate_limited',
-                            }.contains(error.code)
-                      ? error.code
-                      : 'stream_connection_failed'),
-            },
-          ),
-          connected: false,
-        );
       } finally {
         token.cancel();
         await chunks?.cancel();
       }
       if (!watcher.stopped && !_closed && !watcher.immediateReconnect) {
-        await _sleep(refusalDelay ?? reconnectDelay, [
+        await _sleep(retryDelay(), [
           watcher.reconnectSignal.whenCancelled,
           watcher.stopToken.whenCancelled,
           _closedToken.whenCancelled,
         ]);
       }
-      watcher.immediateReconnect = false;
     }
   }
 
@@ -3478,6 +3578,12 @@ class _SessionWatcher {
   CancellationToken reconnectSignal = CancellationToken();
   bool immediateReconnect = false;
   bool stopped = false;
+
+  void disconnect(StreamDisconnectDetails details) {
+    state = state.copyWith(ready: false);
+    emit(HostEvent.disconnected(details), connected: false);
+  }
+
   void emit(
     HostEvent event, {
     bool connected = true,
