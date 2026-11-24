@@ -11,6 +11,7 @@ import 'conversations/catalog_screen.dart';
 import 'conversations/conversation_connection_gate.dart';
 import 'conversations/conversation_screen.dart';
 import 'conversations/read_state_repository.dart';
+import 'conversations/split_view.dart';
 import 'core/preferences.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
@@ -27,6 +28,7 @@ import 'search/search_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
 import 'history/history_search_screen.dart';
+import 'ui/adaptive_layout.dart';
 import 'ui/app_theme.dart';
 import 'ui/chrome.dart';
 import 'ui/common.dart';
@@ -68,7 +70,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       ShellRoute(
         observers: [shellObserver],
         builder: (context, state, child) =>
-            _AppShell(location: state.uri.path, child: child),
+            _AppShell(uri: state.uri, child: child),
         routes: [
           GoRoute(
             path: '/inbox',
@@ -139,7 +141,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
             (match) =>
                 match is ImperativeRouteMatch && match.pageKey == state.pageKey,
           );
-          return pushed
+          final page = AppSplitView(selectedSessionId: id, child: gate);
+          // Beside the sidebar a conversation takes the place of the page,
+          // without sliding the sidebar along with it.
+          return pushed && windowLayoutOf(context) == WindowLayout.compact
               ? MaterialPage<void>(
                   key: state.pageKey,
                   name: state.name ?? state.path,
@@ -148,7 +153,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
                     ...state.uri.queryParameters,
                   },
                   restorationId: state.pageKey.value,
-                  child: gate,
+                  child: page,
                 )
               : NoTransitionPage<void>(
                   key: state.pageKey,
@@ -158,7 +163,7 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
                     ...state.uri.queryParameters,
                   },
                   restorationId: state.pageKey.value,
-                  child: gate,
+                  child: page,
                 );
         },
       ),
@@ -440,12 +445,21 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
 }
 
 class _AppShell extends ConsumerWidget {
-  const _AppShell({required this.location, required this.child});
-  final String location;
+  const _AppShell({required this.uri, required this.child});
+  final Uri uri;
   final Widget child;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final s = context.strings;
+    final s = context.strings, location = uri.path;
+    final regular = windowLayoutOf(context) == WindowLayout.regular;
+    // Beside the sidebar its list is the Conversations tab, so the tab's own
+    // page gives way to Home, where a location from the phone layout leads.
+    final catalog = regular && location.startsWith('/sessions');
+    if (catalog) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) context.go('/inbox');
+      });
+    }
     final index = location.startsWith('/account')
         ? 2
         : location.startsWith('/sessions')
@@ -453,44 +467,60 @@ class _AppShell extends ConsumerWidget {
         : 0;
     // Approvals, questions and operations to verify on the current computer.
     final waiting = ref.watch(inboxProvider).count;
+    // Home starts a conversation beside the sidebar through the sidebar's
+    // list, which then owns the new conversation sheet.
+    final create = location == '/inbox' ? uri.queryParameters : const {};
     return Scaffold(
       extendBody: true,
-      body: SafeArea(bottom: false, child: child),
-      bottomNavigationBar: LiquidGlassTabBar(
-        selectedIndex: index,
-        onSelected: (value) =>
-            context.go(['/inbox', '/sessions', '/account'][value]),
-        items: [
-          LiquidGlassTabItem(
-            label: s.home,
-            icon: Icons.home_outlined,
-            selectedIcon: Icons.home,
-            sfSymbol: 'house',
-            badge: waiting == 0 ? null : '$waiting',
-          ),
-          LiquidGlassTabItem(
-            label: s.sessions,
-            icon: Icons.chat_bubble_outline,
-            selectedIcon: Icons.chat_bubble,
-            sfSymbol: 'bubble.left.and.bubble.right',
-          ),
-          LiquidGlassTabItem(
-            label: s.account,
-            icon: Icons.person_outline,
-            selectedIcon: Icons.person,
-            sfSymbol: 'person.crop.circle',
-          ),
-        ],
-        // Search covers the current computer; without one the search page
-        // says to choose a computer, so the button stays in place.
-        trailingAction: LiquidGlassAction(
-          id: 'tab-search',
-          label: s.search,
-          icon: Icons.search,
-          sfSymbol: 'magnifyingglass',
-          onPressed: () => context.push('/search'),
+      body: AppSplitView(
+        section: location.startsWith('/account')
+            ? SidebarSection.account
+            : SidebarSection.home,
+        createRequest: create['new'],
+        createAgent: create['agent'],
+        createWorkspace: create['workspace'],
+        child: SafeArea(
+          bottom: false,
+          child: catalog ? const SizedBox.shrink() : child,
         ),
       ),
+      bottomNavigationBar: regular
+          ? null
+          : LiquidGlassTabBar(
+              selectedIndex: index,
+              onSelected: (value) =>
+                  context.go(['/inbox', '/sessions', '/account'][value]),
+              items: [
+                LiquidGlassTabItem(
+                  label: s.home,
+                  icon: Icons.home_outlined,
+                  selectedIcon: Icons.home,
+                  sfSymbol: 'house',
+                  badge: waiting == 0 ? null : '$waiting',
+                ),
+                LiquidGlassTabItem(
+                  label: s.sessions,
+                  icon: Icons.chat_bubble_outline,
+                  selectedIcon: Icons.chat_bubble,
+                  sfSymbol: 'bubble.left.and.bubble.right',
+                ),
+                LiquidGlassTabItem(
+                  label: s.account,
+                  icon: Icons.person_outline,
+                  selectedIcon: Icons.person,
+                  sfSymbol: 'person.crop.circle',
+                ),
+              ],
+              // Search covers the current computer; without one the search page
+              // says to choose a computer, so the button stays in place.
+              trailingAction: LiquidGlassAction(
+                id: 'tab-search',
+                label: s.search,
+                icon: Icons.search,
+                sfSymbol: 'magnifyingglass',
+                onPressed: () => context.push('/search'),
+              ),
+            ),
     );
   }
 }

@@ -10,6 +10,7 @@ import '../core/strings.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
+import '../ui/adaptive_layout.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -75,9 +76,11 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         host.access?.experimentalEnabled == true;
     // Home starts a conversation on the Conversations tab, which owns the
     // sheet; each request is distinct so a repeat opens it again.
+    // Beside the sidebar its list owns the sheet in place of the tab.
+    final sidebar = SidebarScope.visibleOf(context);
     void startSession({String? agent, String? workspace}) => context.go(
       Uri(
-        path: '/sessions',
+        path: sidebar ? '/inbox' : '/sessions',
         queryParameters: {
           'new': '${DateTime.now().microsecondsSinceEpoch}',
           'agent': ?agent,
@@ -96,17 +99,24 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          AppSpace.gutter,
+        padding: EdgeInsets.fromLTRB(
+          readableInset(
+            MediaQuery.sizeOf(context).width,
+            gutter: AppSpace.gutter,
+          ),
           0,
-          AppSpace.gutter,
+          readableInset(
+            MediaQuery.sizeOf(context).width,
+            gutter: AppSpace.gutter,
+          ),
           120,
         ),
         children: [
           AppLargeTitle(
             s.home,
             actions: [
-              if (canCreate)
+              // The sidebar beside Home already has the computer and New.
+              if (canCreate && !sidebar)
                 LiquidGlassAction(
                   id: 'home-create',
                   icon: Icons.add,
@@ -117,11 +127,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             ],
             padding: const EdgeInsets.only(top: 12, bottom: 8),
           ),
-          CurrentComputerSwitcher(
-            host: host,
-            account: account,
-            onChoice: handleComputerChoice,
-          ),
+          if (!sidebar)
+            CurrentComputerSwitcher(
+              host: host,
+              account: account,
+              onChoice: handleComputerChoice,
+            ),
           if (host.error != null && connected)
             ErrorNotice(
               host.error!,

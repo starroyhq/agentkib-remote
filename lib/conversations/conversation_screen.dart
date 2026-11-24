@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -15,6 +16,7 @@ import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
 import '../ui/web_page_screen.dart';
+import '../ui/adaptive_layout.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -1090,6 +1092,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             AppPageHeader(
               title: title,
               actionsKey: const ValueKey('conversation-actions'),
+              // Opened from the sidebar, a conversation has no page to go
+              // back to; on a phone one opened that way goes back to the list.
+              back: (context) => Navigator.canPop(context)
+                  ? () => Navigator.maybePop(context)
+                  : SidebarScope.visibleOf(context)
+                  ? null
+                  : () => context.go('/sessions'),
               detail: [
                 // A Project Agent, or a Worker and the Project Agent it
                 // works for, as the catalog reports it now. It comes first:
@@ -1201,8 +1210,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           children: [
             _messages(context),
             Positioned(
-              left: 0,
-              right: 0,
+              // In a wide page the composer lines up with the transcript.
+              left: readableInset(constraints.maxWidth) - 16,
+              right: readableInset(constraints.maxWidth) - 16,
               bottom: 0,
               child: KeyedSubtree(
                 key: const ValueKey('conversation-floating-footer'),
@@ -1512,7 +1522,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
             // Paint behind floating controls, while allowing the final result
             // to scroll fully above their current (possibly animated) height.
-            padding: EdgeInsets.fromLTRB(16, 8, 16, _footerHeight + 16),
+            padding: EdgeInsets.fromLTRB(
+              readableInset(MediaQuery.sizeOf(context).width),
+              8,
+              readableInset(MediaQuery.sizeOf(context).width),
+              _footerHeight + 16,
+            ),
             itemCount: blocks.length + 3,
             itemBuilder: (context, index) {
               if (index == blocks.length + 2) {
@@ -2544,7 +2559,9 @@ class MessageCard extends StatelessWidget {
         alignment: user ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * (user ? .83 : 1),
+            maxWidth:
+                math.min(MediaQuery.sizeOf(context).width, readableWidth + 32) *
+                (user ? .83 : 1),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,

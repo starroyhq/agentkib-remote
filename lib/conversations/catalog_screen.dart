@@ -41,12 +41,25 @@ class CatalogScreen extends ConsumerStatefulWidget {
     this.createRequest,
     this.createAgent,
     this.createWorkspace,
+    this.sidebar = false,
+    this.selectedSessionId,
+    this.leading,
+    this.scrollController,
   });
 
   /// A request from Home to start a conversation, distinct per request, with
   /// the Agent and workspace to start in, if chosen there.
   final String? createRequest;
   final String? createAgent, createWorkspace;
+
+  /// Shown in the sidebar beside a page: a conversation then replaces the
+  /// page instead of opening above it, and [selectedSessionId] is marked.
+  final bool sidebar;
+  final String? selectedSessionId;
+
+  /// Rows the sidebar adds below the computer, such as Home.
+  final Widget? leading;
+  final ScrollController? scrollController;
   @override
   ConsumerState<CatalogScreen> createState() => _CatalogScreenState();
 }
@@ -60,10 +73,26 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   bool creating = false;
   String? _handledCreateRequest;
 
+  /// The sidebar's filters, which every page's sidebar shares.
+  static String _sidebarAgent = '', _sidebarArchive = 'active';
+
   @override
   void initState() {
     super.initState();
+    if (widget.sidebar) {
+      agent = _sidebarAgent;
+      archive = _sidebarArchive;
+    }
     _createWhenRequested();
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (widget.sidebar) {
+      _sidebarAgent = agent;
+      _sidebarArchive = archive;
+    }
   }
 
   @override
@@ -264,10 +293,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   void _open(SessionSummary item) {
     if (item.readable) {
-      context.push(
-        '/conversation/${Uri.encodeComponent(item.id)}',
-        extra: item,
-      );
+      final location = '/conversation/${Uri.encodeComponent(item.id)}';
+      // Beside the sidebar a conversation replaces the page, as a split
+      // view's detail does; there is nothing to go back to.
+      if (widget.sidebar) {
+        context.go(location, extra: item);
+      } else {
+        context.push(location, extra: item);
+      }
     } else {
       showAppToast(context, context.strings.unavailableSession);
     }
@@ -291,6 +324,16 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               onChoice: handleComputerChoice,
             ),
           ),
+          if (widget.leading != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.gutter,
+                8,
+                AppSpace.gutter,
+                0,
+              ),
+              child: widget.leading,
+            ),
           Expanded(
             child: host.restoringSelection || host.busy
                 ? const Center(child: CircularProgressIndicator.adaptive())
@@ -378,6 +421,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     return RefreshIndicator.adaptive(
       onRefresh: () => _refreshCatalog(host),
       child: CustomScrollView(
+        controller: widget.scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(child: _header(host, withArchive: true)),
@@ -403,6 +447,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   ),
                 ),
                 if (live) ConnectionRouteLabel(host: host),
+                if (widget.leading != null) ...[
+                  const SizedBox(height: 8),
+                  widget.leading!,
+                ],
                 const SizedBox(height: 12),
                 Builder(
                   builder: (context) {
@@ -563,6 +611,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                             ),
                           ].join(' · '),
                           trailing: SessionRowMenu(session: item, host: host),
+                          selected: widget.selectedSessionId == item.id,
                           onTap: () => _open(item),
                         ),
                     ],
@@ -571,7 +620,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ),
             ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          // The tab bar floats over the end of the list; the sidebar has none.
+          SliverToBoxAdapter(
+            child: SizedBox(height: widget.sidebar ? 24 : 120),
+          ),
         ],
       ),
     );

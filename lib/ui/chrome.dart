@@ -85,10 +85,15 @@ class AppPageHeader extends StatelessWidget {
     this.detail,
     required this.actions,
     this.actionsKey,
+    this.back,
   });
   final String title;
   final String? detail;
   final List<LiquidGlassAction> Function(BuildContext anchor) actions;
+
+  /// What Back does; by default it closes the page. Returning null leaves
+  /// the bar without Back, as beside the sidebar.
+  final VoidCallback? Function(BuildContext context)? back;
 
   /// Identifies the navigation bar, as it holds the actions.
   final Key? actionsKey;
@@ -99,7 +104,7 @@ class AppPageHeader extends StatelessWidget {
       key: actionsKey,
       title: title,
       subtitle: detail,
-      onBack: () => Navigator.maybePop(context),
+      onBack: back == null ? () => Navigator.maybePop(context) : back!(context),
       actions: actions(anchor),
     ),
   );
