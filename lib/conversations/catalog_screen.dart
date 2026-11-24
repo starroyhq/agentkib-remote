@@ -11,6 +11,7 @@ import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
 import '../hosts/connection_route_label.dart';
 import '../inbox/inbox_controller.dart';
+import '../ui/adaptive_layout.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -35,7 +36,10 @@ import 'session_row_menu.dart';
 /// agent, grouped by workspace with a way into each workspace's files.
 /// Searching lives on the tab bar.
 class CatalogScreen extends ConsumerStatefulWidget {
-  const CatalogScreen({super.key});
+  const CatalogScreen({super.key, this.sidebarPath, this.selectedSessionId});
+
+  final String? sidebarPath;
+  final String? selectedSessionId;
   @override
   ConsumerState<CatalogScreen> createState() => _CatalogScreenState();
 }
@@ -43,7 +47,7 @@ class CatalogScreen extends ConsumerStatefulWidget {
 class _CatalogScreenState extends ConsumerState<CatalogScreen>
     with WidgetsBindingObserver, ComputerConnectionFlow<CatalogScreen> {
   @override
-  String get flowPath => '/sessions';
+  String get flowPath => widget.sidebarPath ?? '/sessions';
 
   String agent = '', archive = 'active';
   bool creating = false;
@@ -120,6 +124,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         host.client?.supportsControl == true;
     return AppLargeTitle(
       archived ? s.archived : s.sessions,
+      showSidebar: widget.sidebarPath == null,
       actions: [
         if (withArchive)
           LiquidGlassAction(
@@ -223,10 +228,16 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   void _open(SessionSummary item) {
     if (item.readable) {
-      context.push(
-        '/conversation/${Uri.encodeComponent(item.id)}',
-        extra: item,
-      );
+      final location = '/conversation/${Uri.encodeComponent(item.id)}';
+      if (widget.sidebarPath != null) {
+        SidebarScope.of(context)?.dismissOverlay();
+        if (widget.selectedSessionId == item.id) return;
+        if (widget.selectedSessionId != null && context.canPop()) {
+          context.pushReplacement(location, extra: item);
+          return;
+        }
+      }
+      context.push(location, extra: item);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.strings.unavailableSession)),
@@ -513,6 +524,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       for (final item in group.sessions)
                         SessionRow(
                           key: ValueKey('session:${item.id}'),
+                          selected: widget.selectedSessionId == item.id,
                           title: displaySessionTitle(
                             item.title,
                             s.untitledSession,

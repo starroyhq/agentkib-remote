@@ -43,6 +43,8 @@
   "cancel": "Cancel",
   "confirm": "Confirm",
   "close": "Close",
+  "showSidebar": "Show Sidebar",
+  "hideSidebar": "Hide Sidebar",
   "messageImage": "Image",
   "@messageImage": {
     "description": "A message image without a file name."

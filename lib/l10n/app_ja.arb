@@ -43,6 +43,8 @@
   "cancel": "キャンセル",
   "confirm": "確認",
   "close": "閉じる",
+  "showSidebar": "サイドバーを表示",
+  "hideSidebar": "サイドバーを隠す",
   "messageImage": "画像",
   "imageOpen": "{name}を開く",
   "imageLoading": "{name}を読み込み中",
