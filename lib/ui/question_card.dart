@@ -29,7 +29,6 @@ class QuestionCard extends StatefulWidget {
     this.statusLabel,
     this.enabled = true,
     this.supported = true,
-    this.unsupportedText,
     this.onSubmit,
     this.onCustomAnswer,
     this.explanation,
@@ -59,10 +58,6 @@ class QuestionCard extends StatefulWidget {
   /// False when the app cannot render this request; the card then explains
   /// that instead of offering options.
   final bool supported;
-
-  /// Where to answer instead, such as the agent's own app; defaults to the
-  /// host not supporting the request.
-  final String? unsupportedText;
 
   /// Receives the chosen option labels by question ID.
   final ValueChanged<Map<String, List<String>>>? onSubmit;
@@ -153,18 +148,14 @@ class _QuestionCardState extends State<QuestionCard> {
                   child: risk,
                 ),
               ),
-            if (displayState != RequestCardState.pending ||
+            if (displayState == RequestCardState.expired ||
+                displayState == RequestCardState.checking ||
                 widget.stateMessage != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: RequestCardNotice(
                   state: displayState,
-                  message:
-                      widget.stateMessage ??
-                      (displayState == RequestCardState.readOnly &&
-                              !widget.supported
-                          ? widget.unsupportedText ?? s.unsupported
-                          : null),
+                  message: widget.stateMessage,
                   onCheck: widget.onCheck,
                 ),
               ),

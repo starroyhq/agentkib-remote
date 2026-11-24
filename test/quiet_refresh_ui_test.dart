@@ -252,7 +252,7 @@ void main() {
       final allClear = find.byKey(const ValueKey('inbox-all-clear'));
       expect(allClear, findsNothing);
       expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
-      expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-unsupported')), findsNothing);
       final accessGate = client.accessGate = Completer<Access>();
       final failedRefresh = host
           .refresh(background: true)
@@ -285,7 +285,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(allClear, findsNothing);
       expect(find.byKey(const ValueKey('inbox-status')), findsOneWidget);
-      expect(find.byKey(const ValueKey('review-unsupported')), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-unsupported')), findsNothing);
       expect(
         find.byKey(const ValueKey('inbox-check-unconfirmed')),
         findsNothing,

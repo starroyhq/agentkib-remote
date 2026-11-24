@@ -11,6 +11,20 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "task_summary.json",
+      "sourceCommit": "0eb83d39384155df8fbcb19801faf679ab1ed1d2",
+      "sourceFiles": [
+        "packages/web-client/src/task-summary.ts",
+        "apps/desktop/electron/main/web/service.ts",
+        "docs/remote/phone-access.md"
+      ],
+      "optionalRoutes": [
+        "catalog?taskSummary=1",
+        "stream?protocolVersion=2&taskSummary=1"
+      ],
+      "status": "R26 task summary, merged to desktop main via #335"
+    },
+    {
       "fixture": "mobile_p8.json",
       "sourceCommit": "7fefbd151c743acc4f5964e2eb7908461df2618d",
       "sourceFiles": [

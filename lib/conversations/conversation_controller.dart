@@ -1657,7 +1657,7 @@ class ConversationController extends ChangeNotifier {
       : approvalRenderable(value);
 
   bool questionSupported(UserQuestionRequest value) => hasInteractionContract
-      ? questionInteraction(value) != null && _hasQuestionFields(value)
+      ? questionInteraction(value) != null && questionContentUsable(value)
       : questionRenderable(value);
 
   bool approvalOffered(Approval value) =>
@@ -2033,13 +2033,13 @@ bool questionRenderable(UserQuestionRequest value) {
           'claude/AskUserQuestion',
           'dsh/question',
         }.contains(value.method) &&
-        _hasQuestionFields(value);
+        questionContentUsable(value);
   } catch (_) {
     return false;
   }
 }
 
-bool _hasQuestionFields(UserQuestionRequest value) {
+bool questionContentUsable(UserQuestionRequest value) {
   try {
     final questions = value.questions;
     return value.turnId.isNotEmpty &&

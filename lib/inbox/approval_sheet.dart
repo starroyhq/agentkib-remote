@@ -156,7 +156,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
       final risk = interactionRiskTag(context, interaction);
       final reason = interactionRiskReason(s, interaction);
       final files = approvalFileChanges(approval);
-      final persistent = grants.any((v) => v.scope == 'persistent');
       void choose(ApprovalChoice choice) {
         if (current && choice.available) Navigator.pop(context, choice);
       }
@@ -285,21 +284,15 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               ),
             ),
           const SizedBox(height: 18),
-          if (state != RequestCardState.pending) ...[
+          if (state == RequestCardState.expired ||
+              state == RequestCardState.checking) ...[
             InlineNotice(
               icon: state == RequestCardState.expired
                   ? Icons.schedule
                   : Icons.lock_outline,
-              text: switch (state) {
-                RequestCardState.expired => s.staleRevision,
-                RequestCardState.checking => s.pendingHint,
-                _
-                    when choices.isEmpty &&
-                        approval.decisionOptions.isNotEmpty &&
-                        !controller.hasInteractionContract =>
-                  s.extendedRequired,
-                _ => s.approvalReadOnly,
-              },
+              text: state == RequestCardState.expired
+                  ? s.staleRevision
+                  : s.pendingHint,
             ),
             const SizedBox(height: 10),
           ],
@@ -330,22 +323,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
             Text(
               selected.broad ? s.scopeHint(selected.scope) : s.scopeOnceHint,
               style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
-            ),
-          ],
-          if (current && grants.isNotEmpty && !persistent) ...[
-            const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.info_outline, size: 14, color: colors.textTertiary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    s.persistentHidden,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
-                  ),
-                ),
-              ],
             ),
           ],
           const SizedBox(height: 8),

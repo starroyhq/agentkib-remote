@@ -350,16 +350,11 @@ void main() {
       host.synchronizeAccess();
       client.publish();
       await tester.pumpAndSettle();
-      // Read only replaces the composer with its reason; the status keeps the
-      // turn's state.
+      // A read-only composer is disabled and the status keeps the turn state.
+      expect(find.byKey(const ValueKey('composer-read-only')), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('composer-read-only')),
-          matching: find.text(
-            'Read only — this device has no sending permission',
-          ),
-        ),
-        findsOneWidget,
+        find.text('Read only — this device has no sending permission'),
+        findsNothing,
       );
       expect(
         find.descendant(
@@ -368,7 +363,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(TextField), findsNothing);
+      expect(_composer(tester).enabled, isFalse);
       expect(_controller(tester).draftText, 'Keep this draft');
       // The draft comes back with the composer.
       client.identity = Access.fromJson({

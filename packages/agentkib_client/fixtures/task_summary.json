@@ -1,0 +1,96 @@
+{
+  "taskSummary": {
+    "version": "synthetic-scope-1",
+    "groups": {
+      "pendingApproval": {
+        "count": 1,
+        "entries": [
+          {
+            "sessionId": "approval",
+            "agent": "codex",
+            "workspaceId": "project",
+            "time": "2026-11-24T08:03:00Z",
+            "summary": "Review the command"
+          }
+        ]
+      },
+      "pendingAnswer": {
+        "count": 1,
+        "entries": [
+          {
+            "sessionId": "answer",
+            "agent": "claude-code",
+            "workspaceId": "project",
+            "time": null,
+            "summary": "Choose a layout"
+          }
+        ]
+      },
+      "running": {
+        "count": 1,
+        "entries": [
+          {
+            "sessionId": "running",
+            "agent": "codex",
+            "workspaceId": "project",
+            "time": "2026-11-24T08:02:00Z",
+            "summary": "Check the layout",
+            "place": "terminal"
+          }
+        ]
+      },
+      "needsReview": {
+        "count": 1,
+        "entries": [
+          {
+            "sessionId": "finished",
+            "agent": "codex",
+            "workspaceId": "project",
+            "time": "2026-11-24T08:01:00Z",
+            "summary": "Draft the screens",
+            "outcome": "completed"
+          }
+        ]
+      },
+      "failed": {
+        "count": 1,
+        "entries": [
+          {
+            "sessionId": "failed",
+            "agent": "claude-code",
+            "workspaceId": "project",
+            "time": "2026-11-24T08:00:00Z",
+            "summary": "Check the build",
+            "outcome": "failed"
+          }
+        ]
+      },
+      "completed": {
+        "count": 1,
+        "entries": [
+          {
+            "sessionId": "finished",
+            "agent": "codex",
+            "workspaceId": "project",
+            "time": "2026-11-24T08:01:00Z",
+            "summary": "Draft the screens",
+            "outcome": "completed"
+          }
+        ]
+      }
+    },
+    "coverage": {
+      "complete": false,
+      "sources": [
+        { "workspaceId": "project", "agent": "codex", "complete": true },
+        {
+          "workspaceId": "project",
+          "agent": "claude-code",
+          "complete": false,
+          "reasons": ["source-partial", "read-state-stale"]
+        }
+      ],
+      "reasons": ["coverage-unknown"]
+    }
+  }
+}

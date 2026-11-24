@@ -25,7 +25,7 @@ enum _MenuAction {
 /// The conversation's "More" menu next to [anchorContext]: settings, goal
 /// and queue open sheets; rename asks for the name; archive, fork and taking
 /// over or releasing execution confirm first. Rows the computer has not
-/// granted are disabled with the reason. With [usage], a row shows the
+/// granted are disabled. With [usage], a row shows the
 /// context usage and opens its report. The last row opens the remaining
 /// controls: verification, execution ownership and the host's capabilities.
 Future<void> showConversationMenu(
@@ -36,17 +36,9 @@ Future<void> showConversationMenu(
 }) async {
   final s = context.strings, c = controls.c;
   final readOnly = !controls.supported || !c.client.supportsControl;
-  String? reason(String action) => readOnly
-      ? s.readOnly
-      : controls.has(action) ||
-            {'adopt', 'release'}.contains(action) &&
-                c.host.access?.experimentalEnabled == true
-      ? controls.unavailableReason(s, action)
-      : s.unsupported;
   bool ready(String action) => !readOnly && controls.allowed(action);
   final archived = controls.session.archived;
   final archive = archived ? 'unarchive' : 'archive';
-  final manage = controls.managed ? 'release' : 'adopt';
   final pending = controls.queue == null ? null : controls.pendingQueue.length;
   final open = c.valid && !c.loading && !readOnly;
   usage?.observe(c);
@@ -63,11 +55,6 @@ Future<void> showConversationMenu(
           label: s.sessionSettings,
           icon: Icons.tune,
           enabled: open && controls.settingsReadable,
-          reason: readOnly
-              ? s.readOnly
-              : controls.settingsReadable
-              ? null
-              : s.unsupported,
         ),
         PopoverMenuItem(
           id: 'menu-goal',
@@ -75,11 +62,6 @@ Future<void> showConversationMenu(
           label: s.goals,
           icon: Icons.track_changes,
           enabled: open && controls.goalReadable,
-          reason: readOnly
-              ? s.readOnly
-              : controls.goalReadable
-              ? null
-              : s.unsupported,
         ),
         PopoverMenuItem(
           id: 'menu-queue',
@@ -88,11 +70,6 @@ Future<void> showConversationMenu(
           icon: Icons.format_list_numbered,
           trailing: pending == null || pending == 0 ? null : '$pending',
           enabled: open && controls.queueReadable,
-          reason: readOnly
-              ? s.readOnly
-              : controls.queueReadable
-              ? null
-              : s.unsupported,
         ),
       ],
       [
@@ -102,7 +79,6 @@ Future<void> showConversationMenu(
           label: s.rename,
           icon: Icons.edit_outlined,
           enabled: ready('rename'),
-          reason: reason('rename'),
         ),
         PopoverMenuItem(
           id: 'menu-archive',
@@ -110,7 +86,6 @@ Future<void> showConversationMenu(
           label: archived ? s.unarchive : s.archive,
           icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
           enabled: ready(archive),
-          reason: reason(archive),
         ),
       ],
       [
@@ -120,7 +95,6 @@ Future<void> showConversationMenu(
           label: s.fork,
           icon: Icons.call_split,
           enabled: ready('fork'),
-          reason: reason('fork'),
         ),
         if (controls.legacyOwnershipVisible)
           PopoverMenuItem(
@@ -129,7 +103,6 @@ Future<void> showConversationMenu(
             label: controls.managed ? s.release : s.adopt,
             icon: Icons.back_hand_outlined,
             enabled: !readOnly && controls.manageReady,
-            reason: reason(manage),
           ),
         if (controls.terminalHandoverReady)
           PopoverMenuItem(
@@ -148,7 +121,6 @@ Future<void> showConversationMenu(
             label: s.projectAgentMenu,
             icon: Icons.hub_outlined,
             enabled: c.valid && !readOnly,
-            reason: readOnly ? s.readOnly : null,
           ),
         ],
       [

@@ -122,12 +122,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           32,
         ),
         children: [
-          if (_lan)
-            Text(s.projectAgentLan)
+          if (_lan || status == null && _olderComputer(_error))
+            _disabledDesignate(s)
           else if (status == null && _error == null)
             const Center(child: CircularProgressIndicator.adaptive())
-          else if (status == null && _olderComputer(_error))
-            Text(s.projectAgentHostUpdate)
           else if (status == null)
             ErrorNotice(_error!, retry: _read)
           else if (status.lead case final lead?)
@@ -139,14 +137,17 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     );
   }
 
+  Widget _disabledDesignate(AppLocalizations s) =>
+      FilledButton(onPressed: null, child: Text(s.projectAgentDesignate));
+
   List<Widget> _setUp(BuildContext context, ProjectAgentStatus status) {
     final s = context.strings;
-    if (!status.capable) return [Text(s.projectAgentUnavailable)];
+    if (!status.capable) return [];
+    if (!_mayLead) return [_disabledDesignate(s)];
     final hint = Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Text(s.projectAgentHint),
     );
-    if (!_mayLead) return [hint, Text(s.projectAgentNotAllowed)];
     final form = _form;
     if (form == null) {
       return [

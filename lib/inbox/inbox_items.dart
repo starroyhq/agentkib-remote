@@ -9,28 +9,47 @@ import '../ui/common.dart';
 import '../ui/tokens.dart';
 import '../ui/verify_card.dart';
 import 'inbox_controller.dart';
+import 'inbox_task_groups.dart';
 
 /// "Needs you": the approvals and questions of the followed conversations,
 /// decisions the computer just accepted, and operations to verify.
 class InboxItems extends StatelessWidget {
-  const InboxItems({super.key, required this.inbox});
+  const InboxItems({super.key, required this.inbox, this.taskDirectory});
   final InboxController inbox;
+  final InboxTaskDirectory? taskDirectory;
 
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
     final cards = <Widget>[];
+    final summary = inbox.host.taskSummary;
+    final tasks = summary == null
+        ? const <InboxTask>[]
+        : pendingTasks(summary)
+              .where((task) => !inbox.host.isSessionExcluded(task.$2.sessionId))
+              .toList();
+    final reported = {
+      for (final (kind, entry) in tasks) (kind, entry.sessionId),
+    };
+    final representedTasks = <(TaskKind, String)>{};
     final done = inbox.done;
     for (final entry in done.entries) {
       cards.add(
         _DoneCard(key: ValueKey(('done', entry.key)), done: entry.value),
       );
+      representedTasks.add((
+        entry.value.outcome == InboxOutcome.answered
+            ? TaskKind.pendingAnswer
+            : TaskKind.pendingApproval,
+        entry.value.session.id,
+      ));
     }
     for (final controller in inbox.sessions) {
       final live = controller.live;
       if (live == null) {
         // A conversation that was only being checked is not waiting.
-        if (controller.error != null &&
+        if (summary == null &&
+            controller.error != null &&
             !controller.loading &&
             !inbox.checking(controller)) {
           cards.add(
@@ -43,10 +62,13 @@ class InboxItems extends StatelessWidget {
         continue;
       }
       for (final approval in live.approvals) {
+        final task = (TaskKind.pendingApproval, controller.session.id);
+        if (summary != null && !reported.contains(task)) continue;
         if (controller.approvalResolved(approval) ||
             done.containsKey((controller.session.id, approval.requestId))) {
           continue;
         }
+        representedTasks.add(task);
         cards.add(
           _ApprovalItem(
             key: ValueKey((controller.session.id, approval.requestId)),
@@ -57,10 +79,13 @@ class InboxItems extends StatelessWidget {
         );
       }
       for (final question in live.questions) {
+        final task = (TaskKind.pendingAnswer, controller.session.id);
+        if (summary != null && !reported.contains(task)) continue;
         if (controller.questionResolved(question) ||
             done.containsKey((controller.session.id, question.requestId))) {
           continue;
         }
+        representedTasks.add(task);
         cards.add(
           _QuestionItem(
             key: ValueKey((controller.session.id, question.requestId)),
@@ -70,6 +95,20 @@ class InboxItems extends StatelessWidget {
           ),
         );
       }
+    }
+    final rows = tasks
+        .where(
+          (task) => !representedTasks.contains((task.$1, task.$2.sessionId)),
+        )
+        .toList();
+    if (rows.isNotEmpty && taskDirectory != null) {
+      cards.add(
+        InboxTaskList(
+          key: const ValueKey('home-pending-rows'),
+          tasks: rows,
+          directory: taskDirectory!,
+        ),
+      );
     }
     final represented = <String>{
       for (final controller in inbox.sessions)

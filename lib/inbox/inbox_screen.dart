@@ -4,6 +4,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../account/auth_screen.dart';
+import '../conversations/catalog_screen.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../hosts/computer_switcher_sheet.dart';
@@ -12,9 +13,12 @@ import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
-import '../ui/group.dart';
 import '../ui/tokens.dart';
 import 'inbox_controller.dart';
+import 'inbox_coverage.dart';
+import 'inbox_quick_start.dart';
+import 'inbox_recent.dart';
+import 'inbox_task_groups.dart';
 import 'inbox_delegation.dart';
 import 'inbox_items.dart';
 import 'inbox_running.dart';
@@ -39,6 +43,22 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
   @override
   String get flowPath => InboxScreen.path;
 
+  bool creating = false;
+
+  Future<void> _start(
+    HostRepository host, {
+    String? agent,
+    String? workspace,
+  }) => createConversation(
+    context,
+    host,
+    agent: agent,
+    workspaceId: workspace,
+    onCreating: (value) {
+      if (mounted) setState(() => creating = value);
+    },
+  );
+
   Future<void> _refresh() async {
     final host = ref.read(hostProvider);
     if (host.current == null) return;
@@ -59,6 +79,30 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         reading = ref.watch(readStateProvider),
         s = context.strings;
     navigateWhenApproved(host);
+    final summary = host.taskSummary;
+    final directory = summary == null ? null : InboxTaskDirectory(host);
+    final running = summary == null
+        ? {for (final row in InboxRunning.sessions(inbox)) row.$1.id}
+        : const <String>{};
+    final shown = {
+      ...inbox.waitingSessionIds,
+      ...running,
+      if (summary == null)
+        for (final session in reading.unreadSessions) session.id,
+    };
+    final idle =
+        !inbox.hasItems &&
+        (summary == null
+            ? running.isEmpty &&
+                  reading.unreadSessions.isEmpty &&
+                  !inbox.statusUnconfirmed &&
+                  !inbox.loading
+            : host.taskSummaryCurrent &&
+                  summary.coverage.complete &&
+                  summary.group(TaskKind.running).count == 0 &&
+                  summary.group(TaskKind.needsReview).count == 0);
+    final quickStart = idle && InboxQuickStart.pairs(inbox).isNotEmpty;
+    final canCreate = !creating && canCreateConversation(host);
     final connected =
         host.canDisplayConnectedContent ||
         host.client != null &&
@@ -66,7 +110,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             host.hasCatalogSnapshot &&
             !host.catalogIsStale &&
             host.routeState != ConnectionRouteState.recovering;
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -78,15 +122,37 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         ),
         children: [
           AppLargeTitle(
-            s.inbox,
+            s.home,
+            actions: [
+              if (host.current != null)
+                LiquidGlassAction(
+                  id: 'home-create',
+                  icon: Icons.add,
+                  sfSymbol: 'plus',
+                  label: s.newSession,
+                  onPressed: canCreate ? () => _start(host) : null,
+                ),
+            ],
             padding: const EdgeInsets.only(top: 12, bottom: 8),
           ),
-          CurrentComputerSwitcher(
-            host: host,
-            account: account,
-            onChoice: handleComputerChoice,
+          Row(
+            children: [
+              Flexible(
+                child: CurrentComputerSwitcher(
+                  host: host,
+                  account: account,
+                  onChoice: handleComputerChoice,
+                ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .42,
+                ),
+                child: InboxCoverage(inbox: inbox, onRefresh: _refresh),
+              ),
+            ],
           ),
-          if (host.busy || host.restoringSelection)
+          if (host.busy || host.restoringSelection || creating)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
               child: LinearProgressIndicator(),
@@ -106,25 +172,49 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
           else if (host.current != null && !connected)
             currentComputerSection(host)
           else if (connected) ...[
-            InboxItems(inbox: inbox),
+            InboxItems(inbox: inbox, taskDirectory: directory),
             InboxDelegation(catalog: host.catalog),
-            InboxReview(
-              repository: reading,
-              running: {
-                for (final row in InboxRunning.sessions(inbox)) row.$1.id,
-              },
-            ),
-            // What runs now, after what needs the person.
-            InboxRunning(inbox: inbox, reading: reading),
-            _InboxSummary(
-              inbox: inbox,
-              hasRunning:
-                  InboxRunning.sessions(inbox).isNotEmpty ||
-                  reading.unreadSessions.isNotEmpty ||
-                  reading.hasUnconfirmed || reading.hasUnsupported,
-              busy: host.busy,
-              onRefresh: _refresh,
-            ),
+            if (quickStart)
+              InboxQuickStart(
+                inbox: inbox,
+                onStart: canCreate
+                    ? (agent, workspace) =>
+                          _start(host, agent: agent, workspace: workspace)
+                    : null,
+              ),
+            if (summary != null)
+              InboxTaskGroups(
+                key: ValueKey(('home-tasks', host.generation)),
+                summary: summary,
+                directory: directory!,
+                reading: reading,
+              )
+            else ...[
+              InboxRunning(inbox: inbox, reading: reading),
+              InboxReview(repository: reading, running: running),
+              _InboxSummary(
+                inbox: inbox,
+                hasRunning:
+                    running.isNotEmpty ||
+                    reading.unreadSessions.isNotEmpty ||
+                    reading.hasUnconfirmed ||
+                    reading.hasUnsupported,
+                busy: host.busy,
+                onRefresh: _refresh,
+              ),
+              InboxRecent(inbox: inbox, shown: shown),
+            ],
+            if (summary != null &&
+                idle &&
+                !quickStart &&
+                summary.group(TaskKind.completed).count == 0 &&
+                summary.group(TaskKind.failed).count == 0)
+              EmptyState(
+                key: const ValueKey('inbox-all-clear'),
+                icon: Icons.check_circle_outline,
+                title: s.allClear,
+                message: s.allClearHint,
+              ),
           ],
         ],
       ),
@@ -150,11 +240,6 @@ class _InboxSummary extends StatelessWidget {
       color: AppColors.of(context).textSecondary,
       height: 1.45,
     );
-    Widget scope() => Text(
-      s.inboxUnreported(InboxController.limit),
-      key: const ValueKey('inbox-unreported'),
-      style: style,
-    );
     Widget refresh() => LiquidGlassButton(
       key: const ValueKey('inbox-refresh'),
       id: 'inbox-refresh',
@@ -170,11 +255,7 @@ class _InboxSummary extends StatelessWidget {
       );
     }
     final unconfirmed = inbox.statusUnconfirmed;
-    if (inbox.hasItems && !unconfirmed) {
-      return inbox.unreported
-          ? Padding(padding: const EdgeInsets.only(top: 12), child: scope())
-          : const SizedBox.shrink();
-    }
+    if (inbox.hasItems && !unconfirmed) return const SizedBox.shrink();
     // Limited coverage or failed reads cannot establish a page-wide success.
     // Running conversations also keep this page from being an empty view.
     if (unconfirmed || hasRunning || inbox.unreported) {
@@ -196,7 +277,6 @@ class _InboxSummary extends StatelessWidget {
                     : s.inboxNoRequests,
                 style: style,
               ),
-              if (inbox.unreported) ...[const SizedBox(height: 8), scope()],
               if (unconfirmed) ...[
                 const SizedBox(height: 12),
                 Align(alignment: Alignment.centerLeft, child: refresh()),
@@ -219,7 +299,7 @@ class _InboxSummary extends StatelessWidget {
   }
 }
 
-/// How to connect a first computer: the three steps, scanning, typing an
+/// How to connect a first computer: scanning, typing an
 /// address, and signing in to find computers already linked to the account.
 class _Welcome extends StatelessWidget {
   const _Welcome({
@@ -242,48 +322,6 @@ class _Welcome extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppRadius.md),
         ),
         child: Icon(icon, color: colors.textPrimary),
-      ),
-    );
-    Widget step(int number, String title, String hint) => Padding(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox.square(
-            dimension: 26,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.prominent,
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                child: Text(
-                  '$number',
-                  style: AppText.tag.copyWith(color: colors.onProminent),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: AppText.rowTitle.copyWith(color: colors.textPrimary),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  hint,
-                  style: AppText.rowSubtitle.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
     return Padding(
@@ -320,15 +358,6 @@ class _Welcome extends StatelessWidget {
             ).textTheme.bodyLarge?.copyWith(color: colors.textSecondary),
           ),
           const SizedBox(height: 20),
-          AppGroup(
-            separatorIndent: 16,
-            children: [
-              step(1, s.welcomeStep1, s.welcomeStep1Hint),
-              step(2, s.welcomeStep2, s.welcomeStep2Hint),
-              step(3, s.welcomeStep3, s.welcomeStep3Hint),
-            ],
-          ),
-          const SizedBox(height: 24),
           FilledButton.icon(
             key: const ValueKey('onboarding-scan'),
             onPressed: busy ? null : onScan,

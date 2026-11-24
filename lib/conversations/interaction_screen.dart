@@ -16,13 +16,6 @@ import 'conversation_controller.dart';
 import 'request_presentation.dart';
 import 'request_prompts.dart';
 
-/// Where to answer a request this app cannot, while the agent's own app runs
-/// the conversation; null to say the host does not support it.
-String? answerElsewhereText(AppLocalizations s, ConversationController c) =>
-    c.live?.followsExternalTurn == true
-    ? s.handleIn(agentName(c.session.agent))
-    : null;
-
 /// Pending approvals and agent questions for one conversation.
 class InteractionScreen extends StatelessWidget {
   const InteractionScreen({super.key, required this.controller});
@@ -80,12 +73,6 @@ class InteractionScreen extends StatelessWidget {
                         title: Text(
                           question.questions.map((q) => q.question).join('\n'),
                         ),
-                        subtitle: !controller.questionCurrent(question)
-                            ? Text(
-                                answerElsewhereText(s, controller) ??
-                                    s.questionReadOnly,
-                              )
-                            : null,
                         trailing: const Icon(
                           Icons.chevron_right,
                           size: AppIconSize.small,
@@ -328,23 +315,15 @@ class _QuestionSheetState extends State<_QuestionSheet> {
           Align(alignment: AlignmentDirectional.centerStart, child: risk),
           const SizedBox(height: 10),
         ],
-        if (state != RequestCardState.pending) ...[
+        if (expired || state == RequestCardState.checking) ...[
           if (expired)
             InlineNotice(
               key: const ValueKey('question-expired'),
               icon: Icons.schedule,
-              text: widget.controller.live?.followsExternalTurn == true
-                  ? s.answeredIn(agentName(session.agent))
-                  : s.staleRevision,
+              text: s.staleRevision,
             )
           else
-            RequestCardNotice(
-              state: state,
-              message: state == RequestCardState.readOnly
-                  ? answerElsewhereText(s, widget.controller) ??
-                        s.questionReadOnly
-                  : null,
-            ),
+            RequestCardNotice(state: state),
           const SizedBox(height: 16),
         ],
         for (final (index, q) in questions.indexed) ...[

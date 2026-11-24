@@ -91,6 +91,13 @@ class HostInfo extends WireModel {
 
 class Access extends WireModel {
   int? get readStateVersion => optionalInt('readStateVersion');
+
+  /// Version of the optional, device-scoped home task projection.
+  int? get taskSummaryVersion => switch (json['taskSummaryVersion']) {
+    final int version => version,
+    _ => null,
+  };
+
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
   String get bootId => string('bootId');

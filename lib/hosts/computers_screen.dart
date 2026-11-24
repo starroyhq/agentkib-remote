@@ -121,8 +121,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       o.onboardingStart,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    const SizedBox(height: 12),
-                    Text(o.prepare),
                     const SizedBox(height: 16),
                     if (account.profile == null)
                       ListTile(
@@ -216,8 +214,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                           o.noAccountDevices,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        const SizedBox(height: 8),
-                        Text(o.linkComputer),
                         TextButton.icon(
                           onPressed: _refresh,
                           icon: const Icon(Icons.refresh),
@@ -248,11 +244,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                 ? s.revoked
                                 : device.online
                                 ? s.online
-                                : s.offline} · ${displayTime(context, device.lastSeenAt)}${device.revoked
-                                ? '\n${o.revokedHint}'
-                                : !device.online
-                                ? '\n${o.offlineHint}'
-                                : ''}',
+                                : s.offline} · ${displayTime(context, device.lastSeenAt)}',
                           ),
                           onTap:
                               device.revoked ||

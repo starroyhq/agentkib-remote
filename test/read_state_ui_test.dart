@@ -489,7 +489,8 @@ void main() {
             find.byKey(const ValueKey('inbox-review:session-test')),
             findsOneWidget,
           );
-          expect(find.byKey(const ValueKey('review-fallback')), findsOneWidget);
+          expect(reading.hasFallback, isTrue);
+          expect(find.byKey(const ValueKey('review-fallback')), findsNothing);
           expect(tester.takeException(), isNull);
         }
       },

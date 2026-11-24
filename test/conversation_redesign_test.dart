@@ -453,7 +453,7 @@ void main() {
     },
   );
 
-  testWidgets('menus explain what the computer has not granted', (
+  testWidgets('menus disable ungranted actions without desktop directions', (
     tester,
   ) async {
     await open(
@@ -473,7 +473,7 @@ void main() {
         reason: id,
       );
     }
-    expect(find.text('Turn this on in AgentKib on the computer'), findsWidgets);
+    expect(find.text('Turn this on in AgentKib on the computer'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('composer-attach')));

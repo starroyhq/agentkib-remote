@@ -156,7 +156,6 @@ class _PairFormState extends State<_PairForm> {
       fontWeight: FontWeight.w600,
       color: colors.textSecondary,
     );
-    final note = AppText.meta.copyWith(color: colors.textTertiary);
     return AppSheetPage(
       actions: [
         LiquidGlassAction(
@@ -221,19 +220,6 @@ class _PairFormState extends State<_PairForm> {
           enabled: !host.busy,
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) => _submit(),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              Icons.info_outline,
-              size: AppIconSize.tiny,
-              color: colors.textTertiary,
-            ),
-            const SizedBox(width: 6),
-            Expanded(child: Text(s.pairCodeWhere, style: note)),
-          ],
         ),
         const SizedBox(height: 20),
         Text(s.deviceName, style: label),
@@ -355,14 +341,6 @@ class _WaitingApproval extends StatelessWidget {
                           letterSpacing: 2,
                           color: colors.textPrimary,
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      s.verifyOnComputer,
-                      textAlign: TextAlign.center,
-                      style: AppText.rowTitle.copyWith(
-                        color: colors.textPrimary,
                       ),
                     ),
                   ],

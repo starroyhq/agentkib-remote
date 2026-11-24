@@ -1,6 +1,7 @@
 import 'dart:convert' show jsonEncode;
 import 'dart:math';
 import 'models.dart';
+import 'task_summary.dart';
 
 class SessionStreamEvent extends WireModel {
   SessionStreamEvent.fromJson(super.value);
@@ -29,6 +30,20 @@ class HostEvent {
   final String? cursor;
   SessionStreamEvent? get sessionEvent =>
       type == 'session-event' ? SessionStreamEvent.fromJson(data) : null;
+
+  bool get _taskSummaryEvent =>
+      type == 'session-ready' || type == 'catalog-invalidated';
+
+  /// Snapshot on the opted-in global stream, including after reconnect.
+  TaskSummary? get taskSummary =>
+      _taskSummaryEvent ? TaskSummary.tryFromJson(data['taskSummary']) : null;
+
+  /// Marker used when the snapshot exceeds the stream frame limit.
+  String? get taskSummaryVersion => switch (data['taskSummaryVersion']) {
+    final String version when _taskSummaryEvent && version.isNotEmpty =>
+      version,
+    _ => null,
+  };
 }
 
 class ConversationUpdate {
