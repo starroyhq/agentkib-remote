@@ -11,6 +11,18 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "notification_policy.json",
+      "sourceCommit": "e2d6d705c30330bd7ccc4d1caf755f6477e7ae5f",
+      "sourceFiles": [
+        "apps/desktop/electron/main/web/service.ts",
+        "apps/desktop/electron/main/push/policy.ts",
+        "packages/runtime-protocol/src/notification-policy.ts",
+        "docs/remote/phone-access.md"
+      ],
+      "optionalRoutes": ["push/policy"],
+      "status": "R29 per-computer notification policy, merged to desktop main via #347"
+    },
+    {
       "fixture": "task_summary.json",
       "sourceCommit": "0eb83d39384155df8fbcb19801faf679ab1ed1d2",
       "sourceFiles": [
