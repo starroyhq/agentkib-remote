@@ -30,6 +30,13 @@ final class ComputerActivityAttributesTests: XCTestCase {
     XCTAssertEqual(try encodedKeys(state), ["running", "waiting", "startedAt", "endedAt"])
   }
 
+  func testDelegationCategoryIsRecognized() throws {
+    let state = try JSONDecoder().decode(
+      State.self,
+      from: Data(#"{"running":0,"waiting":1,"need":"delegation","startedAt":100}"#.utf8))
+    XCTAssertEqual(state.need, .delegation)
+  }
+
   private func encodedKeys(_ value: some Encodable) throws -> Set<String> {
     let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     return Set(try XCTUnwrap(raw as? [String: Any]).keys)

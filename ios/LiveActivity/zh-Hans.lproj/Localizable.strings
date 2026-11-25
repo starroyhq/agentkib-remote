@@ -4,6 +4,7 @@
 "ACTIVITY_NEED_APPROVAL" = "等待审批";
 "ACTIVITY_NEED_QUESTION" = "等待回答";
 "ACTIVITY_NEED_VERIFY" = "结果待核对";
+"ACTIVITY_NEED_DELEGATION" = "委派已暂停";
 "ACTIVITY_NEEDS_YOU" = "需要你处理";
 "ACTIVITY_DONE" = "全部结束";
 "ACTIVITY_STALE" = "可能不是最新状态";

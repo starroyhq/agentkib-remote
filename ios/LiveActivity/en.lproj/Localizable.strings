@@ -4,6 +4,7 @@
 "ACTIVITY_NEED_APPROVAL" = "Awaiting approval";
 "ACTIVITY_NEED_QUESTION" = "Awaiting answer";
 "ACTIVITY_NEED_VERIFY" = "Result needs checking";
+"ACTIVITY_NEED_DELEGATION" = "Delegation paused";
 "ACTIVITY_NEEDS_YOU" = "Needs you";
 "ACTIVITY_DONE" = "All done";
 "ACTIVITY_STALE" = "May be out of date";

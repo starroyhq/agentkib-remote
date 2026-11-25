@@ -84,6 +84,7 @@ private struct ActivitySummary {
     case .approval: return text("ACTIVITY_NEED_APPROVAL")
     case .question: return text("ACTIVITY_NEED_QUESTION")
     case .verify: return text("ACTIVITY_NEED_VERIFY")
+    case .delegation: return text("ACTIVITY_NEED_DELEGATION")
     case nil: return nil
     }
   }

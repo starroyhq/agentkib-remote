@@ -4,6 +4,7 @@
 "ACTIVITY_NEED_APPROVAL" = "承認待ち";
 "ACTIVITY_NEED_QUESTION" = "回答待ち";
 "ACTIVITY_NEED_VERIFY" = "結果の確認待ち";
+"ACTIVITY_NEED_DELEGATION" = "委任を一時停止中";
 "ACTIVITY_NEEDS_YOU" = "対応が必要";
 "ACTIVITY_DONE" = "すべて終了";
 "ACTIVITY_STALE" = "最新でない可能性があります";

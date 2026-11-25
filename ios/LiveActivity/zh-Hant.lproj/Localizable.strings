@@ -4,6 +4,7 @@
 "ACTIVITY_NEED_APPROVAL" = "等待審批";
 "ACTIVITY_NEED_QUESTION" = "等待回答";
 "ACTIVITY_NEED_VERIFY" = "結果待核對";
+"ACTIVITY_NEED_DELEGATION" = "委派已暫停";
 "ACTIVITY_NEEDS_YOU" = "需要你處理";
 "ACTIVITY_DONE" = "全部結束";
 "ACTIVITY_STALE" = "可能不是最新狀態";

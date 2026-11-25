@@ -13,7 +13,7 @@ enum AgentKibWidget {
 struct ComputerActivityAttributes: ActivityAttributes {
   struct ContentState: Codable, Hashable {
     enum Need: String, Codable {
-      case approval, question, verify
+      case approval, question, verify, delegation
     }
 
     /// Sessions with a turn running.
