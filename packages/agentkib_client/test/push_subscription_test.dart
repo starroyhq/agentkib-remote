@@ -22,15 +22,28 @@ void main() {
       (offered.subscribed, offered.alerts, offered.liveActivity),
       (false, false, false),
     );
+    expect(offered.approvalActionsVersion, isNull);
     final subscribed = Access.fromJson(
       _access({
         'version': 1,
         'subscribed': true,
         'alerts': true,
         'liveActivity': false,
+        'approvalActionsVersion': 1,
       }),
     ).push!;
     expect((subscribed.subscribed, subscribed.alerts), (true, true));
+    expect(subscribed.approvalActionsVersion, 1);
+    expect(
+      Access.fromJson(
+        _access({
+          'version': 1,
+          'subscribed': true,
+          'approvalActionsVersion': '1',
+        }),
+      ).push?.approvalActionsVersion,
+      isNull,
+    );
     // A later version or a malformed value reads as not offered, never as an
     // invalid access.
     for (final push in [
@@ -84,5 +97,30 @@ void main() {
       throwsA(apiError('invalid_push_subscription', outcome: 'not-dispatched')),
     );
     expect(h.requests, hasLength(before));
+  });
+
+  test('opts in to lock-screen decisions only when requested', () async {
+    final sent = <JsonMap>[];
+    final h = Harness(
+      access: _access({
+        'version': 1,
+        'subscribed': false,
+        'approvalActionsVersion': 1,
+      }),
+      handler: (request) async {
+        sent.add(requestBody(request));
+        return response({'subscribed': true});
+      },
+    );
+    addTearDown(h.client.closeAndWait);
+    await h.client.connect();
+    await h.client.subscribePush(
+      publicKey: _key,
+      ref: _device,
+      alerts: true,
+      liveActivity: false,
+      approvalActions: true,
+    );
+    expect(sent.single['approvalActions'], 1);
   });
 }

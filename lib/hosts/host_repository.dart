@@ -154,6 +154,8 @@ class HostRepository extends ChangeNotifier {
   // the previous pairing is still being removed.
   final _authorizationDrains = <String, Future<void>>{};
   final _retiringClients = <AgentKibClient, Future<void>>{};
+  final _pushApprovalClients =
+      <String, ({AgentKibClient client, Future<void> closed})>{};
   final _pairingEpochs = <String, int>{};
   final AppDiagnostics diagnostics;
   final CatalogSnapshotStore _snapshots;
@@ -896,6 +898,120 @@ class HostRepository extends ChangeNotifier {
         : HostConnection.lan(origin);
   }
 
+  /// Uses the notification's original pairing without switching the inbox.
+  Future<ControlResult> approvePushAction(
+    PushApprovalAction action, {
+    required String owner,
+    required bool Function() isCurrent,
+  }) async {
+    const unauthorized = ApiException(
+      'access_ended',
+      controlOutcome: 'not-dispatched',
+    );
+    await _initialization;
+    if (_disposed || !isCurrent() || accountId?.call() != owner) {
+      throw unauthorized;
+    }
+    final login = await accountLogin?.call();
+    if (login?.accountId != owner || action.device != action.ref) {
+      throw unauthorized;
+    }
+    final entry = saved.where((entry) {
+      final uri = Uri.tryParse(entry.address);
+      return entry.authorized &&
+          entry.login == login &&
+          uri != null &&
+          isOfficialRelay(uri) &&
+          uri.host == '${action.device}.control.remote.agentkib.com';
+    }).firstOrNull;
+    if (entry == null) throw unauthorized;
+    final epoch = _loginEpoch;
+    final pairingEpoch = _pairingEpochs[entry.address];
+    if (current?.address == entry.address && client == null) {
+      // The saved selection can become visible before its client is installed.
+      final ready = Completer<void>();
+      void check() {
+        if (!ready.isCompleted &&
+            (client != null || current?.address != entry.address || !busy)) {
+          ready.complete();
+        }
+      }
+
+      addListener(check);
+      try {
+        await ready.future.timeout(
+          const Duration(seconds: 3),
+          onTimeout: () {},
+        );
+      } finally {
+        removeListener(check);
+      }
+    }
+    final connected = current?.address == entry.address ? client : null;
+    bool eligible() =>
+        !_disposed &&
+        epoch == _loginEpoch &&
+        pairingEpoch == _pairingEpochs[entry.address] &&
+        isCurrent() &&
+        accountId?.call() == owner &&
+        !_authorizationDrains.containsKey(entry.address) &&
+        saved.any(
+          (value) =>
+              value.address == entry.address &&
+              value.authorized &&
+              value.login == login,
+        ) &&
+        (current?.address == entry.address
+            ? identical(client, connected)
+            : connected == null);
+    if (!eligible()) throw unauthorized;
+    if (connected != null) {
+      return connected.approvePushAction(
+        action,
+        accountId: owner,
+        isCurrent: eligible,
+      );
+    }
+    // A cold connection to another computer must only use the saved pairing.
+    // Its HTTPS transport has no direct connection probes or catalog streams.
+    if (current?.address == entry.address) throw unauthorized;
+    final route = connection(entry.address);
+    final savedCredentials = await SecureHostCredentials(
+      store,
+    ).read(route.storageKey);
+    // A late Set-Cookie from a detached request must not restore revoked or
+    // replaced credentials. Only the selected client publishes credentials.
+    final credentials = MemoryCredentialStore();
+    await credentials.write(route.storageKey, savedCredentials);
+    if (!eligible() || _pushApprovalClients.containsKey(entry.address)) {
+      throw unauthorized;
+    }
+    final target = AgentKibClient(
+      connection: route,
+      credentialStore: credentials,
+      pendingStore: SecurePendingControls(store),
+    );
+    final closed = Completer<void>();
+    _pushApprovalClients[entry.address] = (
+      client: target,
+      closed: closed.future,
+    );
+    try {
+      return await target.approvePushAction(
+        action,
+        accountId: owner,
+        isCurrent: eligible,
+      );
+    } finally {
+      try {
+        await target.closeAndWait();
+      } finally {
+        _pushApprovalClients.remove(entry.address);
+        closed.complete();
+      }
+    }
+  }
+
   Future<void> connect(String address, {String? name}) {
     final operation = _connect(address, name: name);
     _connectFlight = operation;
@@ -954,6 +1070,11 @@ class HostRepository extends ChangeNotifier {
     final authorizationDrain = _authorizationDrains[connection.baseUri.origin];
     if (authorizationDrain != null) {
       await authorizationDrain;
+      if (_disposed || epoch != generation) return;
+    }
+    if (_pushApprovalClients[connection.baseUri.origin] case final approval?) {
+      approval.client.close();
+      await approval.closed;
       if (_disposed || epoch != generation) return;
     }
     if (saved.any((v) => v.address == current!.address && v.authorized)) {
@@ -1624,6 +1745,7 @@ class HostRepository extends ChangeNotifier {
       return Future<void>.value();
     }
     final connection = current?.address == entry.address ? client : null;
+    _pushApprovalClients[entry.address]?.client.close();
     // Retire metadata before any await. An old logout must never look up and
     // invalidate the replacement pairing that now occupies the same address.
     _replaceSaved(latest.copyWith(clearLogin: true, authorized: false));
@@ -1842,6 +1964,9 @@ class HostRepository extends ChangeNotifier {
     _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _closeClient();
+    for (final approval in _pushApprovalClients.values) {
+      approval.client.close();
+    }
     super.dispose();
   }
 }

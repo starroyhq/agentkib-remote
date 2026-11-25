@@ -5,7 +5,7 @@ import Foundation
 /// the AgentKib repository.
 struct PushAlertMessage: Decodable, Equatable {
   let v: Int
-  /// The computer's relay device ID, which the phone subscribed with.
+  /// The phone's local reference for the computer, echoed by the subscription.
   let ref: String
   /// `approval`, `question`, `verify`, `completed` or `failed`.
   let kind: String
@@ -17,9 +17,11 @@ struct PushAlertMessage: Decodable, Equatable {
   let at: Double
   let summary: String?
   let readOnly: Bool?
+  private let interaction: PushApprovalInteraction?
+  private let action: PushApprovalAction?
 
   private enum CodingKeys: String, CodingKey {
-    case v, ref, kind, sessionId, agent, title, computer, at, summary, readOnly
+    case v, ref, kind, sessionId, agent, title, computer, at, summary, readOnly, interaction, action
   }
 
   init(from decoder: Decoder) throws {
@@ -35,6 +37,9 @@ struct PushAlertMessage: Decodable, Equatable {
     // Optional previews from a newer computer do not affect the tap target.
     summary = try? values.decode(String.self, forKey: .summary)
     readOnly = try? values.decode(Bool.self, forKey: .readOnly)
+    interaction = try? values.decode(PushApprovalInteraction.self, forKey: .interaction)
+    action = values.contains(.readOnly) && readOnly == nil
+      ? nil : try? values.decode(PushApprovalAction.self, forKey: .action)
   }
 
   var notificationSummary: String? {
@@ -47,6 +52,248 @@ struct PushAlertMessage: Decodable, Equatable {
     else { return nil }
     let line = summary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     return line.isEmpty ? nil : String(line.prefix(256))
+  }
+
+  func approvalPresentation(at now: Date = Date()) -> PushApprovalPresentation? {
+    guard kind == "approval", readOnly != true,
+      let interaction, interaction.kind == "approval", interaction.version == 1,
+      let action, Double(action.expiresAt) > now.timeIntervalSince1970 * 1000,
+      UUID(uuidString: action.requestId) != nil, Self.isDisplayable(action.bootId, limit: 256),
+      (8...64).contains(ref.utf8.count), ref.utf8.allSatisfy(Self.isBase64URLCharacter),
+      Self.isDisplayable(sessionId, limit: 256),
+      interaction.binding.isValid, interaction.binding.sessionId == sessionId,
+      let description = interaction.notificationDescription
+    else { return nil }
+
+    var choices: [PushApprovalChoice: PushApprovalPresentation.Choice] = [:]
+    var seenIds = Set<String>()
+    var ambiguous = Set<PushApprovalChoice>()
+    for decision in interaction.decisions where decision.available {
+      guard seenIds.insert(decision.id).inserted else { return nil }
+      guard Self.isDisplayable(decision.id, limit: 512),
+        let token = action.choiceToken(decision.id),
+        let choice = PushApprovalChoice(kind: decision.kind, scope: decision.scope)
+      else { continue }
+      if choices[choice] != nil { ambiguous.insert(choice) }
+      choices[choice] = .init(id: decision.id, token: token)
+    }
+    // Two provider decisions with the same system label cannot safely share a button.
+    for choice in ambiguous { choices.removeValue(forKey: choice) }
+    guard !choices.isEmpty else { return nil }
+    return .init(
+      description: description, riskLevel: interaction.risk?.level, riskReason: interaction.risk?.reason,
+      choices: choices, ref: ref, binding: interaction.binding, action: action)
+  }
+
+  fileprivate static func isDisplayable(_ value: String, limit: Int, allowBlank: Bool = false) -> Bool {
+    value.utf8.count <= limit && (allowBlank || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      && value.unicodeScalars.allSatisfy {
+        switch $0.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return false
+        default: return true
+        }
+      }
+  }
+
+  fileprivate static func isBase64URLCharacter(_ byte: UInt8) -> Bool {
+    switch byte {
+    case 45, 48...57, 65...90, 95, 97...122: return true // -, 0–9, A–Z, _, a–z
+    default: return false
+    }
+  }
+}
+
+enum PushApprovalChoice: Int, CaseIterable {
+  // iOS displays the first two actions on compact banners.
+  case allowOnce = 1, deny = 2, allowSession = 4, allowPersistent = 8
+  case denySession = 16, denyPersistent = 32
+
+  init?(kind: String, scope: String) {
+    switch (kind, scope) {
+    case ("allow", "once"): self = .allowOnce
+    case ("deny", "once"): self = .deny
+    case ("allow", "session"): self = .allowSession
+    case ("allow", "persistent"): self = .allowPersistent
+    case ("deny", "session"): self = .denySession
+    case ("deny", "persistent"): self = .denyPersistent
+    default: return nil
+    }
+  }
+
+  var actionIdentifier: String {
+    let name: String
+    switch self {
+    case .allowOnce: name = "allow-once"
+    case .deny: name = "deny"
+    case .allowSession: name = "allow-session"
+    case .allowPersistent: name = "allow-persistent"
+    case .denySession: name = "deny-session"
+    case .denyPersistent: name = "deny-persistent"
+    }
+    return "agentkib.approval.\(name)"
+  }
+
+  var titleKey: String {
+    switch self {
+    case .allowOnce: return "AGENTKIB_PUSH_ALLOW_ONCE"
+    case .deny: return "AGENTKIB_PUSH_DENY"
+    case .allowSession: return "AGENTKIB_PUSH_ALLOW_SESSION"
+    case .allowPersistent: return "AGENTKIB_PUSH_ALLOW_PERSISTENT"
+    case .denySession: return "AGENTKIB_PUSH_DENY_SESSION"
+    case .denyPersistent: return "AGENTKIB_PUSH_DENY_PERSISTENT"
+    }
+  }
+
+  var isDenial: Bool { self == .deny || self == .denySession || self == .denyPersistent }
+}
+
+struct PushApprovalPresentation {
+  fileprivate struct Choice {
+    let id: String
+    let token: String
+  }
+
+  static let categoryPrefix = "agentkib.approval.category."
+
+  let description: String
+  let riskLevel: String?
+  let riskReason: String?
+  fileprivate let choices: [PushApprovalChoice: Choice]
+  fileprivate let ref: String
+  fileprivate let binding: PushApprovalInteraction.Binding
+  fileprivate let action: PushApprovalAction
+
+  var categoryIdentifier: String {
+    Self.categoryPrefix + String(choices.keys.reduce(0) { $0 | $1.rawValue })
+  }
+
+  func submission(actionIdentifier: String, device: String) -> [String: Any]? {
+    guard let selected = choices.first(where: { $0.key.actionIdentifier == actionIdentifier })
+    else { return nil }
+    return [
+      "device": device, "ref": ref, "sessionId": binding.sessionId, "turnId": binding.turnId,
+      "approvalId": binding.requestId.platformValue,
+      "interactionRuntimeBootId": binding.runtimeBootId, "expectedRevision": binding.revision,
+      "requestId": action.requestId, "bootId": action.bootId,
+      "interactionDecisionId": selected.value.id, "pushActionToken": selected.value.token,
+      "expiresAt": action.expiresAt,
+    ]
+  }
+}
+
+private struct PushApprovalAction: Decodable, Equatable {
+  let requestId: String
+  let bootId: String
+  let expiresAt: Int64
+  let choices: [String: String]
+
+  func choiceToken(_ decisionId: String) -> String? {
+    guard let token = choices[decisionId] else { return nil }
+    let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 2, parts[0] == String(expiresAt, radix: 36), parts[1].utf8.count == 43,
+      parts[1].utf8.allSatisfy(PushAlertMessage.isBase64URLCharacter)
+    else { return nil }
+    return token
+  }
+}
+
+private struct PushApprovalInteraction: Decodable, Equatable {
+  struct Binding: Decodable, Equatable {
+    enum RequestID: Decodable, Equatable {
+      case string(String), number(Int64)
+
+      init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let number = try? value.decode(Int64.self),
+          (-9_007_199_254_740_991...9_007_199_254_740_991).contains(number)
+        {
+          self = .number(number)
+        } else {
+          let text = try value.decode(String.self)
+          guard PushAlertMessage.isDisplayable(text, limit: 256) else { throw PushEnvelope.Failure.malformed }
+          self = .string(text)
+        }
+      }
+
+      var platformValue: Any {
+        switch self {
+        case .string(let value): return value
+        case .number(let value): return value
+        }
+      }
+    }
+
+    let sessionId: String
+    let runtimeBootId: String
+    let turnId: String
+    let requestId: RequestID
+    let revision: Int64
+
+    var isValid: Bool {
+      (0...9_007_199_254_740_991).contains(revision)
+        && PushAlertMessage.isDisplayable(runtimeBootId, limit: 256)
+        && PushAlertMessage.isDisplayable(turnId, limit: 256)
+    }
+  }
+
+  struct Decision: Decodable, Equatable {
+    let id: String
+    let kind: String
+    let scope: String
+    let available: Bool
+  }
+
+  struct Risk: Decodable, Equatable {
+    let level: String
+    let reason: String
+  }
+
+  enum Command: Decodable, Equatable {
+    case string(String), arguments([String])
+
+    init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer()
+      if let command = try? value.decode(String.self) { self = .string(command) }
+      else { self = .arguments(try value.decode([String].self)) }
+    }
+
+    var text: String? {
+      switch self {
+      case .string(let command):
+        return PushAlertMessage.isDisplayable(command, limit: 280) ? command : nil
+      case .arguments(let arguments):
+        guard let executable = arguments.first, arguments.count <= 16,
+          PushAlertMessage.isDisplayable(executable, limit: 280),
+          arguments.allSatisfy({ PushAlertMessage.isDisplayable($0, limit: 280, allowBlank: true) })
+        else { return nil }
+        // JSON keeps the argument boundaries, empty arguments, and embedded quoting intact.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        guard let data = try? encoder.encode(arguments), data.count <= 280 else { return nil }
+        return String(data: data, encoding: .utf8)
+      }
+    }
+  }
+
+  let version: Int
+  let kind: String
+  let binding: Binding
+  let decisions: [Decision]
+  let risk: Risk?
+  let summary: String?
+  let toolName: String?
+  let command: Command?
+
+  var notificationDescription: String? {
+    let summary = summary.flatMap { PushAlertMessage.isDisplayable($0, limit: 240) ? $0 : nil }
+    if let command {
+      guard let text = command.text else { return nil }
+      return summary.map { $0 == text ? text : "\(text)\n\($0)" } ?? text
+    }
+    if let toolName, PushAlertMessage.isDisplayable(toolName, limit: 96), !toolName.hasSuffix("…") {
+      return summary.map { $0 == toolName ? toolName : "\(toolName)\n\($0)" } ?? toolName
+    }
+    return summary.flatMap { $0.hasSuffix("…") ? nil : $0 }
   }
 }
 

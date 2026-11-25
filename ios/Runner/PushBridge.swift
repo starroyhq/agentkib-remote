@@ -15,6 +15,17 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   private var activityStartToken: String?
   /// A notification tapped before Flutter listened.
   private var pendingOpen: [String: Any]?
+  private struct PendingApproval {
+    let deliveryId: String
+    let requestId: String
+    let device: String
+    let destination: [String: Any]
+    var submission: [String: Any]?
+    var completions: [() -> Void]
+  }
+
+  /// In-memory handoff across Flutter startup. UIKit's completion stays with the delivery.
+  private var pendingApprovals: [PendingApproval] = []
   /// The session on screen: its alerts are not shown as banners.
   private var visible: (device: String, session: String)?
   private var started = false
@@ -22,7 +33,9 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   func start() {
     guard !started else { return }
     started = true
-    UNUserNotificationCenter.current().delegate = self
+    let center = UNUserNotificationCenter.current()
+    center.delegate = self
+    center.setNotificationCategories(Self.approvalCategories())
     if #available(iOS 17.2, *) {
       LiveActivityWatcher.shared.start { [weak self] token in
         self?.activityStartToken = token
@@ -82,6 +95,7 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
       // Another account must not inherit this one's reports or its computers' activities.
       PushKeychain.clearReporter()
       if #available(iOS 17.2, *) { LiveActivityWatcher.shared.endAll() }
+      clearApprovals()
       result(nil)
     case "setVisible":
       if let device = arguments["device"] as? String, let session = arguments["sessionId"] as? String {
@@ -93,6 +107,19 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     case "takeOpen":
       result(pendingOpen)
       pendingOpen = nil
+    case "takeApproval":
+      guard let index = pendingApprovals.firstIndex(where: { $0.submission != nil }) else {
+        result(nil)
+        return
+      }
+      let submission = pendingApprovals[index].submission
+      pendingApprovals[index].submission = nil
+      result(submission)
+    case "finishApproval":
+      if let id = arguments["deliveryId"] as? String {
+        finishApproval(id, open: arguments["open"] as? Bool == true)
+      }
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -110,6 +137,7 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         ]
         if let key = PushKeychain.agreementKey(create: true) {
           value["publicKey"] = key.publicKey.rawRepresentation.base64URLEncoded
+          value["approvalActions"] = self.started && PushKeychain.hasSharedAgreementKey
         }
         if let reportKey = PushKeychain.reportKey() { value["reportKey"] = reportKey }
         if let alertToken = self.alertToken { value["alertToken"] = alertToken }
@@ -128,6 +156,9 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     -> FlutterError?
   {
     self.events = events
+    if pendingApprovals.contains(where: { $0.submission != nil }) {
+      emit(["type": "approvalPending"])
+    }
     return nil
   }
 
@@ -160,14 +191,81 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    defer { completionHandler() }
-    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-      let info = response.notification.request.content.userInfo["agentkib"] as? [String: Any],
+    DispatchQueue.main.async { self.receive(response, complete: completionHandler) }
+  }
+
+  func receiveOnSceneLaunch(_ response: UNNotificationResponse) {
+    guard Self.isApprovalChoice(response.actionIdentifier) else { return }
+    receive(response, complete: {})
+  }
+
+  private func receive(_ response: UNNotificationResponse, complete: @escaping () -> Void) {
+    let content = response.notification.request.content
+    guard let info = content.userInfo["agentkib"] as? [String: Any],
       let device = info["device"] as? String
-    else { return }
+    else {
+      complete()
+      return
+    }
     // Without an opened envelope there is no session: the computer opens.
     var open: [String: Any] = ["type": "open", "device": device]
     if let session = info["sessionId"] as? String { open["sessionId"] = session }
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+      openNotification(open)
+      complete()
+      return
+    }
+    guard Self.isApprovalChoice(response.actionIdentifier) else {
+      complete()
+      return
+    }
+    guard info["v"] as? Int == 1, info["kind"] as? String == "approval",
+      let envelope = info["envelope"] as? String,
+      let key = PushKeychain.agreementKey(create: false),
+      let message = try? PushEnvelope.open(envelope, with: key, deviceId: device),
+      message.sessionId == info["sessionId"] as? String, message.ref == info["ref"] as? String,
+      let approval = message.approvalPresentation(),
+      content.categoryIdentifier == approval.categoryIdentifier,
+      content.body == approval.description || content.body.hasPrefix(approval.description + "\n"),
+      var submission = approval.submission(actionIdentifier: response.actionIdentifier, device: device),
+      let requestId = submission["requestId"] as? String
+    else {
+      openNotification(open)
+      complete()
+      return
+    }
+    if let index = pendingApprovals.firstIndex(where: { $0.device == device && $0.requestId == requestId }) {
+      // UIKit can forward the same selection through both the delegate and the scene.
+      pendingApprovals[index].completions.append(complete)
+      return
+    }
+    let id = UUID().uuidString
+    submission["deliveryId"] = id
+    pendingApprovals.append(.init(
+      deliveryId: id, requestId: requestId, device: device, destination: open,
+      submission: submission, completions: [complete]))
+    emit(["type": "approvalPending"])
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+      self?.finishApproval(id, open: true)
+    }
+  }
+
+  private func finishApproval(_ id: String, open: Bool) {
+    guard let index = pendingApprovals.firstIndex(where: { $0.deliveryId == id }) else { return }
+    let delivery = pendingApprovals.remove(at: index)
+    if open { openNotification(delivery.destination) }
+    for complete in delivery.completions { complete() }
+  }
+
+  private func clearApprovals() {
+    let deliveries = pendingApprovals
+    pendingApprovals.removeAll()
+    for delivery in deliveries {
+      for complete in delivery.completions { complete() }
+    }
+  }
+
+  private func openNotification(_ open: [String: Any]) {
     if let events {
       events(open)
     } else {
@@ -176,6 +274,26 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   }
 
   // MARK: - Helpers
+
+  private static func isApprovalChoice(_ identifier: String) -> Bool {
+    PushApprovalChoice.allCases.contains { $0.actionIdentifier == identifier }
+  }
+
+  private static func approvalCategories() -> Set<UNNotificationCategory> {
+    // The scene brings up Flutter for the same selection after iOS's normal device unlock.
+    let actions = PushApprovalChoice.allCases.map { choice in
+      (choice, UNNotificationAction(
+        identifier: choice.actionIdentifier,
+        title: NSLocalizedString(choice.titleKey, comment: "Notification approval decision"),
+        options: choice.isDenial ? [.foreground, .destructive] : [.foreground]))
+    }
+    return Set((1..<(1 << actions.count)).map { mask in
+      UNNotificationCategory(
+        identifier: PushApprovalPresentation.categoryPrefix + String(mask),
+        actions: actions.compactMap { choice, action in mask & choice.rawValue == 0 ? nil : action },
+        intentIdentifiers: [], options: [])
+    })
+  }
 
   private static func allowed(_ status: UNAuthorizationStatus) -> Bool {
     status == .authorized || status == .provisional || status == .ephemeral
