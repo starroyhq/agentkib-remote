@@ -6,3 +6,17 @@
 "AGENTKIB_PUSH_FAILED" = "Failed";
 "AGENTKIB_PUSH_OTHER" = "Needs you";
 "AGENTKIB_PUSH_UNTITLED" = "Untitled session";
+"AGENTKIB_PUSH_RISK_LEVEL_HIGH" = "High risk";
+"AGENTKIB_PUSH_RISK_LEVEL_FILE_MODIFICATION" = "File changes";
+"AGENTKIB_PUSH_RISK_LEVEL_LOW" = "Low risk";
+"AGENTKIB_PUSH_RISK_REASON_DELETION" = "Deletes files";
+"AGENTKIB_PUSH_RISK_REASON_NETWORK" = "Accesses the network";
+"AGENTKIB_PUSH_RISK_REASON_DEPENDENCY_INSTALL" = "Installs dependencies";
+"AGENTKIB_PUSH_RISK_REASON_OUTSIDE_WORKSPACE" = "Accesses a path outside the workspace";
+"AGENTKIB_PUSH_RISK_REASON_GIT_PUSH" = "Pushes changes to a Git remote";
+"AGENTKIB_PUSH_RISK_REASON_UNKNOWN_OPERATION" = "The computer could not classify this operation";
+"AGENTKIB_PUSH_RISK_REASON_UNKNOWN_WORKSPACE" = "The computer could not verify the workspace";
+"AGENTKIB_PUSH_RISK_REASON_WORKSPACE_WRITE" = "Changes files inside the workspace";
+"AGENTKIB_PUSH_RISK_REASON_READ_ONLY" = "Reads files";
+"AGENTKIB_PUSH_RISK_REASON_TEST" = "Runs tests";
+"AGENTKIB_PUSH_RISK_REASON_STATIC_CHECK" = "Runs a static check";

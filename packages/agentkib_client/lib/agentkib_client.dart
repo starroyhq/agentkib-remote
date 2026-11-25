@@ -5,6 +5,7 @@ export 'src/connection.dart';
 export 'src/models.dart';
 export 'src/notification_policy.dart';
 export 'src/pending_interactions.dart';
+export 'src/push_approval.dart';
 export 'src/rate_diagnostics.dart';
 export 'src/read_state.dart';
 export 'src/session_catalog.dart';

@@ -21,6 +21,12 @@ enum PushKeychain {
     return write("agreement-key", key.rawRepresentation) ? key : nil
   }
 
+  /// Approval previews need an existing key the service extension can read as well.
+  static var hasSharedAgreementKey: Bool {
+    guard let group, let data = read("agreement-key", group: group) else { return false }
+    return (try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)) != nil
+  }
+
   /// 32 random bytes the relay knows only as a hash; see `ActivityReporter`.
   static func reportKey() -> String? {
     if let data = read("report-key"), data.count == 32 { return data.base64URLEncoded }
@@ -75,15 +81,18 @@ enum PushKeychain {
 
   private static func read(_ account: String) -> Data? {
     for candidate in groups {
-      var item: CFTypeRef?
-      var request = query(account, group: candidate)
-      request[kSecReturnData as String] = true
-      request[kSecMatchLimit as String] = kSecMatchLimitOne
-      if SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess, let data = item as? Data {
-        return data
-      }
+      if let data = read(account, group: candidate) { return data }
     }
     return nil
+  }
+
+  private static func read(_ account: String, group: String?) -> Data? {
+    var item: CFTypeRef?
+    var request = query(account, group: group)
+    request[kSecReturnData as String] = true
+    request[kSecMatchLimit as String] = kSecMatchLimitOne
+    guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess else { return nil }
+    return item as? Data
   }
 
   @discardableResult
