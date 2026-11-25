@@ -150,6 +150,46 @@ void main() {
   );
 
   test(
+    'a rate-limited computer does not dispatch a lock-screen approval',
+    () async {
+      final backoff = HostRequestBackoff();
+      final active = AgentKibClient(
+        connection: _connection,
+        requestBackoff: backoff,
+        httpClient: MockClient(
+          (_) async => http.Response(
+            '{"code":"rate_limited"}',
+            429,
+            headers: {'Retry-After': '30'},
+          ),
+        ),
+      );
+      addTearDown(active.closeAndWait);
+      await expectLater(active.connect(), throwsA(apiError('rate_limited')));
+
+      var requests = 0;
+      final detached = AgentKibClient(
+        connection: _connection,
+        requestBackoff: backoff,
+        now: () => _now,
+        httpClient: MockClient((_) async {
+          requests++;
+          return response(_access());
+        }),
+      );
+      addTearDown(detached.closeAndWait);
+      await expectLater(
+        detached.approvePushAction(
+          PushApprovalAction.tryParse(_payload())!,
+          accountId: _account,
+        ),
+        throwsA(apiError('request_budget_paused', outcome: 'not-dispatched')),
+      );
+      expect(requests, 0);
+    },
+  );
+
+  test(
     'an unknown result survives restart and only the receipt is retried',
     () async {
       final pending = MemoryPendingControlStore();
