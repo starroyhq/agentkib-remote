@@ -226,13 +226,20 @@ void main() {
       final updates = <ConversationUpdate>[];
       final sub = client.watchSession('s1').listen(updates.add);
       addTearDown(sub.cancel);
-      await eventually(() => updates.isNotEmpty);
+      await eventually(() => transport.streams.isNotEmpty);
+      final baseline = snapshot(0);
+      transport.streams[0].add(frame('session-event', baseline.json));
+      transport.streams[0].add(
+        frame('session-ready', {'cursor': baseline.cursor}),
+      );
+      await eventually(() => updates.any((update) => update.state.ready));
+      final updatesBeforeHeartbeats = updates.length;
       for (var i = 0; i < 6; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 40));
         transport.streams[0].add(utf8.encode(': heartbeat\n\n'));
       }
       expect(transport.streams, hasLength(1));
-      expect(updates.map((v) => v.event.type), ['connected']);
+      expect(updates, hasLength(updatesBeforeHeartbeats));
       await eventually(() => transport.streams.length == 2);
       expect(
         updates
@@ -244,18 +251,21 @@ void main() {
     },
   );
 
-  test('empty chunks do not prevent timeout', () async {
+  test('empty chunks do not prevent first bytes timeout', () async {
     final transport = StreamTransport()..honorAbort = false;
     final client = AgentKibClient(
       connection: HostConnection.https(
         Uri.parse('https://host.example.invalid'),
       ),
       httpClient: transport,
-      streamIdleTimeout: const Duration(milliseconds: 80),
+      streamFirstBytesTimeout: const Duration(milliseconds: 80),
       reconnectDelay: const Duration(milliseconds: 1),
     );
     addTearDown(client.close);
     await client.connect();
+    final failed = client.streamAttempts.firstWhere(
+      (attempt) => attempt.state == StreamAttemptState.failed,
+    );
     final sub = client.watchSession('s1').listen((_) {});
     addTearDown(sub.cancel);
     await eventually(() => transport.streams.isNotEmpty);
@@ -265,6 +275,7 @@ void main() {
     );
     addTearDown(emptyChunks.cancel);
     await eventually(() => transport.streams.length == 2);
+    expect((await failed).reason, 'stream_first_bytes_timeout');
     expect(transport.cancelledStreams, contains(0));
   });
 
@@ -387,9 +398,16 @@ void main() {
       );
       addTearDown(client.close);
       final access = await client.connect();
-      final sub = client.watchSession('s1').listen((_) {});
+      final updates = <ConversationUpdate>[];
+      final sub = client.watchSession('s1').listen(updates.add);
       addTearDown(sub.cancel);
       await eventually(() => transport.streams.isNotEmpty);
+      final baseline = snapshot(0);
+      transport.streams[0].add(frame('session-event', baseline.json));
+      transport.streams[0].add(
+        frame('session-ready', {'cursor': baseline.cursor}),
+      );
+      await eventually(() => updates.any((update) => update.state.ready));
       final live = await client.live('s1');
       await expectLater(
         client.send(ControlContext.from(access, live), text: 'synthetic'),

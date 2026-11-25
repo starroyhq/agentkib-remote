@@ -44,6 +44,8 @@ enum ConnectionRouteFailureCategory {
         'request_timeout' ||
         'upload_timeout' ||
         'stream_connect_timeout' ||
+        'stream_first_bytes_timeout' ||
+        'stream_readiness_timeout' ||
         'stream_idle_timeout' => timeout,
         'connection_failed' || 'network_unknown' => network,
         'invalid_response' || 'direct_probe_failed' => invalidResponse,

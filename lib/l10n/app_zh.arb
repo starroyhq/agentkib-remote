@@ -333,7 +333,7 @@
   "fullRequest": "完整请求",
   "filesCount": "{n} 个文件",
   "diagnostics": "诊断信息",
-  "diagnosticHint": "最近 200 条事件保存在本机，点击导出后才会分享。不包含消息、文件内容、地址和凭据。账号变化时清空记录",
+  "diagnosticHint": "最近 200 条事件保存在本机，点击导出后才会分享。不包含消息、文件内容、地址和凭据。退出登录或撤销配对时清空记录",
   "exportDiagnostics": "导出诊断",
   "previewDiagnostics": "预览 JSON",
   "clearDiagnostics": "清空记录",

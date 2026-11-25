@@ -243,7 +243,7 @@ void main() {
       final ctx = await h.ready();
       await expectLater(
         h.client.send(ctx, text: 'fixture'),
-        throwsA(apiError('connection_failed', outcome: 'unknown')),
+        throwsA(apiError('request_timeout', outcome: 'unknown')),
       );
       expect(await h.client.pendingControls(), hasLength(1));
       expect(h.requests.where((r) => endpoint(r) == 'send'), hasLength(1));
