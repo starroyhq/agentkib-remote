@@ -10,6 +10,7 @@ import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/file_rows.dart';
 import '../ui/group.dart';
+import '../ui/inspector_header.dart';
 import '../ui/popover_menu.dart';
 import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
@@ -82,20 +83,24 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      return Scaffold(
-        appBar: appNavigationBar(
-          context,
-          title: s.files,
-          actions: [
-            LiquidGlassAction(
-              id: 'files-refresh',
-              onPressed: model.busy || !model.current ? null : model.load,
-              label: s.refresh,
-              icon: Icons.refresh,
-              sfSymbol: 'arrow.clockwise',
-            ),
-          ],
+      final actions = [
+        LiquidGlassAction(
+          id: 'files-refresh',
+          onPressed: model.busy || !model.current ? null : model.load,
+          label: s.refresh,
+          icon: Icons.refresh,
+          sfSymbol: 'arrow.clockwise',
         ),
+      ];
+      return Scaffold(
+        appBar:
+            InspectorHeaderScope.maybeBuild(
+              context,
+              title: s.switchWorkspace,
+              showBack: true,
+              actions: (_) => actions,
+            ) ??
+            appNavigationBar(context, title: s.files, actions: actions),
         body: !model.current
             ? fileAccessState(context, model)
             : RefreshIndicator(
@@ -338,37 +343,46 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
     animation: model,
     builder: (context, _) {
       final s = context.strings;
+      final canPop = Navigator.canPop(context);
+      final detail = model.current ? _detail() : null;
+      final actions = [
+        LiquidGlassAction(
+          id: 'files-workspaces',
+          onPressed: !model.current
+              ? null
+              : () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => FilesScreen(host: widget.host),
+                  ),
+                ),
+          label: s.switchWorkspace,
+          icon: Icons.drive_file_move_outline,
+          sfSymbol: 'folder',
+        ),
+        LiquidGlassAction(
+          id: 'files-refresh',
+          onPressed: model.busy || !model.current ? null : _load,
+          label: s.refresh,
+          icon: Icons.refresh,
+          sfSymbol: 'arrow.clockwise',
+        ),
+      ];
       return Scaffold(
         body: SafeArea(
           child: Column(
             children: [
-              AppPageHeader(
-                title: s.files,
-                detail: model.current ? _detail() : null,
-                actions: (_) => [
-                  LiquidGlassAction(
-                    id: 'files-workspaces',
-                    onPressed: !model.current
-                        ? null
-                        : () => Navigator.push<void>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => FilesScreen(host: widget.host),
-                            ),
-                          ),
-                    label: s.switchWorkspace,
-                    icon: Icons.drive_file_move_outline,
-                    sfSymbol: 'folder',
+              InspectorHeaderScope.maybeBuild(
+                    context,
+                    title: canPop ? detail : null,
+                    showBack: canPop,
+                    actions: (_) => actions,
+                  ) ??
+                  AppPageHeader(
+                    title: s.files,
+                    detail: detail,
+                    actions: (_) => actions,
                   ),
-                  LiquidGlassAction(
-                    id: 'files-refresh',
-                    onPressed: model.busy || !model.current ? null : _load,
-                    label: s.refresh,
-                    icon: Icons.refresh,
-                    sfSymbol: 'arrow.clockwise',
-                  ),
-                ],
-              ),
               if (!model.current)
                 Expanded(child: fileAccessState(context, model))
               else ...[
