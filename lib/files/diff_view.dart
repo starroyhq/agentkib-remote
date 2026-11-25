@@ -219,11 +219,13 @@ class DiffScreen extends StatefulWidget {
     required this.index,
     required this.source,
     this.contextLines = const {},
+    this.contextTruncated = false,
   });
   final FilesController model;
   final List<DiffFile> files;
   final int index;
   final Map<String, List<DiffLine>> contextLines;
+  final bool contextTruncated;
 
   /// Where the changes come from, such as "Working tree".
   final String source;
@@ -319,6 +321,7 @@ class _DiffScreenState extends State<DiffScreen> {
                     key: ValueKey(index),
                     file: file,
                     contextLines: widget.contextLines[file.path] ?? const [],
+                    contextTruncated: widget.contextTruncated,
                     wrap: wrap,
                   ),
                 ),
@@ -507,10 +510,12 @@ class DiffBody extends StatefulWidget {
     required this.wrap,
     this.previewLines,
     this.contextLines = const [],
+    this.contextTruncated = false,
   });
   final DiffFile file;
   final bool wrap;
   final List<DiffLine> contextLines;
+  final bool contextTruncated;
 
   /// Limits an inline preview to the first lines of the supplied patch.
   final int? previewLines;
@@ -601,6 +606,9 @@ class _DiffBodyState extends State<DiffBody> {
     final colors = AppColors.of(context), s = context.strings;
     final expanded = _expanded.contains(row.index);
     final enabled = row.lines.isNotEmpty;
+    final label = expanded || row.count == null
+        ? s.diffContextFromHost
+        : s.unchangedLines(row.count!);
     void toggle() => setState(() {
       if (!_expanded.remove(row.index)) _expanded.add(row.index);
     });
@@ -623,9 +631,9 @@ class _DiffBodyState extends State<DiffBody> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  expanded || row.count == null
-                      ? s.diffContextFromHost
-                      : s.unchangedLines(row.count!),
+                  expanded && widget.contextTruncated
+                      ? '$label · ${s.truncated}'
+                      : label,
                   style: AppText.rowSubtitle.copyWith(
                     color: enabled ? colors.textSecondary : colors.textTertiary,
                   ),

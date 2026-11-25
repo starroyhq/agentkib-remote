@@ -1471,7 +1471,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final outcome = facts.outcome ?? live.lastOutcome;
     if ({'cancelled', 'aborted'}.contains(outcome)) return null;
     final completed = outcome == 'succeeded' || outcome == 'completed';
-    if (facts.failure case final failure?) {
+    final report = facts.report;
+    if (facts.failure case final failure?
+        when report == null || facts.outcome != 'completed') {
       final tool = failure.item.toolName;
       final kind = failure.kind;
       final command = failure.command?.trim();
@@ -1515,7 +1517,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             : null,
       );
     }
-    final report = facts.report;
     if (!_turnFinished && report == null) return null;
     final duration = facts.duration;
     final files = controller.host.access?.device?.files == true;

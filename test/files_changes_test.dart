@@ -276,6 +276,7 @@ void main() {
       diff: (_, _) async => GitDiff.fromJson({
         'patch': _contextPatch,
         'context': {
+          'truncated': true,
           'lines': [
             _contextLine(2, 'Allowed'),
             _contextLine(2, 'Duplicate'),
@@ -290,6 +291,10 @@ void main() {
     final gap = find.byKey(const ValueKey('diff-context:1'));
     expect(find.text('2 unchanged lines'), findsOneWidget);
     expect(tester.widget<InkWell>(gap).onTap, isNull);
+    expect(
+      find.textContaining('Content was truncated by the host'),
+      findsNothing,
+    );
   });
 
   testWidgets('bounded context shows known omissions and the supplied tail', (
@@ -307,16 +312,20 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('diff-file:0')));
     await tester.pumpAndSettle();
+    final truncated = find.textContaining('Content was truncated by the host');
+    expect(truncated, findsNothing);
     await tester.tap(find.byKey(const ValueKey('diff-context:1')));
     await tester.pumpAndSettle();
     expect(find.text('Bounded start'), findsOneWidget);
     expect(find.text('1 unchanged line omitted'), findsOneWidget);
+    expect(truncated, findsOneWidget);
     final tail = find.byKey(const ValueKey('diff-context:2'));
     await tester.ensureVisible(tail);
     await tester.tap(tail);
     await tester.pumpAndSettle();
     expect(find.text('Tail'), findsOneWidget);
     expect(find.text('1 unchanged line omitted'), findsNWidgets(2));
+    expect(truncated, findsNWidgets(2));
   });
 
   testWidgets('changes and a file fit a narrow screen with large text', (
