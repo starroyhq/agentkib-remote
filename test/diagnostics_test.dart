@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _PrivateError {
   @override
@@ -20,6 +21,8 @@ class _PrivateError {
 
 List<Map<String, dynamic>> events(AppDiagnostics log) =>
     (log.snapshot()['events'] as List).cast<Map<String, dynamic>>();
+
+const _persistedEvents = 'diagnostics.events.v1';
 
 Future<void> pumpDiagnostics(
   WidgetTester tester,
@@ -44,6 +47,150 @@ Future<void> pumpDiagnostics(
 );
 
 void main() {
+  test(
+    'ordinary startup restores only the latest 200 anonymized events',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await SharedPreferences.getInstance();
+      final time = DateTime.utc(2026, 11, 25, 12);
+      final first = AppDiagnostics(
+        loadStore: () async => store,
+        now: () => time,
+      );
+      addTearDown(first.dispose);
+      await first.initialize();
+      for (var index = 0; index < AppDiagnostics.capacity; index++) {
+        first.recordConnection(
+          hostKey: 'https://private.example/device/$index',
+          sessionKey: 'private-session-$index',
+          state: DiagnosticConnectionState.ready,
+        );
+      }
+      await Future<void>.delayed(Duration.zero);
+      final old = events(first);
+      expect(store.getString(_persistedEvents), isNot(contains('private')));
+
+      final second = AppDiagnostics(
+        loadStore: () async => store,
+        now: () => time.add(const Duration(seconds: 1)),
+      );
+      addTearDown(second.dispose);
+      // Flutter's early errors must survive asynchronous startup restore.
+      second.recordError(
+        const ApiException(
+          'raw secret',
+          statusCode: 429,
+          requestId: 'secret-id',
+        ),
+        source: DiagnosticErrorSource.host,
+      );
+      await second.initialize();
+      expect(second.length, AppDiagnostics.capacity);
+      final restored = events(second);
+      expect(restored.first, old[1]);
+      expect(restored.last, containsPair('code', 'rate_limited'));
+      expect(restored.last, containsPair('httpStatus', 429));
+      expect(second.exportJson(), isNot(contains('secret')));
+      expect(second.exportJson(), isNot(contains('private')));
+    },
+  );
+
+  test(
+    'startup revalidates persisted data and clear wins any restore race',
+    () async {
+      const private = 'https://private.example/path?token=private';
+      final at = DateTime.utc(2026, 11, 25, 12).toIso8601String();
+      SharedPreferences.setMockInitialValues({
+        _persistedEvents: jsonEncode([
+          {
+            'at': at,
+            'kind': 'connection',
+            'state': 'disconnected',
+            'reason': private,
+            'code': 'stream_rate_limited',
+            'httpStatus': 429,
+            'retryDelayMs': 500,
+            'phase': 'headers',
+            'wasReady': false,
+            'computer': private,
+            'session': 'session-aaaaaaaaaaaaaaaa',
+            'transportCategory': private,
+            'capabilities': {'send': true, 'cookie': private},
+            'unexpected': private,
+          },
+          {'at': at, 'kind': 'error', 'source': private, 'category': 'unknown'},
+          {'at': private, 'kind': 'lifecycle', 'state': 'resumed'},
+        ]),
+      });
+      final store = await SharedPreferences.getInstance();
+      final safe = AppDiagnostics(loadStore: () async => store);
+      addTearDown(safe.dispose);
+      await safe.initialize();
+      expect(events(safe), [
+        {
+          'at': at,
+          'kind': 'connection',
+          'state': 'disconnected',
+          'reason': 'rateLimited',
+          'code': 'stream_rate_limited',
+          'httpStatus': 429,
+          'retryDelayMs': 500,
+          'phase': 'headers',
+          'wasReady': false,
+          'capabilities': {'send': true},
+        },
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.getString(_persistedEvents), isNot(contains('private')));
+
+      final pendingStore = Completer<SharedPreferences>();
+      final cleared = AppDiagnostics(loadStore: () => pendingStore.future);
+      addTearDown(cleared.dispose);
+      final restore = cleared.initialize();
+      cleared.clear();
+      pendingStore.complete(store);
+      await restore;
+      await Future<void>.delayed(Duration.zero);
+      expect(cleared.length, 0);
+      expect(store.containsKey(_persistedEvents), isFalse);
+    },
+  );
+
+  test(
+    'rate limits are distinct from stream capacity and real unknown errors',
+    () {
+      final log = AppDiagnostics();
+      addTearDown(log.dispose);
+      for (final failure in const [
+        ApiException('arbitrary throttling message', statusCode: 429),
+        ApiException('rate_limited'),
+        ApiException('stream_rate_limited', statusCode: 429),
+        ApiException('stream_limit', statusCode: 429),
+        ApiException('arbitrary server failure', statusCode: 503),
+        ApiException('outcome_unknown', controlOutcome: 'unknown'),
+      ]) {
+        log.recordError(failure, source: DiagnosticErrorSource.host);
+      }
+      expect(events(log).map((value) => value['category']), [
+        'rateLimited',
+        'rateLimited',
+        'rateLimited',
+        'protocol',
+        'unknown',
+        'outcomeUnknown',
+      ]);
+      expect(events(log).map((value) => value['code']), [
+        'rate_limited',
+        'rate_limited',
+        'stream_rate_limited',
+        'stream_limit',
+        null,
+        'outcome_unknown',
+      ]);
+      expect(log.exportJson(), isNot(contains('arbitrary')));
+    },
+  );
+
   test(
     'writes are synchronous, notifications coalesce and disposal fences pending updates',
     () async {

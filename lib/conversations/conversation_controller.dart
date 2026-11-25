@@ -237,7 +237,10 @@ class ConversationController extends ChangeNotifier {
   int _resumeEpoch = 0;
   bool _streamWasReady = false;
   bool _recoveryRefresh = false, _controlRefresh = false;
-  bool _refreshScheduled = false;
+  bool _receiptRecoveryRefresh = false;
+  static const _recoveryRefreshInterval = Duration(seconds: 15);
+  Timer? _connectedRefreshTimer, _recoveryWindow;
+  bool _refreshRunning = false;
   int _routeRecovery;
   int _loadEpoch = 0,
       _referenceEpoch = 0,
@@ -501,6 +504,7 @@ class ConversationController extends ChangeNotifier {
   void _end() {
     if (_ended || _disposed) return;
     _ended = true;
+    _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;
     _resumeFlight = null;
@@ -563,6 +567,7 @@ class ConversationController extends ChangeNotifier {
       }
     } else if (valid && watch && recovered && _streamWasReady) {
       _recoveryRefresh = true;
+      _receiptRecoveryRefresh |= _hasUnsettledControls;
     }
     _changed();
   }
@@ -579,7 +584,7 @@ class ConversationController extends ChangeNotifier {
     _suspended = false;
     _liveAgain = false;
     _streamWasReady = false;
-    _recoveryRefresh = _controlRefresh = false;
+    _cancelConnectedRefresh();
     final epoch = ++_loadEpoch;
     ++_historyReloadEpoch;
     _historyReloadFlight = null;
@@ -699,7 +704,8 @@ class ConversationController extends ChangeNotifier {
         final category = ConnectionRouteFailureCategory.fromError(e);
         if (watch &&
             connected &&
-            (e is ApiException && e.code == 'request_failed' ||
+            (e is ApiException &&
+                    (e.code == 'request_failed' || e.statusCode == 429) ||
                 category == ConnectionRouteFailureCategory.network ||
                 category == ConnectionRouteFailureCategory.timeout)) {
           _recoveryRefresh = true;
@@ -815,12 +821,9 @@ class ConversationController extends ChangeNotifier {
         update.state.resyncRequired == null;
     if (connected) relaySendFailure = null;
     if (connected && !previouslyConnected) {
-      _recoveryRefresh =
-          _streamWasReady ||
-          error != null ||
-          pending.isNotEmpty ||
-          hasUncertainSend ||
-          hasUncertainInteraction;
+      _receiptRecoveryRefresh |= _hasUnsettledControls;
+      _recoveryRefresh |=
+          _streamWasReady || error != null || _receiptRecoveryRefresh;
       _streamWasReady = true;
     }
     if (update.event.type == 'control-changed' &&
@@ -883,36 +886,84 @@ class ConversationController extends ChangeNotifier {
       !acting &&
       !resolvingReferences;
 
+  bool get _hasUnsettledControls =>
+      pending.isNotEmpty || hasUncertainSend || hasUncertainInteraction;
+
+  bool get _hasConnectedRefresh =>
+      _controlRefresh ||
+      _receiptRecoveryRefresh ||
+      _recoveryRefresh && _recoveryWindow == null;
+
   void _scheduleConnectedRefresh() {
-    if (_refreshScheduled ||
-        !(_recoveryRefresh || _controlRefresh) ||
-        !_canRefreshConnected) {
+    if (!_canRefreshConnected || !_hasConnectedRefresh) {
+      _connectedRefreshTimer?.cancel();
+      _connectedRefreshTimer = null;
       return;
     }
-    _refreshScheduled = true;
+    if (_refreshRunning || _connectedRefreshTimer != null) return;
     // Let the operation that just finished publish its uncertain request ID
     // before checking any receipt. If it is still acting, leave the read queued.
-    Timer.run(() async {
-      final epoch = _loadEpoch;
-      try {
-        if (!_canRefreshConnected) return;
-        final refreshHistory = _recoveryRefresh && loadHistory;
-        _recoveryRefresh = _controlRefresh = false;
+    _connectedRefreshTimer = Timer(client.requestBackoffRemaining, () {
+      _connectedRefreshTimer = null;
+      if (!_canRefreshConnected || !_hasConnectedRefresh) return;
+      if (client.requestBackoffRemaining > Duration.zero) {
+        _scheduleConnectedRefresh();
+        return;
+      }
+      unawaited(_refreshConnected());
+    });
+  }
+
+  Future<void> _refreshConnected() async {
+    final epoch = _loadEpoch;
+    final recovering = _recoveryRefresh && _recoveryWindow == null;
+    final controlChanged = _controlRefresh,
+        checkingReceipts = _receiptRecoveryRefresh;
+    if (recovering) _recoveryRefresh = false;
+    _controlRefresh = _receiptRecoveryRefresh = false;
+    _refreshRunning = true;
+    if (recovering) {
+      // Rapid ready/disconnect cycles leave one trailing state read queued.
+      // Unsettled receipts and real control changes are independent of it.
+      _recoveryWindow = Timer(_recoveryRefreshInterval, () {
+        _recoveryWindow = null;
+        _scheduleConnectedRefresh();
+      });
+    }
+    try {
+      if (recovering || controlChanged) {
         await Future.wait<void>([
           reconcile(),
           refreshCapabilities(),
-          if (refreshHistory) _refreshHistory(),
+          if (recovering && loadHistory) _refreshHistory(),
         ]);
-      } catch (e) {
-        if (_current(epoch) && !connectionRestoring) {
-          error = e;
-          _changed();
-        }
-      } finally {
-        _refreshScheduled = false;
-        _scheduleConnectedRefresh();
+      } else {
+        await _reconcile(refreshState: false);
       }
-    });
+    } catch (e) {
+      if (_current(epoch) && !connectionRestoring) {
+        error = e;
+        _changed();
+      }
+    } finally {
+      // A concurrent read may activate the host budget after the batch
+      // starts. Keep its intent for the next permitted read.
+      if (_current(epoch) && client.requestBackoffRemaining > Duration.zero) {
+        _controlRefresh |= controlChanged;
+        _recoveryRefresh |= recovering;
+        _receiptRecoveryRefresh |= checkingReceipts;
+      }
+      _refreshRunning = false;
+      _scheduleConnectedRefresh();
+    }
+  }
+
+  void _cancelConnectedRefresh() {
+    _connectedRefreshTimer?.cancel();
+    _connectedRefreshTimer = null;
+    _recoveryWindow?.cancel();
+    _recoveryWindow = null;
+    _recoveryRefresh = _controlRefresh = _receiptRecoveryRefresh = false;
   }
 
   Future<void> _refreshHistory() {
@@ -949,6 +1000,7 @@ class ConversationController extends ChangeNotifier {
   void suspend() {
     if (_disposed) return;
     _suspended = true;
+    _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;
     _resumeFlight = null;
@@ -1541,7 +1593,9 @@ class ConversationController extends ChangeNotifier {
     );
   }
 
-  Future<void> reconcile() async {
+  Future<void> reconcile() => _reconcile(refreshState: true);
+
+  Future<void> _reconcile({required bool refreshState}) async {
     if (!valid || _suspended || acting || resolvingReferences) return;
     final epoch = _loadEpoch;
     final previousError = error;
@@ -1554,6 +1608,15 @@ class ConversationController extends ChangeNotifier {
       final value = await client.reconcilePending();
       if (!_current(epoch)) return;
       _setPending(value);
+      if (!refreshState) {
+        if (_controlsInitialized &&
+            !_hasUnsettledControls &&
+            identical(error, previousError)) {
+          error = null;
+        }
+        await _revalidateAttachments(epoch);
+        return;
+      }
       final delivered = _liveDelivery;
       final state = await client.live(session.id);
       if (_current(epoch) && state.sessionId == session.id) {

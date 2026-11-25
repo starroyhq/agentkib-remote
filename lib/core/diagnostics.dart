@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_repository.dart';
 
@@ -132,6 +133,7 @@ enum DiagnosticErrorSource {
 enum DiagnosticErrorCategory {
   authentication,
   permission,
+  rateLimited,
   timeout,
   network,
   tls,
@@ -286,15 +288,25 @@ final class DiagnosticCapabilities {
 /// Diagnostic writes accept typed fields only. Exception messages, stack traces,
 /// wire payloads and arbitrary field maps are deliberately not part of this API.
 class AppDiagnostics extends ChangeNotifier {
-  AppDiagnostics({DiagnosticBuildInfo? buildInfo, DateTime Function()? now})
-    : buildInfo = buildInfo ?? DiagnosticBuildInfo.environment(),
-      _now = now ?? DateTime.now;
+  AppDiagnostics({
+    DiagnosticBuildInfo? buildInfo,
+    DateTime Function()? now,
+    Future<SharedPreferences> Function()? loadStore,
+  }) : buildInfo = buildInfo ?? DiagnosticBuildInfo.environment(),
+       _now = now ?? DateTime.now,
+       _loadStore = loadStore;
 
   static const capacity = 200;
+  static const _storageKey = 'diagnostics.events.v1';
+  static const _maxStoredLength = 256 * 1024;
   final DiagnosticBuildInfo buildInfo;
   final DateTime Function() _now;
+  final Future<SharedPreferences> Function()? _loadStore;
   final Queue<Map<String, Object>> _events = Queue();
   List<int> _salt = _newSalt();
+  SharedPreferences? _store;
+  Future<void>? _initialization, _saving;
+  bool _needsSave = false;
   int _generation = 0;
   bool _notificationQueued = false;
   bool _disposed = false;
@@ -324,7 +336,165 @@ class AppDiagnostics extends ChangeNotifier {
       ...fields,
     });
     _notifyAfterBuild();
+    _scheduleSave();
   }
+
+  /// Restores the previous process's anonymized events before early events
+  /// from this process. A clear during startup also clears the stored log.
+  Future<void> initialize() => _initialization ??= _restore();
+
+  Future<void> _restore() async {
+    final load = _loadStore;
+    if (load == null) return;
+    try {
+      final store = await load();
+      if (_disposed) return;
+      _store = store;
+      if (_generation == 0) {
+        final raw = store.getString(_storageKey);
+        if (raw != null && raw.length <= _maxStoredLength) {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            final restored = decoded
+                .skip(max(0, decoded.length - capacity))
+                .map(_safeStoredEvent)
+                .whereType<Map<String, Object>>()
+                .toList(growable: false);
+            // _record can run before the store loads. Whatever happened in
+            // this process is newer than any retained event on disk.
+            for (final event in restored.reversed.take(
+              capacity - _events.length,
+            )) {
+              _events.addFirst(event);
+            }
+            if (restored.isNotEmpty) _notifyAfterBuild();
+          }
+        }
+      }
+    } catch (_) {
+      // A missing store or damaged diagnostic file cannot block startup.
+    }
+    _scheduleSave();
+  }
+
+  void _scheduleSave() {
+    final store = _store;
+    if (_disposed || store == null) return;
+    _needsSave = true;
+    if (_saving != null) return;
+    _saving =
+        Future<void>.microtask(() async {
+          while (_needsSave && !_disposed) {
+            _needsSave = false;
+            try {
+              if (_events.isEmpty) {
+                await store.remove(_storageKey);
+              } else {
+                await store.setString(
+                  _storageKey,
+                  jsonEncode(_events.toList()),
+                );
+              }
+            } catch (_) {
+              // Keep the in-memory log available if the local write fails.
+            }
+          }
+        }).whenComplete(() {
+          _saving = null;
+          if (_needsSave) _scheduleSave();
+        });
+  }
+
+  // Restoring is a separate trust boundary from typed event producers. Keep
+  // only the fixed fields and codes that could be recorded in this process.
+  static Map<String, Object>? _safeStoredEvent(Object? value) {
+    if (value is! Map<String, dynamic>) return null;
+    final at = value['at'], kind = value['kind'];
+    if (at is! String ||
+        at.length > 30 ||
+        !at.endsWith('Z') ||
+        DateTime.tryParse(at)?.toIso8601String() != at ||
+        kind is! String) {
+      return null;
+    }
+    final event = <String, Object>{'at': at, 'kind': kind};
+    bool enumField(String key, List<Enum> choices) {
+      final raw = value[key];
+      if (raw is! String || !choices.any((member) => member.name == raw)) {
+        return false;
+      }
+      event[key] = raw;
+      return true;
+    }
+
+    void intField(String key, int minimum, int maximum) {
+      final raw = value[key];
+      if (raw is int && raw >= minimum && raw <= maximum) event[key] = raw;
+    }
+
+    if (kind != 'lifecycle') {
+      final computer = value['computer'], session = value['session'];
+      if (computer is String && _storedComputer.hasMatch(computer)) {
+        event['computer'] = computer;
+        if (session is String && _storedSession.hasMatch(session)) {
+          event['session'] = session;
+        }
+      }
+    }
+    switch (kind) {
+      case 'connection':
+        if (!enumField('state', DiagnosticConnectionState.values)) return null;
+        final reason = DiagnosticDisconnectReason.fromWire(value['code']);
+        if (reason != null) {
+          event['code'] = reason.code;
+          event['reason'] = reason.name;
+        }
+        enumField('phase', StreamDisconnectPhase.values);
+        enumField('transportCategory', ConnectionRouteFailureCategory.values);
+        if (value['wasReady'] case final bool ready) event['wasReady'] = ready;
+        intField('protocolVersion', 1, 65535);
+        intField('httpStatus', 100, 599);
+        intField('retryDelayMs', 0, 300000);
+        if (value['capabilities'] case final Map raw) {
+          event['capabilities'] = {
+            for (final key in const DiagnosticCapabilities().toJson().keys)
+              if (raw[key] case final bool enabled) key: enabled,
+          };
+        }
+      case 'route':
+        if (!enumField('state', ConnectionRouteState.values)) return null;
+      case 'routeFailure':
+        if (!enumField('route', ConnectionRouteState.values) ||
+            !enumField('stage', ConnectionRouteFailureStage.values) ||
+            !enumField('category', ConnectionRouteFailureCategory.values)) {
+          return null;
+        }
+      case 'receipt':
+        if (!enumField('operation', DiagnosticOperation.values) ||
+            !enumField('outcome', DiagnosticReceiptOutcome.values)) {
+          return null;
+        }
+      case 'lifecycle':
+        if (!enumField('state', DiagnosticLifecycleState.values)) return null;
+      case 'error':
+        if (!enumField('source', DiagnosticErrorSource.values) ||
+            !enumField('category', DiagnosticErrorCategory.values)) {
+          return null;
+        }
+        final code = value['code'];
+        if (code is String && _knownErrorCodes.containsKey(code)) {
+          event['code'] = code;
+          event['category'] = _knownErrorCodes[code]!.name;
+        }
+        intField('httpStatus', 100, 599);
+      default:
+        return null;
+    }
+    return event;
+  }
+
+  static final _storedComputer = RegExp(r'^computer-[a-f0-9]{16}$');
+  static final _storedSession = RegExp(r'^session-[a-f0-9]{16}$');
 
   // Errors may be recorded while Flutter is building the diagnostics screen.
   // Keep the buffer synchronous but coalesce presentation updates outside build.
@@ -429,11 +599,14 @@ class AppDiagnostics extends ChangeNotifier {
     String? sessionKey,
   }) {
     final code = _errorCode(error);
+    final status = error is ApiException ? error.statusCode : null;
     _record('error', {
       ..._identity(hostKey, sessionKey),
       'source': source.name,
       'category': classifyError(error).name,
       if (code != null && _knownErrorCodes.containsKey(code)) 'code': code,
+      if (status != null && status >= 100 && status <= 599)
+        'httpStatus': status,
     });
   }
 
@@ -467,7 +640,8 @@ class AppDiagnostics extends ChangeNotifier {
     'stream_unavailable': DiagnosticErrorCategory.protocol,
     'stream_closed': DiagnosticErrorCategory.protocol,
     'stream_limit': DiagnosticErrorCategory.protocol,
-    'stream_rate_limited': DiagnosticErrorCategory.protocol,
+    'rate_limited': DiagnosticErrorCategory.rateLimited,
+    'stream_rate_limited': DiagnosticErrorCategory.rateLimited,
     'request_failed': DiagnosticErrorCategory.unknown,
     'outcome_unknown': DiagnosticErrorCategory.outcomeUnknown,
     'outcome_unconfirmed': DiagnosticErrorCategory.outcomeUnknown,
@@ -479,6 +653,9 @@ class AppDiagnostics extends ChangeNotifier {
   };
 
   static String? _errorCode(Object error) => switch (error) {
+    ApiException(statusCode: 429, :final code)
+        when code != 'stream_rate_limited' && code != 'stream_limit' =>
+      'rate_limited',
     ApiException(:final code) => code,
     AccountException(:final code) => code,
     TimeoutException(:final message)
@@ -513,6 +690,7 @@ class AppDiagnostics extends ChangeNotifier {
     _salt = _newSalt();
     _generation++;
     _notifyAfterBuild();
+    _scheduleSave();
   }
 
   @override
@@ -535,7 +713,7 @@ class AppDiagnostics extends ChangeNotifier {
   String exportJson() => const JsonEncoder.withIndent('  ').convert(snapshot());
 }
 
-final appDiagnostics = AppDiagnostics();
+final appDiagnostics = AppDiagnostics(loadStore: SharedPreferences.getInstance);
 
 // The process owns the global instance, including before the widget tree exists.
 // Tests can override this Provider with an isolated log.

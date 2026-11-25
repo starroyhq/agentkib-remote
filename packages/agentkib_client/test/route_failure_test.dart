@@ -208,7 +208,7 @@ void main() {
   );
 
   test(
-    'network health probe records its failure before recovering publicly',
+    'one network probe failure leaves the existing public pool untouched',
     () async {
       final failures = <ConnectionRouteFailure>[];
       var publicProbes = 0;
@@ -234,6 +234,11 @@ void main() {
       expect(failures.single.stage, ConnectionRouteFailureStage.networkProbe);
       expect(failures.single.category, ConnectionRouteFailureCategory.network);
       expect(client.routeState, ConnectionRouteState.public);
+      expect(
+        publicProbes,
+        1,
+        reason: 'no replacement pool on the first failure',
+      );
     },
   );
 

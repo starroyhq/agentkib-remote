@@ -15,14 +15,21 @@ typedef _Refusal = ({int status, Map<String, String> headers, String error});
 /// 前几次 /stream 按 [refusals] 拒绝，之后接受并保持流打开。
 class _HostTransport extends http.BaseClient {
   final clock = Stopwatch()..start();
+  final requests = <String, int>{};
   final requested = <Duration>[];
   final refusals = <_Refusal>[];
   final streams = <StreamController<List<int>>>[];
+  _Refusal? catalogRefusal;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = endpoint(request);
+    requests.update(path, (count) => count + 1, ifAbsent: () => 1);
     if (path != 'stream') {
+      if (catalogRefusal case final refusal? when path == 'catalog') {
+        catalogRefusal = null;
+        return _refused(refusal);
+      }
       return http.StreamedResponse(
         Stream.value(utf8.encode(jsonEncode(fixture(path)))),
         200,
@@ -31,12 +38,7 @@ class _HostTransport extends http.BaseClient {
     }
     requested.add(clock.elapsed);
     if (refusals.isNotEmpty) {
-      final refusal = refusals.removeAt(0);
-      return http.StreamedResponse(
-        Stream.value(utf8.encode(jsonEncode({'error': refusal.error}))),
-        refusal.status,
-        headers: {'content-type': 'application/json', ...refusal.headers},
-      );
+      return _refused(refusals.removeAt(0));
     }
     final stream = StreamController<List<int>>();
     streams.add(stream);
@@ -53,6 +55,12 @@ class _HostTransport extends http.BaseClient {
       headers: {'content-type': 'text/event-stream'},
     );
   }
+
+  http.StreamedResponse _refused(_Refusal refusal) => http.StreamedResponse(
+    Stream.value(utf8.encode(jsonEncode({'error': refusal.error}))),
+    refusal.status,
+    headers: {'content-type': 'application/json', ...refusal.headers},
+  );
 
   /// 相邻两次 /stream 请求之间的间隔。
   List<Duration> get gaps => [
@@ -114,6 +122,7 @@ void main() {
     required Duration streamLimitDelay,
     required Duration streamLimitMaxDelay,
     Duration streamRetryAfterMaxDelay = const Duration(minutes: 5),
+    Duration hostRateLimitDelay = const Duration(minutes: 1),
     double jitter = 0,
     DateTime Function()? now,
   }) async {
@@ -126,6 +135,7 @@ void main() {
       streamLimitDelay: streamLimitDelay,
       streamLimitMaxDelay: streamLimitMaxDelay,
       streamRetryAfterMaxDelay: streamRetryAfterMaxDelay,
+      hostRateLimitDelay: hostRateLimitDelay,
       random: () => jitter,
       now: now,
     );
@@ -215,7 +225,7 @@ void main() {
     // 抖动取到 0.99 时多等 0.99/4：40ms → 49.9ms，60ms → 74.85ms。其余计时器
     // 是请求超时和流空闲超时，都以秒计。
     final waits = timers.where(
-      (t) => t > Duration.zero && t < const Duration(seconds: 1),
+      (t) => t > const Duration(milliseconds: 1) && t < const Duration(seconds: 1),
     );
     expect(waits, [
       const Duration(microseconds: 49900),
@@ -316,20 +326,93 @@ void main() {
     );
   });
 
-  test('a host out of request budget backs off the same way, '
+  test('a host out of request budget waits for the old fixed window, '
       'recorded as stream_rate_limited', () async {
     transport.refusals.addAll([_rateLimited(), _rateLimited(), _limit()]);
     await start(
       streamLimitDelay: const Duration(milliseconds: 20),
       streamLimitMaxDelay: const Duration(seconds: 5),
+      hostRateLimitDelay: const Duration(milliseconds: 90),
     );
     await _until(() => transport.streams.length == 1);
-    expect(transport.gaps, [_atLeast(20), _atLeast(40), _atLeast(80)]);
+    expect(transport.gaps, [_atLeast(90), _atLeast(90), _atLeast(20)]);
     expect(reasons(), [
       'stream_rate_limited',
       'stream_rate_limited',
       'stream_limit',
     ]);
+  });
+
+  test(
+    'HTTP Retry-After blocks both streams and repeated API requests',
+    () async {
+      final backoff = HostRequestBackoff();
+      final connection = HostConnection.https(
+        Uri.parse('https://host.example.invalid'),
+      );
+      final client = AgentKibClient(
+        connection: connection,
+        httpClient: transport,
+        requestBackoff: backoff,
+      );
+      final replacement = AgentKibClient(
+        connection: connection,
+        httpClient: transport,
+        requestBackoff: backoff,
+      );
+      addTearDown(client.close);
+      addTearDown(replacement.close);
+      await client.connect();
+      final limited = isA<ApiException>()
+          .having((e) => e.code, 'code', 'rate_limited')
+          .having((e) => e.statusCode, 'HTTP status', 429);
+      transport.catalogRefusal = (
+        status: 429,
+        headers: {'retry-after': '1'},
+        error: 'rate_limited',
+      );
+      final refusedAt = transport.clock.elapsed;
+      await expectLater(client.catalog(), throwsA(limited));
+      final before = Map.of(transport.requests);
+      final catalog = client.watchSession('').listen(updates.add);
+      final session = client.watchSession('s1').listen(updates.add);
+      addTearDown(catalog.cancel);
+      addTearDown(session.cancel);
+      await expectLater(client.catalog(), throwsA(limited));
+      await expectLater(client.live('s1'), throwsA(limited));
+      await expectLater(replacement.connect(), throwsA(limited));
+      expect(transport.requests, before);
+      await _until(() => transport.requested.length == 2);
+      expect(transport.requested.first - refusedAt, _atLeast(1000));
+      await client.catalog();
+      expect(transport.requests['catalog'], 2);
+      expect(transport.requests['stream'], 2);
+    },
+  );
+
+  test('short stream closures share a bounded start budget', () async {
+    transport.refusals.addAll(
+      List.generate(
+        28,
+        (_) => (
+          status: 503,
+          headers: const <String, String>{},
+          error: 'runtime_unavailable',
+        ),
+      ),
+    );
+    final client = await start(
+      streamLimitDelay: const Duration(milliseconds: 2),
+      streamLimitMaxDelay: const Duration(milliseconds: 10),
+    );
+    final catalog = client.watchSession('').listen(updates.add);
+    addTearDown(catalog.cancel);
+    await _until(() => transport.requested.length == 24);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(transport.requests['stream'], 24);
+    // A local SSE quota does not prevent ordinary reads.
+    await client.catalog();
+    expect(transport.requests['catalog'], 1);
   });
 
   test('Retry-After never retries faster than an ordinary reconnect', () async {

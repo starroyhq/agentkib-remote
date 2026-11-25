@@ -337,6 +337,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       _ => s.diagnosticLifecycle,
     };
     final title = switch (kind) {
+      'connection'
+          when event['code'] == DiagnosticDisconnectReason.rateLimited.code =>
+        s.diagnosticRateLimited,
       'connection' => switch (state) {
         'connecting' => s.connecting,
         'connected' || 'ready' => s.online,
@@ -348,6 +351,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       'routeFailure' || 'error' => switch (event['category']) {
         'timeout' => s.diagnosticRequestTimeout,
         'permission' => s.permissionDeniedError,
+        'rateLimited' => s.diagnosticRateLimited,
         'outcomeUnknown' => s.responseUnknown,
         'cancelled' => s.cancelled,
         _ => s.failed,

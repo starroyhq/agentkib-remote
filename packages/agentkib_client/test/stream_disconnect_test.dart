@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 import 'direct_connection_test.dart' show RouteFixture, event, until;
@@ -242,19 +241,28 @@ void main() {
         final route = opening
             ? _AwaitingHeaders()
             : RouteFixture(fixture('access'));
-        final next = RouteFixture(fixture('access'))
-          ..accessBarrier = Completer<void>();
-        var factories = 0;
+        final access = {
+          ...fixture('access'),
+          'directConnection': {
+            'version': 1,
+            'controlOrigin': _relay.baseUri.origin,
+            'previewOrigin': 'https://preview.synthetic.test',
+            'candidates': [
+              {
+                'address': '192.168.1.10',
+                'controlPort': 7443,
+                'previewPort': 7444,
+              },
+            ],
+          },
+        };
+        route.accessValue = access;
+        final next = RouteFixture(access)..accessBarrier = Completer<void>();
         final client = AgentKibClient(
           connection: _relay,
           enableDirectConnections: true,
           httpClient: route,
-          publicHttpClientFactory: () => ++factories == 1
-              ? MockClient(
-                  (_) async =>
-                      throw const SocketException('synthetic probe failure'),
-                )
-              : next,
+          directHttpClientFactory: (_, _) => next,
           reconnectDelay: const Duration(milliseconds: 2),
           requestTimeout: const Duration(seconds: 3),
         );
@@ -264,9 +272,12 @@ void main() {
               ? route.requests.any((request) => endpoint(request) == 'stream')
               : updates.any((update) => update.event.type == 'connected'),
         );
-        final revalidate = client.networkChanged();
+        next.accessBarrier!.complete();
         await until(() => next.streams.isNotEmpty);
-        expect(client.routeState, ConnectionRouteState.recovering);
+        expect(client.routeState, ConnectionRouteState.public);
+        expect(_disconnections(updates), isEmpty);
+        await _ready(next, updates);
+        await until(() => client.routeState == ConnectionRouteState.lan);
         expect(_disconnections(updates).map((detail) => detail.toJson()), [
           {
             'reason': 'route_changed',
@@ -275,14 +286,7 @@ void main() {
             'retryDelayMs': 0,
           },
         ]);
-        next.accessBarrier!.complete();
-        await revalidate;
-        await until(() => client.routeState == ConnectionRouteState.public);
-        await until(() => next.streams.length >= 2);
-        expect(
-          _disconnections(updates).map((d) => d.reason),
-          everyElement('route_changed'),
-        );
+        expect(next.streams, hasLength(1));
       },
     );
   }

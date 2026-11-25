@@ -565,6 +565,152 @@ void main() {
     expect(controller.live?.json['runtimeBootId'], 'new-runtime');
   });
 
+  testWidgets('recovery churn folds repeated reads into one trailing refresh', (
+    tester,
+  ) async {
+    try {
+      await controller.initialize();
+      client.ready();
+      await tester.pump();
+      expect(
+        (client.eventReads, client.capabilityReads, client.liveReads),
+        (1, 1, 1),
+      );
+      for (var repeat = 0; repeat < 7; repeat++) {
+        client.disconnect();
+        await tester.pump(const Duration(seconds: 1));
+        client.ready();
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(
+        (client.eventReads, client.capabilityReads, client.liveReads),
+        (2, 2, 2),
+      );
+      client.onEvents = (_) async => eventPage('Latest after recovery');
+      await tester.pump(const Duration(seconds: 3));
+      expect(
+        (client.eventReads, client.capabilityReads, client.liveReads),
+        (3, 3, 3),
+      );
+      expect(
+        controller.items.map((item) => item.content),
+        contains('Latest after recovery'),
+      );
+
+      // A real control notification and an explicitly requested history read
+      // still run while a recovery-only read would be delayed.
+      client.controlChanged();
+      await tester.pump(Duration.zero);
+      expect(
+        (client.eventReads, client.capabilityReads, client.liveReads),
+        (3, 4, 4),
+      );
+      expect(await controller.readLatestForReceipt(), isNotNull);
+      expect(client.eventReads, 4);
+      await tester.pump(const Duration(seconds: 15));
+      expect(
+        (client.eventReads, client.capabilityReads, client.liveReads),
+        (4, 4, 4),
+      );
+      expect(client.sends, 0);
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  testWidgets(
+    'a host backoff defers recovery reads and suspension cancels them',
+    (tester) async {
+      try {
+        await controller.initialize();
+        client.ready();
+        await tester.pump();
+        client.requestBackoff = const Duration(seconds: 4);
+        client.disconnect();
+        client.ready();
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          (client.eventReads, client.capabilityReads, client.liveReads),
+          (1, 1, 1),
+        );
+        client.requestBackoff = Duration.zero;
+        await tester.pump(const Duration(seconds: 3));
+        expect(
+          (client.eventReads, client.capabilityReads, client.liveReads),
+          (2, 2, 2),
+        );
+        client.disconnect();
+        client.ready();
+        await tester.pump();
+        controller.suspend();
+        await tester.pump(const Duration(seconds: 30));
+        expect(
+          (client.eventReads, client.capabilityReads, client.liveReads),
+          (2, 2, 2),
+        );
+        expect(client.sends, 0);
+      } finally {
+        controller.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'an unsettled send checks its receipt promptly without a state reload',
+    (tester) async {
+      try {
+        await controller.initialize();
+        client.ready();
+        await tester.pump();
+        client.disconnect();
+        client.ready();
+        await tester.pump(Duration.zero);
+        expect(client.liveReads, 2);
+
+        const id = 'new-uncertain-send';
+        final response = Completer<ControlResult>();
+        client.onSend = () => response.future;
+        final send = expectLater(
+          controller.send('one write'),
+          throwsA(isA<ApiException>()),
+        );
+        await tester.pump();
+        client.disconnect();
+        await tester.pump();
+        response.completeError(
+          const ApiException(
+            'outcome_unknown',
+            controlOutcome: 'unknown',
+            requestId: id,
+          ),
+        );
+        await send;
+        expect(client.receiptReads, isEmpty);
+        final stateReads = (
+          client.eventReads,
+          client.capabilityReads,
+          client.liveReads,
+        );
+        client.ready();
+        await tester.pump(Duration.zero);
+        expect(client.receiptReads, [id]);
+        expect(controller.hasUncertainSend, isTrue);
+        client.disconnect();
+        client.ready();
+        await tester.pump(const Duration(seconds: 2));
+        expect(client.receiptReads, [id, id]);
+        expect((
+          client.eventReads,
+          client.capabilityReads,
+          client.liveReads,
+        ), stateReads);
+        expect(client.sends, 1);
+      } finally {
+        controller.dispose();
+      }
+    },
+  );
+
   test(
     'a recovered read failure reloads history without checking a mutation',
     () async {
@@ -1108,7 +1254,10 @@ class ReviewClient extends FakeHostClient {
   ConnectionRouteState get routeState => route;
   Future<LiveState> Function()? onLive;
   Future<List<PendingControl>> Function()? onReconcile;
-  int watches = 0, reconciliations = 0;
+  int watches = 0, reconciliations = 0, capabilityReads = 0;
+  Duration requestBackoff = Duration.zero;
+  @override
+  Duration get requestBackoffRemaining => requestBackoff;
   ConversationState streamState = ConversationState(sessionId: 'session-test');
   final receiptReads = <String>[];
 
@@ -1121,6 +1270,20 @@ class ReviewClient extends FakeHostClient {
       ),
     );
   }
+
+  void controlChanged() => updates.add(
+    ConversationUpdate(
+      state: ConversationState(
+        sessionId: 'session-test',
+        live: state,
+        ready: true,
+      ),
+      event: const HostEvent(
+        type: 'control-changed',
+        data: {'sessionId': 'session-test'},
+      ),
+    ),
+  );
 
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) {
@@ -1222,13 +1385,17 @@ class ReviewClient extends FakeHostClient {
   Future<SessionCapabilities> sessionCapabilities(
     String sessionId, {
     String agent = 'codex',
-  }) async => SessionCapabilities.fromJson({
-    'sessionId': sessionId,
-    'features': {
-      'attachments': {'available': true},
-      'resources': {'available': true},
-    },
-  });
+  }) async {
+    capabilityReads++;
+    return SessionCapabilities.fromJson({
+      'sessionId': sessionId,
+      'features': {
+        'attachments': {'available': true},
+        'resources': {'available': true},
+      },
+    });
+  }
+
   @override
   Future<HistoryReferencesResult> historyReferences(
     List<HistoryReference> values,
