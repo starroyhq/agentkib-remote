@@ -11,6 +11,7 @@ import '../ui/status_tag.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
+import '../ui/inspector_header.dart';
 import '../ui/pickers.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
@@ -205,16 +206,18 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
       };
 
       return Scaffold(
-        appBar: appNavigationBar(
-          context,
-          title: s.details,
-          subtitle: c.valid
-              ? [
-                  if (c.title.trim().isNotEmpty) c.title.trim(),
-                  agentName(c.session.agent),
-                ].join(' · ')
-              : null,
-        ),
+        appBar:
+            InspectorHeaderScope.maybeBuild(context) ??
+            appNavigationBar(
+              context,
+              title: s.details,
+              subtitle: c.valid
+                  ? [
+                      if (c.title.trim().isNotEmpty) c.title.trim(),
+                      agentName(c.session.agent),
+                    ].join(' · ')
+                  : null,
+            ),
         body: !c.valid
             ? const HostChangedState()
             : !controls.supported || !c.client.supportsControl

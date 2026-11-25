@@ -10,6 +10,7 @@ import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/chrome.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -127,6 +128,68 @@ VoidCallback? _headerAction(WidgetTester tester, String id) => tester
 
 void main() {
   testWidgets(
+    'the inspector toolbar owns file actions and returns from a diff',
+    (tester) async {
+      final client = await _openConversation(tester);
+      _headerAction(tester, 'conversation-files')!();
+      await tester.pumpAndSettle();
+
+      final pane = find.byKey(_paneKey);
+      Finder inPane(Finder matching) =>
+          find.descendant(of: pane, matching: matching);
+      final selector = inPane(find.byKey(const ValueKey('inspector-section')));
+      final close = inPane(find.byKey(const ValueKey('inspector-close')));
+      final back = inPane(find.byKey(const ValueKey('inspector-back')));
+      final actions = inPane(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is LiquidGlassButtonGroup &&
+              widget.actions.any((action) => action.id == 'files-workspaces'),
+        ),
+      );
+      expect(selector, findsOneWidget);
+      expect(close, findsOneWidget);
+      expect(back, findsNothing);
+      expect(inPane(find.byType(AppPageHeader)), findsNothing);
+      expect(tester.getCenter(actions).dy, tester.getCenter(selector).dy);
+      expect(tester.getCenter(close).dy, tester.getCenter(selector).dy);
+      expect(
+        inPane(find.byKey(const ValueKey('diff-read-only'))),
+        findsOneWidget,
+      );
+      expect(
+        find.text('To change files, ask the agent in a conversation'),
+        findsNothing,
+      );
+      _headerAction(tester, 'files-refresh')!();
+      await tester.pumpAndSettle();
+      expect(client.diffReads, 2);
+
+      await tester.tap(inPane(find.text('private.txt')));
+      await tester.pumpAndSettle();
+      expect(selector, findsOneWidget);
+      expect(close, findsOneWidget);
+      expect(back, findsOneWidget);
+      expect(inPane(find.byType(AppPageHeader)), findsNothing);
+      expect(
+        tester.getCenter(back).dx,
+        lessThan(tester.getCenter(selector).dx),
+      );
+      expect(tester.getCenter(back).dy, tester.getCenter(selector).dy);
+      expect(_headerAction(tester, 'diff-wrap'), isNotNull);
+
+      tester.widget<LiquidGlassButton>(back).onPressed!();
+      await tester.pumpAndSettle();
+      expect(inPane(find.text('private.txt')), findsOneWidget);
+      expect(back, findsNothing);
+      expect(_headerAction(tester, 'files-refresh'), isNotNull);
+      expect(client.diffReads, 2);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'wide inspector shares the open session and follows resize',
     (tester) async {
       final client = await _openConversation(tester);
@@ -180,6 +243,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(pane, findsNothing);
       expect(files, findsOneWidget);
+      expect(
+        find.descendant(of: files, matching: find.byType(AppPageHeader)),
+        findsOneWidget,
+      );
       expect(ModalRoute.of(tester.element(files))?.isCurrent, isTrue);
     },
     variant: TargetPlatformVariant({TargetPlatform.iOS}),
