@@ -532,7 +532,23 @@ class AppDiagnostics extends ChangeNotifier {
     'events': jsonDecode(jsonEncode(_events.toList())) as List,
   };
 
-  String exportJson() => const JsonEncoder.withIndent('  ').convert(snapshot());
+  String exportJson({
+    List<HostRateDiagnostic> hostRateDiagnostics = const [],
+    bool hostRateLimited = false,
+  }) => const JsonEncoder.withIndent('  ').convert({
+    ...snapshot(),
+    if (hostRateLimited) 'hostRateDiagnosticsStatus': 'rate_limited',
+    if (hostRateDiagnostics.isNotEmpty)
+      'hostRateDiagnostics': [
+        for (final row in hostRateDiagnostics)
+          {
+            'deviceId': _alias('device', [row.deviceId]),
+            'category': row.category.name,
+            'requests': row.requests,
+            'rejected': row.rejected,
+          },
+      ],
+  });
 }
 
 final appDiagnostics = AppDiagnostics();

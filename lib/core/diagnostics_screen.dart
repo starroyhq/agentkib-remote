@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'strings.dart';
 import 'diagnostics.dart';
+import '../hosts/host_repository.dart';
 import '../ui/account_rows.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
@@ -19,6 +21,22 @@ enum DiagnosticShareOutcome { completed, cancelled, unconfirmed }
 
 typedef DiagnosticShare =
     Future<DiagnosticShareOutcome> Function(String document, Rect origin);
+
+final diagnosticHostRatesProvider =
+    Provider<Future<List<HostRateDiagnostic>> Function()>(
+      (ref) => () async {
+        final host = ref.read(hostProvider);
+        final client = host.client;
+        if (client == null) return const [];
+        try {
+          final rates = await client.readRateDiagnostics();
+          return identical(host.client, client) ? rates : const [];
+        } catch (_) {
+          if (!identical(host.client, client)) return const [];
+          rethrow;
+        }
+      },
+    );
 
 class DiagnosticsScreen extends ConsumerStatefulWidget {
   const DiagnosticsScreen({super.key, this.share});
@@ -35,13 +53,26 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   Future<void> _export(AppDiagnostics log, BuildContext buttonContext) async {
     if (_exporting) return;
     final generation = log.generation;
-    final document = log.exportJson();
     final renderBox = buttonContext.findRenderObject() as RenderBox?;
     if (renderBox == null || !renderBox.hasSize) return;
     final origin = renderBox.localToGlobal(Offset.zero) & renderBox.size;
     bool current() => mounted && generation == log.generation;
     setState(() => _exporting = true);
     try {
+      var hostRates = const <HostRateDiagnostic>[];
+      var hostRateLimited = false;
+      try {
+        hostRates = await ref.read(diagnosticHostRatesProvider)();
+      } on ApiException catch (error) {
+        hostRateLimited = error.statusCode == 429;
+      } catch (_) {
+        // The local export is still useful when the paired host is unreachable.
+      }
+      if (!current()) return;
+      final document = log.exportJson(
+        hostRateDiagnostics: hostRates,
+        hostRateLimited: hostRateLimited,
+      );
       final outcome =
           await (widget.share?.call(document, origin) ??
               _share(document, origin, current));
