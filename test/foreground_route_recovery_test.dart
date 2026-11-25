@@ -9,12 +9,12 @@ import 'package:http/http.dart' as http;
 
 import 'support/fakes.dart';
 
-Future<void> _until(bool Function() condition) async {
+Future<void> _until(String description, bool Function() condition) async {
   for (var i = 0; i < 400; i++) {
     if (condition()) return;
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
-  fail('Foreground route recovery did not complete');
+  fail('Foreground route recovery timed out waiting for $description');
 }
 
 class _Network {
@@ -57,6 +57,8 @@ class _Network {
     (count, client) =>
         count + client.streams.where((stream) => stream.$1.isNotEmpty).length,
   );
+  int get lanAccessRequests =>
+      requests.where((request) => request == (true, 'GET', 'access')).length;
   int get activeSessionStreams => clients.fold(
     0,
     (count, client) =>
@@ -75,7 +77,7 @@ class _Network {
     ready = true;
     for (final client in clients) {
       for (final stream in client.streams) {
-        client.ready(stream.$1, stream.$2);
+        if (stream.$1.isNotEmpty) client.ready(stream.$1, stream.$2);
       }
     }
   }
@@ -101,9 +103,16 @@ class _Transport extends http.BaseClient {
   final streams = <(String, StreamController<List<int>>)>[];
 
   void ready(String session, StreamController<List<int>> stream) {
-    if (session.isEmpty || stream.isClosed) return;
+    if (stream.isClosed) return;
     void add(String type, JsonMap data) =>
         stream.add(utf8.encode('event: $type\ndata: ${jsonEncode(data)}\n\n'));
+    // A directory stream reports readiness even when the selected session
+    // has not emitted a baseline. The desktop sends a cursor for both.
+    if (session.isEmpty) {
+      add('session-ready', {'cursor': 'synthetic-catalog-cursor'});
+      return;
+    }
+    if (!network.ready) return;
     add('session-event', {
       'protocolVersion': 2,
       'subscriptionId': 'synthetic-subscription',
@@ -134,9 +143,7 @@ class _Transport extends http.BaseClient {
       final session = request.url.queryParameters['sessionId'] ?? '';
       late final StreamController<List<int>> stream;
       stream = StreamController<List<int>>(
-        onListen: () {
-          if (network.ready) ready(session, stream);
-        },
+        onListen: () => ready(session, stream),
       );
       streams.add((session, stream));
       if (request is http.Abortable) {
@@ -208,19 +215,22 @@ void main() {
         reconnectDelay: const Duration(milliseconds: 10),
       ),
     );
-    await host.connect('https://control.synthetic.test');
-    await _until(() => host.routeState == ConnectionRouteState.lan);
-    conversation = ConversationController(host, testSession());
-    await conversation.initialize();
-    await _until(() => conversation.canSend);
-    conversation.updateDraft('synthetic draft');
-    conversation.readingPosition.followLatest = false;
-    conversation.readingPosition.itemId = 'history-1';
     addTearDown(() async {
-      conversation.dispose();
       host.dispose();
       await network.close();
     });
+    await host.connect('https://control.synthetic.test');
+    await _until(
+      'initial LAN route',
+      () => host.routeState == ConnectionRouteState.lan,
+    );
+    conversation = ConversationController(host, testSession());
+    addTearDown(conversation.dispose);
+    await conversation.initialize();
+    await _until('initial conversation readiness', () => conversation.canSend);
+    conversation.updateDraft('synthetic draft');
+    conversation.readingPosition.followLatest = false;
+    conversation.readingPosition.itemId = 'history-1';
   }
 
   void background() {
@@ -239,14 +249,20 @@ void main() {
       await conversation.resume().timeout(const Duration(milliseconds: 600));
       await first.timeout(const Duration(milliseconds: 600));
       expect(network.publicAccess!.isCompleted, false);
-      await _until(() => network.activeSessionStreams == 1);
+      await _until(
+        'one active session stream',
+        () => network.activeSessionStreams == 1,
+      );
       expect(host.routeState, ConnectionRouteState.lan);
       expect(conversation.suspended, false);
       expect(conversation.canSend, false);
       expect(conversation.draftText, 'synthetic draft');
       expect(conversation.readingPosition.itemId, 'history-1');
       network.makeReady();
-      await _until(() => conversation.canSend);
+      await _until(
+        'conversation readiness after its baseline',
+        () => conversation.canSend,
+      );
       network.publicAccess!.complete(
         network.json({'error': 'revoked'}, status: 401),
       );
@@ -278,7 +294,10 @@ void main() {
       expect(conversation.canSend, false);
       network.lanOnline = true;
       network.changes.add(null);
-      await _until(() => conversation.canSend);
+      await _until(
+        'visible conversation readiness after reconnect',
+        () => conversation.canSend,
+      );
       expect(host.routeState, ConnectionRouteState.lan);
       expect(network.activeSessionStreams, 1);
       expect(conversation.draftText, 'synthetic draft');
@@ -296,8 +315,12 @@ void main() {
       background();
       network.publicOnline = false;
       network.lanAccess = Completer<void>();
+      final previousProbes = network.lanAccessRequests;
       final attempt = conversation.resume();
-      await _until(() => network.clients.last.lan);
+      await _until(
+        'the delayed LAN probe',
+        () => network.lanAccessRequests > previousProbes,
+      );
       background();
       network.lanAccess!.complete();
       await attempt;
@@ -308,7 +331,10 @@ void main() {
       expect(conversation.draftText, 'synthetic draft');
       network.lanAccess = null;
       await conversation.resume();
-      await _until(() => conversation.canSend);
+      await _until(
+        'conversation readiness after the next resume',
+        () => conversation.canSend,
+      );
       expect(network.activeSessionStreams, 1);
     },
   );
@@ -324,7 +350,10 @@ void main() {
       final before = network.sessionStreams;
       network.lanOnline = true;
       network.changes.add(null);
-      await _until(() => host.routeState == ConnectionRouteState.lan);
+      await _until(
+        'LAN recovery after leaving the conversation',
+        () => host.routeState == ConnectionRouteState.lan,
+      );
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(conversation.suspended, true);
       expect(network.sessionStreams, before);
@@ -354,8 +383,12 @@ void main() {
       background();
       network.publicOnline = false;
       network.lanAccess = Completer<void>();
+      final previousProbes = network.lanAccessRequests;
       final attempt = conversation.resume();
-      await _until(() => network.clients.last.lan);
+      await _until(
+        'the old host LAN probe',
+        () => network.lanAccessRequests > previousProbes,
+      );
       network.publicOnline = true;
       await host.connect('https://second.synthetic.test');
       network.lanAccess!.complete();

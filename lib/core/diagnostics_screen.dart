@@ -60,18 +60,24 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     setState(() => _exporting = true);
     try {
       var hostRates = const <HostRateDiagnostic>[];
-      var hostRateLimited = false;
+      DiagnosticHostRatesStatus? hostRateStatus;
       try {
         hostRates = await ref.read(diagnosticHostRatesProvider)();
       } on ApiException catch (error) {
-        hostRateLimited = error.statusCode == 429;
+        hostRateStatus = switch (error) {
+          ApiException(statusCode: 429) =>
+            DiagnosticHostRatesStatus.rateLimited,
+          ApiException(code: 'request_budget_paused', statusCode: null) =>
+            DiagnosticHostRatesStatus.budgetPaused,
+          _ => null,
+        };
       } catch (_) {
         // The local export is still useful when the paired host is unreachable.
       }
       if (!current()) return;
       final document = log.exportJson(
         hostRateDiagnostics: hostRates,
-        hostRateLimited: hostRateLimited,
+        hostRateStatus: hostRateStatus,
       );
       final outcome =
           await (widget.share?.call(document, origin) ??
@@ -368,6 +374,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       _ => s.diagnosticLifecycle,
     };
     final title = switch (kind) {
+      'connection'
+          when event['code'] == DiagnosticDisconnectReason.rateLimited.code =>
+        s.diagnosticRateLimited,
       'connection' => switch (state) {
         'connecting' => s.connecting,
         'connected' || 'ready' => s.online,
@@ -379,6 +388,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       'routeFailure' || 'error' => switch (event['category']) {
         'timeout' => s.diagnosticRequestTimeout,
         'permission' => s.permissionDeniedError,
+        'rateLimited' => s.diagnosticRateLimited,
         'outcomeUnknown' => s.responseUnknown,
         'cancelled' => s.cancelled,
         _ => s.failed,
@@ -479,7 +489,7 @@ class _HashRow extends StatelessWidget {
   }
 }
 
-/// The export as it would be shared, for checking what leaves the device.
+/// Preview of the local log. Host statistics are only read when exporting.
 class _DiagnosticsJson extends StatelessWidget {
   const _DiagnosticsJson(this.document);
   final String document;

@@ -293,7 +293,9 @@ class HostRepository extends ChangeNotifier {
     final exponent = _backgroundRetries < 3 ? _backgroundRetries : 3;
     _backgroundRetries++;
     // Read-only retry; controls with unknown outcomes are never dispatched here.
-    _backgroundRetry = Timer(Duration(seconds: 5 * (1 << exponent)), () {
+    final retry = Duration(seconds: 5 * (1 << exponent));
+    final hostBackoff = client?.requestBackoffRemaining ?? Duration.zero;
+    _backgroundRetry = Timer(hostBackoff > retry ? hostBackoff : retry, () {
       _backgroundRetry = null;
       if (_disposed ||
           !_foreground ||
@@ -301,6 +303,10 @@ class HostRepository extends ChangeNotifier {
           foregroundEpoch != _foregroundEpoch ||
           !canDisplayConnectedContent ||
           routeState == ConnectionRouteState.recovering) {
+        return;
+      }
+      if ((client?.requestBackoffRemaining ?? Duration.zero) > Duration.zero) {
+        _retryBackgroundRead();
         return;
       }
       unawaited(
@@ -737,6 +743,9 @@ class HostRepository extends ChangeNotifier {
         identical(client, connection);
     // 断开期间的变化不会补发：重新订阅成功（session-ready）后按变化处理一次。
     var interrupted = false;
+    var catalogInvalidated = false;
+    final recoveryClock = Stopwatch()..start();
+    var nextRecoveryRead = Duration.zero;
     _catalogSubscription = connection
         .watchSession('')
         .listen(
@@ -778,17 +787,30 @@ class HostRepository extends ChangeNotifier {
             if (type == 'session-ready' || type == 'catalog-invalidated') {
               _receiveTaskSummaryEvent(update.event);
             }
-            if (resumed ||
-                [
-                  'catalog-invalidated',
-                  'control-changed',
-                  'access-changed',
-                ].contains(type)) {
+            final invalidated = const {
+              'catalog-invalidated',
+              'control-changed',
+              'access-changed',
+            }.contains(type);
+            if (resumed || invalidated) {
+              catalogInvalidated = catalogInvalidated || invalidated;
+              // Preserve the first due read when repeated handshakes recover
+              // the same stream before the deadline. Real invalidations stay fast.
+              if (!invalidated && _catalogDebounce?.isActive == true) return;
               _catalogDebounce?.cancel();
+              const debounce = Duration(milliseconds: 250);
+              final remaining = nextRecoveryRead - recoveryClock.elapsed;
               _catalogDebounce = Timer(
-                const Duration(milliseconds: 250),
+                catalogInvalidated || remaining < debounce
+                    ? debounce
+                    : remaining,
                 () async {
-                  if (!observing()) return;
+                  if (!observing() || (interrupted && !catalogInvalidated)) {
+                    return;
+                  }
+                  catalogInvalidated = false;
+                  nextRecoveryRead =
+                      recoveryClock.elapsed + const Duration(seconds: 15);
                   ++_catalogChanges;
                   _changed();
                   try {
@@ -1868,6 +1890,7 @@ String? reportedComputerName(String? value) {
 final hostProvider = ChangeNotifierProvider((ref) {
   final config = ref.watch(configProvider);
   final account = ref.watch(accountProvider.notifier);
+  final requestBackoffs = <String, HostRequestBackoff>{};
   final repository = HostRepository(
     ref.watch(secretStoreProvider),
     diagnostics: ref.read(diagnosticsProvider),
@@ -1897,6 +1920,10 @@ final hostProvider = ChangeNotifierProvider((ref) {
       connection: connection,
       credentialStore: credentials,
       pendingStore: requests,
+      requestBackoff: requestBackoffs.putIfAbsent(
+        connection.storageKey,
+        HostRequestBackoff.new,
+      ),
       httpClient: createDevelopmentHttpClient(development: config.development),
       enableDirectConnections: !connection.isLan,
       directSecurityContext: developmentSecurityContext(

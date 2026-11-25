@@ -153,12 +153,14 @@ class RoutedHostHttpClient extends http.BaseClient {
     required this.publicFactory,
     required this.directFactory,
     required this.onFailure,
+    this.onPreviewFailure,
   }) : _pool = _RoutePool(publicClient);
 
   final Uri controlOrigin;
   final http.Client Function() publicFactory;
   final DirectConnectionHttpClientFactory directFactory;
   final void Function(ConnectionRouteFailureCategory) onFailure;
+  final void Function()? onPreviewFailure;
   final Set<_RoutePool> _retired = {};
   final Set<_PreviewHttpClient> _previews = {};
   _RoutePool _pool;
@@ -360,8 +362,8 @@ class _PreviewHttpClient extends http.BaseClient {
         direct ? route!.directFactory(candidate, true) : publicFactory(),
       ),
     );
-    return pool.send(request, (category) {
-      // Preview-ticket failures do not establish control authorization loss.
+    return pool.send(request, (_) {
+      // A different port/origin can fail while the control route is healthy.
       // A retired preview may drain after the same candidate is selected again.
       // Only the current pool on the current route can trigger recovery.
       if (!_closed &&
@@ -369,7 +371,7 @@ class _PreviewHttpClient extends http.BaseClient {
           route!.generation == generation &&
           route.candidate == candidate &&
           identical(_pools[key], pool)) {
-        route.onFailure(category);
+        route.onPreviewFailure?.call();
       }
     });
   }

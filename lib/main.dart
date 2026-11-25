@@ -50,6 +50,7 @@ void main() {
     appDiagnostics.recordError(error, source: DiagnosticErrorSource.platform);
     return previousPlatformError?.call(error, stack) ?? false;
   };
+  unawaited(appDiagnostics.initialize());
   runApp(const ProviderScope(child: AgentKibApp()));
 }
 

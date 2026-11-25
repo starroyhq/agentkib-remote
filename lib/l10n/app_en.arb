@@ -637,7 +637,7 @@
     }
   },
   "diagnostics": "Diagnostics",
-  "diagnosticHint": "The latest 200 events stay in memory. Sharing starts only when you choose Export. Messages, file contents, addresses and credentials are excluded. Account changes clear the log",
+  "diagnosticHint": "The latest 200 events stay on this device. Sharing starts only when you choose Export. Messages, file contents, addresses and credentials are excluded. Account changes clear the log",
   "exportDiagnostics": "Export diagnostics",
   "previewDiagnostics": "Preview JSON",
   "clearDiagnostics": "Clear events",
@@ -656,6 +656,7 @@
   },
   "diagnosticConnectionRestored": "Connection restored",
   "diagnosticNotDispatched": "Not sent",
+  "diagnosticRateLimited": "Request rate limited",
   "diagnosticRequestTimeout": "Request timed out",
   "diagnosticForeground": "Returned to foreground",
   "diagnosticBackground": "Moved to background",
