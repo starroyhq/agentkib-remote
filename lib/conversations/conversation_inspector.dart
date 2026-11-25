@@ -10,6 +10,7 @@ import '../files/files_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/inspector_header.dart';
 import '../ui/tool_activity.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
@@ -156,6 +157,85 @@ class _InspectorPane extends StatefulWidget {
 class _InspectorPaneState extends State<_InspectorPane> {
   _Section? _selection;
 
+  PreferredSizeWidget _header(
+    BuildContext context, {
+    required Map<_Section, String> sections,
+    required _Section section,
+    String? title,
+    List<LiquidGlassAction> Function(BuildContext anchor)? actions,
+    bool showBack = false,
+  }) {
+    final colors = AppColors.of(context);
+    final localizations = MaterialLocalizations.of(context);
+    final label = title ?? sections[section]!;
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(57),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+            child: Row(
+              children: [
+                if (showBack)
+                  LiquidGlassButton(
+                    key: const ValueKey('inspector-back'),
+                    id: 'inspector-back',
+                    icon: Icons.arrow_back_ios_new,
+                    sfSymbol: 'chevron.left',
+                    semanticLabel: localizations.backButtonTooltip,
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
+                Expanded(
+                  child: widget.controller.valid
+                      ? LiquidGlassMenuButton<_Section>(
+                          key: const ValueKey('inspector-section'),
+                          label: label,
+                          builder: (context, open) => LiquidGlassButton(
+                            id: 'inspector-section',
+                            label: label,
+                            menuIndicator: true,
+                            onPressed: open,
+                          ),
+                          items: [
+                            for (final entry in sections.entries)
+                              LiquidGlassMenuItem(
+                                value: entry.key,
+                                label: entry.value,
+                                selected: entry.key == section,
+                              ),
+                          ],
+                          onSelected: (value) =>
+                              setState(() => _selection = value),
+                        )
+                      : Text(context.strings.details),
+                ),
+                if (actions != null)
+                  Builder(
+                    builder: (anchor) {
+                      final items = actions(anchor);
+                      return items.isEmpty
+                          ? const SizedBox.shrink()
+                          : LiquidGlassButtonGroup(actions: items);
+                    },
+                  ),
+                LiquidGlassButton(
+                  key: const ValueKey('inspector-close'),
+                  id: 'inspector-close',
+                  icon: Icons.close,
+                  sfSymbol: 'xmark',
+                  semanticLabel: localizations.closeButtonTooltip,
+                  onPressed: widget.onClose,
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: colors.separator),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
@@ -181,81 +261,55 @@ class _InspectorPaneState extends State<_InspectorPane> {
             color: Theme.of(context).scaffoldBackgroundColor,
             child: SafeArea(
               bottom: false,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
-                    child: Row(
+              child: !controller.valid
+                  ? Column(
                       children: [
-                        Expanded(
-                          child: controller.valid
-                              ? LiquidGlassMenuButton<_Section>(
-                                  key: const ValueKey('inspector-section'),
-                                  label: sections[section],
-                                  icon: null,
-                                  sfSymbol: null,
-                                  menuIndicator: true,
-                                  items: [
-                                    for (final entry in sections.entries)
-                                      LiquidGlassMenuItem(
-                                        value: entry.key,
-                                        label: entry.value,
-                                        selected: entry.key == section,
-                                      ),
-                                  ],
-                                  onSelected: (value) =>
-                                      setState(() => _selection = value),
-                                )
-                              : Text(s.details),
-                        ),
-                        LiquidGlassButton(
-                          key: const ValueKey('inspector-close'),
-                          id: 'inspector-close',
-                          icon: Icons.close,
-                          sfSymbol: 'xmark',
-                          semanticLabel: MaterialLocalizations.of(
-                            context,
-                          ).closeButtonTooltip,
-                          onPressed: widget.onClose,
-                        ),
+                        _header(context, sections: sections, section: section),
+                        const Expanded(child: HostChangedState()),
                       ],
-                    ),
-                  ),
-                  Divider(height: 1, color: colors.separator),
-                  Expanded(
-                    child: !controller.valid
-                        ? const HostChangedState()
-                        : AppPageHeaderActions(
-                            showSidebar: false,
-                            // Barriers of routes in this Navigator should
-                            // only block semantics of pages in this pane.
-                            child: Semantics(
-                              container: true,
-                              explicitChildNodes: true,
-                              child: Navigator(
-                                key: ValueKey(section),
-                                onGenerateRoute: (_) => MaterialPageRoute<void>(
-                                  builder: (_) => switch (section) {
-                                    _Section.files => FilesScreen(
-                                      host: controller.host,
-                                      workspaceId:
-                                          controller.session.workspaceId,
-                                      sessionId: controller.session.id,
-                                    ),
-                                    _Section.tools => _InspectorTools(
-                                      controller,
-                                    ),
-                                    _Section.details => AdvancedScreen(
-                                      controller: controller,
-                                    ),
-                                  },
+                    )
+                  : AppPageHeaderActions(
+                      showSidebar: false,
+                      child: InspectorHeaderScope(
+                        buildHeader:
+                            (context, {title, actions, required showBack}) =>
+                                _header(
+                                  context,
+                                  sections: sections,
+                                  section: section,
+                                  title: title,
+                                  actions: actions,
+                                  showBack: showBack,
                                 ),
-                              ),
+                        // Barriers of routes in this Navigator should only
+                        // block semantics of pages in this pane.
+                        child: Semantics(
+                          container: true,
+                          explicitChildNodes: true,
+                          child: Navigator(
+                            key: ValueKey(section),
+                            onGenerateRoute: (_) => MaterialPageRoute<void>(
+                              builder: (context) => switch (section) {
+                                _Section.files => FilesScreen(
+                                  host: controller.host,
+                                  workspaceId: controller.session.workspaceId,
+                                  sessionId: controller.session.id,
+                                ),
+                                _Section.tools => Scaffold(
+                                  appBar: InspectorHeaderScope.maybeBuild(
+                                    context,
+                                  ),
+                                  body: _InspectorTools(controller),
+                                ),
+                                _Section.details => AdvancedScreen(
+                                  controller: controller,
+                                ),
+                              },
                             ),
                           ),
-                  ),
-                ],
-              ),
+                        ),
+                      ),
+                    ),
             ),
           ),
         ),
