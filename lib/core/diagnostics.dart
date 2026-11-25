@@ -149,6 +149,14 @@ enum DiagnosticErrorCategory {
 
 enum DiagnosticLifecycleState { resumed, inactive, hidden, paused, detached }
 
+enum DiagnosticHostRatesStatus {
+  budgetPaused('budget_paused'),
+  rateLimited('rate_limited');
+
+  const DiagnosticHostRatesStatus(this.code);
+  final String code;
+}
+
 final class DiagnosticBuildInfo {
   DiagnosticBuildInfo({
     String appVersion = '0.2.1',
@@ -640,6 +648,7 @@ class AppDiagnostics extends ChangeNotifier {
     'stream_unavailable': DiagnosticErrorCategory.protocol,
     'stream_closed': DiagnosticErrorCategory.protocol,
     'stream_limit': DiagnosticErrorCategory.protocol,
+    'request_budget_paused': DiagnosticErrorCategory.rateLimited,
     'rate_limited': DiagnosticErrorCategory.rateLimited,
     'stream_rate_limited': DiagnosticErrorCategory.rateLimited,
     'request_failed': DiagnosticErrorCategory.unknown,
@@ -710,7 +719,24 @@ class AppDiagnostics extends ChangeNotifier {
     'events': jsonDecode(jsonEncode(_events.toList())) as List,
   };
 
-  String exportJson() => const JsonEncoder.withIndent('  ').convert(snapshot());
+  String exportJson({
+    List<HostRateDiagnostic> hostRateDiagnostics = const [],
+    DiagnosticHostRatesStatus? hostRateStatus,
+  }) => const JsonEncoder.withIndent('  ').convert({
+    ...snapshot(),
+    if (hostRateStatus != null)
+      'hostRateDiagnosticsStatus': hostRateStatus.code,
+    if (hostRateDiagnostics.isNotEmpty)
+      'hostRateDiagnostics': [
+        for (final row in hostRateDiagnostics)
+          {
+            'deviceId': _alias('device', [row.deviceId]),
+            'category': row.category.name,
+            'requests': row.requests,
+            'rejected': row.rejected,
+          },
+      ],
+  });
 }
 
 final appDiagnostics = AppDiagnostics(loadStore: SharedPreferences.getInstance);

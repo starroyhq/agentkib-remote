@@ -11,6 +11,7 @@ import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
 import 'pending_interactions.dart';
+import 'rate_diagnostics.dart';
 import 'read_state.dart';
 import 'sse.dart';
 import 'storage.dart';
@@ -437,6 +438,7 @@ class AgentKibClient {
     if (_closed ||
         !_foreground ||
         _routed == null ||
+        _hostBackoff.remaining > Duration.zero ||
         (_recoveryFlight != null &&
             _routeState != ConnectionRouteState.recovering) ||
         _access?.approved != true) {
@@ -466,7 +468,9 @@ class AgentKibClient {
       if (!current()) return;
       await _applyAccess(result.access);
       // A healthy path keeps both SSE and in-flight finite requests untouched.
-      if (!_closed && _foreground && epoch == _routeEpoch &&
+      if (!_closed &&
+          _foreground &&
+          epoch == _routeEpoch &&
           _routeState == ConnectionRouteState.recovering) {
         _recoveryFlight = null;
         _publishRoute(
@@ -478,7 +482,7 @@ class AgentKibClient {
       await _probeCandidates();
     } catch (error) {
       if (!current()) return;
-      if (error is ApiException && error.statusCode == 429) return;
+      if (_isBudgetWait(error)) return;
       _publishRouteFailure(
         candidate == null
             ? ConnectionRouteState.public
@@ -533,7 +537,12 @@ class AgentKibClient {
   }
 
   Future<void> _recoverRoute({bool forceOld = true}) {
-    if (_closed || !_foreground || _routed == null) return Future.value();
+    if (_closed ||
+        !_foreground ||
+        _routed == null ||
+        _hostBackoff.remaining > Duration.zero) {
+      return Future.value();
+    }
     // LAN may win while the public verification is still in flight. A later
     // failure on that LAN needs a new recovery, independent of the old read.
     if (_recoveryFlight != null && _recoveryEpoch == _routeEpoch) {
@@ -627,7 +636,7 @@ class AgentKibClient {
         }
         await Future.wait([cookies, applied]);
       } catch (error) {
-        if (current() && !(error is ApiException && error.statusCode == 429)) {
+        if (current() && !_isBudgetWait(error)) {
           // Keep the old pool so an extant stream or response can still finish.
           if (forceOld) _publishRoute(ConnectionRouteState.recovering);
           _publishRouteFailure(
@@ -768,6 +777,7 @@ class AgentKibClient {
         try {
           probe = _directFactory!(candidate, false);
         } catch (error) {
+          if (_isBudgetWait(error)) return;
           if (current() && !chosen) {
             _publishRouteFailure(
               ConnectionRouteState.lan,
@@ -944,6 +954,12 @@ class AgentKibClient {
           .send(request)
           .then((response) {
             if (token.isCancelled) {
+              if (response.statusCode == 429) {
+                _noteHostBackoff(
+                  response.headers['retry-after'],
+                  streamSlots: false,
+                );
+              }
               unawaited(response.stream.listen(null).cancel());
               throw const ApiException('request_cancelled');
             }
@@ -1099,25 +1115,59 @@ class AgentKibClient {
     streams.clear();
   }
 
+  /// A single optional diagnostics read on the current approved pairing.
+  Future<List<HostRateDiagnostic>> readRateDiagnostics() async {
+    final access = _access;
+    if (_closed || !_foreground || access == null || !access.approved) {
+      return const [];
+    }
+    final device = access.device?.id;
+    if (device == null) return const [];
+    final identity = _identityGeneration, route = _routeEpoch;
+    final result = (await _readAccessProbe(
+      _http,
+      rateDiagnostics: true,
+    )).access;
+    if (_closed ||
+        !_foreground ||
+        identity != _identityGeneration ||
+        route != _routeEpoch ||
+        !result.approved ||
+        result.bootId != access.bootId ||
+        result.protocolVersion != access.protocolVersion ||
+        result.device?.id != device) {
+      return const [];
+    }
+    return HostRateDiagnostic.parse(result.json['rateDiagnostics']);
+  }
+
   Future<({Access access, http.StreamedResponse response})> _readAccessProbe(
-    http.Client probe,
-  ) async {
+    http.Client probe, {
+    bool rateDiagnostics = false,
+  }) async {
     _reserveProbeStart();
     final abort = CancellationToken();
     try {
-      final uri = connection.endpoint('access');
+      final uri = connection.endpoint(
+        'access',
+        rateDiagnostics ? const {'rateDiagnostics': '1'} : null,
+      );
       final request =
           http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
             ..followRedirects = false
             ..headers.addAll(_headers(uri));
       return await (() async {
-        final response = await probe.send(request);
+        final response = await (rateDiagnostics && probe is RoutedHostHttpClient
+            ? probe.send(request, reportFailure: false)
+            : probe.send(request));
         if (response.statusCode != 200) {
           if (response.statusCode == 429) {
             _noteHostBackoff(
               response.headers['retry-after'],
               streamSlots: false,
             );
+            await response.stream.listen(null).cancel();
+            throw const ApiException('rate_limited', statusCode: 429);
           }
           await response.stream.listen(null).cancel();
           throw ApiException(
@@ -1267,6 +1317,7 @@ class AgentKibClient {
           } catch (error) {
             if (selectedHere) selected = false;
             lastFailure = error;
+            if (_isBudgetWait(error)) break;
           } finally {
             if (probe != null) {
               _probes.remove(probe);
@@ -3649,6 +3700,12 @@ class AgentKibClient {
                   },
                 );
         if (watcher.stopped || _closed || token.isCancelled) {
+          if (response.statusCode == 429) {
+            _noteHostBackoff(
+              response.headers['retry-after'],
+              streamSlots: false,
+            );
+          }
           await response.stream.listen(null).cancel();
           continue;
         }
@@ -3880,6 +3937,9 @@ class AgentKibClient {
             return;
           }
           switch (disconnectReason ?? code) {
+            case 'request_budget_paused':
+              // A concurrent endpoint used the remaining budget before send.
+              continue;
             case 'stream_connect_timeout':
               disconnect(
                 'stream_connect_timeout',
@@ -3956,11 +4016,14 @@ class AgentKibClient {
   void _checkHostBackoff({bool writes = false}) {
     if (_hostBackoff.remaining == Duration.zero) return;
     throw ApiException(
-      'rate_limited',
-      statusCode: 429,
+      'request_budget_paused',
       controlOutcome: writes ? 'not-dispatched' : null,
     );
   }
+
+  static bool _isBudgetWait(Object error) =>
+      error is ApiException &&
+      (error.statusCode == 429 || error.code == 'request_budget_paused');
 
   Duration _streamStartWait() {
     final host = _hostBackoff.remaining;
@@ -3972,7 +4035,7 @@ class AgentKibClient {
     _checkHostBackoff();
     if (_hostBackoff._waitForStart(_hostBackoff._streamStarts) >
         Duration.zero) {
-      throw const ApiException('stream_rate_limited', statusCode: 429);
+      throw const ApiException('request_budget_paused');
     }
     _hostBackoff._streamStarts.addLast(_hostBackoff._clock.elapsed);
   }
@@ -3980,7 +4043,7 @@ class AgentKibClient {
   void _reserveProbeStart() {
     _checkHostBackoff();
     if (_hostBackoff._waitForStart(_hostBackoff._probeStarts) > Duration.zero) {
-      throw const ApiException('rate_limited', statusCode: 429);
+      throw const ApiException('request_budget_paused');
     }
     _hostBackoff._probeStarts.addLast(_hostBackoff._clock.elapsed);
   }

@@ -28,10 +28,16 @@ Future<void> pumpDiagnostics(
   WidgetTester tester,
   AppDiagnostics log, {
   DiagnosticShare? share,
+  Future<List<HostRateDiagnostic>> Function()? loadHostRates,
   Locale locale = const Locale('en'),
 }) => tester.pumpWidget(
   ProviderScope(
-    overrides: [diagnosticsProvider.overrideWithValue(log)],
+    overrides: [
+      diagnosticsProvider.overrideWithValue(log),
+      diagnosticHostRatesProvider.overrideWithValue(
+        loadHostRates ?? () async => const [],
+      ),
+    ],
     child: MaterialApp(
       locale: locale,
       supportedLocales: const [
@@ -190,6 +196,19 @@ void main() {
       expect(log.exportJson(), isNot(contains('arbitrary')));
     },
   );
+
+  test('a local request budget pause records no HTTP response status', () {
+    final log = AppDiagnostics();
+    addTearDown(log.dispose);
+    log.recordError(
+      const ApiException('request_budget_paused'),
+      source: DiagnosticErrorSource.host,
+    );
+    final localPause = events(log).single;
+    expect(localPause, containsPair('code', 'request_budget_paused'));
+    expect(localPause, containsPair('category', 'rateLimited'));
+    expect(localPause, isNot(contains('httpStatus')));
+  });
 
   test(
     'writes are synchronous, notifications coalesce and disposal fences pending updates',
@@ -606,6 +625,97 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'export asks for device rates once and strips the host identifier',
+    (tester) async {
+      final log = AppDiagnostics()
+        ..recordLifecycle(DiagnosticLifecycleState.resumed);
+      addTearDown(log.dispose);
+      const hostAlias = 'device-00000000-0000-4000-8000-000000000000';
+      final rates = HostRateDiagnostic.parse([
+        {
+          'deviceId': hostAlias,
+          'category': 'catalog',
+          'requests': 181,
+          'rejected': 1,
+          'address': 'https://example.invalid',
+        },
+      ]);
+      final pending = Completer<List<HostRateDiagnostic>>();
+      var reads = 0;
+      String? shared;
+      await pumpDiagnostics(
+        tester,
+        log,
+        loadHostRates: () {
+          reads++;
+          return pending.future;
+        },
+        share: (document, _) async {
+          shared = document;
+          return DiagnosticShareOutcome.cancelled;
+        },
+      );
+      await tester.pumpAndSettle();
+      expect(reads, 0);
+      final export = find.byKey(const Key('export-diagnostics'));
+      await tester.tap(export);
+      await tester.pump();
+      await tester.tap(export);
+      expect(reads, 1);
+      expect(shared, isNull);
+      pending.complete(rates);
+      await tester.pumpAndSettle();
+      final json = jsonDecode(shared!) as Map;
+      expect(json['events'], hasLength(1));
+      final entries = json['hostRateDiagnostics'] as List;
+      expect(entries.single, {
+        'deviceId': matches(RegExp(r'^device-[a-f0-9]{16}$')),
+        'category': 'catalog',
+        'requests': 181,
+        'rejected': 1,
+      });
+      expect(shared, isNot(contains(hostAlias)));
+      expect(shared, isNot(contains('example.invalid')));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final (failure, status) in [
+    (TimeoutException('private text'), null),
+    (const ApiException('private text', statusCode: 429), 'rate_limited'),
+    (const ApiException('request_budget_paused'), 'budget_paused'),
+  ]) {
+    testWidgets('host statistics failure $status keeps local diagnostics', (
+      tester,
+    ) async {
+      final log = AppDiagnostics()
+        ..recordLifecycle(DiagnosticLifecycleState.resumed);
+      addTearDown(log.dispose);
+      String? shared;
+      await pumpDiagnostics(
+        tester,
+        log,
+        loadHostRates: () async => throw failure,
+        share: (document, _) async {
+          shared = document;
+          return DiagnosticShareOutcome.cancelled;
+        },
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('export-diagnostics')));
+      await tester.pumpAndSettle();
+      final json = jsonDecode(shared!) as Map;
+      expect(json['events'], hasLength(1));
+      expect(json, isNot(contains('hostRateDiagnostics')));
+      expect(json['hostRateDiagnosticsStatus'], status);
+      expect(shared, isNot(contains('private text')));
+      expect(log.length, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets(
     'export suppresses duplicate taps and ignores old-scope completion',

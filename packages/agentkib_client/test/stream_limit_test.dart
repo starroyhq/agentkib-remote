@@ -225,7 +225,8 @@ void main() {
     // 抖动取到 0.99 时多等 0.99/4：40ms → 49.9ms，60ms → 74.85ms。其余计时器
     // 是请求超时和流空闲超时，都以秒计。
     final waits = timers.where(
-      (t) => t > const Duration(milliseconds: 1) && t < const Duration(seconds: 1),
+      (t) =>
+          t > const Duration(milliseconds: 1) && t < const Duration(seconds: 1),
     );
     expect(waits, [
       const Duration(microseconds: 49900),
@@ -366,6 +367,9 @@ void main() {
       final limited = isA<ApiException>()
           .having((e) => e.code, 'code', 'rate_limited')
           .having((e) => e.statusCode, 'HTTP status', 429);
+      final paused = isA<ApiException>()
+          .having((e) => e.code, 'code', 'request_budget_paused')
+          .having((e) => e.statusCode, 'HTTP status', isNull);
       transport.catalogRefusal = (
         status: 429,
         headers: {'retry-after': '1'},
@@ -378,14 +382,17 @@ void main() {
       final session = client.watchSession('s1').listen(updates.add);
       addTearDown(catalog.cancel);
       addTearDown(session.cancel);
-      await expectLater(client.catalog(), throwsA(limited));
-      await expectLater(client.live('s1'), throwsA(limited));
-      await expectLater(replacement.connect(), throwsA(limited));
+      await expectLater(client.catalog(), throwsA(paused));
+      await expectLater(client.live('s1'), throwsA(paused));
+      await expectLater(replacement.connect(), throwsA(paused));
+      await expectLater(client.readRateDiagnostics(), throwsA(paused));
       expect(transport.requests, before);
       await _until(() => transport.requested.length == 2);
       expect(transport.requested.first - refusedAt, _atLeast(1000));
       await client.catalog();
+      await client.readRateDiagnostics();
       expect(transport.requests['catalog'], 2);
+      expect(transport.requests['access'], 2);
       expect(transport.requests['stream'], 2);
     },
   );
