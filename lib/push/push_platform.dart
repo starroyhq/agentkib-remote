@@ -68,12 +68,13 @@ class PushDeviceState {
   bool get granted => permission == 'granted';
 }
 
-/// A notification the person tapped: the computer by its relay device ID,
-/// and the session when the alert could be opened.
+/// A notification can target a paired computer and a session. The task center
+/// widget opens the inbox of the current selection.
 @immutable
 class PushOpen {
-  const PushOpen({required this.device, this.sessionId});
-  final String device;
+  const PushOpen({required String this.device, this.sessionId});
+  const PushOpen.inbox() : device = null, sessionId = null;
+  final String? device;
   final String? sessionId;
 }
 
@@ -199,6 +200,7 @@ class MethodChannelPushPlatform implements PushPlatform {
 
   static PushOpen? _open(Object? value) {
     if (value is! Map) return null;
+    if (value['inbox'] == true) return const PushOpen.inbox();
     final device = value['device'], session = value['sessionId'];
     if (device is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(device)) {
       return null;
