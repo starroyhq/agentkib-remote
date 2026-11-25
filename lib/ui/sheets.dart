@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'app_theme.dart';
+import 'duo_layout.dart';
 import 'editor_popup.dart';
 import 'tokens.dart';
 
@@ -21,10 +22,9 @@ Future<T?> showAppSheet<T>(
     assert(dismissible, 'Editor accessory sheets must be dismissible.');
     return showEditorPopup<T>(context, semanticLabel: title, builder: builder);
   }
-  return showLiquidGlassSheet<T>(
+  return showPaneAwareSheet<T>(
     context: context,
     semanticLabel: title,
-    fitContent: true,
     barrierDismissible: dismissible,
     enableDrag: dismissible,
     showDragHandle: dismissible,

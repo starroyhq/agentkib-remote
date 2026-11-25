@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'adaptive_layout.dart';
+import 'duo_layout.dart';
 import 'tokens.dart';
 
 /// Large inline title of a tab root. Every tab uses this so titles keep one
@@ -30,7 +31,9 @@ class AppLargeTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sidebar = showSidebar ? _sidebarHeaderAction(context) : null;
-    return Padding(
+    final rail = DuoRailScope.maybeOf(context);
+    final mergeIntoRail = showSidebar && rail != null && rail.active;
+    final header = Padding(
       padding: padding,
       child: ConstrainedBox(
         // The glass capsule is 48 high; reserve the same height without actions
@@ -55,10 +58,18 @@ class AppLargeTitle extends StatelessWidget {
                 ),
               ),
             ),
-            if (actions.isNotEmpty) LiquidGlassButtonGroup(actions: actions),
+            if (!mergeIntoRail && actions.isNotEmpty)
+              LiquidGlassButtonGroup(actions: actions),
           ],
         ),
       ),
+    );
+    if (!mergeIntoRail) return header;
+    return DuoRailContribution(
+      entry: DuoRailEntry(
+        actionsBuilder: actions.isEmpty ? null : (_) => actions,
+      ),
+      child: header,
     );
   }
 }
@@ -140,6 +151,12 @@ class AppPageHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final sidebar = _sidebarHeaderAction(context);
     final action = titleAction;
+    final rail = DuoRailScope.maybeOf(context);
+    final mergeIntoRail =
+        AppPageHeaderActions.of(context)?.showSidebar != false &&
+        rail != null &&
+        rail.active;
+    final textAlign = mergeIntoRail ? TextAlign.start : TextAlign.center;
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -150,14 +167,14 @@ class AppPageHeader extends StatelessWidget {
               title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
+              textAlign: textAlign,
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
         ),
-        if (action != null)
+        if (action != null && !mergeIntoRail)
           Icon(
             Icons.keyboard_arrow_down,
             size: 18,
@@ -167,6 +184,9 @@ class AppPageHeader extends StatelessWidget {
     );
     final titleContent = Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: mergeIntoRail
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
       children: [
         heading,
         if (detail != null) ...[
@@ -175,7 +195,7 @@ class AppPageHeader extends StatelessWidget {
             detail!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
+            textAlign: textAlign,
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -183,6 +203,86 @@ class AppPageHeader extends StatelessWidget {
         ],
       ],
     );
+    final titleWidget = action == null
+        ? titleContent
+        : Builder(
+            builder: (anchor) {
+              void open() => action.onTap(anchor);
+              return Semantics(
+                key: ValueKey(action.id),
+                identifier: action.id,
+                label: action.label,
+                value: detail == null ? title : '$title, $detail',
+                button: true,
+                onTap: open,
+                excludeSemantics: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  onTap: open,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Align(
+                      alignment: mergeIntoRail
+                          ? AlignmentDirectional.centerStart
+                          : Alignment.center,
+                      child: titleContent,
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+    if (mergeIntoRail) {
+      final backLabel = MaterialLocalizations.of(context).backButtonTooltip;
+      return DuoRailContribution(
+        entry: DuoRailEntry(
+          backAction: rail.showBack
+              ? LiquidGlassAction(
+                  id: 'page-back',
+                  label: backLabel,
+                  icon: Icons.arrow_back_ios_new,
+                  sfSymbol: 'chevron.left',
+                  onPressed: () => Navigator.maybePop(context),
+                )
+              : null,
+          actionsKey: actionsKey,
+          actionsBuilder: (anchor) {
+            final supplied = actions(anchor);
+            final items =
+                AppPageHeaderActions.of(anchor)?.adapt?.call(supplied) ??
+                supplied;
+            return [
+              ...items,
+              if (action != null)
+                LiquidGlassAction(
+                  id: '${action.id}-rail',
+                  label: action.label,
+                  icon: Icons.more_horiz,
+                  sfSymbol: 'ellipsis',
+                  onPressed: () => action.onTap(anchor),
+                ),
+            ];
+          },
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.gutter,
+            8,
+            AppSpace.gutter,
+            8,
+          ),
+          child: Row(
+            children: [
+              if (sidebar != null) ...[
+                LiquidGlassButtonGroup(actions: [sidebar]),
+                const SizedBox(width: 8),
+              ],
+              Expanded(child: titleWidget),
+            ],
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
@@ -199,32 +299,7 @@ class AppPageHeader extends StatelessWidget {
             onPressed: () => Navigator.maybePop(context),
           ),
           const SizedBox(width: 8),
-          Expanded(
-            child: action == null
-                ? titleContent
-                : Builder(
-                    builder: (anchor) {
-                      void open() => action.onTap(anchor);
-                      return Semantics(
-                        key: ValueKey(action.id),
-                        identifier: action.id,
-                        label: action.label,
-                        value: detail == null ? title : '$title, $detail',
-                        button: true,
-                        onTap: open,
-                        excludeSemantics: true,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          onTap: open,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            child: Center(child: titleContent),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
+          Expanded(child: titleWidget),
           const SizedBox(width: 8),
           Builder(
             builder: (anchor) {

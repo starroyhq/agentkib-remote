@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
+import 'duo_layout.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -57,8 +58,10 @@ Future<T?> showEditorPopup<T>(
       (focused == null ? null : EditorPopupAnchor.maybeOf(focused));
   final reduceMotion = reduceMotionOf(context);
   final dark = Theme.of(context).brightness == Brightness.dark;
+  final anchorPoint = DuoWindowLayout.of(context).modalPaneBounds?.center;
   return showGeneralDialog<T>(
     context: context,
+    anchorPoint: anchorPoint,
     requestFocus: false,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
@@ -289,16 +292,25 @@ class _EditorPopupState extends State<_EditorPopup>
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
+    final duo = DuoWindowLayout.of(context);
+    final railLeft = duo.hasVerticalBar && !duo.barOnRight
+        ? duo.railBounds!.width
+        : 0.0;
+    final railRight = duo.hasVerticalBar && duo.barOnRight
+        ? duo.railBounds!.width
+        : 0.0;
     final anchored = widget.anchorContext != null;
     return LayoutBuilder(
       builder: (context, constraints) {
+        final leftInset = math.max(media.padding.left, railLeft);
+        final rightInset = math.max(media.padding.right, railRight);
         final top = math.min(media.padding.top + 12, constraints.maxHeight / 2);
         final bounds = Rect.fromLTRB(
-          math.min(media.padding.left + 12, constraints.maxWidth / 2),
+          math.min(leftInset + 12, constraints.maxWidth / 2),
           top,
           math.max(
             constraints.maxWidth / 2,
-            constraints.maxWidth - media.padding.right - 12,
+            constraints.maxWidth - rightInset - 12,
           ),
           math.max(
             top,

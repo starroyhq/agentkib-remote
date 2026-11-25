@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'app_theme.dart';
+import 'duo_layout.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -116,7 +117,9 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
         ],
       ),
     );
-    return SafeArea(
+    final media = MediaQuery.of(context);
+    final pane = DuoWindowLayout.of(context).modalPaneBounds;
+    final toastBody = SafeArea(
       child: Align(
         alignment: Alignment.topCenter,
         child: Padding(
@@ -149,6 +152,14 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
             ),
           ),
         ),
+      ),
+    );
+    if (pane == null) return toastBody;
+    return Padding(
+      padding: paneInsets(media.size, pane),
+      child: MediaQuery(
+        data: paneMediaQuery(media, pane),
+        child: toastBody,
       ),
     );
   }

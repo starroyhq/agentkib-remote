@@ -3,6 +3,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/providers.dart';
 import '../core/strings.dart';
 import '../inbox/inbox_controller.dart';
 import '../ui/adaptive_layout.dart';
@@ -99,6 +100,8 @@ class AppSidebar extends ConsumerWidget {
       );
     }
 
+    final colors = AppColors.of(context);
+    final profile = ref.watch(accountProvider).profile;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -131,13 +134,31 @@ class AppSidebar extends ConsumerWidget {
           leading: const Icon(Icons.home_outlined),
           title: Text(strings.home),
           selected: location == '/inbox',
-          trailing: waiting > 0 ? Text('$waiting') : null,
+          trailing: waiting > 0 ? Badge.count(count: waiting) : null,
           onTap: () => go('/inbox'),
         ),
         Expanded(child: catalog),
         ListTile(
-          leading: const Icon(Icons.person_outline),
-          title: Text(strings.account),
+          leading: profile == null
+              ? const Icon(Icons.person_outline)
+              : CircleAvatar(
+                  radius: 14,
+                  backgroundColor: colors.running.main,
+                  foregroundColor: Colors.white,
+                  child: Text(
+                    profile.username.characters.first.toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+          title: Text(
+            profile?.username ?? strings.account,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(Icons.chevron_right, size: 18),
           selected: location == '/account',
           onTap: () => go('/account'),
         ),

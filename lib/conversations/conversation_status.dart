@@ -7,6 +7,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../core/strings.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
+import '../ui/duo_layout.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'composer_strings.dart';
@@ -131,7 +132,7 @@ Future<void> showContextUsage(
   BuildContext context,
   ConversationController controller,
   ContextUsageWatch usage,
-) => showLiquidGlassAlert<bool>(
+) => showPaneAwareAlert<bool>(
   context: context,
   title: Text(context.strings.contextUsage),
   semanticLabel: context.strings.contextUsage,

@@ -9,6 +9,7 @@ import '../account/computer_names.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/duo_layout.dart';
 import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
 import '../ui/status_tag.dart';
@@ -417,7 +418,7 @@ class _SubagentPanelState extends State<SubagentPanel> {
   late final watch = SubagentWatch(widget.parent);
 
   Future<void> _open(BuildContext anchor) async {
-    final id = await showLiquidGlassPopover<String>(
+    final id = await showPaneAwarePopover<String>(
       context: context,
       anchorContext: anchor,
       width: MediaQuery.sizeOf(context).width.clamp(200.0, 360.0) - 32,

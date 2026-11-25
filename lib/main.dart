@@ -32,6 +32,7 @@ import 'ui/adaptive_layout.dart';
 import 'ui/app_theme.dart';
 import 'ui/chrome.dart';
 import 'ui/common.dart';
+import 'ui/duo_layout.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -421,18 +422,20 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),
-      builder: (context, child) => LiquidGlassAppearance(
-        mode: preferences.theme,
-        child: LiquidGlassTheme(
-          data: LiquidGlassThemeData(
-            reduceTransparency: preferences.reduceTransparency,
-            reduceMotion:
-                preferences.reduceMotion ||
-                MediaQuery.disableAnimationsOf(context),
-          ),
-          child: AccountComputerNames(
-            account: ref.read(accountProvider),
-            child: child!,
+      builder: (context, child) => LiquidGlassWindowGeometryScope(
+        child: LiquidGlassAppearance(
+          mode: preferences.theme,
+          child: LiquidGlassTheme(
+            data: LiquidGlassThemeData(
+              reduceTransparency: preferences.reduceTransparency,
+              reduceMotion:
+                  preferences.reduceMotion ||
+                  MediaQuery.disableAnimationsOf(context),
+            ),
+            child: AccountComputerNames(
+              account: ref.read(accountProvider),
+              child: child!,
+            ),
           ),
         ),
       ),
@@ -448,6 +451,7 @@ class _AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = context.strings;
     final regular = usesSidebar(context);
+    final duo = DuoWindowLayout.of(context);
     final index = location.startsWith('/account')
         ? 2
         : location.startsWith('/sessions')
@@ -455,10 +459,50 @@ class _AppShell extends ConsumerWidget {
         : 0;
     // Approvals, questions and operations to verify on the current computer.
     final waiting = ref.watch(inboxProvider).count;
+    final tabItems = [
+      LiquidGlassTabItem(
+        label: s.home,
+        icon: Icons.home_outlined,
+        selectedIcon: Icons.home,
+        sfSymbol: 'house',
+        badge: waiting == 0 ? null : '$waiting',
+      ),
+      LiquidGlassTabItem(
+        label: s.sessions,
+        icon: Icons.chat_bubble_outline,
+        selectedIcon: Icons.chat_bubble,
+        sfSymbol: 'bubble.left.and.bubble.right',
+      ),
+      LiquidGlassTabItem(
+        label: s.account,
+        icon: Icons.person_outline,
+        selectedIcon: Icons.person,
+        sfSymbol: 'person.crop.circle',
+      ),
+    ];
+    void selectTab(int value) =>
+        context.go(['/inbox', '/sessions', '/account'][value]);
+    // Search covers the current computer; without one the search page
+    // says to choose a computer, so the button stays in place.
+    final searchAction = LiquidGlassAction(
+      id: 'tab-search',
+      label: s.search,
+      icon: Icons.search,
+      sfSymbol: 'magnifyingglass',
+      onPressed: () => context.push('/search'),
+    );
     return Scaffold(
       extendBody: true,
       body: AppSplitView(
         sidebar: AppSidebar(location: location),
+        verticalTabs: !regular && duo.hasVerticalBar
+            ? DuoVerticalTabs(
+                selectedIndex: index,
+                items: tabItems,
+                onSelected: selectTab,
+                searchAction: searchAction,
+              )
+            : null,
         child: SafeArea(
           bottom: false,
           child: Center(
@@ -471,42 +515,14 @@ class _AppShell extends ConsumerWidget {
           ),
         ),
       ),
-      bottomNavigationBar: regular || usesAndroidNavigationRail(context)
+      bottomNavigationBar:
+          regular || usesAndroidNavigationRail(context) || duo.hasVerticalBar
           ? null
           : LiquidGlassTabBar(
               selectedIndex: index,
-              onSelected: (value) =>
-                  context.go(['/inbox', '/sessions', '/account'][value]),
-              items: [
-                LiquidGlassTabItem(
-                  label: s.home,
-                  icon: Icons.home_outlined,
-                  selectedIcon: Icons.home,
-                  sfSymbol: 'house',
-                  badge: waiting == 0 ? null : '$waiting',
-                ),
-                LiquidGlassTabItem(
-                  label: s.sessions,
-                  icon: Icons.chat_bubble_outline,
-                  selectedIcon: Icons.chat_bubble,
-                  sfSymbol: 'bubble.left.and.bubble.right',
-                ),
-                LiquidGlassTabItem(
-                  label: s.account,
-                  icon: Icons.person_outline,
-                  selectedIcon: Icons.person,
-                  sfSymbol: 'person.crop.circle',
-                ),
-              ],
-              // Search covers the current computer; without one the search page
-              // says to choose a computer, so the button stays in place.
-              trailingAction: LiquidGlassAction(
-                id: 'tab-search',
-                label: s.search,
-                icon: Icons.search,
-                sfSymbol: 'magnifyingglass',
-                onPressed: () => context.push('/search'),
-              ),
+              onSelected: selectTab,
+              items: tabItems,
+              trailingAction: searchAction,
             ),
     );
   }
