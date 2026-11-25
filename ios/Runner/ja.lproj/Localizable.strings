@@ -2,3 +2,9 @@
 "AGENTKIB_PUSH_BODY" = "コンピューターの会話に対応が必要か、会話が終了しました";
 "AGENTKIB_ACTIVITY_TITLE" = "AgentKib";
 "AGENTKIB_ACTIVITY_BODY" = "コンピューターで会話が進行中です";
+"AGENTKIB_PUSH_ALLOW_ONCE" = "今回のみ許可";
+"AGENTKIB_PUSH_DENY" = "拒否";
+"AGENTKIB_PUSH_ALLOW_SESSION" = "この会話では許可";
+"AGENTKIB_PUSH_ALLOW_PERSISTENT" = "常に許可";
+"AGENTKIB_PUSH_DENY_SESSION" = "この会話では拒否";
+"AGENTKIB_PUSH_DENY_PERSISTENT" = "常に拒否";

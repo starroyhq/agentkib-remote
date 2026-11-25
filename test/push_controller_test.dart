@@ -27,6 +27,8 @@ class FakePlatform implements PushPlatform {
   final calls = <String>[];
   final events_ = StreamController<PushEvent>.broadcast();
   PushOpen? launchOpen;
+  final approvals = <PushApprovalAction>[];
+  final finished = <(String, bool)>[];
   String afterPrompt = 'granted';
 
   @override
@@ -65,27 +67,37 @@ class FakePlatform implements PushPlatform {
   }
 
   @override
+  Future<PushApprovalAction?> takeApproval() async =>
+      approvals.isEmpty ? null : approvals.removeAt(0);
+
+  @override
+  Future<void> finishApproval(String deliveryId, {required bool open}) async =>
+      finished.add((deliveryId, open));
+
+  @override
   Stream<PushEvent> get events => events_.stream;
 }
 
-Access _access({Object? push = const {'version': 1, 'subscribed': false}}) =>
-    Access.fromJson({
-      'status': 'approved',
-      'csrfToken': 'csrf',
-      'bootId': 'boot',
-      'protocolVersion': 2,
-      'experimentalEnabled': true,
-      'device': {'id': 'phone', 'name': 'Phone', 'send': true, 'approve': true},
-      'accountLogin': {
-        'required': true,
-        'proofVersion': 1,
-        'deviceId': _computer,
-        'challenge': 'c' * 43,
-        'bound': true,
-        'accountId': 'owner',
-      },
-      'push': ?push,
-    });
+Access _access({
+  Object? push = const {'version': 1, 'subscribed': false},
+  String pairing = 'phone',
+}) => Access.fromJson({
+  'status': 'approved',
+  'csrfToken': 'csrf',
+  'bootId': 'boot',
+  'protocolVersion': 2,
+  'experimentalEnabled': true,
+  'device': {'id': pairing, 'name': 'Phone', 'send': true, 'approve': true},
+  'accountLogin': {
+    'required': true,
+    'proofVersion': 1,
+    'deviceId': _computer,
+    'challenge': 'c' * 43,
+    'bound': true,
+    'accountId': 'owner',
+  },
+  'push': ?push,
+});
 
 class Harness {
   Harness({String? account = 'owner'}) : accountId = account {
@@ -104,6 +116,11 @@ class Harness {
         if (unregisterFailure != null) throw unregisterFailure!;
       },
       computer: () => connected,
+      approve: (action) async {
+        submitted.add(action);
+        if (approvalFailure != null) throw approvalFailure!;
+        return ControlResult.fromJson({'accepted': true});
+      },
       now: () => clock,
     );
   }
@@ -116,6 +133,9 @@ class Harness {
   int unregistered = 0;
   Object? registerFailure, unregisterFailure;
   final subscriptions = <String>[];
+  final approvalSubscriptions = <bool?>[];
+  final submitted = <PushApprovalAction>[];
+  ApiException? approvalFailure;
   DateTime clock = DateTime(2026, 11, 12, 10);
   PushComputer? connected;
 
@@ -131,8 +151,10 @@ class Harness {
           required String ref,
           required bool alerts,
           required bool liveActivity,
+          bool? approvalActions,
         }) async {
           subscriptions.add('subscribe $publicKey $ref $alerts $liveActivity');
+          approvalSubscriptions.add(approvalActions);
         },
     unsubscribe: () async => subscriptions.add('unsubscribe'),
   );
@@ -140,6 +162,93 @@ class Harness {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'only subscribes to approval actions when iOS and the host offer them',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      h.platform.state_ = const PushDeviceState(
+        permission: 'granted',
+        environment: 'production',
+        bundleId: 'ai.agentkib.remote',
+        publicKey: _key,
+        approvalActions: true,
+      );
+      h.connected = h.computer();
+      await h.controller.start();
+      expect(h.approvalSubscriptions, [null]);
+      h.connected = h.computer(
+        access: _access(
+          push: {'version': 1, 'subscribed': true, 'approvalActionsVersion': 1},
+        ),
+      );
+      await h.controller.sync();
+      expect(h.approvalSubscriptions, [null, true]);
+      h.connected = h.computer(
+        access: _access(
+          pairing: 'phone-2',
+          push: {
+            'version': 1,
+            'subscribed': false,
+            'approvalActionsVersion': 1,
+          },
+        ),
+      );
+      await h.controller.sync();
+      expect(h.approvalSubscriptions, [null, true, true]);
+      h.connected = h.computer(
+        access: _access(
+          pairing: 'phone-2',
+          push: {'version': 1, 'subscribed': true, 'approvalActionsVersion': 1},
+        ),
+      );
+      await h.preferences.update(pushAlerts: false);
+      await h.controller.sync();
+      expect(h.subscriptions.last, 'unsubscribe');
+    },
+  );
+
+  test(
+    'cold-start notification action handles success and receipt-only fallback',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      PushApprovalAction action(String deliveryId) =>
+          PushApprovalAction.tryParse({
+            'deliveryId': deliveryId,
+            'device': _computer,
+            'ref': _computer,
+            'sessionId': 'session',
+            'turnId': 'turn',
+            'approvalId': 17,
+            'interactionRuntimeBootId': 'runtime',
+            'expectedRevision': 1,
+            'requestId': '12345678-1234-8123-8123-123456789012',
+            'bootId': 'boot',
+            'interactionDecisionId': 'allow_once',
+            'pushActionToken': "a.${'b' * 43}",
+            'expiresAt': DateTime.now().millisecondsSinceEpoch + 60000,
+          })!;
+      final first = action('11111111-1111-4111-8111-111111111111');
+      h.platform.approvals.add(first);
+      await h.controller.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(h.submitted, [first]);
+      expect(h.platform.finished, [(first.deliveryId, false)]);
+
+      final next = action('22222222-2222-4222-8222-222222222222');
+      h.approvalFailure = const ApiException(
+        'duplicate_request',
+        controlOutcome: 'unknown',
+      );
+      h.platform.approvals.add(next);
+      h.platform.events_.add(const PushApprovalPending());
+      await Future<void>.delayed(Duration.zero);
+      expect(h.submitted, [first, next]);
+      expect(h.platform.finished.last, (next.deliveryId, true));
+    },
+  );
 
   test(
     "registers the phone's tokens once and subscribes on the connected computer",
@@ -345,7 +454,7 @@ void main() {
     () async {
       final h = Harness();
       await h.preferences.initialize();
-      final opened = <(String, String?)>[];
+      final opened = <(String?, String?)>[];
       h.controller.onOpen = (open) => opened.add((open.device, open.sessionId));
       h.platform.launchOpen = const PushOpen(
         device: _computer,

@@ -5,7 +5,83 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 
+class _ApprovalClient extends FakeHostClient {
+  _ApprovalClient(super.connection);
+
+  @override
+  Future<ControlResult> approvePushAction(
+    PushApprovalAction action, {
+    required String accountId,
+    bool Function()? isCurrent,
+  }) async {
+    expect(isCurrent?.call(), isTrue);
+    expect(accountId, 'owner');
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': action.requestId,
+    });
+  }
+}
+
 void main() {
+  test('cold notification waits for its restored pairing client', () async {
+    const deviceId = '0123456789abcdef0123456789abcdef';
+    const address = 'https://$deviceId.control.remote.agentkib.com';
+    const login = AccountLogin(
+      accountId: 'owner',
+      sessionId: '11111111-1111-4111-8111-111111111111',
+    );
+    final snapshot = Completer<String?>();
+    final secrets = MemorySecrets()
+      ..beforeRead = (key) async {
+        if (key == 'host.index.v1') {
+          return jsonEncode([
+            const SavedHost(
+              address: address,
+              name: 'QA',
+              login: login,
+            ).toJson(),
+          ]);
+        }
+        return key.startsWith('host.catalog.snapshot.')
+            ? snapshot.future
+            : null;
+      };
+    final repo = HostRepository(
+      secrets,
+      accountId: () => login.accountId,
+      accountLogin: () async => login,
+      clientFactory: (connection, _, _) => _ApprovalClient(connection),
+    );
+    addTearDown(repo.dispose);
+    await repo.initialize();
+    expect(repo.current?.address, address);
+    expect(repo.client, isNull);
+    final action = PushApprovalAction.tryParse({
+      'deliveryId': 'delivery',
+      'device': deviceId,
+      'ref': deviceId,
+      'sessionId': 'session',
+      'turnId': 'turn',
+      'approvalId': 17,
+      'interactionRuntimeBootId': 'runtime',
+      'expectedRevision': 1,
+      'requestId': '12345678-1234-8123-8123-123456789012',
+      'bootId': 'boot',
+      'interactionDecisionId': 'allow_once',
+      'pushActionToken': "a.${'b' * 43}",
+      'expiresAt': DateTime.now().millisecondsSinceEpoch + 60000,
+    })!;
+    final approved = repo.approvePushAction(
+      action,
+      owner: login.accountId,
+      isCurrent: () => true,
+    );
+    await Future<void>.delayed(Duration.zero);
+    snapshot.complete(null);
+    expect((await approved).requestId, action.requestId);
+  });
+
   test(
     'manual and QR connections reject query credentials and unsafe HTTP destinations',
     () {

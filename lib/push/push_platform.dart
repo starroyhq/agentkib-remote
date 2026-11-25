@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -14,6 +15,7 @@ class PushDeviceState {
     this.reportKey,
     this.alertToken,
     this.activityStartToken,
+    this.approvalActions = false,
     this.liveActivitiesSupported = false,
     this.liveActivitiesEnabled = false,
   });
@@ -37,6 +39,7 @@ class PushDeviceState {
       reportKey: text('reportKey'),
       alertToken: text('alertToken'),
       activityStartToken: text('activityStartToken'),
+      approvalActions: value['approvalActions'] == true,
       liveActivitiesSupported: value['liveActivitiesSupported'] == true,
       liveActivitiesEnabled: value['liveActivitiesEnabled'] == true,
     );
@@ -54,6 +57,7 @@ class PushDeviceState {
   final String? reportKey;
   final String? alertToken;
   final String? activityStartToken;
+  final bool approvalActions;
 
   /// Computers start Live Activities by push, which needs iOS 17.2.
   final bool liveActivitiesSupported;
@@ -64,12 +68,13 @@ class PushDeviceState {
   bool get granted => permission == 'granted';
 }
 
-/// A notification the person tapped: the computer by its relay device ID,
-/// and the session when the alert could be opened.
+/// A notification can target a paired computer and a session. The task center
+/// widget opens the inbox of the current selection.
 @immutable
 class PushOpen {
-  const PushOpen({required this.device, this.sessionId});
-  final String device;
+  const PushOpen({required String this.device, this.sessionId});
+  const PushOpen.inbox() : device = null, sessionId = null;
+  final String? device;
   final String? sessionId;
 }
 
@@ -85,6 +90,10 @@ class PushTokensChanged extends PushEvent {
 class PushOpened extends PushEvent {
   const PushOpened(this.open);
   final PushOpen open;
+}
+
+class PushApprovalPending extends PushEvent {
+  const PushApprovalPending();
 }
 
 abstract class PushPlatform {
@@ -108,6 +117,8 @@ abstract class PushPlatform {
 
   /// The notification that launched the app, once.
   Future<PushOpen?> takeOpen();
+  Future<PushApprovalAction?> takeApproval();
+  Future<void> finishApproval(String deliveryId, {required bool open});
   Stream<PushEvent> get events;
 }
 
@@ -159,6 +170,22 @@ class MethodChannelPushPlatform implements PushPlatform {
       : null;
 
   @override
+  Future<PushApprovalAction?> takeApproval() async => _available
+      ? PushApprovalAction.tryParse(
+          await _methods.invokeMethod<Object?>('takeApproval'),
+        )
+      : null;
+
+  @override
+  Future<void> finishApproval(String deliveryId, {required bool open}) async {
+    if (!_available) return;
+    await _methods.invokeMethod<void>('finishApproval', {
+      'deliveryId': deliveryId,
+      'open': open,
+    });
+  }
+
+  @override
   Stream<PushEvent> get events => _available
       ? _events.receiveBroadcastStream().map(_event).whereType<PushEvent>()
       : const Stream.empty();
@@ -166,12 +193,14 @@ class MethodChannelPushPlatform implements PushPlatform {
   static PushEvent? _event(Object? value) {
     if (value is! Map) return null;
     if (value['type'] == 'tokens') return const PushTokensChanged();
+    if (value['type'] == 'approvalPending') return const PushApprovalPending();
     final open = _open(value);
     return open == null ? null : PushOpened(open);
   }
 
   static PushOpen? _open(Object? value) {
     if (value is! Map) return null;
+    if (value['inbox'] == true) return const PushOpen.inbox();
     final device = value['device'], session = value['sessionId'];
     if (device is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(device)) {
       return null;

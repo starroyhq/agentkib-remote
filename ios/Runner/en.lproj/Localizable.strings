@@ -2,3 +2,9 @@
 "AGENTKIB_PUSH_BODY" = "A session on your computer needs you or has finished";
 "AGENTKIB_ACTIVITY_TITLE" = "AgentKib";
 "AGENTKIB_ACTIVITY_BODY" = "Sessions are running on your computer";
+"AGENTKIB_PUSH_ALLOW_ONCE" = "Allow Once";
+"AGENTKIB_PUSH_DENY" = "Deny";
+"AGENTKIB_PUSH_ALLOW_SESSION" = "Allow for This Session";
+"AGENTKIB_PUSH_ALLOW_PERSISTENT" = "Always Allow";
+"AGENTKIB_PUSH_DENY_SESSION" = "Deny for This Session";
+"AGENTKIB_PUSH_DENY_PERSISTENT" = "Always Deny";

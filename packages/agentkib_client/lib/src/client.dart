@@ -10,7 +10,9 @@ import 'package:uuid/uuid.dart';
 import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
+import 'notification_policy.dart';
 import 'pending_interactions.dart';
+import 'push_approval.dart';
 import 'rate_diagnostics.dart';
 import 'read_state.dart';
 import 'sse.dart';
@@ -200,6 +202,7 @@ class AgentKibClient {
   final CancellationToken _closedToken = CancellationToken();
   final Set<_SessionWatcher> _watchers = {};
   final Set<String> _controlFlights = {};
+  final Set<String> _pushApprovalFlights = {};
   final Set<String> _acceptedInteractions = {};
   final Map<(String, String), String> _pendingInteractionRequests = {};
   final Map<String, LiveState> _live = {};
@@ -1628,6 +1631,7 @@ class AgentKibClient {
     required String ref,
     required bool alerts,
     required bool liveActivity,
+    bool? approvalActions,
   }) async {
     if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(publicKey) ||
         !RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(ref)) {
@@ -1643,6 +1647,7 @@ class AgentKibClient {
         'ref': ref,
         'alerts': alerts,
         'liveActivity': liveActivity,
+        if (approvalActions == true) 'approvalActions': 1,
       },
       mutation: false,
     );
@@ -1651,6 +1656,57 @@ class AgentKibClient {
   /// Stops this computer's notifications to this phone.
   Future<void> unsubscribePush() async {
     await _object('push/unsubscribe', body: const {}, mutation: false);
+  }
+
+  bool get canReadNotificationPolicy =>
+      !_closed && _access?.approved == true && _access?.pushPolicyVersion == 1;
+
+  bool get canUpdateNotificationPolicy =>
+      canReadNotificationPolicy &&
+      !connection.isLan &&
+      supportsControl &&
+      _access!.experimentalEnabled &&
+      _access!.device?.accessMode == 'full' &&
+      _access!.device?.settings == true;
+
+  Future<NotificationPolicy> notificationPolicy() => _notificationPolicy();
+
+  Future<NotificationPolicy> updateNotificationPolicy(
+    NotificationPolicyPatch patch,
+  ) => _notificationPolicy(patch: patch.toJson());
+
+  Future<NotificationPolicy> _notificationPolicy({JsonMap? patch}) async {
+    _ensureOpen();
+    if (_access?.approved != true) {
+      throw const ApiException(
+        'access_ended',
+        statusCode: 401,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (!canReadNotificationPolicy) {
+      throw const ApiException(
+        'capability_unavailable',
+        statusCode: 404,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (patch != null && !canUpdateNotificationPolicy) {
+      throw const ApiException(
+        'permission_denied',
+        statusCode: 403,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    try {
+      final data = await _object('push/policy', body: patch);
+      return NotificationPolicy.fromJson(jsonObject(data['policy']));
+    } on FormatException {
+      throw ApiException(
+        'invalid_response',
+        controlOutcome: patch == null ? null : 'unknown',
+      );
+    }
   }
 
   Future<void> logout() async {
@@ -1824,12 +1880,14 @@ class AgentKibClient {
     bool hasBody,
     bool mutation, {
     bool verifiedHttpSend = false,
+    bool verifiedPushApproval = false,
   }) {
     _ensureOpen();
     if (_routed != null &&
         hasBody &&
         mutation &&
         !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
+        !verifiedPushApproval &&
         (!_foreground ||
             (_routeState == ConnectionRouteState.recovering &&
                 !verifiedHttpSend))) {
@@ -1868,6 +1926,7 @@ class AgentKibClient {
     CancellationToken? cancellation,
     int? accessRead,
     void Function()? checkHttpSend,
+    void Function()? checkPushApproval,
   }) async {
     final value = await _request(
       path,
@@ -1877,6 +1936,7 @@ class AgentKibClient {
       cancellation: cancellation,
       accessRead: accessRead,
       checkHttpSend: checkHttpSend,
+      checkPushApproval: checkPushApproval,
     );
     return value == null ? const {} : jsonObject(value);
   }
@@ -1890,6 +1950,7 @@ class AgentKibClient {
     int? accessRead,
     int responseLimit = _defaultResponseLimit,
     void Function()? checkHttpSend,
+    void Function()? checkPushApproval,
   }) async {
     await _restore();
     final writes = body != null && mutation;
@@ -1899,6 +1960,7 @@ class AgentKibClient {
       body != null,
       mutation,
       verifiedHttpSend: path == 'send' && checkHttpSend != null,
+      verifiedPushApproval: path == 'approve' && checkPushApproval != null,
     );
     final uri = connection.endpoint(path, query);
     final abort = CancellationToken();
@@ -1926,6 +1988,7 @@ class AgentKibClient {
           try {
             checkHttpSend?.call();
             _checkHostBackoff(writes: writes);
+            checkPushApproval?.call();
             final response = await _http.send(request);
             if (response.statusCode >= 100 && response.statusCode <= 599) {
               httpStatus = response.statusCode;
@@ -2414,6 +2477,8 @@ class AgentKibClient {
     String? agent,
     String? interactionMethod,
     void Function()? checkHttpSend,
+    void Function()? checkPushApproval,
+    String? fixedRequestId,
   }) async {
     final scope = _scope();
     final generation = _identityGeneration;
@@ -2429,7 +2494,8 @@ class AgentKibClient {
         : jsonEncode([
             scope,
             body['bootId'],
-            _live[sessionId]?.json['runtimeBootId'],
+            body['interactionRuntimeBootId'] ??
+                _live[sessionId]?.json['runtimeBootId'],
             sessionId,
             body['turnId'],
             kind,
@@ -2451,7 +2517,7 @@ class AgentKibClient {
         controlOutcome: 'not-dispatched',
       );
     }
-    final id = _requestId();
+    final id = fixedRequestId ?? _requestId();
     var remembered = false;
     try {
       try {
@@ -2499,7 +2565,9 @@ class AgentKibClient {
       if (_closed ||
           generation != _identityGeneration ||
           _access?.approved != true ||
-          (checkHttpSend == null && !_routeReadyForControl(sessionId))) {
+          (checkHttpSend == null &&
+              checkPushApproval == null &&
+              !_routeReadyForControl(sessionId))) {
         throw const ApiException(
           'control_not_ready',
           controlOutcome: 'not-dispatched',
@@ -2509,6 +2577,7 @@ class AgentKibClient {
         path,
         body: {...body, 'requestId': id},
         checkHttpSend: checkHttpSend,
+        checkPushApproval: checkPushApproval,
       );
       _settleInteraction(scope, id, data['accepted'] == true);
       await _forget(scope, id);
@@ -2714,6 +2783,153 @@ class AgentKibClient {
       ...context.toJson(),
       'turnId': context.turnId,
     });
+  }
+
+  /// Submits a lock-screen decision bound by the host to this relay and
+  /// pairing. Each delivery first checks the original receipt, including
+  /// after expiry. An already pending request never goes through POST again.
+  Future<ControlResult> approvePushAction(
+    PushApprovalAction action, {
+    required String accountId,
+    bool Function()? isCurrent,
+  }) async {
+    final id = action.requestId;
+    ApiException refusal(String code, [int? status]) => ApiException(
+      code,
+      statusCode: status,
+      controlOutcome: 'not-dispatched',
+      requestId: id,
+    );
+    ApiException unresolved() => ApiException(
+      'control_outcome_unconfirmed',
+      controlOutcome: 'unknown',
+      requestId: id,
+    );
+    void checkCurrent() {
+      if (_closed || isCurrent?.call() == false) {
+        throw refusal('control_not_ready');
+      }
+    }
+
+    checkCurrent();
+    if (!connection.isOfficialRelay ||
+        connection.baseUri.host.split('.').first != action.device ||
+        accountId.isEmpty) {
+      throw refusal('push_action_unavailable', 403);
+    }
+    if (!_pushApprovalFlights.add(id)) throw unresolved();
+    try {
+      final previousDevice = _access?.device?.id;
+      try {
+        // A notification can be acted on while the app's SSE is paused.
+        // Always obtain a fresh grant before reading a receipt or mutating.
+        await _readAccess();
+      } on ApiException catch (error) {
+        throw refusal(error.code, error.statusCode);
+      } on FormatException {
+        throw refusal('invalid_response');
+      }
+      final device = _access?.device?.id;
+      final generation = _identityGeneration;
+      final route = _routeEpoch;
+      void checkGrant() {
+        checkCurrent();
+        final access = _access;
+        final pairing = access?.device;
+        final login = access?.accountLogin;
+        if (generation != _identityGeneration ||
+            route != _routeEpoch ||
+            access?.approved != true ||
+            pairing == null ||
+            pairing.id.isEmpty ||
+            pairing.id != device ||
+            (previousDevice != null && previousDevice != device) ||
+            login?.bound != true ||
+            login?.accountId != accountId ||
+            login?.deviceId != action.device) {
+          throw refusal('push_action_unavailable', 403);
+        }
+        if (!pairing.approve) throw refusal('permission_denied', 403);
+        if (access?.experimentalEnabled != true ||
+            access?.protocolVersion != 2 ||
+            access?.push?.approvalActionsVersion != 1 ||
+            access?.push?.subscribed != true ||
+            access?.push?.alerts != true) {
+          throw refusal('push_action_unavailable', 403);
+        }
+      }
+
+      checkGrant();
+      final scope = _scope();
+      final bool pending;
+      try {
+        pending = (await _pendingStore.read(
+          scope,
+        )).any((entry) => entry.requestId == id);
+      } catch (_) {
+        throw refusal('pending_storage_unavailable');
+      }
+      checkGrant();
+      final ControlReceipt previous;
+      try {
+        previous = await receipt(id);
+        if (previous.requestId != id || previous.json['found'] is! bool) {
+          throw refusal('invalid_response');
+        }
+      } on ApiException catch (error) {
+        if (pending) throw unresolved();
+        throw refusal(error.code, error.statusCode);
+      } on FormatException {
+        if (pending) throw unresolved();
+        throw refusal('invalid_response');
+      }
+      checkGrant();
+      if (previous.found) {
+        if (!previous.isLegacyPrepared &&
+            (previous.json['recovery'] != null ||
+                previous.operation != 'approve' ||
+                previous.sessionId != action.sessionId ||
+                (previous.turnId != null && previous.turnId != action.turnId) ||
+                (previous.runtimeBootId != null &&
+                    previous.runtimeBootId != action.runtimeBootId))) {
+          throw unresolved();
+        }
+        if (previous.status == 'accepted' ||
+            previous.status == 'not-dispatched') {
+          final accepted = previous.status == 'accepted';
+          _settleInteraction(scope, id, accepted);
+          if (pending) await _forget(scope, id);
+          checkGrant();
+          return ControlResult.fromJson({
+            'accepted': accepted,
+            'reconciled': true,
+            'requestId': id,
+            'sessionId': action.sessionId,
+          });
+        }
+        throw unresolved();
+      }
+      if (pending) throw unresolved();
+
+      void checkDispatch() {
+        checkGrant();
+        if (_access?.bootId != action.bootId ||
+            !_now().isBefore(action.expiresAt)) {
+          throw refusal('interaction_expired', 409);
+        }
+      }
+
+      checkDispatch();
+      return await _control(
+        'approve',
+        'approve',
+        action.approvalBody(),
+        checkPushApproval: checkDispatch,
+        fixedRequestId: id,
+      );
+    } finally {
+      _pushApprovalFlights.remove(id);
+    }
   }
 
   Future<ControlResult> approve(

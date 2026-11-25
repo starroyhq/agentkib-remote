@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +23,7 @@ import '../ui/computer_row.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
 import '../ui/popover_menu.dart';
-import '../push/push_settings.dart';
+import '../push/notification_policy_screen.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/toast.dart';
@@ -400,8 +399,16 @@ class SettingsScreen extends ConsumerWidget {
             header: s.preferences,
             separatorIndent: SettingsRow.textInset,
             children: [
-              if (defaultTargetPlatform == TargetPlatform.iOS)
-                const PushAlertsRow(),
+              SettingsRow(
+                key: const ValueKey('notification-settings'),
+                icon: Icons.notifications_outlined,
+                label: s.pushAlerts,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const NotificationPolicyScreen(),
+                  ),
+                ),
+              ),
               _AppearanceRow(
                 value: preferences.theme,
                 onChanged: (value) => preferences.update(theme: value),
@@ -431,8 +438,6 @@ class SettingsScreen extends ConsumerWidget {
                 onChanged: (value) =>
                     preferences.update(sendWhileRunning: value),
               ),
-              if (defaultTargetPlatform == TargetPlatform.iOS)
-                const PushLiveActivityRow(),
               SettingsRow.toggle(
                 icon: Icons.blur_off,
                 label: s.opaque,
