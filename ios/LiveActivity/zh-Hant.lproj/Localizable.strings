@@ -1,5 +1,5 @@
-"ACTIVITY_RUNNING_COUNT" = "%d 個進行中";
-"ACTIVITY_WAITING_COUNT" = "%d 個需要你處理";
+"ACTIVITY_RUNNING_COUNT" = "%lld 個進行中";
+"ACTIVITY_WAITING_COUNT" = "%lld 個需要你處理";
 "ACTIVITY_RUNNING" = "進行中";
 "ACTIVITY_NEED_APPROVAL" = "等待審批";
 "ACTIVITY_NEED_QUESTION" = "等待回答";
@@ -7,4 +7,6 @@
 "ACTIVITY_NEEDS_YOU" = "需要你處理";
 "ACTIVITY_DONE" = "全部結束";
 "ACTIVITY_STALE" = "可能不是最新狀態";
-"ACTIVITY_COMPUTER" = "電腦";
+"ACTIVITY_IDLE" = "沒有進行中的對話";
+"WIDGET_INBOX_TITLE" = "待處理";
+"WIDGET_INBOX_DESCRIPTION" = "打開 AgentKib 待處理頁面。";

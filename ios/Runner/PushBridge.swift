@@ -189,6 +189,16 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     }
   }
 
+  /// WidgetKit opens the same inbox without a host or a session identifier.
+  func openWidgetInbox() {
+    let open: [String: Any] = ["type": "open", "inbox": true]
+    if let events {
+      events(open)
+    } else {
+      pendingOpen = open
+    }
+  }
+
   /// The APNs gateway the device token belongs to: the signing profile's `aps-environment`.
   /// App Store and TestFlight builds carry no profile and use production.
   private static let environment: String = {

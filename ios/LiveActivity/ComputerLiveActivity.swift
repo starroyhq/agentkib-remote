@@ -4,174 +4,310 @@ import WidgetKit
 
 @main
 struct AgentKibLiveActivities: WidgetBundle {
-  var body: some Widget { ComputerLiveActivity() }
+  var body: some Widget {
+    ComputerLiveActivity()
+    AgentKibInboxWidget()
+  }
 }
 
-/// What a computer's sessions are doing, on the Lock Screen and in the Dynamic Island. With one
-/// session working it shows the session's title; with more, only how many run and wait.
 struct ComputerLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: ComputerActivityAttributes.self) { context in
-      LockScreenView(
-        computer: context.attributes.computerName, state: context.state, stale: context.isStale)
+      let activity = ActivitySummary(state: context.state, stale: context.isStale)
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          Label("AgentKib", systemImage: "terminal")
+            .font(.subheadline.weight(.semibold))
+          Spacer(minLength: 8)
+          Elapsed(activity: activity)
+            .font(.subheadline.weight(.semibold))
+        }
+        SessionActivityRows(activity: activity)
+      }
+      .padding(16)
     } dynamicIsland: { context in
-      let state = context.state
+      let activity = ActivitySummary(state: context.state, stale: context.isStale)
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          Label {
-            Text(computerName(context.attributes.computerName)).lineLimit(1)
-          } icon: {
-            StatusSymbol(state: state)
-          }
-          .font(.subheadline.weight(.semibold))
+          Label("AgentKib", systemImage: "terminal")
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          Elapsed(state: state).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+          Elapsed(activity: activity)
+            .font(.subheadline.weight(.semibold))
         }
         DynamicIslandExpandedRegion(.bottom) {
-          Summary(state: state, stale: context.isStale)
+          SessionActivityRows(activity: activity)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
       } compactLeading: {
-        StatusSymbol(state: state)
+        ActivityMark(activity: activity, ring: false)
       } compactTrailing: {
-        CompactValue(state: state)
+        CompactValue(activity: activity)
       } minimal: {
-        StatusSymbol(state: state)
+        ActivityMark(activity: activity, ring: true)
       }
-      .keylineTint(state.waiting > 0 ? Color.orange : nil)
+      .keylineTint(activity.tint)
     }
   }
 }
 
-private struct LockScreenView: View {
-  let computer: String
-  let state: ComputerActivityAttributes.ContentState
+/// Only the public part of the push is used by the Lock Screen and the Dynamic Island.
+private struct ActivitySummary {
+  typealias State = ComputerActivityAttributes.ContentState
+
+  let state: State
   let stale: Bool
+
+  var isEnded: Bool { state.endedAt != nil }
+  var isStale: Bool { stale && !isEnded }
+  var isWaiting: Bool { state.waiting > 0 && !isEnded && !isStale }
+
+  var tint: Color {
+    if isEnded { return .green }
+    if isStale { return .secondary }
+    if isWaiting { return .orange }
+    return state.running > 0 ? .blue : .secondary
+  }
+
+  var symbol: String {
+    if isEnded { return "checkmark" }
+    if isStale { return "clock.arrow.circlepath" }
+    if isWaiting { return "exclamationmark" }
+    return state.running > 0 ? "arrow.clockwise" : "terminal"
+  }
+
+  var waitingCategory: String? {
+    guard state.waiting == 1 else { return nil }
+    switch state.need {
+    case .approval: return text("ACTIVITY_NEED_APPROVAL")
+    case .question: return text("ACTIVITY_NEED_QUESTION")
+    case .verify: return text("ACTIVITY_NEED_VERIFY")
+    case nil: return nil
+    }
+  }
+}
+
+private struct SessionActivityRows: View {
+  let activity: ActivitySummary
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Label(computerName(computer), systemImage: "desktopcomputer")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-        Spacer()
-        Elapsed(state: state).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-      }
-      HStack(alignment: .center, spacing: 12) {
-        StatusSymbol(state: state).font(.title2)
-        Summary(state: state, stale: stale)
-        Spacer(minLength: 0)
+      if activity.isEnded {
+        row(text("ACTIVITY_DONE"), image: "checkmark.circle.fill", tint: .green)
+      } else {
+        if activity.state.running > 0 {
+          row(
+            count("ACTIVITY_RUNNING_COUNT", activity.state.running),
+            image: "arrow.clockwise.circle.fill",
+            tint: activity.isStale ? .secondary : .blue)
+        }
+        if activity.state.waiting > 0 {
+          row(
+            count("ACTIVITY_WAITING_COUNT", activity.state.waiting),
+            image: "exclamationmark.circle.fill",
+            tint: activity.isStale ? .secondary : .orange,
+            detail: activity.waitingCategory)
+        }
+        if activity.isStale {
+          Label(text("ACTIVITY_STALE"), systemImage: "clock.arrow.circlepath")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        } else if activity.state.running == 0 && activity.state.waiting == 0 {
+          row(text("ACTIVITY_IDLE"), image: "terminal", tint: .secondary)
+        }
       }
     }
-    .padding(16)
+  }
+
+  private func row(_ title: String, image: String, tint: Color, detail: String? = nil) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Image(systemName: image)
+        .foregroundStyle(tint)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.subheadline.weight(.semibold))
+          .monospacedDigit()
+        if let detail {
+          Text(detail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+    .accessibilityElement(children: .combine)
   }
 }
 
-/// The headline (the session's title, or the counts) and what it waits for.
-private struct Summary: View {
-  let state: ComputerActivityAttributes.ContentState
-  let stale: Bool
+private struct ActivityMark: View {
+  let activity: ActivitySummary
+  let ring: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(headline).font(.headline).lineLimit(2)
-      if let detail {
-        Text(detail).font(.subheadline).foregroundStyle(
-          state.waiting > 0 && state.endedAt == nil ? .orange : .secondary
-        )
-        .lineLimit(1)
+    Image(systemName: activity.symbol)
+      .font(.system(size: 13, weight: .bold))
+      .foregroundStyle(activity.tint)
+      .frame(width: 22, height: 22)
+      .overlay {
+        if ring { Circle().strokeBorder(activity.tint, lineWidth: 1.5) }
       }
-      if stale && state.endedAt == nil {
-        Text(text("ACTIVITY_STALE")).font(.caption).foregroundStyle(.secondary)
-      }
-    }
+      .accessibilityLabel(Text(markLabel))
   }
 
-  private var headline: String {
-    if state.endedAt != nil { return text("ACTIVITY_DONE") }
-    if let title = state.title, !title.isEmpty { return title }
-    return counts ?? text("ACTIVITY_RUNNING")
-  }
-
-  private var detail: String? {
-    if state.endedAt != nil { return nil }
-    // One session: its title is the headline, so say what it waits for or that it runs.
-    if let title = state.title, !title.isEmpty {
-      return state.waiting > 0 ? need : text("ACTIVITY_RUNNING")
-    }
-    return state.waiting == 1 && state.running == 0 ? need : nil
-  }
-
-  private var counts: String? {
-    let parts = [
-      state.running > 0 ? String(format: text("ACTIVITY_RUNNING_COUNT"), state.running) : nil,
-      state.waiting > 0 ? String(format: text("ACTIVITY_WAITING_COUNT"), state.waiting) : nil,
-    ].compactMap { $0 }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
-  }
-
-  private var need: String {
-    switch state.need {
-    case "approval": return text("ACTIVITY_NEED_APPROVAL")
-    case "question": return text("ACTIVITY_NEED_QUESTION")
-    case "verify": return text("ACTIVITY_NEED_VERIFY")
-    default: return text("ACTIVITY_NEEDS_YOU")
-    }
+  private var markLabel: String {
+    if activity.isEnded { return text("ACTIVITY_DONE") }
+    if activity.isStale { return text("ACTIVITY_STALE") }
+    if activity.isWaiting { return activity.waitingCategory ?? text("ACTIVITY_NEEDS_YOU") }
+    return text(activity.state.running > 0 ? "ACTIVITY_RUNNING" : "ACTIVITY_IDLE")
   }
 }
 
-private struct StatusSymbol: View {
-  let state: ComputerActivityAttributes.ContentState
-
-  var body: some View {
-    if state.endedAt != nil {
-      Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-    } else if state.waiting > 0 {
-      Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-    } else {
-      Image(systemName: "desktopcomputer")
-    }
-  }
-}
-
-/// How many wait for the person, or how long the work has run.
 private struct CompactValue: View {
-  let state: ComputerActivityAttributes.ContentState
+  let activity: ActivitySummary
 
   var body: some View {
-    if state.endedAt == nil && state.waiting > 0 {
-      Text("\(state.waiting)").foregroundStyle(.orange).monospacedDigit()
+    if activity.isWaiting {
+      Text(activity.state.waiting, format: .number)
+        .monospacedDigit()
+        .foregroundStyle(activity.tint)
+        .accessibilityLabel(Text(count("ACTIVITY_WAITING_COUNT", activity.state.waiting)))
     } else {
-      Elapsed(state: state).monospacedDigit().frame(maxWidth: 52)
+      Elapsed(activity: activity)
+        .frame(maxWidth: 56)
     }
   }
 }
 
-/// A running clock while the work goes on; its total once it ended.
 private struct Elapsed: View {
-  let state: ComputerActivityAttributes.ContentState
+  let activity: ActivitySummary
 
   var body: some View {
-    let start = Date(timeIntervalSince1970: state.startedAt)
-    if let endedAt = state.endedAt {
-      Text(duration(from: start, to: Date(timeIntervalSince1970: endedAt)))
-    } else {
-      Text(start, style: .timer).multilineTextAlignment(.trailing)
+    if !activity.isStale, activity.state.startedAt > 0 {
+      let start = Date(timeIntervalSince1970: activity.state.startedAt)
+      if let endedAt = activity.state.endedAt, endedAt >= activity.state.startedAt {
+        Text(duration(endedAt - activity.state.startedAt))
+          .monospacedDigit()
+          .foregroundStyle(activity.tint)
+      } else if !activity.isEnded, start <= Date.now {
+        Text(start, style: .timer)
+          .monospacedDigit()
+          .foregroundStyle(activity.tint)
+          .multilineTextAlignment(.trailing)
+      }
     }
   }
 
-  private func duration(from start: Date, to end: Date) -> String {
+  private func duration(_ seconds: TimeInterval) -> String {
     let formatter = DateComponentsFormatter()
     formatter.unitsStyle = .abbreviated
-    formatter.allowedUnits = end.timeIntervalSince(start) >= 3600 ? [.hour, .minute] : [.minute, .second]
-    return formatter.string(from: max(0, end.timeIntervalSince(start))) ?? ""
+    formatter.allowedUnits = seconds >= 3600 ? [.hour, .minute] : [.minute, .second]
+    return formatter.string(from: seconds) ?? ""
   }
 }
 
-private func computerName(_ name: String) -> String {
-  name.isEmpty ? text("ACTIVITY_COMPUTER") : name
+/// The extension has no shared snapshot. Tapping this entry opens AgentKib via WidgetKit.
+struct AgentKibInboxWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: AgentKibWidget.inboxKind, provider: InboxTimeline()) { _ in
+      InboxWidgetView()
+    }
+    .configurationDisplayName(text("WIDGET_INBOX_TITLE"))
+    .description(text("WIDGET_INBOX_DESCRIPTION"))
+    .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
+  }
+}
+
+private struct InboxTimeline: TimelineProvider {
+  struct Entry: TimelineEntry { let date: Date }
+
+  func placeholder(in context: Context) -> Entry { Entry(date: .now) }
+
+  func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
+    completion(placeholder(in: context))
+  }
+
+  func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+    completion(Timeline(entries: [placeholder(in: context)], policy: .never))
+  }
+}
+
+private struct InboxWidgetView: View {
+  @Environment(\.widgetFamily) private var family
+
+  var body: some View {
+    if family == .accessoryCircular {
+      ZStack {
+        AccessoryWidgetBackground()
+        Image(systemName: "tray.fill")
+          .font(.title3.weight(.semibold))
+          .widgetAccentable()
+      }
+      .accessibilityLabel(Text(text("WIDGET_INBOX_TITLE")))
+      .widgetBackground(.clear)
+    } else {
+      homeContent
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .widgetBackground(Color(uiColor: .secondarySystemBackground))
+    }
+  }
+
+  @ViewBuilder private var homeContent: some View {
+    if family == .systemMedium {
+      HStack(spacing: 12) {
+        icon
+        title
+        Spacer(minLength: 0)
+        arrow
+      }
+    } else {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          icon
+          Spacer(minLength: 0)
+          arrow
+        }
+        Spacer(minLength: 0)
+        title
+      }
+    }
+  }
+
+  private var icon: some View {
+    Image(systemName: "tray.fill")
+      .font(.title2.weight(.semibold))
+      .foregroundStyle(.blue)
+      .widgetAccentable()
+      .accessibilityHidden(true)
+  }
+
+  private var title: some View {
+    Text(text("WIDGET_INBOX_TITLE"))
+      .font(.headline)
+      .lineLimit(2)
+  }
+
+  private var arrow: some View {
+    Image(systemName: "arrow.up.right")
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .accessibilityHidden(true)
+  }
+}
+
+private extension View {
+  @ViewBuilder func widgetBackground(_ color: Color) -> some View {
+    if #available(iOSApplicationExtension 17.0, *) {
+      self.containerBackground(color, for: .widget)
+    } else {
+      self.background(color)
+    }
+  }
+}
+
+private func count(_ key: String, _ value: Int) -> String {
+  String.localizedStringWithFormat(text(key), value)
 }
 
 private func text(_ key: String) -> String {
