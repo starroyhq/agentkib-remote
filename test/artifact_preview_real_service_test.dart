@@ -142,8 +142,12 @@ void main() {
         directStats,
       );
       await command({'operation': 'route', 'direct': false});
+      final fallback = client.routeChanges.firstWhere(
+        (state) => state == ConnectionRouteState.public,
+      );
       await client.networkChanged();
-      expect(client.routeState, ConnectionRouteState.public);
+      expect(client.routeState, ConnectionRouteState.lan);
+      await fallback.timeout(const Duration(seconds: 5));
       expect(bridge.documentUrl, stableUrl);
       final stylesheet = await browser.get(stableUrl.resolve('style.css'));
       expect(stylesheet.statusCode, 200);

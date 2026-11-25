@@ -38,10 +38,12 @@ class RouteFixture extends http.BaseClient {
   RouteFixture(this.accessValue);
   JsonMap accessValue;
   bool closed = false,
+      loseAccess = false,
       loseSend = false,
       loseCatalog = false,
       receiptAccepted = false;
-  Completer<void>? accessBarrier, sendBarrier;
+  int streamStatus = 200;
+  Completer<void>? accessBarrier, sendBarrier, streamHeaders;
   final requests = <http.BaseRequest>[];
   final streams = <StreamController<List<int>>>[];
   final cancelledStreams = <int>[];
@@ -51,6 +53,12 @@ class RouteFixture extends http.BaseClient {
     requests.add(request);
     final path = endpoint(request);
     if (path == 'stream') {
+      if (streamStatus != 200) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"error":"stream_limit"}')),
+          streamStatus,
+        );
+      }
       final index = streams.length;
       final stream = StreamController<List<int>>(
         onCancel: () => cancelledStreams.add(index),
@@ -63,6 +71,7 @@ class RouteFixture extends http.BaseClient {
           }),
         );
       }
+      await streamHeaders?.future;
       return http.StreamedResponse(
         stream.stream,
         200,
@@ -73,6 +82,9 @@ class RouteFixture extends http.BaseClient {
     if (path == 'access' && accessBarrier != null) {
       await Future.any([accessBarrier!.future, closedSignal.future]);
       if (closed) throw http.ClientException('closed');
+    }
+    if (path == 'access' && loseAccess) {
+      throw http.ClientException('synthetic probe loss');
     }
     if (path == 'send') {
       await sendBarrier?.future;
@@ -264,7 +276,7 @@ void main() {
             if (!started.isCompleted) started.complete();
           },
         );
-        var previewPools = 0, failures = 0;
+        var previewPools = 0, failures = 0, previewFailures = 0;
         var failCurrent = false;
         final owner = RoutedHostHttpClient(
           controlOrigin: control,
@@ -293,6 +305,7 @@ void main() {
             });
           },
           onFailure: (_) => failures++,
+          onPreviewFailure: () => previewFailures++,
         )..previewOrigin = preview;
         addTearDown(owner.close);
         final route = DirectConnectionCandidate.fromJson(candidate());
@@ -319,7 +332,7 @@ void main() {
         }
         await outcome;
         expect(
-          failures,
+          previewFailures,
           0,
           reason: 'same candidate has a different route generation',
         );
@@ -329,10 +342,11 @@ void main() {
           throwsA(isA<http.ClientException>()),
         );
         expect(
-          failures,
+          previewFailures,
           1,
           reason: 'current preview pool still reports physical failures',
         );
+        expect(failures, 0, reason: 'preview failure stays a path hint');
       },
     );
   }
@@ -422,11 +436,12 @@ void main() {
   );
 
   test(
-    'SSE route handover freezes cursor and gates controls until matching ready',
+    'SSE route handover keeps the old stream until the replacement is ready',
     () async {
       final public = RouteFixture(accessWithDirect());
       final lan = RouteFixture(accessWithDirect())
-        ..accessBarrier = Completer<void>();
+        ..accessBarrier = Completer<void>()
+        ..streamHeaders = Completer<void>();
       final client = AgentKibClient(
         connection: HostConnection.https(control),
         httpClient: public,
@@ -448,7 +463,10 @@ void main() {
       await until(() => updates.isNotEmpty && updates.last.state.ready);
       lan.accessBarrier!.complete();
       await until(() => lan.streams.isNotEmpty);
-      expect(public.cancelledStreams, [0]);
+      expect(client.routeState, ConnectionRouteState.public);
+      expect(public.cancelledStreams, isEmpty);
+      expect(updates.last.state.ready, true);
+      lan.streamHeaders!.complete();
       expect(
         lan.requests.last.url.queryParameters['afterCursor'],
         baseline.cursor,
@@ -458,27 +476,23 @@ void main() {
         access,
         LiveState.fromJson(fixture('live')),
       );
-      expect(
-        () => client.send(context, text: 'too early'),
-        throwsA(apiError('control_not_ready', outcome: 'not-dispatched')),
-      );
-      await expectLater(
-        client.uploadAttachment(
-          's1',
-          name: 'synthetic.txt',
-          mime: 'text/plain',
-          bytes: [1],
-        ),
-        throwsA(apiError('control_not_ready', outcome: 'not-dispatched')),
-      );
       lan.streams.single.add(event('session-ready', {'cursor': 'wrong'}));
-      await until(() => updates.last.event.type == 'session-ready');
-      expect(updates.last.state.ready, false);
+      await Future<void>.delayed(Duration.zero);
+      expect(client.routeState, ConnectionRouteState.public);
+      expect(public.cancelledStreams, isEmpty);
+      expect(updates.last.state.ready, true);
+      expect(
+        (await client.send(context, text: 'while verifying')).accepted,
+        true,
+      );
       lan.streams.single.add(
         event('session-ready', {'cursor': baseline.cursor}),
       );
+      await until(() => public.cancelledStreams.isNotEmpty);
+      expect(public.cancelledStreams, [0]);
       await until(() => updates.last.state.ready);
       expect((await client.send(context, text: 'ready')).accepted, true);
+      expect(lan.streams, hasLength(1), reason: 'reuses the prepared stream');
     },
   );
 
@@ -489,12 +503,14 @@ void main() {
       final access = accessWithDirect(candidates: values);
       final probes = <RouteFixture>[];
       var maximum = 0;
+      var now = DateTime.utc(2026, 1, 1);
       final client = AgentKibClient(
         connection: HostConnection.https(control),
         httpClient: RouteFixture(access),
         enableDirectConnections: true,
         directProbeTimeout: const Duration(milliseconds: 20),
         directRefreshInterval: const Duration(milliseconds: 100),
+        now: () => now,
         publicHttpClientFactory: () => RouteFixture(access),
         directHttpClientFactory: (_, _) {
           final probe = RouteFixture(access)..accessBarrier = Completer<void>();
@@ -514,6 +530,7 @@ void main() {
         hasLength(4),
         reason: 'cooldown is not reset by periodic reads',
       );
+      now = now.add(const Duration(seconds: 30));
       final changed = client.networkChanged();
       await until(() => probes.length > 4);
       client.setForeground(false);
@@ -546,7 +563,7 @@ void main() {
 
   for (final mismatch in ['authorization', 'boot', 'device', 'protocol']) {
     test(
-      'rejected $mismatch probe cools down until expiry or network change',
+      'rejected $mismatch probe stays in cooldown across network hints',
       () async {
         final access = accessWithDirect();
         final rejected = {
@@ -595,6 +612,13 @@ void main() {
         await until(() => probes.length == 2 && probes.last.closed);
         expect(client.routeState, ConnectionRouteState.public);
 
+        await client.networkChanged();
+        expect(
+          probes,
+          hasLength(2),
+          reason: 'path hints do not bypass cooldown',
+        );
+        now = now.add(const Duration(seconds: 30));
         await client.networkChanged();
         await until(() => probes.length == 3 && probes.last.closed);
         expect(client.routeState, ConnectionRouteState.public);
@@ -707,6 +731,129 @@ void main() {
       lan.sendBarrier!.complete();
       expect((await operation).accepted, true);
       expect(lan.requests.where((r) => r.method == 'POST'), hasLength(1));
+    },
+  );
+
+  test('one failed network probe keeps the working LAN SSE and POST', () async {
+    final accessJson = accessWithDirect();
+    final public = RouteFixture(accessJson);
+    final lan = RouteFixture(accessJson)..sendBarrier = Completer<void>();
+    final failedProbe = RouteFixture(accessJson)..loseAccess = true;
+    var candidates = 0, fallbackPools = 0;
+    final client = AgentKibClient(
+      connection: HostConnection.https(control),
+      httpClient: public,
+      enableDirectConnections: true,
+      directRefreshInterval: const Duration(hours: 1),
+      directHttpClientFactory: (_, _) => ++candidates == 1 ? lan : failedProbe,
+      publicHttpClientFactory: () {
+        fallbackPools++;
+        return RouteFixture(accessJson);
+      },
+    );
+    addTearDown(client.close);
+    final access = await client.connect();
+    await until(() => client.routeState == ConnectionRouteState.lan);
+    final updates = <ConversationUpdate>[];
+    final subscription = client.watchSession('s1').listen(updates.add);
+    addTearDown(subscription.cancel);
+    await until(() => lan.streams.isNotEmpty);
+    final baseline = snapshot(0);
+    lan.streams.single.add(event('session-event', baseline.json));
+    lan.streams.single.add(event('session-ready', {'cursor': baseline.cursor}));
+    await until(() => updates.isNotEmpty && updates.last.state.ready);
+    final operation = client.send(
+      ControlContext.from(access, LiveState.fromJson(fixture('live'))),
+      text: 'synthetic',
+    );
+    await until(
+      () => lan.requests.any((request) => endpoint(request) == 'send'),
+    );
+    await client.networkChanged();
+    expect(failedProbe.closed, true);
+    expect(fallbackPools, 0);
+    expect(client.routeState, ConnectionRouteState.lan);
+    expect(lan.cancelledStreams, isEmpty);
+    expect(updates.last.state.ready, true);
+    lan.sendBarrier!.complete();
+    expect((await operation).accepted, true);
+    expect(
+      lan.requests.where((request) => request.method == 'POST'),
+      hasLength(1),
+    );
+  });
+
+  test(
+    'a public route verified again after two probe misses stays open',
+    () async {
+      final access = fixture('access');
+      final public = RouteFixture(access);
+      final probes = <RouteFixture>[];
+      final client = AgentKibClient(
+        connection: HostConnection.https(control),
+        httpClient: public,
+        enableDirectConnections: true,
+        directRefreshInterval: const Duration(hours: 1),
+        publicHttpClientFactory: () {
+          final probe = RouteFixture(access)..loseAccess = probes.length < 2;
+          probes.add(probe);
+          return probe;
+        },
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final subscription = client.watchSession('s1').listen(updates.add);
+      addTearDown(subscription.cancel);
+      await until(() => public.streams.isNotEmpty);
+      final baseline = snapshot(0);
+      public.streams.single.add(event('session-event', baseline.json));
+      public.streams.single.add(
+        event('session-ready', {'cursor': baseline.cursor}),
+      );
+      await until(() => updates.isNotEmpty && updates.last.state.ready);
+      await client.networkChanged();
+      await until(() => probes.length == 3 && probes.last.closed);
+      expect(client.routeState, ConnectionRouteState.public);
+      expect(public.closed, false);
+      expect(public.cancelledStreams, isEmpty);
+      expect(probes.last.streams, isEmpty);
+      expect(updates.last.state.ready, true);
+    },
+  );
+
+  test(
+    'an overlapping stream refusal leaves the ready route and stream intact',
+    () async {
+      final public = RouteFixture(accessWithDirect());
+      final lan = RouteFixture(accessWithDirect())
+        ..accessBarrier = Completer<void>()
+        ..streamStatus = 429;
+      final client = AgentKibClient(
+        connection: HostConnection.https(control),
+        httpClient: public,
+        enableDirectConnections: true,
+        directRefreshInterval: const Duration(hours: 1),
+        directHttpClientFactory: (_, _) => lan,
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final updates = <ConversationUpdate>[];
+      final subscription = client.watchSession('s1').listen(updates.add);
+      addTearDown(subscription.cancel);
+      await until(() => public.streams.isNotEmpty);
+      final baseline = snapshot(0);
+      public.streams.single.add(event('session-event', baseline.json));
+      public.streams.single.add(
+        event('session-ready', {'cursor': baseline.cursor}),
+      );
+      await until(() => updates.isNotEmpty && updates.last.state.ready);
+      lan.accessBarrier!.complete();
+      await until(() => lan.closed);
+      expect(client.routeState, ConnectionRouteState.public);
+      expect(public.closed, false);
+      expect(public.cancelledStreams, isEmpty);
+      expect(updates.last.state.ready, true);
     },
   );
 

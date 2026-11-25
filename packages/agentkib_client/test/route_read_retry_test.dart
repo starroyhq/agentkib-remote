@@ -115,8 +115,11 @@ void main() {
 
     await sent[1].future;
     access = fixture('access');
+    selected = client.routeChanges.firstWhere(
+      (route) => route == ConnectionRouteState.public,
+    );
     await client.access(); // Remove the locator and drain LAN back to public.
-    expect(client.routeState, ConnectionRouteState.public);
+    await selected;
     replies[1].complete(response(fixture('catalog')));
 
     await sent[2].future;
