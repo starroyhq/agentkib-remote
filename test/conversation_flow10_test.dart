@@ -489,6 +489,15 @@ void main() {
     final plan = find.byKey(const ValueKey('turn-plan-progress'));
     await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
     expect(tester.widget<LiquidGlassButton>(plan).onPressed, isNull);
+    for (final status in [
+      'awaiting-approval',
+      'waiting-approval',
+      'waiting-input',
+    ]) {
+      await report(tester, _live(status: status));
+      expect(plan, findsOneWidget, reason: status);
+      expect(tester.widget<LiquidGlassButton>(plan).onPressed, isNull);
+    }
     client.updates.add(
       ConversationUpdate(
         state: ConversationState(sessionId: 'session-test', live: client.state),
@@ -555,13 +564,20 @@ void main() {
     expect(find.text('Build iOS'), findsNothing);
   });
 
-  testWidgets('a reported summary is visible when opening the finished turn', (
+  testWidgets('the reported summary includes the last failed check', (
     tester,
   ) async {
     await open(
       tester,
       events: [
         ..._turn.take(3),
+        _event(
+          'check-failed',
+          'tool-summary',
+          tool: 'exec_command',
+          status: 'failed',
+          content: 'swift test --filter Example\nExit code: 1',
+        ),
         _event(
           'm',
           'agent-message',
@@ -574,7 +590,7 @@ void main() {
                 {'path': 'lib/new.dart', 'added': 12, 'removed': 3},
               ],
               'checks': [
-                {'name': 'swift test', 'status': 'passed', 'exit_code': 0},
+                {'name': 'swift test', 'status': 'failed', 'exit_code': 1},
                 {'name': 'git diff --check', 'status': 'unknown'},
               ],
             },
@@ -588,6 +604,7 @@ void main() {
     expect(find.text('+12'), findsOneWidget);
     expect(find.text('−3'), findsOneWidget);
     expect(find.text('swift test'), findsOneWidget);
+    expect(failure, findsNothing);
     expect(find.text('Result unknown'), findsOneWidget);
     final files = find.byKey(const ValueKey('turn-summary-files'));
     await tester.ensureVisible(files);

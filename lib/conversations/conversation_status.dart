@@ -535,12 +535,17 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     }
     final live = controller.live;
     final plan = turnPlanFor(controller);
+    final turnActive = switch (live?.status) {
+      'running' ||
+      'awaiting-approval' ||
+      'waiting-approval' ||
+      'waiting-input' => true,
+      _ => live?.externalTurn?.running == true,
+    };
     final showPlan =
         controller.valid &&
         !controller.connectionRestoring &&
-        (live?.status == 'running' ||
-            live?.externalTurn?.running == true ||
-            plan != null);
+        (turnActive || plan != null);
     final band = showPlan
         ? Row(
             children: [

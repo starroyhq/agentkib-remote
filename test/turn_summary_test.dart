@@ -54,6 +54,7 @@ ConversationItem _tool(
   String status = 'completed',
   bool truncated = false,
   Map<String, Object?>? toolDetail,
+  Map<String, Object?>? turnMeta,
 }) => _item(
   id,
   'tool-summary',
@@ -64,6 +65,7 @@ ConversationItem _tool(
   status: status,
   truncated: truncated,
   toolDetail: toolDetail,
+  turnMeta: turnMeta,
 );
 
 Map<String, Object?> _diff(
@@ -148,6 +150,76 @@ void main() {
     expect(facts.fileChanges, 2);
     expect(facts.duration, isNull);
     expect(facts.endedAt, DateTime.parse('2026-10-15T07:03:00Z'));
+  });
+
+  test('managed Claude restores an ID-less summary from its history item', () {
+    const oldSummary = {
+      'outcome': 'completed',
+      'duration_ms': 2750,
+      'summary': {
+        'checks': [
+          {'name': 'pnpm lint', 'status': 'passed'},
+        ],
+      },
+    };
+    // The desktop restores this metadata on the native tool result by its
+    // item ID. The persisted item itself has no turn_id.
+    final history = [
+      _user('older-user'),
+      _agent('older-answer', turnMeta: oldSummary),
+      _user('latest-user'),
+      _tool(
+        'toolu_only_history',
+        'Bash',
+        turnMeta: {
+          'outcome': 'completed',
+          'duration_ms': 10,
+          'summary': {
+            'checks': [
+              {'name': 'npm test', 'status': 'passed'},
+            ],
+          },
+        },
+      ),
+    ];
+    for (final page in [
+      history,
+      [history.last],
+      [...history.take(2), history.last],
+    ]) {
+      final facts = latestTurn(page, hasOlder: true)!;
+      expect(facts.turnId, isNull);
+      expect(facts.outcome, 'completed');
+      expect(facts.duration, const Duration(milliseconds: 10));
+      expect(facts.report?.checks?.map((check) => check.name), ['npm test']);
+      expect(facts.report?.checks?.single.status, TurnCheckStatus.passed);
+    }
+    expect(
+      latestTurn([...history, _user('new-user'), _agent('new-answer')])?.report,
+      isNull,
+    );
+    expect(latestTurn([_agent('new-answer')], hasOlder: true), isNull);
+  });
+
+  test('an explicit-ID turn report cannot summarize an ID-less turn', () {
+    final facts = latestTurn([
+      _user('u'),
+      _agent(
+        'late-explicit-reply',
+        turn: 'earlier',
+        turnMeta: {
+          'outcome': 'completed',
+          'summary': {
+            'checks': [
+              {'name': 'pnpm lint', 'status': 'passed'},
+            ],
+          },
+        },
+      ),
+      _agent('latest-reply'),
+    ])!;
+    expect(facts.turnId, isNull);
+    expect(facts.report, isNull);
   });
 
   test('line counts need a readable patch on every file change', () {

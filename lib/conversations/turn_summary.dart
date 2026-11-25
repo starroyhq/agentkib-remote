@@ -138,11 +138,15 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
 
   String? outcome;
   TurnSummaryReport? report;
+  ConversationTurnMeta? reportMeta;
   for (final item in turn.reversed) {
     final meta = item.turnMeta;
     outcome ??= meta?.outcome;
-    if (turnId != null && item.turnId == turnId) {
-      report ??= TurnSummaryReport.fromJson(meta?.json['summary']);
+    // Managed Claude history restores metadata onto its original item by ID
+    // without a turn ID. Use it in the latest user-bounded turn in that case.
+    if (report == null && item.turnId == turnId) {
+      report = TurnSummaryReport.fromJson(meta?.json['summary']);
+      if (report != null) reportMeta = meta;
     }
     if (outcome != null && report != null) break;
   }
@@ -151,10 +155,15 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
   if (startsBeforePage && report == null) return null;
 
   Duration? duration;
-  // 优先采用 host 报告的每轮用时；缺失时回退到时间戳推算。
-  final meta = turnDurationOf(turn);
-  if (meta != null) {
-    duration = Duration(milliseconds: meta);
+  // A page can contain a tool-only completion without its user message.
+  // Earlier metadata in that ID-less page cannot supply the report's duration.
+  final durationMs = switch (reportMeta?.durationMs) {
+    final value? when value >= 0 => value,
+    _ when reportMeta != null && turnId == null => null,
+    _ => turnDurationOf(turn),
+  };
+  if (durationMs != null) {
+    duration = Duration(milliseconds: durationMs);
   } else if (!startsBeforePage && turnId != null) {
     final times = [
       for (final item in items)
@@ -238,7 +247,7 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
     additions: changes.isNotEmpty && completeCounts ? added : null,
     deletions: changes.isNotEmpty && completeCounts ? removed : null,
     failure: failed ? ToolFailure(lastTool) : null,
-    outcome: outcome,
+    outcome: reportMeta?.outcome ?? outcome,
     report: report,
   );
 }

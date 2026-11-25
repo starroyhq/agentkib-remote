@@ -53,6 +53,10 @@ class FilesController extends HostContentScope {
   /// The files of [patch].
   List<DiffFile> diffFiles = const [];
   Map<String, List<DiffLine>> diffContext = const {};
+  bool get diffContextTruncated => switch (patch?.json['context']) {
+    {'truncated': true} => diffContext.isNotEmpty,
+    _ => false,
+  };
 
   /// When the last diff arrived. Set with a null [patch], the workspace is
   /// not a Git repository.

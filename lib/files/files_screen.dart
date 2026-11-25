@@ -517,6 +517,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                           index: index,
                           source: _sourceLabel(s),
                           contextLines: model.diffContext,
+                          contextTruncated: model.diffContextTruncated,
                         ),
                       ),
                     ),
