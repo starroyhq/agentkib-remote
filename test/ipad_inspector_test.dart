@@ -49,6 +49,7 @@ class _InspectorClient extends FakeHostClient {
     String kind = 'worktree',
     String? oid,
     String? path,
+    bool includeContext = false,
   }) async {
     diffReads++;
     return GitDiff.fromJson({
