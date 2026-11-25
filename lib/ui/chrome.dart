@@ -174,7 +174,7 @@ class AppPageHeader extends StatelessWidget {
             ),
           ),
         ),
-        if (action != null && !mergeIntoRail)
+        if (action != null)
           Icon(
             Icons.keyboard_arrow_down,
             size: 18,
@@ -248,20 +248,8 @@ class AppPageHeader extends StatelessWidget {
           actionsKey: actionsKey,
           actionsBuilder: (anchor) {
             final supplied = actions(anchor);
-            final items =
-                AppPageHeaderActions.of(anchor)?.adapt?.call(supplied) ??
+            return AppPageHeaderActions.of(anchor)?.adapt?.call(supplied) ??
                 supplied;
-            return [
-              ...items,
-              if (action != null)
-                LiquidGlassAction(
-                  id: '${action.id}-rail',
-                  label: action.label,
-                  icon: Icons.more_horiz,
-                  sfSymbol: 'ellipsis',
-                  onPressed: () => action.onTap(anchor),
-                ),
-            ];
           },
         ),
         child: Padding(
