@@ -1,0 +1,22 @@
+{
+  "capabilities": {
+    "pushPolicyVersion": 1,
+    "pushActivityVersion": 1
+  },
+  "response": {
+    "policy": {
+      "enabled": true,
+      "categories": {
+        "approval": true,
+        "question": false,
+        "completed": true,
+        "failed": true
+      },
+      "onlyAway": true,
+      "quietHours": {
+        "start": "22:00",
+        "end": "08:00"
+      }
+    }
+  }
+}

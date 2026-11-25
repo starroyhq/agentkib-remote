@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
+import 'notification_policy.dart';
 import 'pending_interactions.dart';
 import 'rate_diagnostics.dart';
 import 'read_state.dart';
@@ -1562,6 +1563,57 @@ class AgentKibClient {
   /// Stops this computer's notifications to this phone.
   Future<void> unsubscribePush() async {
     await _object('push/unsubscribe', body: const {}, mutation: false);
+  }
+
+  bool get canReadNotificationPolicy =>
+      !_closed && _access?.approved == true && _access?.pushPolicyVersion == 1;
+
+  bool get canUpdateNotificationPolicy =>
+      canReadNotificationPolicy &&
+      !connection.isLan &&
+      supportsControl &&
+      _access!.experimentalEnabled &&
+      _access!.device?.accessMode == 'full' &&
+      _access!.device?.settings == true;
+
+  Future<NotificationPolicy> notificationPolicy() => _notificationPolicy();
+
+  Future<NotificationPolicy> updateNotificationPolicy(
+    NotificationPolicyPatch patch,
+  ) => _notificationPolicy(patch: patch.toJson());
+
+  Future<NotificationPolicy> _notificationPolicy({JsonMap? patch}) async {
+    _ensureOpen();
+    if (_access?.approved != true) {
+      throw const ApiException(
+        'access_ended',
+        statusCode: 401,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (!canReadNotificationPolicy) {
+      throw const ApiException(
+        'capability_unavailable',
+        statusCode: 404,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (patch != null && !canUpdateNotificationPolicy) {
+      throw const ApiException(
+        'permission_denied',
+        statusCode: 403,
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    try {
+      final data = await _object('push/policy', body: patch);
+      return NotificationPolicy.fromJson(jsonObject(data['policy']));
+    } on FormatException {
+      throw ApiException(
+        'invalid_response',
+        controlOutcome: patch == null ? null : 'unknown',
+      );
+    }
   }
 
   Future<void> logout() async {
