@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../account/account_repository.dart';
 import '../core/providers.dart';
 import '../hosts/host_repository.dart';
 import 'push_controller.dart';
@@ -13,6 +17,25 @@ final pushProvider = ChangeNotifierProvider<PushController>((ref) {
     preferences: ref.watch(preferencesProvider.notifier),
     apiOrigin: ref.watch(configProvider).apiOrigin,
     accountId: () => account.profile?.id,
+    approve: (action) async {
+      await _restoredAccount(account);
+      final owner = account.profile?.id;
+      if (owner == null || account.needsReauthentication) {
+        throw const ApiException(
+          'access_ended',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      final session = account.sessionGeneration;
+      return host.approvePushAction(
+        action,
+        owner: owner,
+        isCurrent: () =>
+            account.profile?.id == owner &&
+            account.sessionGeneration == session &&
+            !account.needsReauthentication,
+      );
+    },
     register: (registration) => account.registerPush(
       environment: registration.environment,
       bundleId: registration.bundleId,
@@ -34,3 +57,20 @@ final pushProvider = ChangeNotifierProvider<PushController>((ref) {
     },
   );
 });
+
+Future<void> _restoredAccount(AccountRepository account) async {
+  if (!account.restoring || account.profile != null) return;
+  final ready = Completer<void>();
+  void check() {
+    if ((!account.restoring || account.profile != null) && !ready.isCompleted) {
+      ready.complete();
+    }
+  }
+
+  account.addListener(check);
+  try {
+    await ready.future.timeout(const Duration(seconds: 4));
+  } finally {
+    account.removeListener(check);
+  }
+}

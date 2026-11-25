@@ -36,6 +36,7 @@ class PushComputer {
     required String ref,
     required bool alerts,
     required bool liveActivity,
+    bool? approvalActions,
   })
   subscribe;
   final Future<void> Function() unsubscribe;
@@ -58,6 +59,7 @@ class PushController extends ChangeNotifier {
     required this.unregister,
     required this.computer,
     required this.apiOrigin,
+    this.approve,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -68,6 +70,7 @@ class PushController extends ChangeNotifier {
   final Future<void> Function() unregister;
   final PushComputer? Function() computer;
   final Uri apiOrigin;
+  final Future<ControlResult> Function(PushApprovalAction action)? approve;
   final DateTime Function() _now;
 
   /// A refusal is not repeated for this long, as syncs follow every
@@ -87,6 +90,7 @@ class PushController extends ChangeNotifier {
 
   StreamSubscription<PushEvent>? _events;
   Future<void>? _running;
+  bool _readingApprovals = false, _approvalPending = false;
   bool _again = false, _disposed = false, _asked = false;
   String? _account, _registered;
   final _subscribed = <String, String>{};
@@ -121,11 +125,42 @@ class PushController extends ChangeNotifier {
           unawaited(sync());
         case PushOpened(:final open):
           onOpen?.call(open);
+        case PushApprovalPending():
+          unawaited(_readApprovals());
       }
     });
     final open = await platform.takeOpen();
     if (open != null && !_disposed) onOpen?.call(open);
+    unawaited(_readApprovals());
     await sync();
+  }
+
+  Future<void> _readApprovals() async {
+    final submit = approve;
+    if (submit == null || _disposed) return;
+    _approvalPending = true;
+    if (_readingApprovals) return;
+    _readingApprovals = true;
+    try {
+      do {
+        _approvalPending = false;
+        while (!_disposed) {
+          final action = await platform.takeApproval();
+          if (action == null) break;
+          var accepted = false;
+          try {
+            if (!_disposed) accepted = (await submit(action)).accepted;
+          } catch (_) {
+            // The app can show the current request or reconcile its receipt.
+            // The notification never retries an approval submission.
+          } finally {
+            await platform.finishApproval(action.deliveryId, open: !accepted);
+          }
+        }
+      } while (_approvalPending && !_disposed);
+    } finally {
+      _readingApprovals = false;
+    }
   }
 
   /// The person turned alerts on: iOS asks now if it has not asked before.
@@ -203,8 +238,8 @@ class PushController extends ChangeNotifier {
       if (offered && state.publicKey != null) {
         try {
           await _attempt(
-            'computer:${current!.address}',
-            () => _subscribe(current, state!.publicKey!, alerts, live),
+            'computer:${current!.address}|${current.access.device?.id}',
+            () => _subscribe(current, state!, alerts, live),
           );
         } catch (error) {
           failure ??= error;
@@ -271,12 +306,22 @@ class PushController extends ChangeNotifier {
   /// choices, and this also restores a subscription it lost.
   Future<void> _subscribe(
     PushComputer computer,
-    String publicKey,
+    PushDeviceState state,
     bool alerts,
     bool live,
   ) async {
     final wanted = alerts || live;
-    final fingerprint = wanted ? '$publicKey|$alerts|$live' : 'off';
+    final publicKey = state.publicKey!;
+    final actions =
+        alerts &&
+        state.approvalActions &&
+        approve != null &&
+        computer.access.device?.approve == true &&
+        computer.access.push?.approvalActionsVersion == 1;
+    final pairing = computer.access.device?.id;
+    final fingerprint = wanted
+        ? '$pairing|$publicKey|$alerts|$live|$actions'
+        : '$pairing|off';
     if (_subscribed[computer.address] == fingerprint) return;
     if (wanted) {
       await computer.subscribe(
@@ -284,6 +329,7 @@ class PushController extends ChangeNotifier {
         ref: computer.device!,
         alerts: alerts,
         liveActivity: live,
+        approvalActions: actions ? true : null,
       );
     } else if (computer.access.push!.subscribed) {
       await computer.unsubscribe();

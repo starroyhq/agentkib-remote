@@ -155,9 +155,14 @@ class PushAccess {
     this.subscribed = subscribed;
     alerts = value['alerts'] == true;
     liveActivity = value['liveActivity'] == true;
+    approvalActionsVersion = switch (value['approvalActionsVersion']) {
+      final int version => version,
+      _ => null,
+    };
   }
 
   late final bool subscribed, alerts, liveActivity;
+  late final int? approvalActionsVersion;
 }
 
 /// The computer's challenge for proving a cloud login. It grants no pairing

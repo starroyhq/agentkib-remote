@@ -12,6 +12,9 @@ class SceneDelegate: FlutterSceneDelegate {
       openInbox(for: activity)
     }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let response = connectionOptions.notificationResponse {
+      PushBridge.shared.receiveOnSceneLaunch(response)
+    }
     guard #available(iOS 26.0, *),
           let window,
           window.traitCollection.userInterfaceIdiom == .pad,
