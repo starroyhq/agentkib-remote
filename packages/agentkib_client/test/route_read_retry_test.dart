@@ -270,10 +270,7 @@ void main() {
     addTearDown(h.client.close);
     await h.client.connect();
     final catalog = h.client.catalog();
-    final outcome = expectLater(
-      catalog,
-      throwsA(apiError('connection_failed')),
-    );
+    final outcome = expectLater(catalog, throwsA(apiError('request_timeout')));
     await h.sent.future;
     await Future<void>.delayed(const Duration(milliseconds: 120));
     await h.switchToLan();

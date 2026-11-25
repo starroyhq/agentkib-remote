@@ -914,7 +914,7 @@ void main() {
     );
     final outcome = expectLater(
       operation,
-      throwsA(apiError('connection_failed', outcome: 'unknown')),
+      throwsA(apiError('request_timeout', outcome: 'unknown')),
     );
     await until(() => public.requests.any((r) => endpoint(r) == 'send'));
     lan.accessBarrier!.complete();
@@ -976,7 +976,7 @@ void main() {
       connection: HostConnection.https(control),
       httpClient: RouteFixture(accessWithDirect()),
       enableDirectConnections: true,
-      streamIdleTimeout: const Duration(milliseconds: 40),
+      streamFirstBytesTimeout: const Duration(milliseconds: 40),
       reconnectDelay: const Duration(seconds: 20),
       publicHttpClientFactory: () => fallback,
       directHttpClientFactory: (_, _) => lan,

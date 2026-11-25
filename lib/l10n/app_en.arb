@@ -637,7 +637,7 @@
     }
   },
   "diagnostics": "Diagnostics",
-  "diagnosticHint": "The latest 200 events stay on this device. Sharing starts only when you choose Export. Messages, file contents, addresses and credentials are excluded. Account changes clear the log",
+  "diagnosticHint": "Up to 200 local events are shared only on export. Messages, file contents, addresses and credentials are excluded. Sign-out or unpairing clears the log",
   "exportDiagnostics": "Export diagnostics",
   "previewDiagnostics": "Preview JSON",
   "clearDiagnostics": "Clear events",

@@ -27,6 +27,20 @@ class _AwaitingHeaders extends RouteFixture {
   }
 }
 
+class _Lan extends RouteFixture {
+  _Lan() : super({...fixture('access'), 'bearerToken': 'synthetic-bearer'});
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (endpoint(request) != 'info') return super.send(request);
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(jsonEncode(fixture('info')))),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+  }
+}
+
 class _RefusingHeaders extends RouteFixture {
   _RefusingHeaders(this.status) : super(fixture('access'));
   final int status;
@@ -57,8 +71,15 @@ Future<void> _ready(
 }
 
 void main() {
-  Future<List<ConversationUpdate>> start(AgentKibClient client) async {
+  Future<List<ConversationUpdate>> start(
+    AgentKibClient client, {
+    List<StreamAttemptDetails>? attempts,
+  }) async {
     addTearDown(client.close);
+    if (attempts != null) {
+      final subscription = client.streamAttempts.listen(attempts.add);
+      addTearDown(subscription.cancel);
+    }
     await client.connect();
     final updates = <ConversationUpdate>[];
     final subscription = client.watchSession('s1').listen(updates.add);
@@ -144,12 +165,14 @@ void main() {
   test(
     'a timeout waiting for headers is distinct from a silent response body',
     () async {
+      final attempts = <StreamAttemptDetails>[];
       final updates = await start(
         AgentKibClient(
           connection: _relay,
           httpClient: _AwaitingHeaders(),
           requestTimeout: const Duration(milliseconds: 35),
         ),
+        attempts: attempts,
       );
       await until(() => _disconnections(updates).isNotEmpty);
       expect(_disconnections(updates).single.toJson(), {
@@ -159,32 +182,127 @@ void main() {
         'retryDelayMs': 2000,
         'transportCategory': 'timeout',
       });
+      expect(attempts.map((event) => event.state), [
+        StreamAttemptState.started,
+        StreamAttemptState.failed,
+      ]);
+      expect(attempts.map((event) => event.attemptId), [1, 1]);
+      expect(
+        attempts.every((event) => event.route == ConnectionRouteState.public),
+        true,
+      );
+      expect(attempts.last.elapsedMs, greaterThanOrEqualTo(30));
+      expect(attempts.last.httpStatus, isNull);
+      expect(attempts.last.retryDelayMs, 2000);
     },
   );
 
   for (final ready in [true, false]) {
-    test('body idle timeout records readiness $ready', () async {
+    test('body deadline reports ${ready ? 'idle' : 'first bytes'}', () async {
       final route = RouteFixture(fixture('access'));
+      final attempts = <StreamAttemptDetails>[];
       final updates = await start(
         AgentKibClient(
           connection: _relay,
           httpClient: route,
-          streamIdleTimeout: const Duration(milliseconds: 160),
+          streamFirstBytesTimeout: const Duration(milliseconds: 80),
+          streamIdleTimeout: const Duration(milliseconds: 120),
         ),
+        attempts: attempts,
       );
       await until(() => route.streams.isNotEmpty);
       if (ready) await _ready(route, updates);
       await until(() => _disconnections(updates).isNotEmpty);
       final detail = _disconnections(updates).single;
-      expect(detail.reason, 'stream_idle_timeout');
+      expect(
+        detail.reason,
+        ready ? 'stream_idle_timeout' : 'stream_first_bytes_timeout',
+      );
       expect(
         detail.phase,
         ready ? StreamDisconnectPhase.idle : StreamDisconnectPhase.firstBytes,
       );
       expect(detail.wasReady, ready);
       expect(detail.transportCategory, ConnectionRouteFailureCategory.timeout);
+      expect(attempts.map((event) => event.state), [
+        StreamAttemptState.started,
+        if (ready) StreamAttemptState.connected,
+        StreamAttemptState.failed,
+      ]);
+      expect(attempts.map((event) => event.attemptId).toSet(), {1});
+      expect(attempts.last.httpStatus, 200);
+      expect(attempts.last.reason, detail.reason);
+      expect(attempts.last.phase, detail.phase);
     });
   }
+
+  for (final snapshotSeen in [true, false]) {
+    test(
+      'heartbeats cannot keep an unready stream open (snapshot $snapshotSeen)',
+      () async {
+        final route = RouteFixture(fixture('access'));
+        final attempts = <StreamAttemptDetails>[];
+        final updates = await start(
+          AgentKibClient(
+            connection: _relay,
+            httpClient: route,
+            streamFirstBytesTimeout: const Duration(milliseconds: 80),
+            streamReadinessTimeout: const Duration(milliseconds: 80),
+            streamIdleTimeout: const Duration(milliseconds: 200),
+          ),
+          attempts: attempts,
+        );
+        await until(() => route.streams.isNotEmpty);
+        final stream = route.streams.single;
+        final heartbeat = utf8.encode(': heartbeat\n\n');
+        stream.add(
+          snapshotSeen ? event('session-event', snapshot(0).json) : heartbeat,
+        );
+        final timer = Timer.periodic(const Duration(milliseconds: 5), (_) {
+          if (!stream.isClosed) stream.add(heartbeat);
+        });
+        addTearDown(timer.cancel);
+        await until(() => _disconnections(updates).isNotEmpty);
+        final failure = attempts.last;
+        expect(failure.reason, 'stream_readiness_timeout');
+        expect(
+          failure.phase,
+          snapshotSeen
+              ? StreamDisconnectPhase.readiness
+              : StreamDisconnectPhase.firstFrame,
+        );
+        expect(failure.state, StreamAttemptState.failed);
+        expect(attempts.map((event) => event.state), [
+          StreamAttemptState.started,
+          StreamAttemptState.failed,
+        ]);
+      },
+    );
+  }
+
+  test('manual LAN attempts report LAN and a real cancellation', () async {
+    final route = _Lan();
+    final client = AgentKibClient(
+      connection: HostConnection.lan(Uri.parse('http://192.168.1.10:7443')),
+      httpClient: route,
+    );
+    final attempts = <StreamAttemptDetails>[];
+    addTearDown(client.close);
+    final listener = client.streamAttempts.listen(attempts.add);
+    addTearDown(listener.cancel);
+    await client.connect();
+    final watch = client.watchSession('s1').listen((_) {});
+    await until(() => route.streams.isNotEmpty);
+    await watch.cancel();
+    expect(attempts.map((event) => event.state), [
+      StreamAttemptState.started,
+      StreamAttemptState.cancelled,
+    ]);
+    expect(
+      attempts.every((event) => event.route == ConnectionRouteState.lan),
+      true,
+    );
+  });
 
   for (final (kind, reason, phase, category) in [
     (
@@ -266,7 +384,8 @@ void main() {
           reconnectDelay: const Duration(milliseconds: 2),
           requestTimeout: const Duration(seconds: 3),
         );
-        final updates = await start(client);
+        final attempts = <StreamAttemptDetails>[];
+        final updates = await start(client, attempts: attempts);
         await until(
           () => opening
               ? route.requests.any((request) => endpoint(request) == 'stream')
@@ -287,6 +406,20 @@ void main() {
           },
         ]);
         expect(next.streams, hasLength(1));
+        expect(
+          attempts
+              .where((event) => event.route == ConnectionRouteState.lan)
+              .map((event) => (event.attemptId, event.state)),
+          [(2, StreamAttemptState.started), (2, StreamAttemptState.connected)],
+        );
+        expect(
+          attempts
+              .singleWhere(
+                (event) => event.state == StreamAttemptState.cancelled,
+              )
+              .reason,
+          'route_changed',
+        );
       },
     );
   }
