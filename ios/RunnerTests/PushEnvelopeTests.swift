@@ -104,7 +104,7 @@ final class PushEnvelopeTests: XCTestCase {
     let approval = try XCTUnwrap(preview.approvalPresentation(at: now))
     XCTAssertEqual(
       approval.description,
-      "[\"git\",\"status\",\"--\",\"example file\",\"\",\" \"]\nInspect working tree changes")
+      "git status -- 'example file' '' ' '\nInspect working tree changes")
     XCTAssertEqual(approval.riskLevel, "high")
     XCTAssertEqual(approval.riskReason, "unknown-operation")
     XCTAssertEqual(approval.categoryIdentifier, "agentkib.approval.category.39")
@@ -126,6 +126,42 @@ final class PushEnvelopeTests: XCTestCase {
       actionIdentifier: PushApprovalChoice.allowPersistent.actionIdentifier, device: device))
   }
 
+  func testApprovalCommandQuotesShellMetacharactersAndPreservesShellSource() throws {
+    for (command, expected) in [
+      (["git", "push", "fixture-origin", "fixture-branch"] as Any, "git push fixture-origin fixture-branch"),
+      (["printf", "don't", "$HOME", "*;|#", "path/to-file"] as Any, #"printf 'don'\''t' '$HOME' '*;|#' path/to-file"#),
+      (#"printf '%s' "$HOME""# as Any, #"printf '%s' "$HOME""#),
+    ] {
+      let alert = try message(["interaction": interaction(["command": command, "summary": NSNull()]), "action": action()])
+      XCTAssertEqual(alert.approvalPresentation(at: now)?.description, expected)
+      XCTAssertNil(alert.truncatedApprovalCommand)
+    }
+  }
+
+  func testLongCommandShowsBoundedPreviewWithoutApprovalButtons() throws {
+    // Both encodings stay valid Swift strings. The array fits the host's 280-byte
+    // JSON budget but its shell quoting pushes the display over that budget.
+    let repeatedApostrophes = String(repeating: "'", count: 80)
+    let emoji = "🇨🇳"
+    let longShellSource = "echo " + String(repeating: emoji, count: 40)
+    let inputs: [(Any, String)] = [
+      (["printf", repeatedApostrophes], "printf '"),
+      (longShellSource, "echo " + String(repeating: emoji, count: 34) + "…"),
+    ]
+    for (command, expectedPrefix) in inputs {
+      let alert = try message(["interaction": interaction(["command": command]), "action": action()])
+      let preview = try XCTUnwrap(alert.truncatedApprovalCommand)
+      XCTAssertTrue(preview.hasPrefix(expectedPrefix))
+      XCTAssertTrue(preview.hasSuffix("…"))
+      XCTAssertLessThanOrEqual(preview.utf8.count, 280)
+      XCTAssertNil(alert.approvalPresentation(at: now))
+    }
+    let boundary = "echo " + String(repeating: "x", count: 275)
+    let exact = try message(["interaction": interaction(["command": boundary, "summary": NSNull()]), "action": action()])
+    XCTAssertEqual(exact.approvalPresentation(at: now)?.description, boundary)
+    XCTAssertNil(exact.truncatedApprovalCommand)
+  }
+
   func testApprovalFallsBackWhenItIsOldReadOnlyExpiredAmbiguousOrNotDisplayable() throws {
     let valid: [String: Any] = ["interaction": interaction(), "action": action()]
     let untrusted = [
@@ -134,7 +170,6 @@ final class PushEnvelopeTests: XCTestCase {
       ["kind": "question"],
       ["sessionId": "other-session"],
       ["interaction": interaction(["command": "git status\u{202E}unsupported"])],
-      ["interaction": interaction(["command": String(repeating: "x", count: 281)])],
       ["interaction": interaction(["command": 42])],
       ["interaction": interaction(["decisions": [
         decision("choice:allow", kind: "allow", scope: "once"),
@@ -148,6 +183,7 @@ final class PushEnvelopeTests: XCTestCase {
     for overrides in untrusted {
       let tap = try message(valid.merging(overrides) { _, new in new })
       XCTAssertNil(tap.approvalPresentation(at: now), "\(overrides)")
+      XCTAssertNil(tap.truncatedApprovalCommand, "\(overrides)")
     }
     XCTAssertNil(try message().approvalPresentation(at: now))
   }
