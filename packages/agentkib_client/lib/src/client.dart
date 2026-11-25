@@ -10,6 +10,7 @@ import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
 import 'pending_interactions.dart';
+import 'rate_diagnostics.dart';
 import 'read_state.dart';
 import 'sse.dart';
 import 'storage.dart';
@@ -673,18 +674,50 @@ class AgentKibClient {
   Future<Access> _probeAccess(http.Client probe) async =>
       (await _readAccessProbe(probe)).access;
 
+  /// A single optional diagnostics read on the current approved pairing.
+  Future<List<HostRateDiagnostic>> readRateDiagnostics() async {
+    final access = _access;
+    if (_closed || !_foreground || access == null || !access.approved) {
+      return const [];
+    }
+    final device = access.device?.id;
+    if (device == null) return const [];
+    final identity = _identityGeneration, route = _routeEpoch;
+    final result = (await _readAccessProbe(
+      _http,
+      rateDiagnostics: true,
+    )).access;
+    if (_closed ||
+        !_foreground ||
+        identity != _identityGeneration ||
+        route != _routeEpoch ||
+        !result.approved ||
+        result.bootId != access.bootId ||
+        result.protocolVersion != access.protocolVersion ||
+        result.device?.id != device) {
+      return const [];
+    }
+    return HostRateDiagnostic.parse(result.json['rateDiagnostics']);
+  }
+
   Future<({Access access, http.StreamedResponse response})> _readAccessProbe(
-    http.Client probe,
-  ) async {
+    http.Client probe, {
+    bool rateDiagnostics = false,
+  }) async {
     final abort = CancellationToken();
     try {
-      final uri = connection.endpoint('access');
+      final uri = connection.endpoint(
+        'access',
+        rateDiagnostics ? const {'rateDiagnostics': '1'} : null,
+      );
       final request =
           http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
             ..followRedirects = false
             ..headers.addAll(_headers(uri));
       return await (() async {
-        final response = await probe.send(request);
+        final response = await (rateDiagnostics && probe is RoutedHostHttpClient
+            ? probe.send(request, reportFailure: false)
+            : probe.send(request));
         if (response.statusCode != 200) {
           await response.stream.listen(null).cancel();
           throw ApiException(

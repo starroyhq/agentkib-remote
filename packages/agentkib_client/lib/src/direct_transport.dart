@@ -191,7 +191,10 @@ class RoutedHostHttpClient extends http.BaseClient {
   }
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(
+    http.BaseRequest request, {
+    bool reportFailure = true,
+  }) {
     if (_closed) throw http.ClientException('Connection closed');
     if (request.url.origin != controlOrigin.origin) {
       throw http.ClientException('Control origin mismatch');
@@ -205,7 +208,7 @@ class RoutedHostHttpClient extends http.BaseClient {
         request.method == 'GET' &&
         request.url.path == '/api/web/v1/stream';
     return pool.send(request, (category) {
-      if (!relayStream && !_closed && identical(pool, _pool)) {
+      if (reportFailure && !relayStream && !_closed && identical(pool, _pool)) {
         onFailure(category);
       }
     });

@@ -4,6 +4,7 @@ export 'src/client.dart';
 export 'src/connection.dart';
 export 'src/models.dart';
 export 'src/pending_interactions.dart';
+export 'src/rate_diagnostics.dart';
 export 'src/read_state.dart';
 export 'src/session_catalog.dart';
 export 'src/slash_commands.dart';
