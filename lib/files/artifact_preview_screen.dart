@@ -16,6 +16,7 @@ import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
+import '../ui/inspector_header.dart';
 import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/preview_parts.dart';
@@ -378,13 +379,19 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
         backgroundColor: model.text != null && _markdown && ready
             ? AppColors.of(context).surface
             : null,
-        appBar: appNavigationBar(
-          context,
-          title: model.current ? widget.entry.name : s.files,
-          subtitle: model.current
-              ? [?widget.detail, formatBytes(widget.entry.size)].join(' · ')
-              : null,
-        ),
+        appBar:
+            InspectorHeaderScope.maybeBuild(
+              context,
+              title: model.current ? widget.entry.name : null,
+              showBack: true,
+            ) ??
+            appNavigationBar(
+              context,
+              title: model.current ? widget.entry.name : s.files,
+              subtitle: model.current
+                  ? [?widget.detail, formatBytes(widget.entry.size)].join(' · ')
+                  : null,
+            ),
         body: !model.current
             ? fileAccessState(context, model)
             : Column(

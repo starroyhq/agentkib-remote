@@ -9,6 +9,7 @@ import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/inspector_header.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'content_strings.dart';
@@ -271,6 +272,16 @@ class _DiffScreenState extends State<DiffScreen> {
     final s = context.strings;
     final file = widget.files[index];
     final current = widget.model.current;
+    final actions = [
+      if (current && !file.binary && file.hunks.isNotEmpty)
+        LiquidGlassAction(
+          id: 'diff-wrap',
+          label: wrap ? s.noWrap : s.wrapLines,
+          icon: wrap ? Icons.notes : Icons.wrap_text,
+          sfSymbol: wrap ? 'text.alignleft' : 'arrow.turn.down.left',
+          onPressed: () => setState(() => wrap = !wrap),
+        ),
+    ];
     // Keep navigation and both export actions visible on compact screens.
     final showFileLabels =
         MediaQuery.sizeOf(context).width >= 480 &&
@@ -280,22 +291,19 @@ class _DiffScreenState extends State<DiffScreen> {
         bottom: false,
         child: Column(
           children: [
-            AppPageHeader(
-              title: current ? file.name : s.files,
-              detail: current && file.directory.isNotEmpty
-                  ? file.directory
-                  : null,
-              actions: (_) => [
-                if (current && !file.binary && file.hunks.isNotEmpty)
-                  LiquidGlassAction(
-                    id: 'diff-wrap',
-                    label: wrap ? s.noWrap : s.wrapLines,
-                    icon: wrap ? Icons.notes : Icons.wrap_text,
-                    sfSymbol: wrap ? 'text.alignleft' : 'arrow.turn.down.left',
-                    onPressed: () => setState(() => wrap = !wrap),
-                  ),
-              ],
-            ),
+            InspectorHeaderScope.maybeBuild(
+                  context,
+                  title: current ? file.name : null,
+                  actions: (_) => actions,
+                  showBack: true,
+                ) ??
+                AppPageHeader(
+                  title: current ? file.name : s.files,
+                  detail: current && file.directory.isNotEmpty
+                      ? file.directory
+                      : null,
+                  actions: (_) => actions,
+                ),
             if (!current)
               Expanded(child: fileAccessState(context, widget.model))
             else ...[
