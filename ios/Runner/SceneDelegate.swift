@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import WidgetKit
 
 class SceneDelegate: FlutterSceneDelegate {
   override func scene(
@@ -7,6 +8,9 @@ class SceneDelegate: FlutterSceneDelegate {
     willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
   ) {
+    for activity in connectionOptions.userActivities {
+      openInbox(for: activity)
+    }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     if let response = connectionOptions.notificationResponse {
       PushBridge.shared.receiveOnSceneLaunch(response)
@@ -30,6 +34,18 @@ class SceneDelegate: FlutterSceneDelegate {
       inset.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor),
       inset.bottomAnchor.constraint(equalTo: unobscured.topAnchor),
     ])
+  }
+
+  override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    if !openInbox(for: userActivity) { super.scene(scene, continue: userActivity) }
+  }
+
+  @discardableResult
+  private func openInbox(for activity: NSUserActivity) -> Bool {
+    guard activity.userInfo?[WidgetCenter.UserInfoKey.kind] as? String == AgentKibWidget.inboxKind
+    else { return false }
+    PushBridge.shared.openWidgetInbox()
+    return true
   }
 }
 

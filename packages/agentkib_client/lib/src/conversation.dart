@@ -37,6 +37,33 @@ enum StreamDisconnectPhase {
   validation,
 }
 
+enum StreamAttemptState { started, connected, failed, cancelled }
+
+/// Metadata about one dispatched SSE request. [sessionId] is for routing to
+/// the observer and must be anonymized by any persistent log.
+class StreamAttemptDetails {
+  const StreamAttemptDetails({
+    required this.sessionId,
+    required this.attemptId,
+    required this.route,
+    required this.phase,
+    required this.state,
+    required this.elapsedMs,
+    this.reason,
+    this.httpStatus,
+    this.retryDelayMs,
+  });
+
+  final String sessionId;
+  final int attemptId;
+  final ConnectionRouteState route;
+  final StreamDisconnectPhase phase;
+  final StreamAttemptState state;
+  final int elapsedMs;
+  final String? reason;
+  final int? httpStatus, retryDelayMs;
+}
+
 /// Local stream observations. No response body, cursor, URL or error text is
 /// included. The retry delay is the scheduled wait, which can be interrupted
 /// by a route change or by closing the subscription.

@@ -77,6 +77,8 @@ class AgentKibClient {
     this.requestTimeout = const Duration(seconds: 25),
     this.uploadTimeout = const Duration(minutes: 2),
     this.reconnectDelay = const Duration(seconds: 2),
+    this.streamFirstBytesTimeout = const Duration(seconds: 15),
+    this.streamReadinessTimeout = const Duration(seconds: 25),
     this.streamIdleTimeout = const Duration(seconds: 45),
     this.streamLimitDelay = const Duration(seconds: 2),
     this.streamLimitMaxDelay = const Duration(seconds: 30),
@@ -135,6 +137,10 @@ class AgentKibClient {
   final HostRequestBackoff _hostBackoff;
   final Duration requestTimeout, uploadTimeout, reconnectDelay;
 
+  /// Deadlines before the stream is ready. Bytes and heartbeat comments cannot
+  /// extend the readiness deadline.
+  final Duration streamFirstBytesTimeout, streamReadinessTimeout;
+
   /// Hosts send an SSE comment heartbeat every 15 seconds. Any non-empty raw
   /// chunk renews this deadline, including comments and partial UTF-8 sequences.
   final Duration streamIdleTimeout;
@@ -159,10 +165,20 @@ class AgentKibClient {
   bool _usingSavedDirectHint = false;
   final _routeChanges = StreamController<ConnectionRouteState>.broadcast();
   final _routeFailures = StreamController<ConnectionRouteFailure>.broadcast();
+  final _streamAttempts = StreamController<StreamAttemptDetails>.broadcast(
+    sync: true,
+  );
+  final _openStreamAttempts = <_StreamAttempt>{};
+  int _nextStreamAttemptId = 0;
   ConnectionRouteState _routeState = ConnectionRouteState.public;
   ConnectionRouteState get routeState => _routeState;
+  ConnectionRouteState get transportRoute =>
+      connection.isLan || _routed?.candidate != null
+      ? ConnectionRouteState.lan
+      : ConnectionRouteState.public;
   Stream<ConnectionRouteState> get routeChanges => _routeChanges.stream;
   Stream<ConnectionRouteFailure> get routeFailures => _routeFailures.stream;
+  Stream<StreamAttemptDetails> get streamAttempts => _streamAttempts.stream;
   bool _foreground = true;
   Completer<void> _foregroundSignal = Completer<void>();
   Timer? _directTimer, _networkTimer, _networkConfirmation;
@@ -277,6 +293,21 @@ class AgentKibClient {
     );
   }
 
+  _StreamAttempt _startStreamAttempt(
+    String sessionId,
+    ConnectionRouteState route,
+  ) {
+    final attempt = _StreamAttempt(
+      this,
+      ++_nextStreamAttemptId,
+      sessionId,
+      route,
+    );
+    _openStreamAttempts.add(attempt);
+    attempt.emit(StreamAttemptState.started);
+    return attempt;
+  }
+
   void _restartStreams() {
     for (final watcher in _watchers.toList()) {
       _restartWatcher(watcher, 'route_changed');
@@ -295,6 +326,12 @@ class AgentKibClient {
         wasReady: wasReady,
         retryDelayMs: 0,
       ),
+    );
+    watcher.attempt?.finish(
+      StreamAttemptState.cancelled,
+      phase: StreamDisconnectPhase.routeChange,
+      reason: reason,
+      retryDelayMs: 0,
     );
     watcher.connectionToken?.cancel();
   }
@@ -617,7 +654,11 @@ class AgentKibClient {
             sameJson(previous?.device?.json, next.device?.json);
         final replacement =
             next.approved && sameGrant && next.protocolVersion == 2
-            ? await _prepareHandoverStreams(probe, current)
+            ? await _prepareHandoverStreams(
+                probe,
+                ConnectionRouteState.public,
+                current,
+              )
             : <_SessionWatcher, _PreparedSessionStream>{};
         if (replacement == null) return;
         if (!current()) {
@@ -814,7 +855,11 @@ class AgentKibClient {
           }
           if (preparing) continue;
           preparing = true;
-          final replacement = await _prepareHandoverStreams(probe, current);
+          final replacement = await _prepareHandoverStreams(
+            probe,
+            ConnectionRouteState.lan,
+            current,
+          );
           preparing = false;
           if (replacement == null) continue;
           if (!current() || chosen) {
@@ -865,6 +910,7 @@ class AgentKibClient {
 
   Future<Map<_SessionWatcher, _PreparedSessionStream>?> _prepareHandoverStreams(
     http.Client probe,
+    ConnectionRouteState route,
     bool Function() current,
   ) async {
     if (_preparingStreams.isNotEmpty) return null;
@@ -884,7 +930,7 @@ class AgentKibClient {
       await Future.wait(
         watchers.map((watcher) async {
           try {
-            final stream = await _openHandoverStream(probe, watcher);
+            final stream = await _openHandoverStream(probe, watcher, route);
             if (watcher.stopped) {
               stream.discard();
             } else {
@@ -927,6 +973,7 @@ class AgentKibClient {
   Future<_PreparedSessionStream> _openHandoverStream(
     http.Client probe,
     _SessionWatcher watcher,
+    ConnectionRouteState route,
   ) async {
     _reserveStreamStart();
     final elapsed = Stopwatch()..start();
@@ -952,6 +999,8 @@ class AgentKibClient {
           ..followRedirects = false
           ..headers.addAll(_headers(uri))
           ..headers['Accept'] = 'text/event-stream';
+    final attempt = _startStreamAttempt(watcher.sessionId, route);
+    Duration? refusalDelay;
     try {
       final response = await probe
           .send(request)
@@ -969,15 +1018,21 @@ class AgentKibClient {
             return response;
           })
           .timeout(directProbeTimeout);
+      attempt.receivedHeaders(response.statusCode);
       if (response.statusCode == 429) {
         final code = await _refusalCode(
           response,
-        ).timeout(directProbeTimeout, onTimeout: () => null);
-        _noteHostBackoff(
-          response.headers['retry-after'],
-          streamSlots: code == 'stream_limit',
+          timeout: directProbeTimeout - elapsed.elapsed,
         );
-        throw const ApiException('rate_limited', statusCode: 429);
+        final streamSlots = code == 'stream_limit';
+        refusalDelay = _noteHostBackoff(
+          response.headers['retry-after'],
+          streamSlots: streamSlots,
+        );
+        throw ApiException(
+          streamSlots ? 'stream_limit' : 'stream_rate_limited',
+          statusCode: 429,
+        );
       }
       if (response.statusCode != 200 ||
           !(response.headers['content-type'] ?? '').contains(
@@ -989,14 +1044,40 @@ class AgentKibClient {
           statusCode: response.statusCode,
         );
       }
+      attempt.phase = StreamDisconnectPhase.firstBytes;
       return await _bufferHandoverBaseline(
         response,
         token,
         uri,
         startingState,
         directProbeTimeout - elapsed.elapsed,
+        attempt,
       );
-    } catch (_) {
+    } catch (error) {
+      if (_closed ||
+          watcher.stopped ||
+          error is ApiException && error.code == 'request_cancelled') {
+        attempt.cancel();
+      } else {
+        final reason = switch (error) {
+          TimeoutException() => switch (attempt.phase) {
+            StreamDisconnectPhase.connect => 'stream_connect_timeout',
+            StreamDisconnectPhase.firstBytes => 'stream_first_bytes_timeout',
+            _ => 'stream_readiness_timeout',
+          },
+          ApiException(code: 'stream_limit') => 'stream_limit',
+          ApiException(code: 'stream_rate_limited') => 'stream_rate_limited',
+          ApiException(code: 'stream_unavailable') => 'stream_unavailable',
+          ApiException(code: 'stream_stale_state') => 'stream_stale_state',
+          FormatException() || TypeError() => 'stream_invalid_event',
+          _ => 'stream_connection_failed',
+        };
+        attempt.finish(
+          StreamAttemptState.failed,
+          reason: reason,
+          retryDelayMs: refusalDelay?.inMilliseconds,
+        );
+      }
       token.cancel();
       rethrow;
     }
@@ -1008,6 +1089,7 @@ class AgentKibClient {
     Uri uri,
     ConversationState startingState,
     Duration timeLeft,
+    _StreamAttempt attempt,
   ) async {
     final chunks = StreamIterator(response.stream);
     final buffered = <List<int>>[];
@@ -1015,6 +1097,7 @@ class AgentKibClient {
     var shadow = startingState;
     ConversationState? baseline;
     final parser = SseParser((frame) {
+      attempt.phase = StreamDisconnectPhase.readiness;
       if (const {
         'access-ended',
         'access-changed',
@@ -1047,6 +1130,10 @@ class AgentKibClient {
       await (() async {
         while (baseline == null && await chunks.moveNext()) {
           final bytes = chunks.current;
+          if (bytes.isNotEmpty &&
+              attempt.phase == StreamDisconnectPhase.firstBytes) {
+            attempt.phase = StreamDisconnectPhase.firstFrame;
+          }
           bufferedBytes += bytes.length;
           if (bufferedBytes > 5 * 1024 * 1024 || buffered.length >= 4096) {
             throw const FormatException('stream_too_large');
@@ -1061,6 +1148,7 @@ class AgentKibClient {
       await chunks.cancel();
       rethrow;
     }
+    attempt.connected();
 
     Stream<List<int>> replay() async* {
       try {
@@ -1085,6 +1173,7 @@ class AgentKibClient {
       uri,
       baseline!,
       () => unawaited(chunks.cancel()),
+      attempt,
     );
   }
 
@@ -1877,10 +1966,12 @@ class AgentKibClient {
     final abort = CancellationToken();
     final generation = _identityGeneration;
     var routeEpoch = _routeEpoch;
+    int? httpStatus;
     try {
       return await (() async {
         for (var retries = 0; ; retries++) {
           routeEpoch = _routeEpoch;
+          httpStatus = null;
           final request =
               http.AbortableRequest(
                   body == null ? 'GET' : 'POST',
@@ -1899,6 +1990,9 @@ class AgentKibClient {
             _checkHostBackoff(writes: writes);
             checkPushApproval?.call();
             final response = await _http.send(request);
+            if (response.statusCode >= 100 && response.statusCode <= 599) {
+              httpStatus = response.statusCode;
+            }
             final value = await _decode(
               response,
               uri,
@@ -1957,6 +2051,14 @@ class AgentKibClient {
       );
     } on ApiException {
       rethrow;
+    } on TimeoutException {
+      final cancelled = cancellation?.isCancelled == true;
+      throw ApiException(
+        cancelled ? 'request_cancelled' : 'request_timeout',
+        statusCode: cancelled ? null : httpStatus,
+        controlOutcome: writes ? 'unknown' : null,
+        requestId: body?['requestId'] as String?,
+      );
     } on FormatException {
       throw ApiException(
         'invalid_response',
@@ -3817,6 +3919,9 @@ class AgentKibClient {
       final streamLifetime = Stopwatch()..start();
       watcher.connectionToken = token;
       StreamIterator<String>? chunks;
+      var attempt = opening?.attempt;
+      watcher.attempt = attempt;
+      Timer? handshakeTimer;
       String? disconnectReason;
       int? httpStatus;
       var sawBytes = false, sawFrame = false, wasReady = false;
@@ -3849,19 +3954,32 @@ class AgentKibClient {
               ? 0
               : min(shortFailures + 1, 4);
         }
+        final retryDelayMs = terminal ? null : retryDelay().inMilliseconds;
+        attempt?.finish(
+          StreamAttemptState.failed,
+          phase: phase,
+          reason: reason,
+          retryDelayMs: retryDelayMs,
+        );
         watcher.disconnect(
           StreamDisconnectDetails(
             reason: reason,
             phase: phase,
             wasReady: wasReady,
             httpStatus: httpStatus,
-            retryDelayMs: terminal ? null : retryDelay().inMilliseconds,
+            retryDelayMs: retryDelayMs,
             transportCategory: category,
           ),
         );
       }
 
-      unawaited(token.whenCancelled.then((_) => chunks?.cancel()));
+      unawaited(
+        token.whenCancelled.then((_) {
+          handshakeTimer?.cancel();
+          if (disconnectReason == null) attempt?.cancel();
+          return chunks?.cancel();
+        }),
+      );
       try {
         if (_access?.approved != true || !supportsControl) {
           opening?.discard();
@@ -3895,7 +4013,24 @@ class AgentKibClient {
         final taskSummaryScope = watcher.sessionId.isEmpty
             ? _taskSummaryStreamScope
             : null;
-        if (opening == null) _reserveStreamStart();
+        bool endForTimeout(String reason) {
+          if (token.isCancelled || watcher.stopped || _closed) return false;
+          disconnectReason = reason;
+          token.cancel();
+          if (!_publicOfficialRelay) {
+            _transportFailed(
+              routeEpoch: routeEpoch,
+              category: ConnectionRouteFailureCategory.timeout,
+            );
+          }
+          return true;
+        }
+
+        if (opening == null) {
+          _reserveStreamStart();
+          attempt = _startStreamAttempt(watcher.sessionId, transportRoute);
+          watcher.attempt = attempt;
+        }
         final response =
             opening?.response ??
             await _http
@@ -3903,14 +4038,8 @@ class AgentKibClient {
                 .timeout(
                   requestTimeout,
                   onTimeout: () {
-                    disconnectReason = 'stream_connect_timeout';
-                    final active = !token.isCancelled && !watcher.stopped;
-                    token.cancel();
-                    if (active && !_publicOfficialRelay) {
-                      _transportFailed(
-                        routeEpoch: routeEpoch,
-                        category: ConnectionRouteFailureCategory.timeout,
-                      );
+                    if (!endForTimeout('stream_connect_timeout')) {
+                      throw const ApiException('request_cancelled');
                     }
                     throw TimeoutException('stream_connect_timeout');
                   },
@@ -3927,6 +4056,7 @@ class AgentKibClient {
         }
         final status = response.statusCode;
         if (status >= 100 && status <= 599) httpStatus = status;
+        attempt?.receivedHeaders(status);
         if (response.statusCode == 401) {
           final code = await _refusalCode(response);
           if (watcher.stopped ||
@@ -3936,10 +4066,18 @@ class AgentKibClient {
             continue;
           }
           if (code == 'account_login_required') {
+            attempt?.finish(
+              StreamAttemptState.failed,
+              reason: 'stream_authentication_unavailable',
+            );
             _requireAccountLogin();
             continue;
           }
           if (code == 'access_ended') {
+            attempt?.finish(
+              StreamAttemptState.failed,
+              reason: 'stream_authentication_unavailable',
+            );
             await _endAccess();
             return;
           }
@@ -3957,6 +4095,10 @@ class AgentKibClient {
             continue;
           }
           if (code == 'access_ended') {
+            attempt?.finish(
+              StreamAttemptState.failed,
+              reason: 'stream_permission_unavailable',
+            );
             await _endAccess();
             return;
           }
@@ -3990,26 +4132,30 @@ class AgentKibClient {
         watcher.emit(const HostEvent(type: 'connected'));
         final frames = <SseFrame>[];
         final parser = SseParser(frames.add);
+        attempt?.phase = StreamDisconnectPhase.firstBytes;
+        handshakeTimer = Timer(streamFirstBytesTimeout, () {
+          endForTimeout('stream_first_bytes_timeout');
+        });
         chunks = StreamIterator(
           response.stream
               .where((bytes) => bytes.isNotEmpty)
               .map((bytes) {
-                sawBytes = true;
+                if (!sawBytes) {
+                  sawBytes = true;
+                  attempt?.phase = StreamDisconnectPhase.firstFrame;
+                  handshakeTimer?.cancel();
+                  handshakeTimer = Timer(streamReadinessTimeout, () {
+                    endForTimeout('stream_readiness_timeout');
+                  });
+                }
                 return bytes;
               })
               .timeout(
                 streamIdleTimeout,
                 onTimeout: (sink) {
-                  disconnectReason = 'stream_idle_timeout';
-                  sink.addError(TimeoutException('stream_idle_timeout'));
-                  sink.close();
-                  final active = !token.isCancelled && !watcher.stopped;
-                  token.cancel();
-                  if (active && !_publicOfficialRelay) {
-                    _transportFailed(
-                      routeEpoch: routeEpoch,
-                      category: ConnectionRouteFailureCategory.timeout,
-                    );
+                  if (wasReady && endForTimeout('stream_idle_timeout')) {
+                    sink.addError(TimeoutException('stream_idle_timeout'));
+                    sink.close();
                   }
                 },
               )
@@ -4021,6 +4167,7 @@ class AgentKibClient {
           for (final frame in frames) {
             if (watcher.stopped || _closed || token.isCancelled) break;
             sawFrame = true;
+            if (!wasReady) attempt?.phase = StreamDisconnectPhase.readiness;
             final data = frame.data.isEmpty
                 ? const <String, Object?>{}
                 : jsonObject(jsonDecode(frame.data));
@@ -4071,6 +4218,10 @@ class AgentKibClient {
               }
               wasReady =
                   wasReady || watcher.state.ready || watcher.sessionId.isEmpty;
+              if (wasReady) {
+                handshakeTimer?.cancel();
+                attempt?.connected();
+              }
             }
             watcher.emit(
               event,
@@ -4162,9 +4313,11 @@ class AgentKibClient {
                 StreamDisconnectPhase.connect,
                 category: ConnectionRouteFailureCategory.timeout,
               );
-            case 'stream_idle_timeout':
+            case 'stream_first_bytes_timeout' ||
+                'stream_readiness_timeout' ||
+                'stream_idle_timeout':
               disconnect(
-                'stream_idle_timeout',
+                (disconnectReason ?? code)!,
                 bodyPhase(StreamDisconnectPhase.idle),
                 category: ConnectionRouteFailureCategory.timeout,
               );
@@ -4200,6 +4353,9 @@ class AgentKibClient {
           }
         }
       } finally {
+        handshakeTimer?.cancel();
+        if (identical(watcher.attempt, attempt)) watcher.attempt = null;
+        attempt?.cancel();
         token.cancel();
         await chunks?.cancel();
       }
@@ -4213,19 +4369,28 @@ class AgentKibClient {
     }
   }
 
-  /// 拒绝响应体里的 error 字段，最多读 4KB；读不出来时为 null。
-  Future<String?> _refusalCode(http.StreamedResponse response) async {
-    final bytes = <int>[];
+  /// 拒绝响应体里的 error 字段，最多读 4KB。零碎的字节不能延长读取期限。
+  Future<String?> _refusalCode(
+    http.StreamedResponse response, {
+    Duration? timeout,
+  }) async {
+    final chunks = StreamIterator(response.stream);
     try {
-      await for (final chunk in response.stream.timeout(requestTimeout)) {
-        bytes.addAll(chunk);
-        if (bytes.length > 4096) return null;
-      }
-      final value = jsonDecode(utf8.decode(bytes));
-      final code = value is Map ? value['code'] ?? value['error'] : null;
-      return code is String ? code : null;
+      return await (() async {
+        final bytes = <int>[];
+        while (await chunks.moveNext()) {
+          final chunk = chunks.current;
+          if (bytes.length + chunk.length > 4096) return null;
+          bytes.addAll(chunk);
+        }
+        final value = jsonDecode(utf8.decode(bytes));
+        final code = value is Map ? value['code'] ?? value['error'] : null;
+        return code is String ? code : null;
+      })().timeout(timeout ?? requestTimeout);
     } catch (_) {
       return null;
+    } finally {
+      await chunks.cancel();
     }
   }
 
@@ -4334,6 +4499,10 @@ class AgentKibClient {
     for (final watcher in _watchers.toList()) {
       watcher.stop();
     }
+    for (final attempt in _openStreamAttempts.toList()) {
+      attempt.cancel();
+    }
+    unawaited(_streamAttempts.close());
     _live.clear();
     _livePublications.clear();
     _liveReadsIssued.clear();
@@ -4366,6 +4535,68 @@ class _Resync implements Exception {
   const _Resync();
 }
 
+class _StreamAttempt {
+  _StreamAttempt(this._client, this.id, this.sessionId, this.route);
+
+  final AgentKibClient _client;
+  final int id;
+  final String sessionId;
+  final ConnectionRouteState route;
+  final _elapsed = Stopwatch()..start();
+  StreamDisconnectPhase phase = StreamDisconnectPhase.connect;
+  int? httpStatus;
+  bool _connected = false, _finished = false;
+
+  void receivedHeaders(int status) {
+    phase = StreamDisconnectPhase.headers;
+    if (status >= 100 && status <= 599) httpStatus = status;
+  }
+
+  void connected() {
+    if (_connected || _finished) return;
+    _connected = true;
+    emit(StreamAttemptState.connected, phase: StreamDisconnectPhase.readiness);
+    phase = StreamDisconnectPhase.idle;
+  }
+
+  void cancel() =>
+      finish(StreamAttemptState.cancelled, reason: 'request_cancelled');
+
+  void finish(
+    StreamAttemptState state, {
+    StreamDisconnectPhase? phase,
+    String? reason,
+    int? retryDelayMs,
+  }) {
+    if (_finished) return;
+    _finished = true;
+    emit(state, phase: phase, reason: reason, retryDelayMs: retryDelayMs);
+    _client._openStreamAttempts.remove(this);
+  }
+
+  void emit(
+    StreamAttemptState state, {
+    StreamDisconnectPhase? phase,
+    String? reason,
+    int? retryDelayMs,
+  }) {
+    if (_client._streamAttempts.isClosed) return;
+    _client._streamAttempts.add(
+      StreamAttemptDetails(
+        sessionId: sessionId,
+        attemptId: id,
+        route: route,
+        phase: phase ?? this.phase,
+        state: state,
+        elapsedMs: _elapsed.elapsedMilliseconds,
+        httpStatus: httpStatus,
+        reason: reason,
+        retryDelayMs: retryDelayMs,
+      ),
+    );
+  }
+}
+
 class _PreparedSessionStream {
   const _PreparedSessionStream(
     this.response,
@@ -4373,12 +4604,14 @@ class _PreparedSessionStream {
     this.uri,
     this.baseline,
     this._cancelBuffer,
+    this.attempt,
   );
   final http.StreamedResponse response;
   final CancellationToken token;
   final Uri uri;
   final ConversationState baseline;
   final void Function() _cancelBuffer;
+  final _StreamAttempt attempt;
 
   bool canReplace(ConversationState previous) {
     if (baseline.sessionId.isEmpty) return true;
@@ -4391,6 +4624,7 @@ class _PreparedSessionStream {
   }
 
   void discard() {
+    attempt.cancel();
     token.cancel();
     _cancelBuffer();
   }
@@ -4429,6 +4663,7 @@ class _SessionWatcher {
   ConversationState state;
   final CancellationToken stopToken = CancellationToken();
   CancellationToken? connectionToken;
+  _StreamAttempt? attempt;
   CancellationToken reconnectSignal = CancellationToken();
   bool immediateReconnect = false;
   bool stopped = false;
@@ -4458,6 +4693,7 @@ class _SessionWatcher {
   void stop() {
     if (stopped) return;
     stopped = true;
+    attempt?.cancel();
     stopToken.cancel();
     connectionToken?.cancel();
     client._preparedStreams.remove(this)?.discard();

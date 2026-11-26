@@ -123,6 +123,46 @@ class SavedHost {
   };
 }
 
+class _HostAccessAttempt {
+  _HostAccessAttempt(this.log, this.connection, {this.client})
+    : generation = log.generation,
+      id = log.nextConnectionAttempt() {
+    _record(DiagnosticConnectionState.connecting);
+  }
+
+  final AppDiagnostics log;
+  final HostConnection connection;
+  final int generation, id;
+  final _clock = Stopwatch()..start();
+  AgentKibClient? client;
+  StreamDisconnectPhase phase = StreamDisconnectPhase.connect;
+  bool finished = false;
+
+  void finish(DiagnosticConnectionState state, {Object? error}) {
+    if (finished) return;
+    finished = true;
+    _record(state, error: error);
+  }
+
+  void _record(DiagnosticConnectionState state, {Object? error}) {
+    if (log.generation != generation) return;
+    log.recordConnectionAttempt(
+      attemptId: id,
+      hostKey: connection.baseUri.origin,
+      channel: DiagnosticConnectionChannel.host,
+      state: state,
+      phase: phase,
+      route:
+          client?.transportRoute ??
+          (connection.isLan
+              ? ConnectionRouteState.lan
+              : ConnectionRouteState.public),
+      elapsedMs: _clock.elapsedMilliseconds,
+      error: error,
+    );
+  }
+}
+
 class HostRepository extends ChangeNotifier {
   HostRepository(
     this.store, {
@@ -176,6 +216,9 @@ class HostRepository extends ChangeNotifier {
   set access(Access? value) {
     final previous = _access;
     _access = value;
+    if (value?.status == 'ended' && previous?.status != 'ended') {
+      diagnostics.clear();
+    }
     if (!_sameTaskSummaryScope(previous, value)) _resetTaskSummary();
   }
 
@@ -269,6 +312,7 @@ class HostRepository extends ChangeNotifier {
             failure is ApiException &&
                 (const {
                       'connection_failed',
+                      'request_timeout',
                       'network_unknown',
                     }.contains(failure.code) ||
                     const {502, 503, 504}.contains(failure.statusCode)))) {
@@ -287,10 +331,29 @@ class HostRepository extends ChangeNotifier {
     _backgroundRetries = 0;
   }
 
+  bool get _canRetryHostRead =>
+      canDisplayConnectedContent ||
+      (client != null &&
+          access?.approved != false &&
+          saved.any(
+            (entry) => entry.address == current?.address && entry.authorized,
+          ));
+
+  bool _isTransientHostRead(Object error) =>
+      error is TimeoutException ||
+      error is ApiException &&
+          (const {
+                'request_timeout',
+                'connection_failed',
+                'network_unknown',
+                'request_budget_paused',
+              }.contains(error.code) ||
+              const {429, 502, 503, 504}.contains(error.statusCode));
+
   void _retryBackgroundRead() {
     if (_disposed ||
         !_foreground ||
-        !canDisplayConnectedContent ||
+        !_canRetryHostRead ||
         _backgroundRetry != null) {
       return;
     }
@@ -306,7 +369,7 @@ class HostRepository extends ChangeNotifier {
           !_foreground ||
           epoch != generation ||
           foregroundEpoch != _foregroundEpoch ||
-          !canDisplayConnectedContent ||
+          !_canRetryHostRead ||
           routeState == ConnectionRouteState.recovering) {
         return;
       }
@@ -315,7 +378,10 @@ class HostRepository extends ChangeNotifier {
         return;
       }
       unawaited(
-        refresh(background: true).catchError((Object _) {
+        _scheduleRefresh(
+          background: true,
+          traceConnection: !canDisplayConnectedContent,
+        ).catchError((Object _) {
           // The next bounded retry is scheduled by the failed read itself.
         }),
       );
@@ -579,6 +645,7 @@ class HostRepository extends ChangeNotifier {
   StreamSubscription<void>? _networkSubscription;
   StreamSubscription<ConnectionRouteState>? _routeSubscription;
   StreamSubscription<ConnectionRouteFailure>? _routeFailureSubscription;
+  StreamSubscription<StreamAttemptDetails>? _streamAttemptSubscription;
   ConnectionRouteState get routeState =>
       client?.routeState ?? ConnectionRouteState.public;
 
@@ -627,6 +694,8 @@ class HostRepository extends ChangeNotifier {
     _routeSubscription = null;
     unawaited(_routeFailureSubscription?.cancel());
     _routeFailureSubscription = null;
+    unawaited(_streamAttemptSubscription?.cancel());
+    _streamAttemptSubscription = null;
     final previous = client;
     client = null;
     if (previous == null) return;
@@ -711,7 +780,7 @@ class HostRepository extends ChangeNotifier {
 
   Future<void> resume() {
     setForeground(true);
-    return refresh(background: true);
+    return _scheduleRefresh(background: true, traceConnection: true);
   }
 
   void _watchPairing() {
@@ -1069,11 +1138,28 @@ class HostRepository extends ChangeNotifier {
   Future<void> _connect(String address, {String? name}) async {
     if (_disposed) return;
     final connection = HostRepository.connection(address);
-    diagnostics.recordConnection(
-      hostKey: connection.baseUri.origin,
-      state: DiagnosticConnectionState.connecting,
-    );
+    final attempt = _HostAccessAttempt(diagnostics, connection);
+    final epoch = generation + 1;
+    try {
+      await _connectHost(connection, attempt, name: name);
+    } catch (error) {
+      if (!_disposed && generation == epoch) {
+        attempt.finish(DiagnosticConnectionState.disconnected, error: error);
+        if (_isTransientHostRead(error)) _retryBackgroundRead();
+      }
+      rethrow;
+    } finally {
+      attempt.finish(DiagnosticConnectionState.closed);
+    }
+  }
+
+  Future<void> _connectHost(
+    HostConnection connection,
+    _HostAccessAttempt attempt, {
+    String? name,
+  }) async {
     final epoch = ++generation;
+    _stopBackgroundRetry();
     _pairTimer?.cancel();
     _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
@@ -1135,6 +1221,8 @@ class HostRepository extends ChangeNotifier {
           ),
         );
     client = next;
+    attempt.client = next;
+    _watchStreamAttempts(next, epoch);
     next.setForeground(_foreground);
     ConnectionRouteState? lastRoute;
     _routeSubscription = next.routeChanges.listen((route) {
@@ -1193,9 +1281,18 @@ class HostRepository extends ChangeNotifier {
     try {
       final initial = await next.connect();
       if (epoch != generation || !identical(client, next)) return;
+      attempt.phase = StreamDisconnectPhase.validation;
       final result = await _completeAccountLogin(next, initial, epoch);
       if (epoch != generation) return;
       access = result;
+      attempt.finish(
+        result.approved
+            ? DiagnosticConnectionState.connected
+            : DiagnosticConnectionState.unavailable,
+        error: result.approved
+            ? null
+            : const ApiException('authentication_required'),
+      );
       if (result.approved) _connectionFailures = 0;
       diagnostics.recordConnection(
         hostKey: connection.baseUri.origin,
@@ -1225,6 +1322,9 @@ class HostRepository extends ChangeNotifier {
       }
     } catch (e) {
       if (epoch == generation) {
+        if (attempt.finished) {
+          _refreshFailed(e, accessConfirmed: access?.approved == true);
+        }
         _catalogStale = true;
         error = e;
         synchronizeAccess();
@@ -1236,6 +1336,51 @@ class HostRepository extends ChangeNotifier {
         _changed();
       }
     }
+  }
+
+  void _watchStreamAttempts(AgentKibClient next, int epoch) {
+    final identifiers = <int, (int, int)>{};
+    _streamAttemptSubscription = next.streamAttempts.listen((event) {
+      if (_disposed ||
+          epoch != generation ||
+          !identical(client, next) ||
+          access?.status == 'ended') {
+        return;
+      }
+      final scope = diagnostics.generation;
+      if (event.state == StreamAttemptState.started) {
+        identifiers[event.attemptId] = (
+          scope,
+          diagnostics.nextConnectionAttempt(),
+        );
+      }
+      final id = identifiers[event.attemptId];
+      if (event.state == StreamAttemptState.failed ||
+          event.state == StreamAttemptState.cancelled) {
+        identifiers.remove(event.attemptId);
+      }
+      if (id == null || id.$1 != scope) return;
+      diagnostics.recordConnectionAttempt(
+        attemptId: id.$2,
+        hostKey: next.connection.baseUri.origin,
+        sessionKey: event.sessionId.isEmpty ? null : event.sessionId,
+        channel: event.sessionId.isEmpty
+            ? DiagnosticConnectionChannel.catalog
+            : DiagnosticConnectionChannel.conversation,
+        state: switch (event.state) {
+          StreamAttemptState.started => DiagnosticConnectionState.connecting,
+          StreamAttemptState.connected => DiagnosticConnectionState.connected,
+          StreamAttemptState.failed => DiagnosticConnectionState.disconnected,
+          StreamAttemptState.cancelled => DiagnosticConnectionState.closed,
+        },
+        phase: event.phase,
+        route: event.route,
+        elapsedMs: event.elapsedMs,
+        reason: event.reason,
+        httpStatus: event.httpStatus,
+        retryDelayMs: event.retryDelayMs,
+      );
+    });
   }
 
   Future<void> pair(String code, String deviceName) async {
@@ -1290,7 +1435,13 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> refresh({bool background = false}) {
+  Future<void> refresh({bool background = false}) =>
+      _scheduleRefresh(background: background);
+
+  Future<void> _scheduleRefresh({
+    required bool background,
+    bool traceConnection = false,
+  }) {
     final connection = client;
     if (_disposed || !_foreground || connection == null) {
       return Future<void>.value();
@@ -1311,6 +1462,7 @@ class HostRepository extends ChangeNotifier {
       epoch,
       _foregroundEpoch,
       background: background,
+      traceConnection: traceConnection,
     );
     _refreshGeneration = epoch;
     _refreshFlight = operation;
@@ -1327,6 +1479,7 @@ class HostRepository extends ChangeNotifier {
     int epoch,
     int foregroundEpoch, {
     required bool background,
+    required bool traceConnection,
   }) async {
     bool current() =>
         !_disposed &&
@@ -1343,12 +1496,34 @@ class HostRepository extends ChangeNotifier {
     error = null;
     _changed();
     var accessConfirmed = false;
+    final attempt = traceConnection
+        ? _HostAccessAttempt(
+            diagnostics,
+            connection.connection,
+            client: connection,
+          )
+        : null;
     try {
+      if (traceConnection &&
+          connection.connection.isLan &&
+          connection.hostInfo == null) {
+        await connection.info();
+        if (!current()) return;
+      }
       final initial = await connection.accessWhenAvailable();
       if (!current()) return;
+      attempt?.phase = StreamDisconnectPhase.validation;
       final identity = await _completeAccountLogin(connection, initial, epoch);
       if (!current()) return;
       access = identity;
+      attempt?.finish(
+        identity.approved
+            ? DiagnosticConnectionState.connected
+            : DiagnosticConnectionState.unavailable,
+        error: identity.approved
+            ? null
+            : const ApiException('authentication_required'),
+      );
       accessConfirmed = true;
       _connectionFailures = 0;
       if (!identity.approved) {
@@ -1376,10 +1551,12 @@ class HostRepository extends ChangeNotifier {
       }
     } catch (e) {
       if (current()) {
+        attempt?.finish(DiagnosticConnectionState.disconnected, error: e);
         _catalogStale = true;
         _refreshFailed(e, accessConfirmed: accessConfirmed);
         if (_refreshVisible) {
           error = e;
+          if (background && _isTransientHostRead(e)) _retryBackgroundRead();
         } else {
           refreshError = e;
           _retryBackgroundRead();
@@ -1388,6 +1565,7 @@ class HostRepository extends ChangeNotifier {
       }
       rethrow;
     } finally {
+      attempt?.finish(DiagnosticConnectionState.closed);
       if (current()) {
         busy = false;
         _refreshVisible = false;
@@ -1907,6 +2085,7 @@ class HostRepository extends ChangeNotifier {
   /// Account-side revocation also applies to a saved computer not selected now.
   Future<void> clearComputerSnapshot(String address) async {
     final normalized = connection(address).baseUri.origin;
+    diagnostics.clear();
     if (current?.address == normalized) disconnect();
     await _snapshotStorage(() => _snapshots.remove(normalized));
   }
@@ -1948,6 +2127,9 @@ class HostRepository extends ChangeNotifier {
   Future<void> endAccess() async {
     final host = current, connection = client, epoch = generation;
     if (host == null || connection == null) return;
+    // Local authorization ends even if the remote logout fails. Clear before
+    // awaiting that request so a late response cannot erase a new pairing log.
+    diagnostics.clear();
     await connection.logout();
     if (_disposed) return;
     if (epoch != generation && current?.address == host.address) return;

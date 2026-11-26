@@ -241,18 +241,19 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
     });
   }
 
-  /// A tapped notification opens its session on its computer, switching to
-  /// that computer first; without a session it opens the computer's inbox.
+  /// Notifications can open a computer's inbox or a session. The task center
+  /// widget keeps the current computer selected.
   Future<void> _openNotification(PushOpen open) async {
+    router.go('/inbox');
+    final device = open.device;
+    if (device == null) return;
     final host = ref.read(hostProvider);
     final computer = host.saved
         .where(
           (saved) =>
-              Uri.tryParse(saved.address)?.host.startsWith('${open.device}.') ==
-              true,
+              Uri.tryParse(saved.address)?.host.startsWith('$device.') == true,
         )
         .firstOrNull;
-    router.go('/inbox');
     if (computer == null) return;
     if (host.current?.address != computer.address) {
       try {

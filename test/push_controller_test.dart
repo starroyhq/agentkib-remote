@@ -454,7 +454,7 @@ void main() {
     () async {
       final h = Harness();
       await h.preferences.initialize();
-      final opened = <(String, String?)>[];
+      final opened = <(String?, String?)>[];
       h.controller.onOpen = (open) => opened.add((open.device, open.sessionId));
       h.platform.launchOpen = const PushOpen(
         device: _computer,

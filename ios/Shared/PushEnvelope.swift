@@ -54,6 +54,15 @@ struct PushAlertMessage: Decodable, Equatable {
     return line.isEmpty ? nil : String(line.prefix(256))
   }
 
+  var truncatedApprovalCommand: String? {
+    guard kind == "approval", readOnly != true,
+      let interaction, interaction.kind == "approval", interaction.version == 1,
+      interaction.binding.isValid, interaction.binding.sessionId == sessionId,
+      let preview = interaction.command?.preview, preview.truncated
+    else { return nil }
+    return preview.text
+  }
+
   func approvalPresentation(at now: Date = Date()) -> PushApprovalPresentation? {
     guard kind == "approval", readOnly != true,
       let interaction, interaction.kind == "approval", interaction.version == 1,
@@ -85,8 +94,9 @@ struct PushAlertMessage: Decodable, Equatable {
       choices: choices, ref: ref, binding: interaction.binding, action: action)
   }
 
-  fileprivate static func isDisplayable(_ value: String, limit: Int, allowBlank: Bool = false) -> Bool {
-    value.utf8.count <= limit && (allowBlank || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  fileprivate static func isDisplayable(_ value: String, limit: Int? = nil, allowBlank: Bool = false) -> Bool {
+    (limit.map { value.utf8.count <= $0 } ?? true)
+      && (allowBlank || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       && value.unicodeScalars.allSatisfy {
         switch $0.properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator: return false
@@ -251,27 +261,49 @@ private struct PushApprovalInteraction: Decodable, Equatable {
   enum Command: Decodable, Equatable {
     case string(String), arguments([String])
 
+    private static let notificationByteLimit = 280
+
     init(from decoder: Decoder) throws {
       let value = try decoder.singleValueContainer()
       if let command = try? value.decode(String.self) { self = .string(command) }
       else { self = .arguments(try value.decode([String].self)) }
     }
 
-    var text: String? {
+    var preview: (text: String, truncated: Bool)? {
+      let line: String
       switch self {
       case .string(let command):
-        return PushAlertMessage.isDisplayable(command, limit: 280) ? command : nil
+        guard PushAlertMessage.isDisplayable(command) else { return nil }
+        line = command
       case .arguments(let arguments):
         guard let executable = arguments.first, arguments.count <= 16,
-          PushAlertMessage.isDisplayable(executable, limit: 280),
-          arguments.allSatisfy({ PushAlertMessage.isDisplayable($0, limit: 280, allowBlank: true) })
+          !executable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          arguments.allSatisfy({ PushAlertMessage.isDisplayable($0, allowBlank: true) })
         else { return nil }
-        // JSON keeps the argument boundaries, empty arguments, and embedded quoting intact.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
-        guard let data = try? encoder.encode(arguments), data.count <= 280 else { return nil }
-        return String(data: data, encoding: .utf8)
+        line = arguments.map(Self.shellWord).joined(separator: " ")
       }
+      guard line.utf8.count > Self.notificationByteLimit else { return (line, false) }
+
+      let ellipsis = "…"
+      let limit = Self.notificationByteLimit - ellipsis.utf8.count
+      var prefix = ""
+      var bytes = 0
+      for character in line {
+        bytes += String(character).utf8.count
+        if bytes > limit { break }
+        prefix.append(character)
+      }
+      return (prefix + ellipsis, true)
+    }
+
+    private static func shellWord(_ argument: String) -> String {
+      if !argument.isEmpty && argument.utf8.allSatisfy({
+        switch $0 {
+        case 37, 43...58, 64...90, 95, 97...122: return true // %+,-./0–9:@A–Z_a–z
+        default: return false
+        }
+      }) { return argument }
+      return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
   }
 
@@ -287,7 +319,9 @@ private struct PushApprovalInteraction: Decodable, Equatable {
   var notificationDescription: String? {
     let summary = summary.flatMap { PushAlertMessage.isDisplayable($0, limit: 240) ? $0 : nil }
     if let command {
-      guard let text = command.text else { return nil }
+      // An approval button must accompany the complete command.
+      guard let preview = command.preview, !preview.truncated else { return nil }
+      let text = preview.text
       return summary.map { $0 == text ? text : "\(text)\n\($0)" } ?? text
     }
     if let toolName, PushAlertMessage.isDisplayable(toolName, limit: 96), !toolName.hasSuffix("…") {

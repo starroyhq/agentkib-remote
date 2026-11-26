@@ -33,9 +33,13 @@ enum DiagnosticConnectionState {
   closed,
 }
 
+enum DiagnosticConnectionChannel { host, catalog, conversation }
+
 enum DiagnosticDisconnectReason {
   idleTimeout('stream_idle_timeout'),
   connectTimeout('stream_connect_timeout'),
+  firstBytesTimeout('stream_first_bytes_timeout'),
+  readinessTimeout('stream_readiness_timeout'),
   closed('stream_closed'),
   invalidEvent('stream_invalid_event'),
   unavailable('stream_unavailable'),
@@ -305,6 +309,8 @@ class AppDiagnostics extends ChangeNotifier {
        _loadStore = loadStore;
 
   static const capacity = 200;
+  static const _maxLegacyRetryMs = 5 * 60 * 1000;
+  static const _maxDurationMs = 7 * 24 * 60 * 60 * 1000;
   static const _storageKey = 'diagnostics.events.v1';
   static const _maxStoredLength = 256 * 1024;
   final DiagnosticBuildInfo buildInfo;
@@ -316,6 +322,7 @@ class AppDiagnostics extends ChangeNotifier {
   Future<void>? _initialization, _saving;
   bool _needsSave = false;
   int _generation = 0;
+  int _attemptSerial = 0;
   bool _notificationQueued = false;
   bool _disposed = false;
   int get generation => _generation;
@@ -452,17 +459,34 @@ class AppDiagnostics extends ChangeNotifier {
     switch (kind) {
       case 'connection':
         if (!enumField('state', DiagnosticConnectionState.values)) return null;
-        final reason = DiagnosticDisconnectReason.fromWire(value['code']);
+        final code = value['code'];
+        final reason = DiagnosticDisconnectReason.fromWire(code);
         if (reason != null) {
           event['code'] = reason.code;
           event['reason'] = reason.name;
+        } else if (code is String && _knownErrorCodes.containsKey(code)) {
+          event['code'] = code;
+        }
+        if (value['attempt'] case final String attempt
+            when _storedAttempt.hasMatch(attempt)) {
+          event['attempt'] = attempt;
+          enumField('channel', DiagnosticConnectionChannel.values);
+          enumField('route', const [
+            ConnectionRouteState.lan,
+            ConnectionRouteState.public,
+          ]);
+          intField('elapsedMs', 0, _maxDurationMs);
         }
         enumField('phase', StreamDisconnectPhase.values);
         enumField('transportCategory', ConnectionRouteFailureCategory.values);
         if (value['wasReady'] case final bool ready) event['wasReady'] = ready;
         intField('protocolVersion', 1, 65535);
         intField('httpStatus', 100, 599);
-        intField('retryDelayMs', 0, 300000);
+        intField(
+          'retryDelayMs',
+          0,
+          event.containsKey('attempt') ? _maxDurationMs : _maxLegacyRetryMs,
+        );
         if (value['capabilities'] case final Map raw) {
           event['capabilities'] = {
             for (final key in const DiagnosticCapabilities().toJson().keys)
@@ -503,6 +527,7 @@ class AppDiagnostics extends ChangeNotifier {
 
   static final _storedComputer = RegExp(r'^computer-[a-f0-9]{16}$');
   static final _storedSession = RegExp(r'^session-[a-f0-9]{16}$');
+  static final _storedAttempt = RegExp(r'^attempt-[a-f0-9]{16}$');
 
   // Errors may be recorded while Flutter is building the diagnostics screen.
   // Keep the buffer synchronous but coalesce presentation updates outside build.
@@ -532,6 +557,52 @@ class AppDiagnostics extends ChangeNotifier {
       'protocolVersion': protocolVersion,
     if (capabilities != null) 'capabilities': capabilities.toJson(),
   });
+
+  int nextConnectionAttempt() => ++_attemptSerial;
+
+  /// The attempt number is local to this process and is exported as an alias.
+  void recordConnectionAttempt({
+    required int attemptId,
+    required String hostKey,
+    String? sessionKey,
+    required DiagnosticConnectionChannel channel,
+    required DiagnosticConnectionState state,
+    required StreamDisconnectPhase phase,
+    required ConnectionRouteState route,
+    required int elapsedMs,
+    Object? error,
+    String? reason,
+    int? httpStatus,
+    int? retryDelayMs,
+  }) {
+    final code = reason ?? (error == null ? null : _errorCode(error));
+    final status =
+        httpStatus ?? (error is ApiException ? error.statusCode : null);
+    final disconnect = DiagnosticDisconnectReason.fromWire(code);
+    _record('connection', {
+      ..._identity(hostKey, sessionKey),
+      'attempt': _alias('attempt', ['$attemptId']),
+      'channel': channel.name,
+      'state': state.name,
+      'phase': phase.name,
+      if (route != ConnectionRouteState.recovering) 'route': route.name,
+      if (elapsedMs >= 0 && elapsedMs <= _maxDurationMs) 'elapsedMs': elapsedMs,
+      if (disconnect != null) ...{
+        'reason': disconnect.name,
+        'code': disconnect.code,
+      } else if (code != null && _knownErrorCodes.containsKey(code))
+        'code': code
+      else if (state == DiagnosticConnectionState.disconnected ||
+          state == DiagnosticConnectionState.unavailable)
+        'code': 'connection_attempt_failed',
+      if (status != null && status >= 100 && status <= 599)
+        'httpStatus': status,
+      if (retryDelayMs != null &&
+          retryDelayMs >= 0 &&
+          retryDelayMs <= _maxDurationMs)
+        'retryDelayMs': retryDelayMs,
+    });
+  }
 
   /// Only client-created stream facts contribute detail. A server event can
   /// supply an existing reason code, but its payload never enters the log.
@@ -564,9 +635,9 @@ class AppDiagnostics extends ChangeNotifier {
       },
       if (httpStatus != null && httpStatus >= 100 && httpStatus <= 599)
         'httpStatus': httpStatus,
-      // Production backoff is capped at five minutes. Do not show an
-      // out-of-range duration as though it were the actual planned delay.
-      if (retryDelayMs != null && retryDelayMs >= 0 && retryDelayMs <= 300000)
+      if (retryDelayMs != null &&
+          retryDelayMs >= 0 &&
+          retryDelayMs <= _maxLegacyRetryMs)
         'retryDelayMs': retryDelayMs,
     });
   }
@@ -630,8 +701,11 @@ class AppDiagnostics extends ChangeNotifier {
     'stream_permission_unavailable': DiagnosticErrorCategory.permission,
     'request_timeout': DiagnosticErrorCategory.timeout,
     'stream_connect_timeout': DiagnosticErrorCategory.timeout,
+    'stream_first_bytes_timeout': DiagnosticErrorCategory.timeout,
+    'stream_readiness_timeout': DiagnosticErrorCategory.timeout,
     'stream_idle_timeout': DiagnosticErrorCategory.timeout,
     'connection_failed': DiagnosticErrorCategory.network,
+    'connection_attempt_failed': DiagnosticErrorCategory.unknown,
     'stream_connection_failed': DiagnosticErrorCategory.network,
     'network_unknown': DiagnosticErrorCategory.network,
     'credential_storage_unavailable': DiagnosticErrorCategory.storage,
@@ -671,6 +745,8 @@ class AppDiagnostics extends ChangeNotifier {
         when const {
           'request_timeout',
           'stream_connect_timeout',
+          'stream_first_bytes_timeout',
+          'stream_readiness_timeout',
           'stream_idle_timeout',
         }.contains(message) =>
       message,

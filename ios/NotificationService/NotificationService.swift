@@ -31,7 +31,8 @@ final class NotificationService: UNNotificationServiceExtension {
     let status = text(
       ["approval", "question", "verify", "delegation", "completed", "failed"].contains(message.kind)
         ? "AGENTKIB_PUSH_\(message.kind.uppercased())" : "AGENTKIB_PUSH_OTHER")
-    content.body = message.notificationSummary.map { "\(status)\n\($0)" } ?? status
+    let preview = message.notificationSummary ?? message.truncatedApprovalCommand
+    content.body = preview.map { "\(status)\n\($0)" } ?? status
     if message.readOnly == true { content.categoryIdentifier = "" }
     content.threadIdentifier = message.ref
     var info: [String: Any] = [

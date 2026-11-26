@@ -59,6 +59,8 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     bool current() => mounted && generation == log.generation;
     setState(() => _exporting = true);
     try {
+      await log.initialize();
+      if (!current()) return;
       var hostRates = const <HostRateDiagnostic>[];
       DiagnosticHostRatesStatus? hostRateStatus;
       try {
@@ -345,8 +347,10 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     final s = context.strings;
     final lines = [
       ?_clock(event['at']),
+      ?_attemptRoute(event),
       if (event['phase'] case final String phase)
         s.diagnosticStreamPhase(phase),
+      if (event['elapsedMs'] case final int elapsed) '$elapsed ms',
       if (event['wasReady'] case final bool ready)
         ready ? s.diagnosticStreamWasReady : s.diagnosticStreamNotReady,
       if (event['httpStatus'] case final int status) 'HTTP $status',
@@ -413,6 +417,15 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       },
       _ => category,
     };
+    final details = [
+      if (title != category) category,
+      if (event['attempt'] is String) ...[
+        ?_attemptRoute(event),
+        if (event['phase'] case final String phase)
+          s.diagnosticStreamPhase(phase),
+        if (event['elapsedMs'] case final int elapsed) '$elapsed ms',
+      ],
+    ];
     return ActivityRow(
       icon: switch (kind) {
         'connection' => switch (state) {
@@ -429,11 +442,17 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         _ => Icons.web_asset,
       },
       title: title,
-      subtitle: title == category ? null : category,
+      subtitle: details.isEmpty ? null : details.join(' · '),
       time: _clock(event['at']),
       warning: kind == 'error' || kind == 'routeFailure',
     );
   }
+
+  String? _attemptRoute(Map<String, dynamic> event) => switch (event['route']) {
+    'lan' => context.strings.routeLan,
+    'public' => context.strings.routePublic,
+    _ => null,
+  };
 
   static String? _clock(Object? at) {
     final time = at is String ? DateTime.tryParse(at)?.toLocal() : null;
