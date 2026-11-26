@@ -29,14 +29,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   agentkib_client:
     path: packages/agentkib_client
-  flutter_adaptive_liquid_glass: ^0.7.0
+  flutter_adaptive_liquid_glass: ^0.8.0
   open_filex: ^5.0.0
   markdown: ^7.3.1
-dependency_overrides:
-  flutter_adaptive_liquid_glass:
-    git:
-      url: https://github.com/starroyhq/flutter-adaptive-liquid-glass.git
-      ref: feat/window-geometry-0.8.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -184,11 +184,10 @@ packages:
   flutter_adaptive_liquid_glass:
     dependency: "direct main"
     description:
-      path: "."
-      ref: "feat/window-geometry-0.8.0"
-      resolved-ref: "370e5514e855a3c14ad668553548c5eef8b3655f"
-      url: "https://github.com/starroyhq/flutter-adaptive-liquid-glass.git"
-    source: git
+      name: flutter_adaptive_liquid_glass
+      sha256: "34c07aebc34996cfe4fe09a1cce3d1b60f5f592561f4c2d5fdd6ab681faff672"
+      url: "https://pub.dev"
+    source: hosted
     version: "0.8.0"
   flutter_driver:
     dependency: transitive
@@ -1027,4 +1026,4 @@ packages:
     version: "3.1.4"
 sdks:
   dart: ">=3.11.0 <4.0.0"
-  flutter: ">=3.41.0"
+  flutter: ">=3.41.2"
