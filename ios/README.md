@@ -55,6 +55,8 @@ GLASS_APP_FLOW_OUTPUT=/tmp/agentkib-composer-popups flutter drive --debug \
 
 The fixture uses the real composer and accessory presenters with synthetic data, an actual system keyboard and native glass on the source page. It checks focus, editor identity and non-overlap, and exports light/dark UIKit screenshots before, during and after attachment/model popups. It invokes the attachment button's callback directly to probe rendering; physical button gestures and the user's installed App still require device acceptance. No account or host connection is used.
 
+For App Store signing, review materials and internal testing, see the [iOS 1.0 release checklist](../docs/APP_STORE_1_0.md).
+
 ## Archive debug symbols
 
 Device archives run **Collect Native Asset Symbols** after Flutter embeds its frameworks. Flutter 3.41.9 does not collect native-asset dSYMs, including the transitive `objective_c` library. This phase generates them while the build hook's object files still exist, then places them in Xcode's dSYM output directory for inclusion in the archive. It does not change signed application binaries, dependencies or the global Flutter installation.
