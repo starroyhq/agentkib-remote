@@ -2800,7 +2800,7 @@ class AgentKibClient {
   }) {
     _guard(
       context,
-      permission: _deviceCapabilities['send'],
+      permission: _deviceCapabilities['send']!,
       checkHttpSend: checkHttpSend,
     );
     if (!validMessage(text) ||
@@ -2838,7 +2838,7 @@ class AgentKibClient {
   }
 
   Future<ControlResult> stop(ControlContext context) {
-    _guard(context, permission: _deviceCapabilities['send']);
+    _guard(context, permission: _deviceCapabilities['send']!);
     if (context.turnId == null) {
       throw ApiException(
         'missing_turn',
@@ -3083,7 +3083,7 @@ class AgentKibClient {
     Approval approval, {
     bool projected = false,
   }) {
-    _guard(context, permission: _deviceCapabilities['approve']);
+    _guard(context, permission: _deviceCapabilities['approve']!);
     final current = _live[context.sessionId];
     if ((!projected && !approval.supported) ||
         current == null ||
@@ -3160,7 +3160,7 @@ class AgentKibClient {
     required Map<String, List<String>> answers,
     InteractionDecision? interactionDecision,
   }) {
-    _guard(context, permission: _deviceCapabilities['send']);
+    _guard(context, permission: _deviceCapabilities['send']!);
     final current = _live[context.sessionId];
     if ((interactionDecision == null && !question.supported) ||
         current == null ||
@@ -3564,11 +3564,11 @@ class AgentKibClient {
     _guard(
       context,
       permission: action == 'handover-terminal'
-          ? _deviceCapabilities['advancedControl']
+          ? _deviceCapabilities['advancedControl']!
           : null,
     );
     if (action == 'handover-terminal') {
-      _guard(context, permission: _deviceCapabilities['send']);
+      _guard(context, permission: _deviceCapabilities['send']!);
       final live = _live[context.sessionId];
       if (agent != 'claude-code' ||
           parameters.length != 1 ||
