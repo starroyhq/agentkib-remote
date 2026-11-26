@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -12,6 +10,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'composer_strings.dart';
 import 'conversation_controller.dart';
+import 'request_prompts.dart' show activeLiveQuestions;
 import 'turn_plan.dart';
 
 /// The context usage a conversation reports. It keeps the newest report, and
@@ -204,8 +203,9 @@ class ConversationStatusStrip extends StatefulWidget {
 
   final VoidCallback? onOpenRequests;
 
-  /// How long loading or connecting lasts before the band says so.
-  static const settleDelay = Duration(seconds: 1);
+  /// How long a disconnection lasts before the header shows a quiet status dot
+  /// (aligned with desktop `#378`: silent under 2s, amber dot after 2s).
+  static const settleDelay = Duration(seconds: 2);
 
   @override
   State<ConversationStatusStrip> createState() =>
@@ -222,19 +222,13 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
   /// than lost.
   bool _wasConnected = false;
 
-  /// The passing state the band waits on before it shows it, and whether
-  /// it has lasted [ConversationStatusStrip.settleDelay].
-  String? _passing;
-  bool _passingShown = false;
-  Timer? _passingTimer;
-
   ConversationController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
     controller.addListener(_changed);
-    _observe();
+    if (controller.connected) _wasConnected = true;
   }
 
   @override
@@ -243,14 +237,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     if (oldWidget.controller != controller) {
       oldWidget.controller.removeListener(_changed);
       controller.addListener(_changed);
-      _wasConnected = false;
-      _observe();
+      _wasConnected = controller.connected;
     }
   }
 
   @override
   void dispose() {
-    _passingTimer?.cancel();
     controller.removeListener(_changed);
     super.dispose();
   }
@@ -260,28 +252,8 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       (_wasConnected ||
           controller.client.routeState == ConnectionRouteState.recovering);
 
-  void _observe() {
-    if (controller.connected) _wasConnected = true;
-    final availability = controller.composerAvailability;
-    final passing = switch (availability) {
-      _ when _lost => 'connection',
-      ComposerAvailability.loading => 'loading',
-      ComposerAvailability.reconnecting => 'connection',
-      _ => null,
-    };
-    if (passing == _passing) return;
-    _passing = passing;
-    _passingShown = false;
-    _passingTimer?.cancel();
-    _passingTimer = passing == null
-        ? null
-        : Timer(ConversationStatusStrip.settleDelay, () {
-            if (mounted) setState(() => _passingShown = true);
-          });
-  }
-
   void _changed() {
-    _observe();
+    if (controller.connected) _wasConnected = true;
     if (mounted) setState(() {});
   }
 
@@ -312,8 +284,8 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       };
       return (StatusTone.neutral, s.relaySendUnavailable, reason, false, null);
     }
-    if (controller.relayConnectionInterrupted && _passingShown) {
-      return (StatusTone.neutral, s.connectionRestoring, null, true, null);
+    if (controller.relayConnectionInterrupted) {
+      return null;
     }
     final availability = controller.composerAvailability;
     final agent = agentName(controller.session.agent);
@@ -347,13 +319,11 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.readOnlyHost,
       ComposerAvailability.readOnlyPermission,
     }.contains(availability);
-    // A connection loss supersedes old live state. After recovery the
-    // receipt check and then the most relevant request take precedence.
+    final activeQuestions = activeLiveQuestions(controller);
+    // A connection loss supersedes old live state and is shown as a quiet
+    // header status dot after settleDelay, never as a transcript text strip.
     return switch (availability) {
-      _ when _lost =>
-        _passingShown
-            ? (StatusTone.neutral, s.connectionRestoring, null, true, null)
-            : null,
+      _ when _lost => null,
       ComposerAvailability.verifying => (
         StatusTone.verify,
         s.statusVerify,
@@ -368,7 +338,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         null,
         widget.onOpenRequests,
       ),
-      _ when live?.questions.isNotEmpty == true => (
+      _ when activeQuestions.isNotEmpty => (
         StatusTone.waiting,
         s.composerAwaitingAnswer,
         null,
@@ -376,21 +346,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         widget.onOpenRequests,
       ),
       ComposerAvailability.reconnecting ||
-      ComposerAvailability.loading when !_passingShown => null,
-      ComposerAvailability.reconnecting => (
-        StatusTone.neutral,
-        s.connecting,
-        null,
-        false,
-        null,
-      ),
-      ComposerAvailability.loading => (
-        StatusTone.neutral,
-        s.loading,
-        null,
-        true,
-        null,
-      ),
+      ComposerAvailability.loading => null,
       ComposerAvailability.compacting => (
         StatusTone.running,
         s.compacting,

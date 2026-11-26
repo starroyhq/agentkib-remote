@@ -1029,5 +1029,7 @@
   "homeSourceIndexDisabled": "索引已关闭",
   "homeSourceUnknown": "覆盖范围未确认",
   "homeSourceReadStateStale": "未读状态尚未同步",
-  "homeMoreTasks": "查看更多任务"
+  "homeMoreTasks": "查看更多任务",
+  "questionAnswered": "问题已回答",
+  "questionWaiting": "有问题待回答"
 }

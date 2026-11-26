@@ -161,9 +161,13 @@ void main() {
       await tester.idle();
       expect(store.controller.connected, isFalse);
       expect(store.controller.canStop, isFalse);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 2));
       expect(find.byType(ErrorNotice), findsNothing);
-      expect(find.text('Connection lost, restoring…'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('conversation-connection-dot')),
+        findsOneWidget,
+      );
+      expect(find.text('Connection lost, restoring…'), findsNothing);
       expect(
         find.byWidgetPredicate(
           (widget) =>

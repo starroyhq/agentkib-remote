@@ -131,6 +131,8 @@ class ConversationController extends ChangeNotifier {
       return null;
     }
     final current = value.current;
+    final selected = value.selected;
+    final options = value.options;
     return SessionSettings.fromJson({
       'sessionId': value.sessionId,
       'revision': value.revision,
@@ -139,7 +141,39 @@ class ConversationController extends ChangeNotifier {
       'applicationStatus': value.revision == revision
           ? value.applicationStatus
           : null,
-      'current': {'modelId': current.modelId, 'effort': current.effort},
+      'current': {
+        'modelId': current.modelId,
+        'effort': current.effort,
+        if (current.policyId != null) 'policyId': current.policyId,
+        if (current.permissionMode != null)
+          'permissionMode': current.permissionMode,
+      },
+      if (selected != null)
+        'selected': {
+          'modelId': selected.modelId,
+          'effort': selected.effort,
+          if (selected.policyId != null) 'policyId': selected.policyId,
+          if (selected.permissionMode != null)
+            'permissionMode': selected.permissionMode,
+        },
+      'options': {
+        'models': [
+          for (final model in options.models)
+            {
+              'id': model.id,
+              'name': model.name,
+              if (model.efforts.isNotEmpty) 'efforts': model.efforts,
+            },
+        ],
+        'policies': [
+          for (final item in options.policies)
+            {'id': item.id, 'name': item.name},
+        ],
+        'permissionModes': [
+          for (final item in options.permissionModes)
+            {'id': item.id, 'name': item.name},
+        ],
+      },
     });
   }
 

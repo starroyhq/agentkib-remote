@@ -356,9 +356,18 @@ void main() {
         }
         client.disconnect();
         await tester.pumpAndSettle();
+        // Under 2s: silent (desktop #378).
+        expect(
+          find.byKey(const ValueKey('conversation-connection-dot')),
+          findsNothing,
+        );
         await tester.pump(ConversationStatusStrip.settleDelay);
         await settle(tester);
-        expect(find.text('Connection lost, restoring…'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('conversation-connection-dot')),
+          findsOneWidget,
+        );
+        expect(find.text('Connection lost, restoring…'), findsNothing);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
         expect(find.byType(SnackBar), findsNothing);
@@ -376,7 +385,10 @@ void main() {
         );
         expect(client.sends, 1);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-        expect(find.text('Connection lost, restoring…'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('conversation-connection-dot')),
+          findsNothing,
+        );
       },
     );
   }
@@ -406,7 +418,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(ConversationStatusStrip.settleDelay);
     await settle(tester);
-    expect(find.text('Connection lost, restoring…'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('conversation-connection-dot')),
+      findsOneWidget,
+    );
+    expect(find.text('Connection lost, restoring…'), findsNothing);
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
     client.receiptStatus = 'not-dispatched';
@@ -418,6 +434,10 @@ void main() {
       'Keep this message',
     );
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('conversation-connection-dot')),
+      findsNothing,
+    );
     expect(
       tester
           .widget<LiquidGlassButton>(
@@ -462,7 +482,7 @@ void main() {
     );
   });
   testWidgets(
-    'tool activity opens full details and revocation removes private details',
+    'tool activity expands inline and revocation removes private details',
     (tester) async {
       client.page = ConversationEventPage.fromJson({
         'events': [
@@ -476,9 +496,12 @@ void main() {
       });
       await chat(tester);
       expect(find.byType(Card), findsNothing);
-      await tester.tap(find.text('Shell · private command output'));
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      await tester.tap(find.text('Shell'));
       await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsWidgets);
       expect(find.text('private command output'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tool-detail-scroll')), findsOneWidget);
       client.identity = Access.fromJson({'status': 'ended'});
       host.synchronizeAccess();
       await tester.pumpAndSettle();
@@ -885,7 +908,7 @@ void main() {
       find.descendant(of: row, matching: find.byType(ToolDetailBody)),
       findsOneWidget,
     );
-    expect(find.text('Output truncated; showing the end'), findsOneWidget);
+    expect(find.text('Preview truncated'), findsOneWidget);
   });
 
   testWidgets('a diff row shows counts and expands a coloured preview', (
@@ -951,8 +974,11 @@ void main() {
       find.descendant(of: row, matching: find.text('Read')),
       findsOneWidget,
     );
-    expect(find.byIcon(Icons.expand_more), findsNothing);
-    expect(find.byIcon(Icons.expand_less), findsNothing);
+    expect(find.byIcon(Icons.chevron_right), findsNothing);
+    expect(
+      find.descendant(of: row, matching: find.byIcon(Icons.keyboard_arrow_down)),
+      findsNothing,
+    );
   });
 
   testWidgets('mcp and agent tools name their server and action', (
@@ -987,10 +1013,278 @@ void main() {
     ]);
     await chat(tester, size: const Size(800, 1600));
     expect(find.text('MCP'), findsOneWidget);
-    expect(find.text('fs · read'), findsOneWidget);
+    expect(find.text('read'), findsOneWidget);
+    expect(find.byTooltip('fs'), findsOneWidget);
     expect(find.text('Agent'), findsOneWidget);
     expect(find.text('start · builder'), findsOneWidget);
   });
+
+  testWidgets(
+    'Bash and native MCP tool rows expand inline within 200pt scroll cap',
+    (tester) async {
+      transcript([
+        {
+          'id': 'b1',
+          'kind': 'tool-summary',
+          'tool_name': 'Bash',
+          'tool_status': 'completed',
+          'turn_id': 't1',
+          'tool': {
+            'kind': 'execute',
+            'title': 'git status --short',
+            'content': [
+              {
+                'type': 'terminal',
+                'command': 'git status --short',
+                'output': List.generate(25, (i) => 'M lib/file_$i.dart').join('\n'),
+                'exit_code': 0,
+              },
+            ],
+          },
+        },
+        {
+          'id': 'm-raw',
+          'kind': 'tool-summary',
+          'tool_name': 'mcp__linear__get_issue',
+          'tool_status': 'completed',
+          'turn_id': 't2',
+          'content': 'Issue NEON-4 details',
+        },
+      ]);
+      await chat(tester, size: const Size(800, 1600));
+      expect(find.text('Bash'), findsOneWidget);
+      expect(find.text('MCP'), findsOneWidget);
+      expect(find.text('get_issue'), findsOneWidget);
+      expect(find.byTooltip('linear'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
+
+      await tester.tap(find.text('Bash'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(r'$ git status --short'), findsOneWidget);
+      final box = tester.getSize(
+        find.byKey(const ValueKey('tool-detail-scroll')),
+      );
+      expect(box.height, lessThanOrEqualTo(ToolDetailBody.inlineMaxHeight));
+      expect(find.byKey(const ValueKey('tool-open-details:b1')), findsNothing);
+
+      await tester.tap(find.text('get_issue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Issue NEON-4 details'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'AskUserQuestion history renders standalone between segmented assistant replies and inserted user messages',
+    (tester) async {
+      transcript([
+        {'id': 'u1', 'kind': 'user-message', 'turn_id': 't1', 'content': 'Start'},
+        {'id': 'a1', 'kind': 'agent-message', 'turn_id': 't1', 'content': 'Before question'},
+        {
+          'id': 'ask-1',
+          'kind': 'tool-summary',
+          'turn_id': 't1',
+          'tool_name': 'AskUserQuestion',
+          'tool_status': 'completed',
+          'content': 'AskUserQuestion',
+          'questionnaire': {
+            'status': 'answered',
+            'questions': [
+              {
+                'id': 'q1',
+                'header': 'Scope',
+                'question': 'Which fix first?',
+                'multiSelect': false,
+                'options': [
+                  {'label': 'Tool rows', 'description': 'Expand inline'},
+                  {'label': 'Status dot'},
+                ],
+                'answer': {'selected': ['Tool rows']},
+              },
+              {
+                'id': 'q2',
+                'question': 'Extra checks?',
+                'multiSelect': true,
+                'options': [
+                  {'label': 'Tests'},
+                  {'label': 'Screenshots'},
+                ],
+                'answer': {
+                  'selected': ['Tests', 'Screenshots'],
+                  'custom': 'Compare before and after',
+                },
+              },
+            ],
+          },
+        },
+        {'id': 'a2', 'kind': 'agent-message', 'turn_id': 't1', 'content': 'After question'},
+        {'id': 'u-queued', 'kind': 'user-message', 'turn_id': null, 'content': 'Inserted mid-turn note'},
+        {'id': 'a3', 'kind': 'agent-message', 'turn_id': 't1', 'content': 'Acknowledged'},
+      ]);
+      await chat(tester, size: const Size(800, 1600));
+      expect(find.byType(ToolActivityGroup), findsNothing);
+      final card = find.byKey(const ValueKey('history-question:ask-1'));
+      expect(card, findsOneWidget);
+      expect(find.text('Question answered'), findsOneWidget);
+      expect(find.text('Tool rows'), findsOneWidget);
+      expect(find.text('Compare before and after'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.byIcon(Icons.check_box), findsNWidgets(2));
+      expect(find.text('Before question'), findsOneWidget);
+      expect(find.text('After question'), findsOneWidget);
+      expect(find.text('Inserted mid-turn note'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Before question')).dy,
+        lessThan(tester.getTopLeft(card).dy),
+      );
+      expect(
+        tester.getTopLeft(card).dy,
+        lessThan(tester.getTopLeft(find.text('After question')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('After question')).dy,
+        lessThan(tester.getTopLeft(find.text('Inserted mid-turn note')).dy),
+      );
+    },
+  );
+
+  testWidgets(
+    'observed terminal question renders read-only HistoryQuestionCard without dead buttons and deduplicates with history',
+    (tester) async {
+      transcript([
+        {
+          'id': 'ask-term',
+          'kind': 'tool-summary',
+          'turn_id': 'turn-term',
+          'tool_name': 'AskUserQuestion',
+          'tool_status': 'running',
+          'questionnaire': {
+            'status': 'pending',
+            'questions': [
+              {
+                'id': 'q1',
+                'question': 'Merge main first?',
+                'multiSelect': false,
+                'options': [
+                  {'label': 'Yes'},
+                  {'label': 'No'},
+                ],
+              },
+            ],
+          },
+        },
+      ]);
+      client.state = LiveState.fromJson({
+        ...idleLive(2).json,
+        'status': 'waiting-input',
+        'turnId': 'turn-term',
+        'executionMode': 'claude-follower',
+        'executionLocation': 'terminal',
+        'questions': [
+          {
+            'requestId': 'ask-term',
+            'turnId': 'turn-term',
+            'method': 'claude/AskUserQuestion',
+            'supported': false,
+            'questions': [
+              {
+                'id': 'q1',
+                'question': 'Merge main first?',
+                'multiSelect': false,
+                'allowCustom': true,
+                'options': [
+                  {'label': 'Yes'},
+                  {'label': 'No'},
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      await chat(
+        tester,
+        size: const Size(800, 1600),
+        session: testSession(agent: 'claude-code'),
+      );
+      // Pending history item is hidden while live dock holds it.
+      expect(find.byKey(const ValueKey('history-question:ask-term')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('observed-question:ask-term:turn-term')),
+        findsOneWidget,
+      );
+      expect(find.text('Question waiting'), findsOneWidget);
+      expect(find.text('Merge main first?'), findsOneWidget);
+      expect(find.text('Submit'), findsNothing);
+      expect(find.text('Custom answer'), findsNothing);
+      expect(find.text('Details'), findsNothing);
+      // Once history records the answer, the read-only observed dock card disappears
+      // and the answered HistoryQuestionCard renders in the transcript.
+      transcript([
+        {
+          'id': 'ask-term',
+          'kind': 'tool-summary',
+          'turn_id': 'turn-term',
+          'tool_name': 'AskUserQuestion',
+          'tool_status': 'completed',
+          'questionnaire': {
+            'status': 'answered',
+            'questions': [
+              {
+                'id': 'q1',
+                'question': 'Merge main first?',
+                'multiSelect': false,
+                'options': [
+                  {'label': 'Yes'},
+                  {'label': 'No'},
+                ],
+                'answer': {'selected': ['Yes']},
+              },
+            ],
+          },
+        },
+      ]);
+      final answeredSnapshot = SessionStreamEvent.fromJson({
+        'protocolVersion': 2,
+        'subscriptionId': 'sub-1',
+        'sessionId': 'session-test',
+        'runtimeBootId': 'boot-1',
+        'epoch': 1,
+        'seq': 2,
+        'cursor': 'cursor-2',
+        'type': 'snapshot',
+        'payload': {
+          'live': client.state.merge({'revision': 3}).json,
+          'items': client.page.events.map((e) => e.json).toList(),
+        },
+      });
+      client.updates.add(
+        ConversationUpdate(
+          state: ConversationState(
+            sessionId: 'session-test',
+            live: client.state.merge({'revision': 3}),
+            items: client.page.events,
+            cursor: 'cursor-2',
+            seq: 2,
+            ready: true,
+          ),
+          event: HostEvent(
+            type: 'session-event',
+            data: answeredSnapshot.json,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('observed-question:ask-term:turn-term')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('history-question:ask-term')),
+        findsOneWidget,
+      );
+      expect(find.text('Question answered'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+    },
+  );
 
   testWidgets('a wrapped tool call is hidden and its child stays', (
     tester,

@@ -254,11 +254,6 @@ class ConversationControls extends ChangeNotifier {
     if (!context.mounted || _disposed || !c.valid || result == null) {
       return null;
     }
-    if (result.accepted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.accepted)));
-    }
     if (action == 'inspect') {
       inspection = result.context;
       _notify();

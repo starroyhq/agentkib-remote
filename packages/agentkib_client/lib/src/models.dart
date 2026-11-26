@@ -548,10 +548,62 @@ class ConversationItem extends WireModel {
   ConversationTurnMeta? get turnMeta =>
       object('turn_meta', ConversationTurnMeta.fromJson);
 
+  /// 历史提问与用户回答（Claude `AskUserQuestion` 等），缺失时返回 null。
+  ConversationQuestionnaire? get questionnaire =>
+      object('questionnaire', ConversationQuestionnaire.fromJson);
+
+  /// 纯终端输出消息，按原文等宽展示而不做 Markdown 解析。
+  bool get cliOutput => flag('cli_output');
+
   /// The images the message carries. Event pages only name them; each is read
   /// on its own through [AgentKibClient.sessionImage].
   List<ConversationImage> get images =>
       list('images', (value) => ConversationImage.fromJson(jsonObject(value)));
+}
+
+/// 历史提问的单个选项。
+class QuestionnaireOption extends WireModel {
+  QuestionnaireOption.fromJson(super.value);
+  String get label => string('label');
+  String? get description => optionalString('description');
+  String? get preview => optionalString('preview');
+}
+
+/// 历史提问中用户提交的回答。
+class QuestionnaireAnswer extends WireModel {
+  QuestionnaireAnswer.fromJson(super.value);
+  List<String> get selected => strings('selected');
+  String? get custom => optionalString('custom');
+  String? get preview => optionalString('preview');
+}
+
+/// 历史提问中的一道题。
+class QuestionnaireQuestion extends WireModel {
+  QuestionnaireQuestion.fromJson(super.value);
+  String get id => string('id');
+  String get question => string('question');
+  String? get header => optionalString('header');
+  bool get multiSelect => flag('multiSelect');
+  List<QuestionnaireOption> get options => list(
+    'options',
+    (v) => QuestionnaireOption.fromJson(jsonObject(v)),
+  );
+  QuestionnaireAnswer? get answer =>
+      object('answer', QuestionnaireAnswer.fromJson);
+}
+
+/// `tool-summary` 携带的结构化问答记录，形状对齐 runtime-protocol 的
+/// `ConversationQuestionnaire`。
+class ConversationQuestionnaire extends WireModel {
+  ConversationQuestionnaire.fromJson(super.value);
+
+  /// `pending`、`answered` 或 `closed`。
+  String get status => string('status');
+  List<QuestionnaireQuestion> get questions => list(
+    'questions',
+    (v) => QuestionnaireQuestion.fromJson(jsonObject(v)),
+  );
+  String? get imageQuestionId => optionalString('imageQuestionId');
 }
 
 /// An image a message carries, by the computer's id for it.
@@ -755,6 +807,7 @@ class QuestionOption extends WireModel {
   QuestionOption.fromJson(super.value);
   String get label => string('label');
   String? get description => optionalString('description');
+  String? get preview => optionalString('preview');
 }
 
 class LiveState extends WireModel {

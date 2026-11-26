@@ -337,31 +337,21 @@ void main() {
       expect(_controller(tester).uploadProgress, isNull);
       client.publish(connected: false);
       await tester.pumpAndSettle();
-      // A lost connection is said once it lasts a second.
+      // Silent under 2s; quiet header status dot after settleDelay (desktop #378).
+      expect(
+        find.byKey(const ValueKey('conversation-connection-dot')),
+        findsNothing,
+      );
       expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       await tester.pump(ConversationStatusStrip.settleDelay);
       await tester.pumpAndSettle();
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Connection lost, restoring…'),
-        ),
+        find.byKey(const ValueKey('conversation-connection-dot')),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Draft kept'),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Working…'),
-        ),
-        findsNothing,
-      );
+      expect(find.text('Connection lost, restoring…'), findsNothing);
+      expect(find.text('Draft kept'), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'send': false},
@@ -520,12 +510,10 @@ void main() {
       await tester.pump(ConversationStatusStrip.settleDelay);
       await tester.pumpAndSettle();
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Connection lost, restoring…'),
-        ),
+        find.byKey(const ValueKey('conversation-connection-dot')),
         findsOneWidget,
       );
+      expect(find.text('Connection lost, restoring…'), findsNothing);
       final failedReads = client.accessReads;
       client.offline = false;
       client.changeRoute(ConnectionRouteState.public);
@@ -540,7 +528,11 @@ void main() {
         reason:
             'Resume failure: ${_controller(tester).error}; suspended=${_controller(tester).suspended}, connected=${_controller(tester).connected}, eventReads=${client.eventReads}',
       );
-      // Idle again: no band.
+      // Idle again: no header disconnect dot or status band.
+      expect(
+        find.byKey(const ValueKey('conversation-connection-dot')),
+        findsNothing,
+      );
       expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(client.sends, 0);
@@ -566,11 +558,8 @@ void main() {
       final composerBounds = tester.getRect(
         find.byKey(const ValueKey('composer-surface')),
       );
-      expect(
-        find.text('effective-model · Medium · Pending application'),
-        findsOneWidget,
-      );
-      expect(find.text('next-model · high'), findsNothing);
+      expect(find.text('Next model · High'), findsOneWidget);
+      expect(find.textContaining('Pending application'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await tester.pumpAndSettle();
       expect(find.byType(AppSheetPage), findsOneWidget);
@@ -585,7 +574,7 @@ void main() {
           .title;
       expect(
         find.text('The host has accepted the settings; application is pending'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('Next model').hitTestable(), findsOneWidget);
       await tester.tap(find.byType(AppPickerRow<String>).first);
@@ -613,7 +602,7 @@ void main() {
       );
       expect(
         find.text('The host has accepted the settings; application is pending'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(client.actions, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());

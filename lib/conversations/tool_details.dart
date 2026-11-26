@@ -5,8 +5,10 @@ import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 
-// 结构化工具详情的渲染，镜像 TS packages/session-ui/src/tool-details.tsx。
+// 结构化与纯文本工具详情的内联渲染，镜像 TS packages/session-ui/src/tool-details.tsx。
 // 工具的预览文本已由 host 截断并脱敏，这里一律按纯文本渲染，不做任何富文本解析。
+
+final _nativeMcpPattern = RegExp(r'^mcp__(.+?)__(.+)$');
 
 /// 工具用时的可读写法：`2h 7m`、`2 分 7 秒`、`2時間7分`。不足一秒按一秒计，
 /// 有小时则略去秒，单位取自本地化。
@@ -22,6 +24,43 @@ String formatToolDuration(AppLocalizations s, int milliseconds) {
     if (seconds > 0 && hours == 0) s.toolDurationSeconds(seconds),
   ];
   return parts.join(s.toolDurationSeparator);
+}
+
+/// 从结构化 `tool` 或原生 `mcp__server__tool` 名称中提取 MCP 信息。
+({String server, String tool})? _mcpOf(ConversationItem item) {
+  final mcp = item.tool?.mcp;
+  if (mcp != null) return (server: mcp.server, tool: mcp.tool);
+  final match = item.toolName == null
+      ? null
+      : _nativeMcpPattern.firstMatch(item.toolName!);
+  if (match == null) return null;
+  return (server: match.group(1)!, tool: match.group(2)!);
+}
+
+/// 统一把结构化或非结构化工具项映射为 `ConversationToolDetail`，让两者共享同一套
+/// 内联展开与滚动上限逻辑。
+ConversationToolDetail _effectiveTool(ConversationItem item) {
+  final existing = item.tool;
+  final mcp = _mcpOf(item);
+  if (existing != null) {
+    if (existing.mcp != null || mcp == null) return existing;
+    return ConversationToolDetail.fromJson({
+      ...existing.json,
+      'mcp': {'server': mcp.server, 'tool': mcp.tool},
+    });
+  }
+  return ConversationToolDetail.fromJson({
+    'kind': 'other',
+    if (mcp != null) 'mcp': {'server': mcp.server, 'tool': mcp.tool},
+    'content': [
+      if (item.content.trim().isNotEmpty)
+        {
+          'type': 'text',
+          'text': item.content,
+          'truncated': item.truncated,
+        },
+    ],
+  });
 }
 
 /// 工具行前缀标签：mcp→MCP、agent→子代理、单条新建 diff 的 edit→新建，否则按
@@ -49,12 +88,14 @@ String toolDetailLabel(AppLocalizations s, ConversationToolDetail tool) {
   };
 }
 
-/// 工具行标题：agent→动作·名称、tool.title、多文件 diff→文件数、否则工具名。
+/// 工具行标题：mcp→工具名、agent→动作·名称、Bash→Bash、tool.title、多文件 diff→文件数、否则工具名。
 String toolDetailTitle(
   AppLocalizations s,
   ConversationItem item,
   ConversationToolDetail tool,
 ) {
+  final mcp = tool.mcp;
+  if (mcp != null) return mcp.tool;
   final agent = tool.agent;
   if (agent != null) {
     final name = agent.name;
@@ -62,6 +103,9 @@ String toolDetailTitle(
       _agentActionLabel(s, agent.action),
       if (name != null && name.isNotEmpty) name,
     ].join(' · ');
+  }
+  if (tool.kind == 'execute' && item.toolName == 'Bash') {
+    return item.toolName!;
   }
   final title = tool.title;
   if (title != null && title.isNotEmpty) return title;
@@ -111,7 +155,7 @@ bool _hasBody(ConversationToolDetail tool) => tool.content.any((entry) {
         (entry.command?.trim().isNotEmpty ?? false);
   }
   if (entry is ConversationToolDiffContent) {
-    return entry.preview != null && entry.preview!.isNotEmpty;
+    return entry.preview != null && entry.preview!.trim().isNotEmpty;
   }
   return false;
 });
@@ -124,40 +168,46 @@ int? _nonZeroExitCode(ConversationToolDetail tool) {
 
 /// 统一 diff 文本按行着色：`@@` 弱化、`+` 绿、`-` 红、上下文常规。
 class DiffPreview extends StatelessWidget {
-  const DiffPreview({super.key, required this.text});
+  const DiffPreview({super.key, required this.text, this.scroll = true});
 
   final String text;
+
+  /// 为 true 时自身限制高度并垂直滚动（用于轮次文件汇总）；在内联工具正文里为
+  /// false，把垂直滚动统一交给外层 200pt 限高容器，保留横向滚动。
+  final bool scroll;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final lines = text.split('\n');
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 320),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surface2,
-          border: Border.all(color: colors.separator),
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-        ),
-        child: SingleChildScrollView(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            // 与最长行等宽，滚动时着色底仍铺满整行。
-            child: IntrinsicWidth(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [for (final line in lines) _line(colors, line)],
-                ),
-              ),
-            ),
+    final horizontal = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      // 与最长行等宽，滚动时着色底仍铺满整行。
+      child: IntrinsicWidth(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [for (final line in lines) _line(colors, line)],
           ),
         ),
       ),
     );
+    final box = DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface2,
+        border: Border.all(color: colors.separator),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      child: scroll ? SingleChildScrollView(child: horizontal) : horizontal,
+    );
+    return scroll
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 200),
+            child: box,
+          )
+        : box;
   }
 
   Widget _line(AppColors colors, String line) {
@@ -212,7 +262,7 @@ class _Counts extends StatelessWidget {
 }
 
 Widget _note(BuildContext context, String text) => Padding(
-  padding: const EdgeInsets.only(top: 4),
+  padding: const EdgeInsets.only(bottom: 4),
   child: Text(
     text,
     style: AppText.meta.copyWith(color: AppColors.of(context).textSecondary),
@@ -221,41 +271,43 @@ Widget _note(BuildContext context, String text) => Padding(
 
 Widget _pre(BuildContext context, String text) {
   final colors = AppColors.of(context);
-  return ConstrainedBox(
-    constraints: const BoxConstraints(maxHeight: 320),
-    child: Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.surface2,
-        border: Border.all(color: colors.separator),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: SingleChildScrollView(
-        child: SelectableText(
-          text,
-          style: appMono.copyWith(
-            fontSize: 11,
-            height: 1.45,
-            color: colors.textPrimary,
-          ),
-        ),
+  return Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: colors.surface2,
+      border: Border.all(color: colors.separator),
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+    ),
+    child: SelectableText(
+      text,
+      style: appMono.copyWith(
+        fontSize: 11,
+        height: 1.45,
+        color: colors.textPrimary,
       ),
     ),
   );
 }
 
-/// 工具详情的正文，供行展开处与单项详情页共用。摘要行已显示的非零退出码会以
-/// [showExitCode] 关闭，避免重复。
+/// 工具详情的正文，供行内联展开与失败日志页共用。内联展开时限高约 10 行（200pt）
+/// 并在框内滚动，与桌面 `max-h-[12.5rem]` 对齐。
 class ToolDetailBody extends StatelessWidget {
   const ToolDetailBody({
     super.key,
     required this.tool,
     this.showExitCode = true,
+    this.scrollable = true,
+    this.maxHeight = inlineMaxHeight,
   });
+
+  /// 对齐桌面 `12.5rem`（约 10 行等宽正文）。
+  static const double inlineMaxHeight = 200;
 
   final ConversationToolDetail tool;
   final bool showExitCode;
+  final bool scrollable;
+  final double maxHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -273,13 +325,16 @@ class ToolDetailBody extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (entry.truncated) _note(context, s.previewTruncated),
               _pre(
                 context,
                 '${hasCommand ? '\$ $command\n' : ''}${output ?? ''}',
               ),
               if (showExitCode && code != null && code != 0)
-                _note(context, s.exitCode(code)),
-              if (entry.truncated) _note(context, s.outputTruncated),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _note(context, s.exitCode(code)),
+                ),
             ],
           ),
         );
@@ -309,11 +364,15 @@ class ToolDetailBody extends StatelessWidget {
                   _Counts(added: entry.added, removed: entry.removed),
                 ],
               ),
+              if (entry.truncated)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _note(context, s.previewTruncated),
+                ),
               if (preview != null && preview.isNotEmpty) ...[
                 const SizedBox(height: 4),
-                DiffPreview(text: preview),
+                DiffPreview(text: preview, scroll: !scrollable),
               ],
-              if (entry.truncated) _note(context, s.previewTruncated),
             ],
           ),
         );
@@ -328,34 +387,41 @@ class ToolDetailBody extends StatelessWidget {
                   context,
                   entry.label == 'input' ? s.toolInput : s.toolOutput,
                 ),
-              _pre(context, entry.text),
               if (entry.truncated) _note(context, s.previewTruncated),
+              _pre(context, entry.text),
             ],
           ),
         );
       }
     }
-    if (tool.truncated) blocks.add(_note(context, s.detailTrimmed));
-    if (blocks.isEmpty) return _note(context, s.noDetail);
-    return Column(
+    if (blocks.isEmpty) return const SizedBox.shrink();
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
+        if (tool.truncated) _note(context, s.detailTrimmed),
         for (var i = 0; i < blocks.length; i++) ...[
           if (i > 0) const SizedBox(height: 8),
           blocks[i],
         ],
       ],
     );
+    if (!scrollable) return content;
+    return ConstrainedBox(
+      key: const ValueKey('tool-detail-scroll'),
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SingleChildScrollView(child: content),
+    );
   }
 }
 
-/// 带结构化详情的工具行：标签 + 标题 + 增删计数 + 状态 + 退出码 + 时长，可内联
-/// 展开正文。失败行默认展开，像失败的进程一样把问题摊开。
+/// 工具行（支持结构化与旧纯文本项）：标签或图标 + 标题 + 增删计数 + 状态 + 退出码 + 时长，
+/// 有正文时带右箭头，点击内联展开、右箭头变下箭头，展开区限高约 10 行框内滚动。
+/// 失败行默认展开，像失败的进程一样把问题摊开。
 class ToolDetailRow extends StatefulWidget {
-  const ToolDetailRow({super.key, required this.item, this.onOpenDetails});
+  const ToolDetailRow({super.key, required this.item});
 
   final ConversationItem item;
-  final VoidCallback? onOpenDetails;
 
   @override
   State<ToolDetailRow> createState() => _ToolDetailRowState();
@@ -364,21 +430,30 @@ class ToolDetailRow extends StatefulWidget {
 class _ToolDetailRowState extends State<ToolDetailRow> {
   late bool _open = _failed && _expandable;
 
-  ConversationToolDetail get _tool => widget.item.tool!;
+  ConversationToolDetail get _tool => _effectiveTool(widget.item);
   bool get _failed => isFailed(widget.item.toolStatus);
-  bool get _expandable => _hasBody(_tool) || _tool.truncated;
+  bool get _expandable => _hasBody(_tool);
+
+  bool get _clippedWithoutPreview =>
+      !_expandable &&
+      (_tool.truncated ||
+          widget.item.truncated ||
+          _tool.content.any((entry) => entry.truncated));
 
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    final item = widget.item, tool = _tool;
+    final item = widget.item;
+    final tool = _tool;
     final changed = _counts(tool);
     final exitCode = _nonZeroExitCode(tool);
     final status = (item.toolStatus ?? '').toLowerCase();
-    final showStatus = status.isNotEmpty && status != 'completed';
+    final showStatus =
+        status.isNotEmpty && (item.tool == null || status != 'completed');
     final duration = item.durationMs != null && item.durationMs! >= 1000
         ? formatToolDuration(s, item.durationMs!)
         : null;
+    final showLabel = item.tool != null || tool.mcp != null;
     final monospace =
         tool.kind == 'execute' ||
         (tool.mcp == null &&
@@ -386,10 +461,17 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
             (tool.title?.isNotEmpty ?? false));
     final summary = Row(
       children: [
-        Text(
-          toolDetailLabel(s, tool),
-          style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-        ),
+        if (showLabel)
+          Text(
+            toolDetailLabel(s, tool),
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          )
+        else
+          Icon(
+            Icons.build_outlined,
+            size: AppIconSize.tiny,
+            color: colors.textTertiary,
+          ),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
@@ -431,19 +513,22 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
         if (_expandable) ...[
           const SizedBox(width: 4),
           Icon(
-            _open ? Icons.expand_less : Icons.expand_more,
+            _open ? Icons.keyboard_arrow_down : Icons.chevron_right,
             size: AppIconSize.tiny,
             color: colors.textTertiary,
+          ),
+        ] else if (_clippedWithoutPreview) ...[
+          const SizedBox(width: 8),
+          Text(
+            s.detailTrimmed,
+            style: AppText.meta.copyWith(color: colors.textTertiary),
           ),
         ],
       ],
     );
-    final rowPadding = const EdgeInsets.symmetric(horizontal: 8, vertical: 6);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_expandable)
-          Semantics(
+    const rowPadding = EdgeInsets.symmetric(horizontal: 8, vertical: 8);
+    final header = _expandable
+        ? Semantics(
             button: true,
             expanded: _open,
             child: InkWell(
@@ -452,11 +537,15 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
               child: Padding(padding: rowPadding, child: summary),
             ),
           )
+        : Padding(padding: rowPadding, child: summary);
+    final server = tool.mcp?.server;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (server != null && server.isNotEmpty)
+          Tooltip(message: server, child: header)
         else
-          InkWell(
-            onTap: widget.onOpenDetails,
-            child: Padding(padding: rowPadding, child: summary),
-          ),
+          header,
         if (_expandable && _open)
           Container(
             margin: const EdgeInsets.only(left: 8, top: 4, bottom: 4),
@@ -465,15 +554,6 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
               border: Border(left: BorderSide(color: colors.separator)),
             ),
             child: ToolDetailBody(tool: tool, showExitCode: exitCode == null),
-          ),
-        if (_open && widget.onOpenDetails != null)
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
-              key: ValueKey('tool-open-details:${item.id}'),
-              onPressed: widget.onOpenDetails,
-              child: Text(s.toolOutput),
-            ),
           ),
       ],
     );
@@ -557,7 +637,7 @@ class _TurnFileChangesState extends State<TurnFileChanges> {
         if (expandable) ...[
           const SizedBox(width: 4),
           Icon(
-            open ? Icons.expand_less : Icons.expand_more,
+            open ? Icons.keyboard_arrow_down : Icons.chevron_right,
             size: AppIconSize.tiny,
             color: colors.textTertiary,
           ),
@@ -585,8 +665,8 @@ class _TurnFileChangesState extends State<TurnFileChanges> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                DiffPreview(text: file.previews.join('\n')),
                 if (file.truncated) _note(context, s.previewTruncated),
+                DiffPreview(text: file.previews.join('\n')),
               ],
             ),
           ),

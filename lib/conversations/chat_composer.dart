@@ -169,7 +169,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
+    final s = context.strings;
     final composer = widget;
     final content = KeyedSubtree(
       key: _contentKey,
@@ -353,17 +353,6 @@ class _ChatComposerState extends State<ChatComposer> {
               ),
             ],
           ),
-          if (!composer.enabled && composer.text.text.isNotEmpty)
-            Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                child: Text(
-                  s.draftKept,
-                  style: AppText.meta.copyWith(color: colors.textTertiary),
-                ),
-              ),
-            ),
         ],
       ),
     );

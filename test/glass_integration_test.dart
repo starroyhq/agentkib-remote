@@ -163,13 +163,12 @@ void main() {
 
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Shell · Synthetic tool result'));
+    await tester.tap(find.text('Shell'));
     await tester.pumpAndSettle();
     expect(find.text('Synthetic tool result'), findsOneWidget);
     preferences.show(ThemeMode.dark);
     await tester.pumpAndSettle();
-    await tapGlassBack(tester);
-    await tester.pumpAndSettle();
+    expect(find.text('Synthetic tool result'), findsOneWidget);
     expect(_composer(tester), same(editor));
     expect(editor.text, '未发送 👩🏽‍💻 draft');
     expect(client.sends, 0);
@@ -279,13 +278,11 @@ void main() {
     }
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Shell · Synthetic tool result'));
+    await tester.tap(find.text('Shell'));
     await tester.pumpAndSettle();
     palette.value = (Brightness.light, const Color(0xff2459b7));
     await tester.pumpAndSettle();
     expect(find.text('Synthetic tool result'), findsOneWidget);
-    await tapGlassBack(tester);
-    await tester.pumpAndSettle();
     expect(_composer(tester), same(editor));
     expect(editor.text, '颜色切换保留草稿 👩🏽‍💻');
     expect(client.sends, 0);
