@@ -11,6 +11,7 @@ import 'package:agentkib_remote/hosts/computer_details_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -314,7 +315,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('signed out Me can still reach settings', (tester) async {
+  testWidgets('signed out Me can open the privacy policy in settings', (
+    tester,
+  ) async {
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launched = <String>[];
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      if (call.method != 'launch') return false;
+      launched.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
     await _mount(tester, signedIn: false, connected: false);
     expect(find.text('Not signed in'), findsOneWidget);
     expect(find.text('Sign in / Create account'), findsOneWidget);
@@ -326,6 +338,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
     expect(find.byKey(const ValueKey('account-logout')), findsNothing);
+    final privacyPolicy = find.byKey(const ValueKey('account-privacy-policy'));
+    await _scrollTo(tester, privacyPolicy, SettingsScreen);
+    expect(find.text('Privacy policy'), findsOneWidget);
+    await tester.tap(privacyPolicy);
+    await tester.pumpAndSettle();
+    expect(launched, ['https://agentkib.com/privacy']);
     expect(tester.takeException(), isNull);
   });
 

@@ -476,6 +476,25 @@ class SettingsScreen extends ConsumerWidget {
                   MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
                 ),
               ),
+              SettingsRow(
+                key: const ValueKey('account-privacy-policy'),
+                icon: Icons.privacy_tip_outlined,
+                label: s.privacyPolicy,
+                onTap: () async {
+                  var opened = false;
+                  try {
+                    opened = await launchUrl(
+                      Uri.https('agentkib.com', '/privacy'),
+                      mode: LaunchMode.externalApplication,
+                    );
+                  } on PlatformException {
+                    // Report a failed launch the same way as an unavailable browser.
+                  }
+                  if (!opened && context.mounted) {
+                    showAppToast(context, s.webPageUnavailable, success: false);
+                  }
+                },
+              ),
             ],
           ),
         ],

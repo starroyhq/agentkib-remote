@@ -657,6 +657,7 @@
   "totpOff": "未开启两步验证",
   "opaqueHint": "玻璃控件改用实色背景",
   "aboutLicenses": "关于与开源许可",
+  "privacyPolicy": "隐私政策",
   "computerDetails": "电脑详情",
   "currentComputer": "当前电脑",
   "connectionInfo": "连接信息",
