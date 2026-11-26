@@ -287,9 +287,29 @@ class ConversationController extends ChangeNotifier {
   double? uploadProgress;
   String _draftText = '';
   _SubmittedDraft? _uncertainSend;
+  bool _uncertainSendReceiptMissing = false;
   int draftAcknowledgement = 0;
   String? acknowledgedDraft;
   bool get hasUncertainSend => _uncertainSend != null;
+
+  /// True when an unconfirmed send cannot be resolved automatically (receipt
+  /// missing after lookup or no request ID) and no host pending controls remain,
+  /// allowing the user to explicitly unlock input after checking the transcript.
+  bool get canUnlockUncertainSend =>
+      valid &&
+      !acting &&
+      _uncertainSend != null &&
+      pending.isEmpty &&
+      (_uncertainSendReceiptMissing || _uncertainSend!.requestId == null);
+
+  /// Explicitly clears an unconfirmed send guard after the user checked the
+  /// conversation transcript. Never replays any request and keeps the draft.
+  void acknowledgeUncertainSend() {
+    if (!canUnlockUncertainSend) return;
+    _uncertainSend = null;
+    _uncertainSendReceiptMissing = false;
+    _changed();
+  }
   String get draftText => _draftText;
   bool get suspended => _suspended;
   bool get resuming => _resumeFlight != null;
@@ -564,6 +584,7 @@ class ConversationController extends ChangeNotifier {
     resourceIds = [];
     pending = [];
     _uncertainSend = null;
+    _uncertainSendReceiptMissing = false;
     _interactionReceipt = null;
     _draftText = '';
     acknowledgedDraft = null;
@@ -1495,6 +1516,7 @@ class ConversationController extends ChangeNotifier {
       } else {
         draft.requestId = result.requestId;
         _uncertainSend = draft;
+        _uncertainSendReceiptMissing = false;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
@@ -1521,6 +1543,7 @@ class ConversationController extends ChangeNotifier {
             .firstOrNull
             ?.requestId;
         _uncertainSend = draft;
+        _uncertainSendReceiptMissing = false;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
@@ -1581,6 +1604,7 @@ class ConversationController extends ChangeNotifier {
     if (_draftText == draft.text) _draftText = '';
     draftAcknowledgement++;
     _uncertainSend = null;
+    _uncertainSendReceiptMissing = false;
     _changed();
   }
 
@@ -1591,6 +1615,8 @@ class ConversationController extends ChangeNotifier {
     final receipt = await client.receipt(requestId);
     if (_current(epoch) && identical(draft, _uncertainSend) && !receipt.found) {
       _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
+      _uncertainSendReceiptMissing = true;
+      _changed();
     }
     if (!_current(epoch) ||
         !identical(draft, _uncertainSend) ||
@@ -1600,6 +1626,7 @@ class ConversationController extends ChangeNotifier {
     }
     if (receipt.isLegacyPrepared) {
       _uncertainSend = null;
+      _uncertainSendReceiptMissing = false;
       return;
     }
     if (receipt.json['recovery'] != null ||
@@ -1612,6 +1639,7 @@ class ConversationController extends ChangeNotifier {
     } else if (receipt.status == 'not-dispatched') {
       _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
       _uncertainSend = null;
+      _uncertainSendReceiptMissing = false;
     }
   }
 

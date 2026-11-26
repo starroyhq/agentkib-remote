@@ -118,6 +118,7 @@ class ApprovalCard extends StatelessWidget {
     this.onCheck,
     this.operation,
     this.workingDirectory,
+    this.footer,
   });
   final Approval approval;
   final List<ApprovalDecision> decisions;
@@ -155,6 +156,9 @@ class ApprovalCard extends StatelessWidget {
 
   /// Display overrides from the host's optional interaction metadata.
   final String? operation, workingDirectory;
+
+  /// Optional footer action block, e.g. terminal handover when occupied.
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -327,6 +331,7 @@ class ApprovalCard extends StatelessWidget {
                     ),
                   ),
             ],
+            if (footer != null) ...[const SizedBox(height: 12), footer!],
           ],
         ),
       ),

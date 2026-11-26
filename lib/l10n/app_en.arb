@@ -161,7 +161,7 @@
   "uncertain": "The outcome is unknown. Refresh and verify before making another change",
   "requestFailed": "The request could not be completed. Try refreshing",
   "conversationRequestFailed": "The request could not be completed",
-  "conversationCheckingResult": "Checking the result automatically",
+  "conversationCheckingResult": "Checking the result automatically. It will not be sent again automatically.",
   "secureStorageUnavailable": "Secure storage is unavailable. Unlock your device and try again; saved credentials may not have been cleared",
   "networkUnknown": "Connection interrupted. The operation may have reached the computer; verify its result",
   "responseUnknown": "The response could not be verified. Check the current state",
@@ -1664,7 +1664,7 @@
   },
   "terminalConnected": "Running in terminal · Connected",
   "terminalHandover": "Transfer to AgentKib",
-  "terminalHandoverConfirmation": "This ends the Claude Code session in your computer’s terminal. AgentKib will continue the same conversation after the terminal session exits.",
+  "terminalHandoverConfirmation": "This ends the Claude Code session and its current turn in the terminal. AgentKib will take over so you can continue here.",
   "connectedIn": "Running in {agent} · Connected",
   "@connectedIn": {
     "description": "Status of a conversation the agent's own app runs while this phone follows it and can send to it.",
@@ -2083,5 +2083,22 @@
   "homeSourceReadStateStale": "Unread status not up to date",
   "homeMoreTasks": "Show more tasks",
   "questionAnswered": "Question answered",
-  "questionWaiting": "Question waiting"
+  "questionWaiting": "Question waiting",
+  "terminalOccupied": "In terminal",
+  "endTerminalAndTakeOver": "End terminal and take over",
+  "terminalOccupiedHandoverHint": "Occupied by a terminal session. Take over to continue here.",
+  "terminalHandoverNoPermission": "This device does not have permission to take over sessions.",
+  "terminalHandoverNotEligible": "This session is not eligible for remote takeover.",
+  "terminalHandoverUnavailableNow": "Takeover is currently unavailable.",
+  "toolFailedCount": "{count} failed",
+  "@toolFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "uncertainSendChecking": "Checking the result automatically. It will not be sent again automatically; your draft stays selectable below.",
+  "uncertainSendUnresolved": "Could not confirm delivery. It will not be sent again automatically; check the messages above or copy your draft below.",
+  "unlockInputAfterCheck": "Checked, unlock input"
 }

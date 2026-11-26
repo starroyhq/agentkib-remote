@@ -1907,11 +1907,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final count = approvals.length + questions.length;
     final Widget? card =
         verifying && checkingApproval == null && checkingQuestion == null
-        ? VerifyCard.passive(
-            key: const ValueKey('conversation-verify'),
-            title: controller.hasUncertainSend ? s.uncertainSendTitle : null,
-            message: s.conversationCheckingResult,
-          )
+        ? controller.canUnlockUncertainSend
+              ? VerifyCard(
+                  key: const ValueKey('conversation-verify'),
+                  title: s.uncertainSendTitle,
+                  message: s.uncertainSendUnresolved,
+                  actionLabel: s.unlockInputAfterCheck,
+                  actionKey: const ValueKey('uncertain-send-unlock'),
+                  onVerify: controller.acknowledgeUncertainSend,
+                )
+              : VerifyCard.passive(
+                  key: const ValueKey('conversation-verify'),
+                  title: controller.hasUncertainSend
+                      ? s.uncertainSendTitle
+                      : null,
+                  message: controller.hasUncertainSend
+                      ? s.uncertainSendChecking
+                      : s.conversationCheckingResult,
+                )
         : approval != null
         ? ApprovalPrompt(
             key: ValueKey(('approval', approval.requestId)),

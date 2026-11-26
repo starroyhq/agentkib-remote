@@ -86,6 +86,7 @@ class ToolActivityGroup extends StatelessWidget {
       if (worked != null) s.worked(formatToolDuration(s, worked)),
     ].join(' · ');
     final running = items.any((v) => _running(v.toolStatus));
+    final failed = items.where((v) => isFailed(v.toolStatus)).length;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: DecoratedBox(
@@ -123,15 +124,31 @@ class ToolActivityGroup extends StatelessWidget {
                               : Icon(
                                   Icons.terminal,
                                   size: AppIconSize.small,
-                                  color: colors.textSecondary,
+                                  color: failed > 0
+                                      ? colors.failed.text
+                                      : colors.textSecondary,
                                 ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              summary,
-                              style: AppText.rowSubtitle.copyWith(
-                                fontSize: 15,
-                                color: colors.textSecondary,
+                            child: Text.rich(
+                              TextSpan(
+                                style: AppText.rowSubtitle.copyWith(
+                                  fontSize: 15,
+                                  color: colors.textSecondary,
+                                ),
+                                children: [
+                                  TextSpan(text: summary),
+                                  if (failed > 0) ...[
+                                    const TextSpan(text: ' · '),
+                                    TextSpan(
+                                      text: s.toolFailedCount(failed),
+                                      style: TextStyle(
+                                        color: colors.failed.text,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ),

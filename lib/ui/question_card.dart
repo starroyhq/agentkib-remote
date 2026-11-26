@@ -37,6 +37,7 @@ class QuestionCard extends StatefulWidget {
     this.stateMessage,
     this.onCheck,
     this.onDetails,
+    this.footer,
   });
   final UserQuestionRequest request;
 
@@ -67,6 +68,7 @@ class QuestionCard extends StatefulWidget {
   final RequestCardState state;
   final String? stateMessage;
   final VoidCallback? onCheck, onDetails;
+  final Widget? footer;
 
   @override
   State<QuestionCard> createState() => _QuestionCardState();
@@ -230,6 +232,10 @@ class _QuestionCardState extends State<QuestionCard> {
                 ],
               ),
             ],
+            if (widget.footer != null) ...[
+              const SizedBox(height: 12),
+              widget.footer!,
+            ],
           ],
         ),
       ),
@@ -281,14 +287,20 @@ class HistoryQuestionCard extends StatelessWidget {
     super.key,
     required this.questionnaire,
     this.attachments,
+    this.statusLabel,
+    this.footer,
   });
 
   factory HistoryQuestionCard.fromRequest(
     UserQuestionRequest request, {
     Key? key,
     String status = 'pending',
+    String? statusLabel,
+    Widget? footer,
   }) => HistoryQuestionCard(
     key: key,
+    statusLabel: statusLabel,
+    footer: footer,
     questionnaire: ConversationQuestionnaire.fromJson({
       'status': status,
       'questions': [
@@ -313,6 +325,8 @@ class HistoryQuestionCard extends StatelessWidget {
 
   final ConversationQuestionnaire questionnaire;
   final Widget? attachments;
+  final String? statusLabel;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -351,6 +365,10 @@ class HistoryQuestionCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (statusLabel case final label?) ...[
+                  const SizedBox(width: 8),
+                  StatusTag(AppStatus.idle, label: label),
+                ],
               ],
             ),
             for (final (qIndex, question) in questionnaire.questions.indexed) ...[
@@ -428,6 +446,7 @@ class HistoryQuestionCard extends StatelessWidget {
               const SizedBox(height: 8),
               attachments!,
             ],
+            if (footer != null) ...[const SizedBox(height: 12), footer!],
           ],
         ),
       ),

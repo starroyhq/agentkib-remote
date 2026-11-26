@@ -64,38 +64,61 @@ class InteractionScreen extends StatelessWidget {
                       ),
                     ),
                   for (final question in questions)
-                    Card(
-                      child: ListTile(
-                        title: Text(
-                          question.questions.map((q) => q.question).join('\n'),
-                        ),
-                        trailing: const Icon(
-                          Icons.chevron_right,
-                          size: AppIconSize.small,
-                        ),
-                        onTap: () async {
-                          final decision = controller.questionDecision(
+                    if (isObservedTerminalQuestion(live, question))
+                      QuestionPrompt(
+                        key: ValueKey((
+                          'question',
+                          question.requestId,
+                          question.turnId,
+                        )),
+                        controller: controller,
+                        question: question,
+                        title: s.questionKind,
+                        subtitle: agentName(controller.session.agent),
+                        onAnswer: (answers, decision) => perform(
+                          context,
+                          () => controller.answer(
                             question,
-                          );
-                          final answers = await showQuestionSheet(
-                            context,
-                            controller: controller,
-                            request: question,
-                            decision: decision,
-                          );
-                          if (answers != null && context.mounted) {
-                            await perform(
-                              context,
-                              () => controller.answer(
-                                question,
-                                answers,
-                                interactionDecision: decision,
-                              ),
+                            answers,
+                            interactionDecision: decision,
+                          ),
+                        ),
+                      )
+                    else
+                      Card(
+                        child: ListTile(
+                          title: Text(
+                            question.questions
+                                .map((q) => q.question)
+                                .join('\n'),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right,
+                            size: AppIconSize.small,
+                          ),
+                          onTap: () async {
+                            final decision = controller.questionDecision(
+                              question,
                             );
-                          }
-                        },
+                            final answers = await showQuestionSheet(
+                              context,
+                              controller: controller,
+                              request: question,
+                              decision: decision,
+                            );
+                            if (answers != null && context.mounted) {
+                              await perform(
+                                context,
+                                () => controller.answer(
+                                  question,
+                                  answers,
+                                  interactionDecision: decision,
+                                ),
+                              );
+                            }
+                          },
+                        ),
                       ),
-                    ),
                 ],
               ),
       );

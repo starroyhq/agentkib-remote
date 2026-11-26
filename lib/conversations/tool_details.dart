@@ -88,7 +88,22 @@ String toolDetailLabel(AppLocalizations s, ConversationToolDetail tool) {
   };
 }
 
-/// 工具行标题：mcp→工具名、agent→动作·名称、Bash→Bash、tool.title、多文件 diff→文件数、否则工具名。
+/// 返回多行文本中第一条非空行并裁剪首尾空白。
+String? _firstNonEmptyLine(String? raw) {
+  if (raw == null) return null;
+  for (final line in raw.split('\n')) {
+    final trimmed = line.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+  }
+  return null;
+}
+
+bool _isBareShellToolName(String text) {
+  final lower = text.trim().toLowerCase();
+  return lower == 'bash' || lower == 'shell' || lower == 'exec_command';
+}
+
+/// 工具行标题：mcp→工具名、agent→动作·名称、execute→真实命令首行、tool.title、多文件 diff→文件数、否则工具名。
 String toolDetailTitle(
   AppLocalizations s,
   ConversationItem item,
@@ -104,11 +119,17 @@ String toolDetailTitle(
       if (name != null && name.isNotEmpty) name,
     ].join(' · ');
   }
-  if (tool.kind == 'execute' && item.toolName == 'Bash') {
-    return item.toolName!;
+  if (tool.kind == 'execute') {
+    final titleLine = _firstNonEmptyLine(tool.title);
+    final commandLine = _firstNonEmptyLine(_terminal(tool)?.command);
+    if (titleLine != null &&
+        (!_isBareShellToolName(titleLine) || commandLine == null)) {
+      return titleLine;
+    }
+    if (commandLine != null) return commandLine;
   }
-  final title = tool.title;
-  if (title != null && title.isNotEmpty) return title;
+  final title = _firstNonEmptyLine(tool.title);
+  if (title != null) return title;
   final changes = _diffs(tool);
   if (changes.length > 1) return s.toolFiles(changes.length);
   final name = item.toolName;
@@ -453,15 +474,23 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
     final duration = item.durationMs != null && item.durationMs! >= 1000
         ? formatToolDuration(s, item.durationMs!)
         : null;
-    final showLabel = item.tool != null || tool.mcp != null;
+    final isExecute = tool.kind == 'execute';
+    final showLabel = !isExecute && (item.tool != null || tool.mcp != null);
     final monospace =
-        tool.kind == 'execute' ||
+        isExecute ||
         (tool.mcp == null &&
             tool.agent == null &&
             (tool.title?.isNotEmpty ?? false));
     final summary = Row(
       children: [
-        if (showLabel)
+        if (isExecute)
+          Icon(
+            Icons.terminal,
+            size: AppIconSize.tiny,
+            color: _failed ? colors.failed.text : colors.textSecondary,
+            semanticLabel: s.toolKindExecute,
+          )
+        else if (showLabel)
           Text(
             toolDetailLabel(s, tool),
             style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
@@ -472,14 +501,17 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
             size: AppIconSize.tiny,
             color: colors.textTertiary,
           ),
-        const SizedBox(width: 8),
+        SizedBox(width: isExecute ? 6 : 8),
         Expanded(
           child: Text(
             toolDetailTitle(s, item, tool),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: monospace
-                ? appMono.copyWith(fontSize: 11, color: colors.textPrimary)
+                ? appMono.copyWith(
+                    fontSize: isExecute ? 12 : 11,
+                    color: _failed ? colors.failed.text : colors.textPrimary,
+                  )
                 : AppText.rowSubtitle.copyWith(color: colors.textPrimary),
           ),
         ),
