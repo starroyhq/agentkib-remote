@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -82,9 +84,13 @@ class ChatComposer extends StatefulWidget {
   /// Offers every way to send while the agent is running.
   final ValueChanged<BuildContext>? onSendLongPress;
 
-  /// A send or stop is under way: the button shows progress and cannot be
-  /// pressed until it ends.
+  /// A send or stop is under way: the button cannot be pressed until it ends,
+  /// and shows progress in place after [busyIndicatorDelay].
   final bool busy;
+
+  /// Delay before showing the in-place spinner on the send/stop button, so
+  /// fast requests stay visually quiet (NEON-2 / NEON-3 P0-3).
+  static const Duration busyIndicatorDelay = Duration(milliseconds: 300);
 
   /// Reports the initial layout and subsequent changes after layout, so the
   /// page can adjust its bottom spacing without rebuilding an active editor.
@@ -107,6 +113,8 @@ class _ChatComposerState extends State<ChatComposer> {
   late bool _expanded;
   bool? _reportedExpansion;
   bool _expansionScheduled = false;
+  Timer? _busyTimer;
+  bool _showBusy = false;
 
   bool get _needsExpansion =>
       _focus.hasFocus ||
@@ -120,6 +128,7 @@ class _ChatComposerState extends State<ChatComposer> {
     _expanded = _needsExpansion;
     _focus.addListener(_updateLayout);
     widget.text.addListener(_updateLayout);
+    if (widget.busy) _scheduleBusyIndicator();
     _reportExpansion();
   }
 
@@ -130,11 +139,33 @@ class _ChatComposerState extends State<ChatComposer> {
       oldWidget.text.removeListener(_updateLayout);
       widget.text.addListener(_updateLayout);
     }
+    if (oldWidget.busy != widget.busy) {
+      if (widget.busy) {
+        _scheduleBusyIndicator();
+      } else {
+        _clearBusyIndicator();
+      }
+    }
     _expanded = _needsExpansion;
     if (oldWidget.onExpandedChanged != widget.onExpandedChanged) {
       _reportedExpansion = null;
     }
     _reportExpansion();
+  }
+
+  void _scheduleBusyIndicator() {
+    _busyTimer?.cancel();
+    _busyTimer = Timer(ChatComposer.busyIndicatorDelay, () {
+      if (mounted && widget.busy && !_showBusy) {
+        setState(() => _showBusy = true);
+      }
+    });
+  }
+
+  void _clearBusyIndicator() {
+    _busyTimer?.cancel();
+    _busyTimer = null;
+    _showBusy = false;
   }
 
   void _updateLayout() {
@@ -162,6 +193,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   void dispose() {
+    _busyTimer?.cancel();
     widget.text.removeListener(_updateLayout);
     _focus.dispose();
     super.dispose();
@@ -319,8 +351,8 @@ class _ChatComposerState extends State<ChatComposer> {
                           semanticLabel: s.stop,
                           sfSymbol: 'stop.fill',
                           icon: Icons.stop,
-                          loading: composer.busy,
-                          onPressed: composer.onStop,
+                          loading: _showBusy,
+                          onPressed: composer.busy ? null : composer.onStop,
                         ),
                       )
                     else
@@ -337,12 +369,13 @@ class _ChatComposerState extends State<ChatComposer> {
                             semanticLabel: s.send,
                             sfSymbol: 'arrow.up',
                             prominent: composer.onSend != null || composer.busy,
-                            loading: composer.busy,
+                            loading: _showBusy,
                             icon: Icons.arrow_upward,
-                            onPressed: composer.onSend == null
+                            onPressed: composer.busy || composer.onSend == null
                                 ? null
                                 : () => composer.onSend!(anchor),
-                            onLongPress: composer.onSendLongPress == null
+                            onLongPress:
+                                composer.busy || composer.onSendLongPress == null
                                 ? null
                                 : () => composer.onSendLongPress!(anchor),
                           ),

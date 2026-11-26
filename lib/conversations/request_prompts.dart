@@ -6,8 +6,10 @@ import '../inbox/approval_sheet.dart';
 import '../ui/approval_card.dart';
 import '../ui/common.dart';
 import '../ui/question_card.dart';
+import '../ui/request_card.dart';
 import 'approval_choices.dart';
 import 'conversation_controller.dart';
+import 'conversation_controls.dart';
 import 'interaction_screen.dart' show showQuestionSheet;
 import 'request_presentation.dart';
 
@@ -39,6 +41,14 @@ class ApprovalPrompt extends StatelessWidget {
     final active =
         state == RequestCardState.pending &&
         controller.approvalCurrent(approval);
+    final terminalOccupied =
+        isTerminalClaudeSession(controller) &&
+        (state == RequestCardState.readOnly ||
+            !controller.approvalSupported(approval) &&
+                state == RequestCardState.pending);
+    final handover = terminalOccupied
+        ? terminalHandoverAvailability(controller, s)
+        : null;
     void decide(ApprovalChoice choice) async {
       if (choice.broad && !await confirmBroadGrant(context, choice)) {
         return;
@@ -51,7 +61,8 @@ class ApprovalPrompt extends StatelessWidget {
       agent: controller.session.agent,
       title: title,
       subtitle: interaction?.toolName ?? subtitle,
-      supported: controller.approvalSupported(approval),
+      statusLabel: terminalOccupied ? s.terminalOccupied : null,
+      supported: !terminalOccupied && controller.approvalSupported(approval),
       showRequest: showRequest,
       state: state,
       explanation: interactionSummary(interaction),
@@ -102,6 +113,18 @@ class ApprovalPrompt extends StatelessWidget {
               );
               if (choice != null && context.mounted) await onDecide(choice);
             },
+      footer: handover == null
+          ? null
+          : TerminalHandoverBar(
+              reason: handover.reason,
+              onHandover: handover.canHandover
+                  ? () => confirmAndHandoverTerminal(
+                      context,
+                      controller,
+                      title: s.endTerminalAndTakeOver,
+                    )
+                  : null,
+            ),
     );
   }
 }
@@ -220,6 +243,24 @@ class QuestionPrompt extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     final state = questionCardState(controller, question);
+    final terminalOccupied =
+        isTerminalClaudeSession(controller) &&
+        state == RequestCardState.readOnly;
+    final handover = terminalOccupied
+        ? terminalHandoverAvailability(controller, s)
+        : null;
+    final footer = handover == null
+        ? null
+        : TerminalHandoverBar(
+            reason: handover.reason,
+            onHandover: handover.canHandover
+                ? () => confirmAndHandoverTerminal(
+                    context,
+                    controller,
+                    title: s.endTerminalAndTakeOver,
+                  )
+                : null,
+          );
     if (isObservedTerminalQuestion(controller.live, question) &&
         state == RequestCardState.readOnly) {
       return HistoryQuestionCard.fromRequest(
@@ -227,6 +268,8 @@ class QuestionPrompt extends StatelessWidget {
         key: ValueKey(
           'observed-question:${question.requestId}:${question.turnId}',
         ),
+        statusLabel: terminalOccupied ? s.terminalOccupied : null,
+        footer: footer,
       );
     }
     final interaction = controller.questionInteraction(question);
@@ -252,18 +295,20 @@ class QuestionPrompt extends StatelessWidget {
       agent: controller.session.agent,
       title: title,
       subtitle: subtitle,
+      statusLabel: terminalOccupied ? s.terminalOccupied : null,
       state: state,
       enabled:
           state == RequestCardState.pending &&
           controller.questionCurrent(question),
-      supported: questionContentUsable(question),
+      supported: !terminalOccupied && questionContentUsable(question),
       explanation: interactionSummary(interaction),
       risk: interactionRiskTag(context, interaction),
       onSubmit: (answers) => onAnswer(answers, decision),
       onCustomAnswer: showDetails,
       onDetails:
-          state == RequestCardState.readOnly ||
-              state == RequestCardState.expired
+          !terminalOccupied &&
+              (state == RequestCardState.readOnly ||
+                  state == RequestCardState.expired)
           ? showDetails
           : null,
       stateMessage: checkAutomatically && state == RequestCardState.checking
@@ -275,6 +320,7 @@ class QuestionPrompt extends StatelessWidget {
               !controller.acting
           ? () => perform(context, controller.verifyInteraction)
           : null,
+      footer: footer,
     );
   }
 }

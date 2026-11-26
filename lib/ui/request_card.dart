@@ -135,3 +135,46 @@ class RequestCardNotice extends StatelessWidget {
     };
   }
 }
+
+/// Footer inside a terminal-occupied approval or question card offering direct
+/// takeover from the terminal, or a U16-disabled button with one objective
+/// reason when takeover is unavailable.
+class TerminalHandoverBar extends StatelessWidget {
+  const TerminalHandoverBar({
+    super.key,
+    required this.reason,
+    required this.onHandover,
+  });
+
+  final String reason;
+  final VoidCallback? onHandover;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(height: 1, color: colors.separator),
+        const SizedBox(height: 10),
+        Text(
+          reason,
+          key: const ValueKey('card-terminal-handover-reason'),
+          style: AppText.meta.copyWith(
+            height: 1.45,
+            color: colors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: OutlinedButton(
+            key: const ValueKey('card-terminal-handover'),
+            onPressed: onHandover,
+            child: Text(s.endTerminalAndTakeOver),
+          ),
+        ),
+      ],
+    );
+  }
+}

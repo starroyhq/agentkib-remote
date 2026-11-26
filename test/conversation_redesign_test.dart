@@ -301,7 +301,10 @@ void main() {
         find.text('The last message’s outcome is unknown'),
         findsOneWidget,
       );
-      expect(find.text('Checking the result automatically'), findsOneWidget);
+      expect(
+        find.textContaining('will not be sent again automatically'),
+        findsOneWidget,
+      );
       expect(inStrip('Unverified'), findsOneWidget);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
       await tester.enterText(find.byType(TextField), 'Only once, edited');

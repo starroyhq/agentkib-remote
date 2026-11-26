@@ -153,7 +153,7 @@ void main() {
     expect(
       find.descendant(
         of: verify,
-        matching: find.text('Checking the result automatically'),
+        matching: find.textContaining('will not be sent again automatically'),
       ),
       findsOneWidget,
     );
@@ -887,11 +887,11 @@ void main() {
     final row = find.byType(ToolDetailRow);
     expect(row, findsOneWidget);
     expect(
-      find.descendant(of: row, matching: find.text('Run')),
+      find.descendant(of: row, matching: find.byIcon(Icons.terminal)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: row, matching: find.text('bash')),
+      find.descendant(of: row, matching: find.text('npm test')),
       findsOneWidget,
     );
     expect(
@@ -1052,13 +1052,14 @@ void main() {
         },
       ]);
       await chat(tester, size: const Size(800, 1600));
-      expect(find.text('Bash'), findsOneWidget);
+      expect(find.text('git status --short'), findsOneWidget);
+      expect(find.text('Bash'), findsNothing);
       expect(find.text('MCP'), findsOneWidget);
       expect(find.text('get_issue'), findsOneWidget);
       expect(find.byTooltip('linear'), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
 
-      await tester.tap(find.text('Bash'));
+      await tester.tap(find.text('git status --short'));
       await tester.pumpAndSettle();
       expect(find.textContaining(r'$ git status --short'), findsOneWidget);
       final box = tester.getSize(
@@ -1313,7 +1314,7 @@ void main() {
     await chat(tester, size: const Size(800, 1600));
     expect(find.text('task'), findsNothing);
     expect(find.byType(ToolDetailRow), findsOneWidget);
-    expect(find.text('bash'), findsOneWidget);
+    expect(find.text('ls'), findsOneWidget);
   });
 
   testWidgets('a turn file summary merges by path and opens its diff', (

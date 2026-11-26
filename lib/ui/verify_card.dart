@@ -11,16 +11,22 @@ class VerifyCard extends StatelessWidget {
     super.key,
     this.title,
     this.message,
+    this.actionLabel,
+    this.actionKey,
     required this.onVerify,
   }) : _showAction = true;
 
   const VerifyCard.passive({super.key, this.title, this.message})
-    : onVerify = null,
+    : actionLabel = null,
+      actionKey = null,
+      onVerify = null,
       _showAction = false;
-  final String? title, message;
+  final String? title, message, actionLabel;
+  final Key? actionKey;
 
-  /// Checks the receipts. Null while that is not possible, for example while
-  /// another operation is in flight.
+  /// Checks the receipts, or performs an explicit non-replaying recovery
+  /// action. Null while that is not possible, for example while another
+  /// operation is in flight.
   final VoidCallback? onVerify;
   final bool _showAction;
 
@@ -55,16 +61,22 @@ class VerifyCard extends StatelessWidget {
       ],
     );
     final button = _showAction
-        ? OutlinedButton(onPressed: onVerify, child: Text(s.reconcile))
+        ? OutlinedButton(
+            key: actionKey,
+            onPressed: onVerify,
+            child: Text(actionLabel ?? s.reconcile),
+          )
         : null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            // The button moves below the text when it would squeeze it.
+            // The button moves below the text when it would squeeze it, or
+            // when a longer explicit recovery label is shown.
             final stacked =
-                constraints.maxWidth < 300 ||
+                constraints.maxWidth < 400 ||
+                actionLabel != null ||
                 MediaQuery.textScalerOf(context).scale(15) > 15 * 1.3;
             final top = Row(
               children: [

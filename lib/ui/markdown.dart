@@ -1,6 +1,34 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'tokens.dart';
+
+/// Sizes each Markdown table column so header cells never wrap onto multiple
+/// lines, normal cells keep their natural width instead of collapsing into
+/// single-character strips, and very long body cells cap at [_maxWidth] so
+/// wide 4–6 column tables scroll comfortably on phones.
+///
+/// Subclassing [IntrinsicColumnWidth] preserves `flutter_markdown_plus`'s
+/// built-in horizontal [SingleChildScrollView] wrapper around the table.
+class _BoundedTableColumnWidth extends IntrinsicColumnWidth {
+  const _BoundedTableColumnWidth();
+
+  static const double _maxWidth = 220;
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) {
+    if (cells.isEmpty) return 0;
+    final raw = super.maxIntrinsicWidth(cells, containerWidth);
+    final headerWidth = cells.first.getMaxIntrinsicWidth(double.infinity);
+    final floor = math.max(
+      headerWidth,
+      super.minIntrinsicWidth(cells, containerWidth),
+    );
+    if (raw <= _maxWidth) return math.max(raw, floor);
+    return math.max(_maxWidth, floor);
+  }
+}
 
 /// The one Markdown style of the app, used for conversation text and for file
 /// previews so the same document looks the same in both.
@@ -45,11 +73,35 @@ MarkdownStyleSheet appMarkdownStyle(BuildContext context) {
       borderRadius: BorderRadius.circular(AppRadius.sm),
       border: Border(left: BorderSide(color: colors.outline, width: 3)),
     ),
+    tableHead: body?.copyWith(
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+      height: 1.35,
+      color: colors.onSurface,
+    ),
+    tableBody: body?.copyWith(
+      fontSize: 13,
+      height: 1.45,
+      color: colors.onSurface,
+    ),
     tableHeadAlign: TextAlign.start,
-    tableCellsPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+    tableColumnWidth: const _BoundedTableColumnWidth(),
+    tableHeadCellsPadding: const EdgeInsets.symmetric(
+      horizontal: 12,
+      vertical: 9,
+    ),
+    tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    tableHeadCellsDecoration: BoxDecoration(
+      color: colors.surfaceContainerHigh,
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sm),
+      ),
+    ),
+    tableCellsDecoration: BoxDecoration(color: colors.surfaceContainerLow),
     tableBorder: TableBorder.all(
       color: colors.outlineVariant,
       borderRadius: BorderRadius.circular(AppRadius.sm),
     ),
+    tableScrollbarThumbVisibility: false,
   );
 }

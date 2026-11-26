@@ -9,6 +9,97 @@ import '../ui/common.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
 
+/// Whether [c] is currently owned by a terminal Claude Code session.
+bool isTerminalClaudeSession(ConversationController c) =>
+    c.session.agent == 'claude-code' && c.live?.isTerminalClaude == true;
+
+/// Whether this device can take over a terminal Claude Code session right now.
+bool isTerminalHandoverReady(ConversationController c) =>
+    isTerminalClaudeSession(c) &&
+    c.live?.remoteTerminalHandoverAvailable == true &&
+    c.canControl &&
+    c.host.access?.device?.send == true &&
+    c.host.access?.device?.advancedControl == true;
+
+/// Availability and single objective reason for terminal takeover on [c].
+class TerminalHandoverAvailability {
+  const TerminalHandoverAvailability({
+    required this.canHandover,
+    required this.reason,
+  });
+
+  final bool canHandover;
+  final String reason;
+}
+
+TerminalHandoverAvailability terminalHandoverAvailability(
+  ConversationController c,
+  AppLocalizations s,
+) {
+  if (isTerminalHandoverReady(c)) {
+    return TerminalHandoverAvailability(
+      canHandover: true,
+      reason: s.terminalOccupiedHandoverHint,
+    );
+  }
+  final device = c.host.access?.device;
+  if (!c.client.supportsControl ||
+      c.host.access?.experimentalEnabled != true ||
+      device?.send != true ||
+      device?.advancedControl != true) {
+    return TerminalHandoverAvailability(
+      canHandover: false,
+      reason: s.terminalHandoverNoPermission,
+    );
+  }
+  if (c.live?.remoteTerminalHandoverAvailable != true) {
+    return TerminalHandoverAvailability(
+      canHandover: false,
+      reason: s.terminalHandoverNotEligible,
+    );
+  }
+  return TerminalHandoverAvailability(
+    canHandover: false,
+    reason: s.terminalHandoverUnavailableNow,
+  );
+}
+
+/// Shared destructive confirmation + handover-terminal dispatch used by both
+/// conversation menus and terminal-occupied approval/question cards.
+Future<void> confirmAndHandoverTerminal(
+  BuildContext context,
+  ConversationController c, {
+  String? title,
+}) async {
+  final live = c.live, bootId = c.host.access?.bootId;
+  if (live == null || !isTerminalHandoverReady(c)) return;
+  final s = context.strings;
+  if (!await confirmAction(
+        context,
+        title ?? s.terminalHandover,
+        s.terminalHandoverConfirmation,
+        destructive: true,
+      ) ||
+      !context.mounted ||
+      !isTerminalHandoverReady(c) ||
+      c.host.access?.bootId != bootId ||
+      c.live?.revision != live.revision ||
+      c.live?.turnId != live.turnId ||
+      c.live?.json['runtimeBootId'] != live.json['runtimeBootId']) {
+    return;
+  }
+  final result = await perform(
+    context,
+    () => c.commandAction(
+      'handover-terminal',
+      parameters: {'handoffConfirmed': true},
+    ),
+  );
+  if (c.valid && result?.accepted == true) {
+    await c.initialize();
+  }
+}
+
 /// The actions of a conversation beyond sending: settings, goal, queue,
 /// rename, archive, fork and execution ownership. The conversation's "More"
 /// menu and its sheets share one instance per conversation page.
@@ -143,14 +234,8 @@ class ConversationControls extends ChangeNotifier {
   bool get managed =>
       c.live?.executionMode == 'codex-managed' ||
       c.live?.executionMode == 'claude-managed' && c.live?.status != 'released';
-  bool get terminalClaude =>
-      c.session.agent == 'claude-code' && c.live?.isTerminalClaude == true;
-  bool get terminalHandoverReady =>
-      terminalClaude &&
-      c.live?.remoteTerminalHandoverAvailable == true &&
-      c.canControl &&
-      c.host.access?.device?.send == true &&
-      c.host.access?.device?.advancedControl == true;
+  bool get terminalClaude => isTerminalClaudeSession(c);
+  bool get terminalHandoverReady => isTerminalHandoverReady(c);
 
   void _changed() {
     if (_disposed) return;
@@ -385,35 +470,8 @@ class ConversationControls extends ChangeNotifier {
 
   /// Takes over execution from the original client, or releases it back,
   /// after the person confirms the handoff.
-  Future<void> handoverTerminal(BuildContext context) async {
-    final live = c.live, bootId = c.host.access?.bootId;
-    if (live == null || !terminalHandoverReady) return;
-    final s = context.strings;
-    if (!await confirmAction(
-          context,
-          s.terminalHandover,
-          s.terminalHandoverConfirmation,
-          destructive: true,
-        ) ||
-        !context.mounted ||
-        !terminalHandoverReady ||
-        c.host.access?.bootId != bootId ||
-        c.live?.revision != live.revision ||
-        c.live?.turnId != live.turnId ||
-        c.live?.json['runtimeBootId'] != live.json['runtimeBootId']) {
-      return;
-    }
-    final result = await perform(
-      context,
-      () => c.commandAction(
-        'handover-terminal',
-        parameters: {'handoffConfirmed': true},
-      ),
-    );
-    if (context.mounted && c.valid && result?.accepted == true) {
-      await c.initialize();
-    }
-  }
+  Future<void> handoverTerminal(BuildContext context) =>
+      confirmAndHandoverTerminal(context, c);
 
   /// Asks the computer whether a managed execution it could not confirm
   /// has finished. Nothing is sent again.
