@@ -17,34 +17,37 @@ void main() {
     }
   });
 
-  test(
-    'delete routes to codex and managed endpoints with control context',
-    () async {
+  for (final agent in ['codex', 'claude-code']) {
+    test('$agent delete posts its context to managed/action', () async {
       final h = Harness();
       addTearDown(h.client.close);
-      final ctx = await h.ready();
+      final access = await h.client.connect();
 
-      await h.client.sessionAction('delete', ctx);
-      expect(endpoint(h.requests.last), 'codex/delete');
-      var body = requestBody(h.requests.last);
-      expect(body['sessionId'], 's1');
-      expect(body['bootId'], ctx.bootId);
-      expect(body['expectedRevision'], ctx.expectedRevision);
+      final result = await h.client.runSessionManagement(
+        's1',
+        agent: agent,
+        action: 'delete',
+      );
 
-      await h.client.sessionAction('delete', ctx, agent: 'claude-code');
-      expect(endpoint(h.requests.last), 'managed/action');
-      body = requestBody(h.requests.last);
-      expect(body['operation'], 'delete');
-      expect(body['agent'], 'claude-code');
-      expect(body['sessionId'], 's1');
-      expect(body['bootId'], ctx.bootId);
-      expect(body['expectedRevision'], ctx.expectedRevision);
-    },
-  );
+      final request = h.requests.last;
+      expect(result.accepted, isTrue);
+      expect(request.method, 'POST');
+      expect(endpoint(request), 'managed/action');
+      expect(result.requestId, isNotEmpty);
+      expect(requestBody(request), {
+        'sessionId': 's1',
+        'bootId': access.bootId,
+        'expectedRevision': fixture('live')['revision'],
+        'requestId': result.requestId,
+        'operation': 'delete',
+        'agent': agent,
+      });
+    });
+  }
 
   test('a failed delete keeps its pending entry and is not resent', () async {
     final h = Harness(
-      handler: (request) async => endpoint(request) == 'codex/delete'
+      handler: (request) async => endpoint(request) == 'managed/action'
           ? response({'code': 'delete_failed'}, status: 500)
           : response({'accepted': true}),
     );
@@ -57,7 +60,7 @@ void main() {
     // An uncertain outcome stays pending for reconcile and is never replayed.
     expect(await h.client.pendingControls(), hasLength(1));
     expect(
-      h.requests.where((r) => endpoint(r) == 'codex/delete'),
+      h.requests.where((r) => endpoint(r) == 'managed/action'),
       hasLength(1),
     );
   });

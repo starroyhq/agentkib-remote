@@ -138,35 +138,18 @@ void main() {
     },
   );
 
-  test(
-    'legacy access allows history and receipts but no writes or SSE',
-    () async {
-      final h = Harness(
-        access: {...fixture('access')}..remove('protocolVersion'),
-        handler: (request) async => response(
-          endpoint(request) == 'events'
-              ? fixture('events')
-              : {'found': false, 'requestId': 'legacy'},
-        ),
-      );
-      addTearDown(h.client.close);
-      final ctx = await h.ready();
-      expect(
-        (await h.client.events('s1')).events.single.content,
-        'Test question',
-      );
-      expect((await h.client.receipt('legacy')).found, isFalse);
-      expect(
-        () => h.client.send(ctx, text: 'hello'),
-        throwsA(apiError('control_not_ready', outcome: 'not-dispatched')),
-      );
-      await expectLater(
-        h.client.watchSession('s1'),
-        emitsError(apiError('control_not_ready')),
-      );
-      expect(h.requests.where((r) => endpoint(r) == 'send'), isEmpty);
-    },
-  );
+  test('access without a conversation protocol version is rejected', () async {
+    final h = Harness(
+      access: {...fixture('access')}..remove('protocolVersion'),
+    );
+    addTearDown(h.client.close);
+    await expectLater(
+      h.client.connect(),
+      throwsA(apiError('incompatible_protocol')),
+    );
+    expect(h.client.accessState, isNull);
+    expect(h.client.supportsControl, isFalse);
+  });
 
   test('send carries CAS revision, request identity and no turnId', () async {
     final h = Harness();
@@ -474,29 +457,6 @@ void main() {
       await h.client.sessionAction('inspect', ctx, agent: 'claude-code');
       expect(endpoint(h.requests.last), 'managed/inspect');
       expect(h.requests.last.method, 'GET');
-      await h.client.sessionAction('compact', ctx);
-      expect(endpoint(h.requests.last), 'codex/compact');
-      await h.client.sessionAction('terminals-clean', ctx);
-      expect(endpoint(h.requests.last), 'codex/terminals-clean');
-      await h.client.sessionAction('usage-limit-cancel', ctx);
-      expect(endpoint(h.requests.last), 'codex/usage-limit-cancel');
-      await h.client.sessionAction(
-        'usage-limit-cancel',
-        ctx,
-        agent: 'claude-code',
-      );
-      expect(endpoint(h.requests.last), 'managed/action');
-      expect(requestBody(h.requests.last)['operation'], 'usage-limit-cancel');
-      expect(requestBody(h.requests.last)['agent'], 'claude-code');
-      await h.client.sessionAction('usage-limit-continue', ctx);
-      expect(endpoint(h.requests.last), 'codex/usage-limit-continue');
-      await h.client.sessionAction(
-        'usage-limit-continue',
-        ctx,
-        agent: 'claude-code',
-      );
-      expect(endpoint(h.requests.last), 'managed/action');
-      expect(requestBody(h.requests.last)['operation'], 'usage-limit-continue');
       await expectLater(
         h.client.sessionAction(
           'settings',
@@ -508,38 +468,53 @@ void main() {
     },
   );
 
-  test(
-    'managed adoption requires reviewed handoff fingerprint for Claude',
-    () async {
+  for (final (action, agent) in [
+    ('compact', 'codex'),
+    ('terminals-clean', 'codex'),
+    ('usage-limit-cancel', 'codex'),
+    ('usage-limit-continue', 'codex'),
+    ('usage-limit-cancel', 'claude-code'),
+    ('usage-limit-continue', 'claude-code'),
+  ]) {
+    test('$agent $action posts its context to managed/action', () async {
       final h = Harness();
       addTearDown(h.client.close);
-      await h.ready();
-      expect(
-        () => h.client.managedAction(
-          'adopt',
-          sessionId: 's1',
-          agent: 'claude-code',
-          handoffConfirmed: true,
-        ),
-        throwsA(
-          apiError('handoff_confirmation_required', outcome: 'not-dispatched'),
-        ),
-      );
-      await h.client.managedAction(
+      final ctx = await h.ready();
+
+      final result = await h.client.sessionAction(action, ctx, agent: agent);
+
+      final request = h.requests.last;
+      expect(result.accepted, isTrue);
+      expect(request.method, 'POST');
+      expect(endpoint(request), 'managed/action');
+      expect(result.requestId, isNotEmpty);
+      expect(requestBody(request), {
+        'sessionId': ctx.sessionId,
+        'bootId': ctx.bootId,
+        'expectedRevision': ctx.expectedRevision,
+        'requestId': result.requestId,
+        'operation': action,
+        'agent': agent,
+      });
+    });
+  }
+
+  test('legacy managed adoption is rejected without a request', () async {
+    final h = Harness();
+    addTearDown(h.client.close);
+    await h.ready();
+    final requestCount = h.requests.length;
+
+    expect(
+      () => h.client.managedAction(
         'adopt',
         sessionId: 's1',
         agent: 'claude-code',
-        handoffConfirmed: true,
-        handoffFingerprint: 'reviewed-fixture',
-        expectedRevision: 7,
-      );
-      expect(endpoint(h.requests.last), 'managed/adopt');
-      expect(
-        requestBody(h.requests.last)['handoffFingerprint'],
-        'reviewed-fixture',
-      );
-    },
-  );
+      ),
+      throwsA(apiError('invalid_operation', outcome: 'not-dispatched')),
+    );
+    expect(h.requests, hasLength(requestCount));
+  });
 
   test(
     'capabilities, settings, queue, goal and resources deserialize typed contracts',

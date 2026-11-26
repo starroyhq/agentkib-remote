@@ -1,3 +1,5 @@
+import 'generated/remote_protocol.g.dart';
+
 enum HostTransport { https, lanHttp }
 
 class HostConnection {
@@ -69,7 +71,7 @@ class HostConnection {
       throw const FormatException('Invalid API path');
     }
     return baseUri.replace(
-      path: '/api/web/v1/$path',
+      path: '${AgentKibRemoteContract.remoteRouteBase}/$path',
       queryParameters: query?.isEmpty == true ? null : query,
     );
   }

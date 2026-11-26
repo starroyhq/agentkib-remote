@@ -234,30 +234,16 @@ void main() {
   );
 
   test(
-    'older HTTPS host with no info or live still exposes catalog, history and receipts',
+    'HTTPS rejects an access protocol below the conversation minimum',
     () async {
-      final client = AgentKibClient(
-        connection: HostConnection.https(
-          Uri.parse('https://legacy.example.invalid'),
-        ),
-        httpClient: MockClient(
-          (r) async => switch (endpoint(r)) {
-            'access' => response(
-              {...fixture('access')}..remove('protocolVersion'),
-            ),
-            'events' => response(fixture('events')),
-            'catalog' => response(fixture('catalog')),
-            _ => response({'code': 'not_found'}, status: 404),
-          },
-        ),
+      final h = Harness(access: {...fixture('access'), 'protocolVersion': 1});
+      addTearDown(h.client.close);
+      await expectLater(
+        h.client.connect(),
+        throwsA(apiError('incompatible_protocol')),
       );
-      addTearDown(client.close);
-      await client.connect();
-      expect(client.supportsControl, isFalse);
-      expect((await client.catalog()).sessions.single.readable, isTrue);
-      final history = await client.events('s1');
-      await expectLater(client.live('s1'), throwsA(apiError('not_found')));
-      expect(history.events.single.id, 'history-1');
+      expect(h.client.accessState, isNull);
+      expect(h.client.supportsControl, isFalse);
     },
   );
 

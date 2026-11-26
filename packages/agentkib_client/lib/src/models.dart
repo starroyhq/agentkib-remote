@@ -1,12 +1,24 @@
 import 'dart:convert' show base64Decode, utf8;
 import 'dart:typed_data';
-import 'read_state.dart';
 
+import 'generated/remote_protocol.g.dart';
 import 'pending_interactions.dart';
+import 'read_state.dart';
 import 'session_catalog.dart';
 import 'slash_commands.dart';
 
 typedef JsonMap = Map<String, Object?>;
+
+final _discoveryVersions =
+    AgentKibRemoteContract.remoteVersions['hostDiscovery']!['accepted']
+        as List<int>;
+final _infoCapabilities =
+    AgentKibRemoteContract.remoteCapabilities['info'] as Map<String, String>;
+final _accessCapabilities =
+    AgentKibRemoteContract.remoteCapabilities['access'] as Map<String, String>;
+final _deviceCapabilities =
+    AgentKibRemoteContract.remoteCapabilities['device'] as Map<String, String>;
+const _featureVersions = AgentKibRemoteContract.remoteFeatureVersions;
 
 JsonMap jsonObject(Object? value) {
   if (value is! Map) throw const FormatException('Expected a JSON object');
@@ -76,33 +88,37 @@ abstract class WireModel {
 class HostInfo extends WireModel {
   HostInfo.fromJson(super.value);
   int get protocolVersion => integer('protocolVersion');
-  int get conversationProtocolVersion =>
-      integer('conversationProtocolVersion', protocolVersion);
+  int get conversationProtocolVersion => integer('conversationProtocolVersion');
   String get transport => string('transport');
   JsonMap get capabilities =>
       jsonObject(json['capabilities'] ?? const <String, Object?>{});
   bool get compatible =>
-      (protocolVersion == 1 || protocolVersion == 2) &&
+      _discoveryVersions.contains(protocolVersion) &&
+      conversationProtocolVersion ==
+          AgentKibRemoteContract.conversationProtocolVersion &&
       (transport == 'lan' || transport == 'local') &&
-      capabilities['read'] == true &&
-      capabilities['send'] is bool &&
-      capabilities['approve'] is bool;
+      capabilities[_infoCapabilities['read']] == true &&
+      capabilities[_infoCapabilities['send']] is bool &&
+      capabilities[_infoCapabilities['approve']] is bool;
 }
 
 class Access extends WireModel {
-  int? get readStateVersion => optionalInt('readStateVersion');
+  int? get readStateVersion =>
+      optionalInt(_accessCapabilities['readStateVersion']!);
 
   /// Version of the optional, device-scoped home task projection.
-  int? get taskSummaryVersion => switch (json['taskSummaryVersion']) {
-    final int version => version,
-    _ => null,
-  };
+  int? get taskSummaryVersion =>
+      switch (json[_accessCapabilities['taskSummaryVersion']]) {
+        final int version => version,
+        _ => null,
+      };
 
   /// Host-wide notification settings, independent of this device's subscription.
-  int? get pushPolicyVersion => switch (json['pushPolicyVersion']) {
-    final int version => version,
-    _ => null,
-  };
+  int? get pushPolicyVersion =>
+      switch (json[_accessCapabilities['pushPolicyVersion']]) {
+        final int version => version,
+        _ => null,
+      };
 
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
@@ -112,10 +128,12 @@ class Access extends WireModel {
   String? get pairingMode => optionalString('pairingMode');
   bool get approved =>
       status == 'approved' && (accountLogin == null || accountLogin!.bound);
-  AccountLoginChallenge? get accountLogin =>
-      object('accountLogin', AccountLoginChallenge.fromJson);
+  AccountLoginChallenge? get accountLogin => object(
+    _accessCapabilities['accountLogin']!,
+    AccountLoginChallenge.fromJson,
+  );
   bool get experimentalEnabled => flag('experimentalEnabled');
-  bool get historySearch => flag('historySearch');
+  bool get historySearch => flag(_accessCapabilities['historySearch']!);
   String? get historySearchScope => optionalString('historySearchScope');
 
   /// The computer's name as its system settings show it. Computers send it
@@ -127,10 +145,14 @@ class Access extends WireModel {
   };
   DeviceAccess? get device => object('device', DeviceAccess.fromJson);
   PairingPending? get pending => object('pending', PairingPending.fromJson);
-  DirectConnectionInfo? get directConnection =>
-      object('directConnection', DirectConnectionInfo.fromJson);
+  DirectConnectionInfo? get directConnection => object(
+    _accessCapabilities['directConnection']!,
+    DirectConnectionInfo.fromJson,
+  );
   PendingInteractionAccess? get pendingInteractions =>
-      PendingInteractionAccess.fromJson(json['pendingInteractions']);
+      PendingInteractionAccess.fromJson(
+        json[_accessCapabilities['pendingInteractions']],
+      );
 
   /// Notifications from this computer, present when this pairing can get
   /// them: a phone paired over the relay and bound to the computer's account.
@@ -138,7 +160,7 @@ class Access extends WireModel {
   /// access.
   PushAccess? get push {
     try {
-      return object('push', PushAccess.fromJson);
+      return object(_accessCapabilities['push']!, PushAccess.fromJson);
     } on FormatException {
       return null;
     }
@@ -149,7 +171,7 @@ class Access extends WireModel {
 class PushAccess {
   PushAccess.fromJson(JsonMap value) {
     final subscribed = value['subscribed'];
-    if (value['version'] != 1 || subscribed is! bool) {
+    if (value['version'] != _featureVersions['push'] || subscribed is! bool) {
       throw const FormatException('Unsupported push access');
     }
     this.subscribed = subscribed;
@@ -172,7 +194,7 @@ class AccountLoginChallenge {
     final id = value['deviceId'], challenge = value['challenge'];
     final account = value['accountId'];
     if (value['required'] != true ||
-        value['proofVersion'] != 1 ||
+        value['proofVersion'] != _featureVersions['accountLoginProofVersion'] ||
         value['bound'] is! bool ||
         id is! String ||
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(id) ||
@@ -195,7 +217,7 @@ class AccountLoginChallenge {
 
 class DirectConnectionInfo {
   DirectConnectionInfo.fromJson(JsonMap json) {
-    if (json['version'] != 1) {
+    if (json['version'] != _featureVersions['directConnection']) {
       throw const FormatException('Unsupported direct connection version');
     }
     controlOrigin = _origin(json['controlOrigin']);
@@ -217,7 +239,7 @@ class DirectConnectionInfo {
   late final List<DirectConnectionCandidate> candidates;
 
   JsonMap toJson() => {
-    'version': 1,
+    'version': _featureVersions['directConnection'],
     'controlOrigin': controlOrigin.origin,
     'previewOrigin': previewOrigin.origin,
     'candidates': [
@@ -282,15 +304,15 @@ class DeviceAccess extends WireModel {
   String get id => string('id');
   String get name => string('name');
   String? get accessMode => optionalString('accessMode');
-  bool get send => flag('send');
-  bool get approve => flag('approve');
-  bool get manage => flag('manage');
-  bool get files => flag('files');
-  bool get attachments => flag('attachments');
-  bool get advancedControl => flag('advancedControl');
-  bool get organize => flag('organize');
-  bool get settings => flag('settings');
-  bool get extendedApproval => flag('extendedApproval');
+  bool get send => flag(_deviceCapabilities['send']!);
+  bool get approve => flag(_deviceCapabilities['approve']!);
+  bool get manage => flag(_deviceCapabilities['manage']!);
+  bool get files => flag(_deviceCapabilities['files']!);
+  bool get attachments => flag(_deviceCapabilities['attachments']!);
+  bool get advancedControl => flag(_deviceCapabilities['advancedControl']!);
+  bool get organize => flag(_deviceCapabilities['organize']!);
+  bool get settings => flag(_deviceCapabilities['settings']!);
+  bool get extendedApproval => flag(_deviceCapabilities['extendedApproval']!);
 }
 
 class PairingPending extends WireModel {
@@ -359,7 +381,7 @@ class SessionSummary extends WireModel {
   SessionOrchestration? get orchestration =>
       object('orchestration', SessionOrchestration.fromJson);
 
-  /// The host's Provider declaration. Older hosts omit it.
+  /// The host's Provider declaration for project delegation.
   SessionProjectAgentCapabilities? get projectAgent =>
       object('projectAgent', SessionProjectAgentCapabilities.fromJson);
 }
