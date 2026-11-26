@@ -138,6 +138,7 @@ class AppPageHeader extends StatelessWidget {
     required this.actions,
     this.actionsKey,
     this.titleAction,
+    this.statusDot,
   });
   final String title;
   final String? detail;
@@ -145,6 +146,7 @@ class AppPageHeader extends StatelessWidget {
   final Key? actionsKey;
   final ({String id, String label, ValueChanged<BuildContext> onTap})?
   titleAction;
+  final ({Key? key, String label, Color color})? statusDot;
 
   @override
   Widget build(BuildContext context) {
@@ -182,6 +184,25 @@ class AppPageHeader extends StatelessWidget {
           ),
       ],
     );
+    final dot = statusDot;
+    final dotWidget = dot == null
+        ? null
+        : Tooltip(
+            message: dot.label,
+            child: Semantics(
+              key: dot.key,
+              liveRegion: true,
+              label: dot.label,
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: dot.color,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          );
     final titleContent = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: mergeIntoRail
@@ -266,6 +287,10 @@ class AppPageHeader extends StatelessWidget {
                 const SizedBox(width: 8),
               ],
               Expanded(child: titleWidget),
+              if (dotWidget != null) ...[
+                const SizedBox(width: 8),
+                dotWidget,
+              ],
             ],
           ),
         ),
@@ -288,6 +313,10 @@ class AppPageHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(child: titleWidget),
+          if (dotWidget != null) ...[
+            const SizedBox(width: 6),
+            dotWidget,
+          ],
           const SizedBox(width: 8),
           Builder(
             builder: (anchor) {

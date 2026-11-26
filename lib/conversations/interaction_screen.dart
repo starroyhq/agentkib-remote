@@ -30,11 +30,7 @@ class InteractionScreen extends StatelessWidget {
             (request) => !controller.approvalResolved(request),
           ) ??
           const <Approval>[];
-      final questions =
-          live?.questions.where(
-            (request) => !controller.questionResolved(request),
-          ) ??
-          const <UserQuestionRequest>[];
+      final questions = activeLiveQuestions(controller);
       return Scaffold(
         appBar: appNavigationBar(context, title: s.approvals),
         body: !controller.valid

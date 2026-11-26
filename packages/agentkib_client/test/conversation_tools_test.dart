@@ -186,4 +186,103 @@ void main() {
       expect(isFailed(null), isFalse);
     });
   });
+
+  group('ConversationItem.questionnaire / cliOutput 与插队消息', () {
+    test('旧 host 不带 questionnaire 与 cli_output 时安全回退', () {
+      final plain = item('m1', kind: 'agent-message', content: 'hi');
+      expect(plain.questionnaire, isNull);
+      expect(plain.cliOutput, isFalse);
+    });
+
+    test('解析单选、多选、自填、预览与图片关联题号（对齐 #380）', () {
+      final event = ConversationItem.fromJson({
+        'id': 'toolu-ask-1',
+        'kind': 'tool-summary',
+        'turn_id': 'turn-1',
+        'tool_name': 'AskUserQuestion',
+        'tool_status': 'completed',
+        'content': 'AskUserQuestion',
+        'questionnaire': {
+          'status': 'answered',
+          'imageQuestionId': 'q2',
+          'questions': [
+            {
+              'id': 'q1',
+              'header': '方案',
+              'question': '先修哪一项？',
+              'multiSelect': false,
+              'options': [
+                {
+                  'label': '工具行展开',
+                  'description': '内联展示命令和输出',
+                  'preview': '\$ flutter test',
+                },
+                {'label': '仅清文案'},
+              ],
+              'answer': {
+                'selected': ['工具行展开'],
+                'preview': '\$ flutter test',
+              },
+            },
+            {
+              'id': 'q2',
+              'question': '补充关注点？',
+              'multiSelect': true,
+              'options': [
+                {'label': '历史提问'},
+                {'label': '审批流程'},
+              ],
+              'answer': {
+                'selected': ['历史提问', '审批流程'],
+                'custom': '附上前后对比截图',
+              },
+            },
+          ],
+        },
+      });
+      final q = event.questionnaire!;
+      expect(q.status, 'answered');
+      expect(q.imageQuestionId, 'q2');
+      expect(q.questions, hasLength(2));
+      expect(q.questions[0].header, '方案');
+      expect(q.questions[0].multiSelect, isFalse);
+      expect(q.questions[0].options.first.preview, '\$ flutter test');
+      expect(q.questions[0].answer!.selected, ['工具行展开']);
+      expect(q.questions[0].answer!.preview, '\$ flutter test');
+      expect(q.questions[1].multiSelect, isTrue);
+      expect(q.questions[1].answer!.custom, '附上前后对比截图');
+    });
+
+    test('解析 cli_output 与无 turn_id 的插队用户消息（对齐 #369 / #380）', () {
+      final cli = ConversationItem.fromJson({
+        'id': 'cli-1',
+        'kind': 'agent-message',
+        'content': 'line1\nline2',
+        'cli_output': true,
+      });
+      final inserted = ConversationItem.fromJson({
+        'id': 'queued-1',
+        'kind': 'user-message',
+        'turn_id': null,
+        'content': '顺便补一个断线状态点',
+      });
+      expect(cli.cliOutput, isTrue);
+      expect(inserted.turnId, isNull);
+      expect(inserted.kind, 'user-message');
+
+      final history = ConversationHistory();
+      history.mergePage(
+        ConversationEventPage.fromJson({
+          'events': [
+            {'id': 'u1', 'kind': 'user-message', 'turn_id': 't1', 'content': 'first'},
+            {'id': 'a1', 'kind': 'agent-message', 'turn_id': 't1', 'content': 'working'},
+            inserted.json,
+            {'id': 'a2', 'kind': 'agent-message', 'turn_id': 't1', 'content': 'done'},
+          ],
+          'next_cursor': null,
+        }),
+      );
+      expect(history.items.map((e) => e.id), ['u1', 'a1', 'queued-1', 'a2']);
+    });
+  });
 }

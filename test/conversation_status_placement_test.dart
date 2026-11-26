@@ -235,21 +235,28 @@ void main() {
     );
   });
 
-  testWidgets('connection loss appears at the tail after the settle delay', (
+  testWidgets('connection loss appears as a quiet header dot after settle delay', (
     tester,
   ) async {
     await open(tester, live: _running());
     client.publish(connected: false);
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('conversation-connection-dot')),
+      findsNothing,
+    );
     await tester.pump(ConversationStatusStrip.settleDelay);
     await tester.pumpAndSettle();
     expectBodyImmediatelyBelowHeader(tester);
-    expect(find.text('Connection lost, restoring…'), findsOneWidget);
-    expect(find.text('Working…'), findsNothing);
+    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
+    expect(dot, findsOneWidget);
     expect(
-      find.ancestor(of: status, matching: find.byType(ListView)),
+      find.ancestor(of: dot, matching: find.byType(AppPageHeader)),
       findsOneWidget,
     );
+    expect(find.bySemanticsLabel('Connection lost, restoring…'), findsOneWidget);
+    expect(find.text('Connection lost, restoring…'), findsNothing);
+    expect(find.text('Working…'), findsNothing);
   });
 
   testWidgets('the inline approval status still opens pending interactions', (

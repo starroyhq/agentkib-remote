@@ -20,9 +20,10 @@ ToolKind toolKind(ConversationItem item) {
   return ToolKind.other;
 }
 
-/// Whether [item] is a tool call rather than a message.
+/// Whether [item] is a tool call rather than a message or question record.
 bool isToolItem(ConversationItem item) =>
-    item.toolName != null || item.kind.contains('tool');
+    item.questionnaire == null &&
+    (item.toolName != null || item.kind.contains('tool'));
 
 /// The line a tool call is known by: the file it changes when the content
 /// names one, otherwise its first line, otherwise the tool's name.
@@ -135,7 +136,9 @@ class ToolActivityGroup extends StatelessWidget {
                             ),
                           ),
                           Icon(
-                            expanded ? Icons.expand_less : Icons.expand_more,
+                            expanded
+                                ? Icons.keyboard_arrow_down
+                                : Icons.chevron_right,
                             size: AppIconSize.small,
                             color: colors.textTertiary,
                           ),
@@ -162,79 +165,16 @@ class ToolActivityGroup extends StatelessWidget {
 bool _running(String? status) =>
     {'running', 'in_progress', 'inProgress', 'pending'}.contains(status);
 
-/// One tool call: an icon for its kind, its command or file, its status
-/// when it is not a plain success, and how long it took when reported.
+/// One tool call inside a folded tool group: delegates to [ToolDetailRow] so
+/// both structured and plain-text tool items expand inline in place.
 class ToolActivityRow extends StatelessWidget {
-  const ToolActivityRow({super.key, required this.item, required this.onOpen});
+  const ToolActivityRow({super.key, required this.item, this.onOpen});
   final ConversationItem item;
-  final VoidCallback onOpen;
+  final VoidCallback? onOpen;
 
   @override
-  Widget build(BuildContext context) {
-    // 新 host 携带结构化详情时，交给 ToolDetailRow 渲染摘要与可展开正文。
-    if (item.tool != null) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: ToolDetailRow(item: item, onOpenDetails: onOpen),
-      );
-    }
-    final s = context.strings, colors = AppColors.of(context);
-    final status = item.toolStatus;
-    final quiet = status == null || {'completed', 'success'}.contains(status);
-    final failed = {'failed', 'error', 'declined'}.contains(status);
-    final duration = item.durationMs;
-    return InkWell(
-      onTap: onOpen,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          child: Row(
-            children: [
-              Icon(
-                switch (toolKind(item)) {
-                  ToolKind.command => Icons.terminal,
-                  ToolKind.fileChange => Icons.description_outlined,
-                  ToolKind.other => Icons.build_outlined,
-                },
-                size: AppIconSize.tiny,
-                color: colors.textTertiary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  toolLine(item),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: appMono.copyWith(
-                    fontSize: 13,
-                    color: colors.textPrimary,
-                  ),
-                ),
-              ),
-              if (!quiet) ...[
-                const SizedBox(width: 8),
-                Text(
-                  s.toolStatusLabel(status),
-                  style: AppText.meta.copyWith(
-                    color: failed ? colors.failed.text : colors.textSecondary,
-                  ),
-                ),
-              ],
-              if (duration != null) ...[
-                const SizedBox(width: 8),
-                Text(
-                  toolDuration(s, duration),
-                  style: appMono.copyWith(
-                    fontSize: 12,
-                    color: colors.textTertiary,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    child: ToolDetailRow(item: item),
+  );
 }

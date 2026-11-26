@@ -210,13 +210,13 @@ void main() {
     expect(find.textContaining('read_file'), findsOneWidget);
     await tester.tap(find.text('Ran 2 commands · Changed 1 file'));
     await tester.pumpAndSettle();
-    expect(find.text('flutter analyze'), findsOneWidget);
+    expect(find.text('exec_command'), findsNWidgets(2));
     expect(find.text('1m 12s'), findsOneWidget);
-    expect(find.text('0.4s'), findsOneWidget);
-    expect(find.text('lib/ui/chrome.dart'), findsOneWidget);
-    await tester.tap(find.text('flutter analyze'));
+    expect(find.text('apply_patch'), findsOneWidget);
+    await tester.tap(find.text('exec_command').at(1));
     await tester.pumpAndSettle();
-    // The call opens on its own page with its full content.
+    // The call expands inline in place rather than opening a separate page.
+    expect(find.byType(ConversationScreen), findsOneWidget);
     expect(
       find.widgetWithText(SelectableText, 'flutter analyze'),
       findsOneWidget,

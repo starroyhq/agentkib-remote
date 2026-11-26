@@ -506,8 +506,11 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Connection lost, restoring…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.byKey(const ValueKey('conversation-connection-dot')),
+      findsOneWidget,
+    );
     expect(plan, findsNothing);
   });
 

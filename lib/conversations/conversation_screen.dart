@@ -24,6 +24,7 @@ import '../ui/group.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import '../ui/popover_menu.dart';
+import '../ui/question_card.dart';
 import '../ui/quick_reply.dart';
 import '../ui/status_tag.dart';
 import '../ui/toast.dart';
@@ -139,7 +140,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Map<String, String> _content = {};
   String _stream = '';
   List<ConversationItem>? _transcriptItems;
+  String _dockedQuestionKey = '';
   List<_TranscriptBlock> _transcriptBlocks = const [];
+  bool _wasConnected = false;
+  bool _disconnectPending = false;
+  bool _showDisconnectDot = false;
+  Timer? _disconnectTimer;
   (int, int?, String?)? _draftMenuSnapshot;
 
   /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
@@ -195,6 +201,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _acknowledgement = controller.draftAcknowledgement;
     final resuming = controller.suspended;
     controller.addListener(_changed);
+    _observeConnection();
     composer.addListener(() => controller.updateDraft(composer.text));
     scroll.addListener(() {
       if (!scroll.hasClients) return;
@@ -561,16 +568,40 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  void _observeConnection() {
+    if (controller.connected) _wasConnected = true;
+    final availability = controller.composerAvailability;
+    final disconnected =
+        controller.valid &&
+        (controller.relayConnectionInterrupted ||
+            availability == ComposerAvailability.reconnecting ||
+            (controller.connectionRestoring &&
+                (_wasConnected ||
+                    controller.client.routeState ==
+                        ConnectionRouteState.recovering)));
+    if (disconnected == _disconnectPending) return;
+    _disconnectPending = disconnected;
+    _showDisconnectDot = false;
+    _disconnectTimer?.cancel();
+    _disconnectTimer = disconnected
+        ? Timer(ConversationStatusStrip.settleDelay, () {
+            if (mounted) setState(() => _showDisconnectDot = true);
+          })
+        : null;
+  }
+
   void _changed() {
     if (!mounted) return;
     // The status lives in a lazy transcript now; keep usage fresh even while
     // its tail is outside the viewport.
     _usage.observe(controller);
+    _observeConnection();
     if (!controller.valid) {
       // Identity loss must remove the private body immediately, even when a
       // burst of text already queued a frame for this screen.
       _cancelChangeFrame();
       _transcriptItems = null;
+      _dockedQuestionKey = '';
       _transcriptBlocks = const [];
       _applyChange();
       return;
@@ -1097,6 +1128,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   void dispose() {
+    _disconnectTimer?.cancel();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
     _releaseReading();
@@ -1148,6 +1180,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             AppPageHeader(
               title: title,
               actionsKey: const ValueKey('conversation-actions'),
+              statusDot: _showDisconnectDot
+                  ? (
+                      key: const ValueKey('conversation-connection-dot'),
+                      label: s.connectionRestoring,
+                      color: AppColors.of(context).waiting.main,
+                    )
+                  : null,
               detail: [
                 // A Project Agent, or a Worker and the Project Agent it
                 // works for, as the catalog reports it now. It comes first:
@@ -1623,12 +1662,20 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }) {
     final s = context.strings;
     final files = controller.host.access?.device?.files == true;
-    if (!identical(_transcriptItems, controller.items)) {
+    final dockedQuestions = dockedPendingQuestionIds(controller);
+    final dockedKey = dockedQuestions.isEmpty
+        ? ''
+        : (dockedQuestions.toList()..sort()).join('\n');
+    if (!identical(_transcriptItems, controller.items) ||
+        _dockedQuestionKey != dockedKey) {
       _transcriptItems = controller.items;
-      // 隐藏被包装的工具项（其内部原生项会替代它显示）。
+      _dockedQuestionKey = dockedKey;
+      // 隐藏被包装的工具项（其内部原生项会替代它显示），以及当前由底部实时交互卡接管的
+      // 待回答历史提问项，避免重复展示。
       final visible = [
         for (final item in controller.items)
-          if (!isHiddenWrapperTool(item)) item,
+          if (!isHiddenWrapperTool(item) && !dockedQuestions.contains(item.id))
+            item,
       ];
       // 状态、额度或输入框变化不必重新计算未变化的会话分组。
       final blocks = <_TranscriptBlock>[];
@@ -1846,11 +1893,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           (request) => !controller.approvalResolved(request),
         ) ??
         const <Approval>[];
-    final questions =
-        live?.questions.where(
-          (request) => !controller.questionResolved(request),
-        ) ??
-        const <UserQuestionRequest>[];
+    final questions = activeLiveQuestions(controller);
     final checkingApproval = approvals
         .where(controller.approvalChecking)
         .firstOrNull;
@@ -2572,12 +2615,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   String _modelLabel(BuildContext context) {
     final s = context.strings;
     final settings = controller.effectiveSettings;
+    final selected = settings?.selected;
     final current = settings?.current;
-    final effort = current?.effort;
+    final modelId =
+        (selected?.modelId != null && selected!.modelId!.isNotEmpty)
+        ? selected.modelId
+        : (current?.modelId != null && current!.modelId!.isNotEmpty)
+        ? current.modelId
+        : null;
+    final modelName = modelId == null
+        ? s.model
+        : settings?.options.models
+                  .where((item) => item.id == modelId)
+                  .firstOrNull
+                  ?.name ??
+              modelId;
+    final effort = (selected?.effort != null && selected!.effort!.isNotEmpty)
+        ? selected.effort
+        : current?.effort;
     return [
-      current?.modelId ?? s.unknownModel,
+      modelName,
       if (effort != null && effort.isNotEmpty) s.effortLabel(effort),
-      if (settings?.applicationStatus == 'pending') s.pendingModel,
     ].join(' · ');
   }
 }
@@ -2683,64 +2741,48 @@ class MessageCard extends StatelessWidget {
     final user = item.kind == 'user-message';
     final colors = Theme.of(context).colorScheme;
     final conversation = controller;
-    if (item.toolName != null || item.kind.contains('tool')) {
-      // 新 host 的结构化详情用 ToolDetailRow 渲染；旧 host 沿用折叠行。
-      if (item.tool != null) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: ToolDetailRow(
-            item: item,
-            onOpenDetails: () => _details(context),
-          ),
-        );
-      }
-      final summary = String.fromCharCodes(
-        item.content.runes.take(240),
-      ).split('\n').first;
+    if (item.questionnaire case final questionnaire?) {
+      final images = conversation == null
+          ? const <ConversationImage>[]
+          : item.images;
+      final otherAttachments =
+          math.max(item.attachmentCount, item.images.length) - images.length;
+      final Widget? attachments = images.isEmpty && otherAttachments <= 0
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (images.isNotEmpty)
+                  MessageImages(
+                    client: conversation!.client,
+                    sessionId: conversation.session.id,
+                    images: images,
+                    alignEnd: false,
+                  ),
+                if (otherAttachments > 0)
+                  Padding(
+                    padding: EdgeInsets.only(top: images.isNotEmpty ? 6 : 0),
+                    child: Text(
+                      '📎 $otherAttachments',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+              ],
+            );
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: HistoryQuestionCard(
+          key: ValueKey('history-question:${item.id}'),
+          questionnaire: questionnaire,
+          attachments: attachments,
+        ),
+      );
+    }
+    if (isToolItem(item)) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          onTap: () => _details(context),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.terminal,
-                  size: AppIconSize.small,
-                  color: colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '${item.toolName ?? item.kind}${summary.isEmpty ? '' : ' · $summary'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                if (item.toolStatus != null)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Text(
-                      context.strings.toolStatusLabel(item.toolStatus!),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                Icon(
-                  Icons.chevron_right,
-                  size: 18,
-                  color: colors.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
+        child: ToolDetailRow(item: item),
       );
     }
     // As on the desktop: a message's images show above it, read from the
@@ -2799,25 +2841,49 @@ class MessageCard extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SafeMarkdown(
-                          key: text.trim().isEmpty ? null : contentKey,
-                          text.length > 40000
-                              ? String.fromCharCodes(text.runes.take(40000))
-                              : text,
-                          // Only a device that may read the computer's files
-                          // gets file links; the open flow checks the grant
-                          // again.
-                          onOpenFile:
-                              conversation == null ||
-                                  conversation.host.access?.device?.files !=
-                                      true
-                              ? null
-                              : (reference) => openFileReference(
-                                  context,
-                                  conversation,
-                                  reference,
-                                ),
-                        ),
+                        if (item.cliOutput)
+                          Container(
+                            key: text.trim().isEmpty ? null : contentKey,
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.of(context).surface2,
+                              border: Border.all(
+                                color: AppColors.of(context).separator,
+                              ),
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                            ),
+                            child: SelectableText(
+                              text.length > 40000
+                                  ? String.fromCharCodes(text.runes.take(40000))
+                                  : text,
+                              style: appMono.copyWith(
+                                fontSize: 12,
+                                height: 1.45,
+                                color: AppColors.of(context).textPrimary,
+                              ),
+                            ),
+                          )
+                        else
+                          SafeMarkdown(
+                            key: text.trim().isEmpty ? null : contentKey,
+                            text.length > 40000
+                                ? String.fromCharCodes(text.runes.take(40000))
+                                : text,
+                            // Only a device that may read the computer's files
+                            // gets file links; the open flow checks the grant
+                            // again.
+                            onOpenFile:
+                                conversation == null ||
+                                    conversation.host.access?.device?.files !=
+                                        true
+                                ? null
+                                : (reference) => openFileReference(
+                                    context,
+                                    conversation,
+                                    reference,
+                                  ),
+                          ),
                         if (text.length > 40000)
                           TextButton(
                             onPressed: () => _details(context),
@@ -2935,7 +3001,10 @@ class _MessageDetails extends StatelessWidget {
                         color: colors.surface,
                         borderRadius: BorderRadius.circular(AppRadius.lg),
                       ),
-                      child: ToolDetailBody(tool: item.tool!),
+                      child: ToolDetailBody(
+                        tool: item.tool!,
+                        scrollable: false,
+                      ),
                     )
                   else if (content.trim().isEmpty)
                     Container(

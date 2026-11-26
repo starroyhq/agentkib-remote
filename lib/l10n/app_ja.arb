@@ -1029,5 +1029,7 @@
   "homeSourceIndexDisabled": "インデックスは無効です",
   "homeSourceUnknown": "取得範囲を確認できません",
   "homeSourceReadStateStale": "未読状態が最新ではありません",
-  "homeMoreTasks": "タスクをさらに表示"
+  "homeMoreTasks": "タスクをさらに表示",
+  "questionAnswered": "回答済みの質問",
+  "questionWaiting": "回答待ちの質問"
 }

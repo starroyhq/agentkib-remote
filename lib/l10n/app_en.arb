@@ -2081,5 +2081,7 @@
   "homeSourceIndexDisabled": "Index disabled",
   "homeSourceUnknown": "Coverage unconfirmed",
   "homeSourceReadStateStale": "Unread status not up to date",
-  "homeMoreTasks": "Show more tasks"
+  "homeMoreTasks": "Show more tasks",
+  "questionAnswered": "Question answered",
+  "questionWaiting": "Question waiting"
 }

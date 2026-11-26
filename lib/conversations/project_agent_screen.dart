@@ -29,8 +29,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   ProjectAgentStatus? _status;
   Object? _error;
   bool _busy = false;
+  bool _showLoading = false;
   _Form? _form;
   Timer? _timer;
+  Timer? _loadingTimer;
 
   ConversationController get c => widget.controller;
 
@@ -40,6 +42,11 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     // The computer refuses Project Agent requests over a local network
     // connection: setting one up takes full access, which it never has.
     if (_lan) return;
+    _loadingTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted && _status == null && _error == null) {
+        setState(() => _showLoading = true);
+      }
+    });
     unawaited(_read());
     // Workers change by themselves; the page is open only for a while.
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _read());
@@ -47,6 +54,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
 
   @override
   void dispose() {
+    _loadingTimer?.cancel();
     _timer?.cancel();
     super.dispose();
   }
@@ -55,15 +63,23 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     try {
       final status = await c.client.projectAgent(c.session.id);
       if (mounted) {
+        _loadingTimer?.cancel();
         setState(() {
           _status = status;
           _error = null;
+          _showLoading = false;
         });
       }
     } catch (error) {
       // Asking a computer from before Project Agents again changes nothing.
       if (_olderComputer(error)) _timer?.cancel();
-      if (mounted && _status == null) setState(() => _error = error);
+      if (mounted && _status == null) {
+        _loadingTimer?.cancel();
+        setState(() {
+          _error = error;
+          _showLoading = false;
+        });
+      }
     }
   }
 
@@ -125,7 +141,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           if (_lan || status == null && _olderComputer(_error))
             _disabledDesignate(s)
           else if (status == null && _error == null)
-            const Center(child: CircularProgressIndicator.adaptive())
+            if (_showLoading)
+              const Padding(
+                padding: EdgeInsets.only(top: 24),
+                child: Center(child: CircularProgressIndicator.adaptive()),
+              )
+            else
+              const SizedBox.shrink()
           else if (status == null)
             ErrorNotice(_error!, retry: _read)
           else if (status.lead case final lead?)
@@ -428,7 +450,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     'idle' => s.idle,
     'awaiting-approval' => s.awaitingApproval,
     'waiting-input' => s.awaitingAnswer,
-    _ => s.unknown,
+    _ => '—',
   };
 }
 

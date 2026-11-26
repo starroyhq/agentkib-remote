@@ -106,6 +106,94 @@ class ApprovalPrompt extends StatelessWidget {
   }
 }
 
+/// Whether [question] is a read-only observed `AskUserQuestion` emitted while
+/// Claude Code is running in the computer's terminal.
+bool isObservedTerminalQuestion(
+  LiveState? live,
+  UserQuestionRequest question,
+) =>
+    live?.isTerminalClaude == true &&
+    !question.supported &&
+    questionContentUsable(question);
+
+/// Whether [items] already record an answered or closed questionnaire for
+/// [question], so a read-only terminal observation does not linger in the dock.
+bool isObservedQuestionRecordedInHistory(
+  List<ConversationItem> items,
+  UserQuestionRequest question,
+) {
+  final requestId = question.requestId.toString();
+  return items.any(
+    (event) =>
+        event.id == requestId &&
+        (event.turnId == null || event.turnId == question.turnId) &&
+        (event.questionnaire?.status == 'answered' ||
+            event.questionnaire?.status == 'closed'),
+  );
+}
+
+/// Live questions that should still appear in the interaction dock.
+List<UserQuestionRequest> activeLiveQuestions(
+  ConversationController controller,
+) {
+  final live = controller.live;
+  if (live == null) return const [];
+  return [
+    for (final question in live.questions)
+      if (!controller.questionResolved(question) &&
+          !(isObservedTerminalQuestion(live, question) &&
+              isObservedQuestionRecordedInHistory(controller.items, question)))
+        question,
+  ];
+}
+
+/// Historical `pending` questionnaire event IDs currently owned by the live
+/// interaction dock, so the same question is not shown twice.
+Set<String> dockedPendingQuestionIds(ConversationController controller) {
+  final live = controller.live;
+  final items = controller.items;
+  final questions = activeLiveQuestions(controller);
+  if (live == null || questions.isEmpty || items.isEmpty) return const {};
+  final docked = <String>{};
+  for (final request in questions) {
+    final observed = isObservedTerminalQuestion(live, request);
+    if (!request.supported && !observed) continue;
+    final requestId = request.requestId.toString();
+    ConversationItem? exact;
+    for (final event in items) {
+      if (event.id == requestId &&
+          (event.turnId == null || event.turnId == request.turnId) &&
+          event.questionnaire != null) {
+        exact = event;
+        break;
+      }
+    }
+    if (exact != null) {
+      if (exact.questionnaire!.status == 'pending') docked.add(exact.id);
+      continue;
+    }
+    if (!request.supported) continue;
+    for (var i = items.length - 1; i >= 0; i--) {
+      final event = items[i];
+      final questionnaire = event.questionnaire;
+      if (questionnaire != null &&
+          questionnaire.status == 'pending' &&
+          (event.turnId == null || event.turnId == request.turnId) &&
+          request.questions.length == questionnaire.questions.length &&
+          List.generate(
+            request.questions.length,
+            (index) =>
+                request.questions[index].question ==
+                questionnaire.questions[index].question,
+          ).every((matched) => matched)) {
+        docked.add(event.id);
+        break;
+      }
+    }
+  }
+  return docked;
+}
+
 /// Shared inline question and detailed answer form. The selected decision is
 /// tied to the snapshot the person saw, including when the sheet is open.
 class QuestionPrompt extends StatelessWidget {
@@ -132,6 +220,15 @@ class QuestionPrompt extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     final state = questionCardState(controller, question);
+    if (isObservedTerminalQuestion(controller.live, question) &&
+        state == RequestCardState.readOnly) {
+      return HistoryQuestionCard.fromRequest(
+        question,
+        key: ValueKey(
+          'observed-question:${question.requestId}:${question.turnId}',
+        ),
+      );
+    }
     final interaction = controller.questionInteraction(question);
     final decision = controller.questionDecision(question);
     Future<void> showDetails() async {

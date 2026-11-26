@@ -568,12 +568,38 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     antigravity: c.session.agent == 'antigravity',
   );
   bool loading = false;
+  bool _showBusy = false;
+  Timer? _busyTimer;
   Object? error;
 
   @override
   void initState() {
     super.initState();
+    c.addListener(_syncBusy);
     if (widget.refresh) _refresh();
+    _syncBusy();
+  }
+
+  @override
+  void dispose() {
+    _busyTimer?.cancel();
+    c.removeListener(_syncBusy);
+    super.dispose();
+  }
+
+  void _syncBusy() {
+    final active = loading || c.acting;
+    if (!active) {
+      _busyTimer?.cancel();
+      _busyTimer = null;
+      if (_showBusy && mounted) setState(() => _showBusy = false);
+      return;
+    }
+    if (_showBusy || _busyTimer != null) return;
+    _busyTimer = Timer(const Duration(milliseconds: 300), () {
+      _busyTimer = null;
+      if (mounted && (loading || c.acting)) setState(() => _showBusy = true);
+    });
   }
 
   /// Replaces the settings shown first with a fresh read, unless the person
@@ -581,6 +607,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   /// save never uses a list the computer is still replacing.
   Future<void> _refresh() async {
     loading = true;
+    _syncBusy();
     try {
       final next = await _readFresh();
       if (!mounted || !c.valid || next.sessionId != c.session.id) return;
@@ -593,7 +620,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     } catch (_) {
       // The settings already shown stay; "Reload form" reads them again.
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted) {
+        setState(() => loading = false);
+        _syncBusy();
+      }
     }
   }
 
@@ -620,6 +650,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       loading = true;
       error = null;
     });
+    _syncBusy();
     try {
       final settings = await c.client.sessionSettings(
         c.session.id,
@@ -633,7 +664,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     } catch (e) {
       if (mounted && c.valid) setState(() => error = e);
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted) {
+        setState(() => loading = false);
+        _syncBusy();
+      }
     }
   }
 
@@ -858,7 +892,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           if (!c.valid)
             Text(s.hostChanged)
           else ...[
-            if (loading || c.acting)
+            if (_showBusy)
               const Padding(
                 padding: EdgeInsets.only(bottom: 10),
                 child: LinearProgressIndicator(),
@@ -878,8 +912,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     : s.settingsWhileRunning,
                 tone: StatusTone.running,
               ),
-            if (settings.applicationStatus == 'pending')
-              notice(s.settingsPending, tone: StatusTone.running),
             if (settings.applicationStatus == 'unknown')
               notice(s.settingsUnknown, tone: StatusTone.verify),
             AppGroup(
@@ -1004,24 +1036,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  size: AppIconSize.tiny,
-                  color: colors.textTertiary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    s.sessionSettingsHint,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
-                  ),
-                ),
-              ],
-            ),
             const SizedBox(height: 8),
           ],
         ],

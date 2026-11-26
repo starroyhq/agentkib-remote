@@ -161,12 +161,9 @@ class _QuestionCardState extends State<QuestionCard> {
               ),
             for (final question in widget.request.questions) ...[
               const SizedBox(height: 10),
-              Text(
-                question.question,
-                style: AppText.rowTitle.copyWith(
-                  fontSize: 16,
-                  color: colors.textPrimary,
-                ),
+              _QuestionPromptText(
+                header: question.header,
+                question: question.question,
               ),
               if (question.isSecret)
                 Padding(
@@ -235,6 +232,312 @@ class _QuestionCardState extends State<QuestionCard> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Question heading with an optional muted header prefix (`header · question`).
+class _QuestionPromptText extends StatelessWidget {
+  const _QuestionPromptText({required this.question, this.header});
+
+  final String? header;
+  final String question;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final base = AppText.rowTitle.copyWith(
+      fontSize: 15,
+      height: 1.4,
+      color: colors.textPrimary,
+    );
+    final prefix = header?.trim();
+    if (prefix == null || prefix.isEmpty) {
+      return Text(question, style: base);
+    }
+    return Text.rich(
+      TextSpan(
+        style: base,
+        children: [
+          TextSpan(
+            text: '$prefix · ',
+            style: TextStyle(color: colors.textSecondary),
+          ),
+          TextSpan(text: question),
+        ],
+      ),
+    );
+  }
+}
+
+/// Read-only questionnaire card for historical `AskUserQuestion` records and
+/// observed terminal questions. Mirrors desktop `HistoryQuestionCard`:
+/// single-select shows numbered options + check on selected, multi-select
+/// shows checkboxes, selected items are softly highlighted, and custom replies
+/// or previews appear inline below.
+class HistoryQuestionCard extends StatelessWidget {
+  const HistoryQuestionCard({
+    super.key,
+    required this.questionnaire,
+    this.attachments,
+  });
+
+  factory HistoryQuestionCard.fromRequest(
+    UserQuestionRequest request, {
+    Key? key,
+    String status = 'pending',
+  }) => HistoryQuestionCard(
+    key: key,
+    questionnaire: ConversationQuestionnaire.fromJson({
+      'status': status,
+      'questions': [
+        for (final q in request.questions)
+          {
+            'id': q.id,
+            'question': q.question,
+            if (q.header != null) 'header': q.header,
+            'multiSelect': q.multiSelect,
+            'options': [
+              for (final o in q.options)
+                {
+                  'label': o.label,
+                  if (o.description != null) 'description': o.description,
+                  if (o.preview != null) 'preview': o.preview,
+                },
+            ],
+          },
+      ],
+    }),
+  );
+
+  final ConversationQuestionnaire questionnaire;
+  final Widget? attachments;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final accent = Theme.of(context).colorScheme.primary;
+    final heading = switch (questionnaire.status) {
+      'answered' => s.questionAnswered,
+      'pending' => s.questionWaiting,
+      _ => s.questionKind,
+    };
+    final imageQuestionId = questionnaire.imageQuestionId;
+    final matchedImageQuestion =
+        imageQuestionId != null &&
+        questionnaire.questions.any((q) => q.id == imageQuestionId);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.chat_bubble_outline,
+                  size: AppIconSize.tiny,
+                  color: colors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    heading,
+                    style: AppText.rowSubtitle.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            for (final (qIndex, question) in questionnaire.questions.indexed) ...[
+              SizedBox(height: qIndex == 0 ? 10 : 14),
+              _QuestionPromptText(
+                header: question.header,
+                question: question.question,
+              ),
+              if (question.options.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                for (final (optIndex, option) in question.options.indexed)
+                  _HistoryOptionRow(
+                    index: optIndex,
+                    option: option,
+                    multiSelect: question.multiSelect,
+                    selected:
+                        question.answer?.selected.contains(option.label) ??
+                        false,
+                    accent: accent,
+                  ),
+              ],
+              if (question.answer?.custom case final custom?
+                  when custom.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surface2,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                  child: SelectableText(
+                    custom,
+                    style: AppText.rowSubtitle.copyWith(
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+              for (final preview in _previewsFor(question)) ...[
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: colors.surface2,
+                      border: Border.all(color: colors.separator),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        preview,
+                        style: appMono.copyWith(
+                          fontSize: 11,
+                          height: 1.45,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (matchedImageQuestion &&
+                  imageQuestionId == question.id &&
+                  attachments != null) ...[
+                const SizedBox(height: 8),
+                attachments!,
+              ],
+            ],
+            if (!matchedImageQuestion && attachments != null) ...[
+              const SizedBox(height: 8),
+              attachments!,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  static List<String> _previewsFor(QuestionnaireQuestion question) {
+    final answer = question.answer;
+    if (answer == null) return const [];
+    final raw = <String>[
+      if (answer.preview != null && answer.preview!.isNotEmpty) answer.preview!,
+      if (answer.preview == null || answer.preview!.isEmpty)
+        for (final option in question.options)
+          if (option.preview != null &&
+              option.preview!.isNotEmpty &&
+              answer.selected.contains(option.label))
+            option.preview!,
+    ];
+    return raw.toSet().toList();
+  }
+}
+
+class _HistoryOptionRow extends StatelessWidget {
+  const _HistoryOptionRow({
+    required this.index,
+    required this.option,
+    required this.multiSelect,
+    required this.selected,
+    required this.accent,
+  });
+
+  final int index;
+  final QuestionnaireOption option;
+  final bool multiSelect;
+  final bool selected;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: selected ? accent.withValues(alpha: 0.10) : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: multiSelect
+                ? Icon(
+                    selected
+                        ? Icons.check_box
+                        : Icons.check_box_outline_blank,
+                    size: 18,
+                    color: selected ? accent : colors.textTertiary,
+                  )
+                : Container(
+                    width: 20,
+                    height: 20,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      border: Border.all(
+                        color: selected
+                            ? accent.withValues(alpha: 0.45)
+                            : colors.separator,
+                      ),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: Text(
+                      '${index + 1}',
+                      style: AppText.meta.copyWith(
+                        fontSize: 11,
+                        color: selected ? accent : colors.textTertiary,
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  option.label,
+                  style: AppText.rowSubtitle.copyWith(
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                    color: selected ? accent : colors.textSecondary,
+                  ),
+                ),
+                if (option.description case final desc?
+                    when desc.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    desc,
+                    style: AppText.meta.copyWith(color: colors.textTertiary),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (selected && !multiSelect) ...[
+            const SizedBox(width: 8),
+            Icon(Icons.check, size: 16, color: accent),
+          ],
+        ],
       ),
     );
   }
