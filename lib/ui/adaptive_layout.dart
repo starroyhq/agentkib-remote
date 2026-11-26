@@ -1,13 +1,19 @@
-import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import 'app_theme.dart';
+import 'duo_layout.dart';
+import 'tokens.dart';
 
 bool usesSidebar(BuildContext context) {
-  final window = MediaQuery.sizeOf(context);
+  final geometry = LiquidGlassWindowGeometry.of(context);
+  if (geometry.horizontalSizeClass == LiquidGlassWindowSizeClass.compact) {
+    return false;
+  }
+  final window = geometry.size;
   return window.width >= 600 && window.height >= 640;
 }
 
@@ -22,18 +28,31 @@ const androidNavigationRailWidth = 72.0;
 /// The detail keeps the same element and Navigator when the window changes.
 /// Below the docking width the sidebar overlays the detail and starts closed.
 class AppSplitView extends StatefulWidget {
-  const AppSplitView({super.key, required this.sidebar, required this.child});
+  const AppSplitView({
+    super.key,
+    required this.sidebar,
+    required this.child,
+    this.verticalTabs,
+  });
 
   final Widget sidebar;
   final Widget child;
+  final DuoVerticalTabs? verticalTabs;
 
   @override
   State<AppSplitView> createState() => _AppSplitViewState();
 }
 
 class _AppSplitViewState extends State<AppSplitView> {
+  final _rail = DuoRailController();
   bool _dockOpen = true;
   bool _overlayOpen = false;
+
+  @override
+  void dispose() {
+    _rail.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,39 +61,82 @@ class _AppSplitViewState extends State<AppSplitView> {
     final regular = usesSidebar(context);
     final android = _isAndroid(context);
     final rail = usesAndroidNavigationRail(context);
-    final windowBounds = Offset.zero & window;
+    final duo = DuoWindowLayout.of(context);
+    final glass = LiquidGlassTheme.of(context);
     final leadingAtLeft = Directionality.of(context) == TextDirection.ltr;
-    final fold = android ? _separatingFold(media) : null;
-    final vertical = fold != null && fold.height >= window.height;
-    final leading = vertical
-        ? (leadingAtLeft ? fold.left : window.width - fold.right)
+    final contentFrame = duo.contentFrame;
+    final fold = duo.fold;
+    final vertical = duo.verticalFold;
+    final leading = vertical && fold != null
+        ? math.max(
+            0.0,
+            leadingAtLeft
+                ? fold.left - contentFrame.left
+                : contentFrame.right - fold.right,
+          )
         : 0.0;
-    final trailing = vertical
-        ? (leadingAtLeft ? window.width - fold.right : fold.left)
+    final trailing = vertical && fold != null
+        ? math.max(
+            0.0,
+            leadingAtLeft
+                ? contentFrame.right - fold.right
+                : fold.left - contentFrame.left,
+          )
         : 0.0;
-    final splitAtFold = rail && vertical && leading >= 220 && trailing >= 280;
+    final splitAtFold =
+        (rail || regular) && vertical && leading >= 220 && trailing >= 280;
     final available = switch (fold) {
-      null => windowBounds,
-      _ when splitAtFold => windowBounds,
+      null => contentFrame,
+      _ when splitAtFold => contentFrame,
       _ when vertical =>
-        fold.left >= window.width - fold.right
-            ? Rect.fromLTRB(0, 0, fold.left, window.height)
-            : Rect.fromLTRB(fold.right, 0, window.width, window.height),
+        fold.left - contentFrame.left >= contentFrame.right - fold.right
+            ? Rect.fromLTRB(
+                contentFrame.left,
+                contentFrame.top,
+                math.min(contentFrame.right, fold.left),
+                contentFrame.bottom,
+              )
+            : Rect.fromLTRB(
+                math.max(contentFrame.left, fold.right),
+                contentFrame.top,
+                contentFrame.right,
+                contentFrame.bottom,
+              ),
       _ =>
-        fold.top >= window.height - fold.bottom
-            ? Rect.fromLTRB(0, 0, window.width, fold.top)
-            : Rect.fromLTRB(0, fold.bottom, window.width, window.height),
+        fold.top - contentFrame.top >= contentFrame.bottom - fold.bottom
+            ? Rect.fromLTRB(
+                contentFrame.left,
+                contentFrame.top,
+                contentFrame.right,
+                math.min(contentFrame.bottom, fold.top),
+              )
+            : Rect.fromLTRB(
+                contentFrame.left,
+                math.max(contentFrame.top, fold.bottom),
+                contentFrame.right,
+                contentFrame.bottom,
+              ),
     };
     final docked =
-        splitAtFold || (regular && available.width >= (rail ? 840 : 900));
+        splitAtFold ||
+        (regular &&
+            (duo.hasVerticalBar
+                ? window.width >= 900
+                : available.width >= (rail ? 840 : 900)));
     final overlay = regular && !docked && _overlayOpen;
-    final visible = (docked && (splitAtFold || _dockOpen)) || overlay;
+    final lockedDock = splitAtFold || (duo.hasVerticalBar && docked);
+    final visible = (docked && (lockedDock || _dockOpen)) || overlay;
+    final floatingOverlay = overlay && duo.isDuoFoldable && !android;
     final width = splitAtFold
         ? leading
+        : duo.hasVerticalBar && docked
+        ? 300.0
+        : floatingOverlay
+        ? math.min(312.0, math.max(260.0, available.width - 120.0))
         : (available.width * .32).clamp(280.0, 340.0);
     final railWidth = rail ? androidNavigationRailWidth : 0.0;
     final detailStart = splitAtFold
-        ? leading + fold.width
+        ? leading + fold!.width
         : docked && visible
         ? width
         : railWidth;
@@ -85,12 +147,31 @@ class _AppSplitViewState extends State<AppSplitView> {
       available.bottom,
     );
     final sidebarWidth = visible ? width : railWidth;
-    final sidebarBounds = Rect.fromLTRB(
-      leadingAtLeft ? available.left : available.right - sidebarWidth,
-      available.top,
-      leadingAtLeft ? available.left + sidebarWidth : available.right,
-      available.bottom,
+    final overlayTop = math.max(
+      available.top + 8.0,
+      media.padding.top + 8.0,
     );
+    final overlayBottom = math.min(
+      available.bottom - 12.0,
+      window.height - math.max(media.padding.bottom, 12.0),
+    );
+    final sidebarBounds = floatingOverlay
+        ? Rect.fromLTRB(
+            leadingAtLeft
+                ? available.left + 12.0
+                : available.right - 12.0 - sidebarWidth,
+            math.min(overlayTop, overlayBottom),
+            leadingAtLeft
+                ? available.left + 12.0 + sidebarWidth
+                : available.right - 12.0,
+            math.max(overlayTop, overlayBottom),
+          )
+        : Rect.fromLTRB(
+            leadingAtLeft ? available.left : available.right - sidebarWidth,
+            available.top,
+            leadingAtLeft ? available.left + sidebarWidth : available.right,
+            available.bottom,
+          );
 
     void dismissOverlay() {
       if (_overlayOpen) setState(() => _overlayOpen = false);
@@ -107,6 +188,7 @@ class _AppSplitViewState extends State<AppSplitView> {
     }
 
     final strings = context.strings;
+    final colors = AppColors.of(context);
     return PopScope(
       canPop: !overlay,
       onPopInvokedWithResult: (didPop, _) {
@@ -116,7 +198,7 @@ class _AppSplitViewState extends State<AppSplitView> {
         overlaysDetail: overlay,
         usesNavigationRail: rail,
         showsCatalog: visible,
-        action: regular && !splitAtFold
+        action: regular && !lockedDock
             ? LiquidGlassAction(
                 id: 'sidebar-toggle',
                 label: visible ? strings.hideSidebar : strings.showSidebar,
@@ -126,23 +208,56 @@ class _AppSplitViewState extends State<AppSplitView> {
               )
             : null,
         dismissOverlay: dismissOverlay,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
+        child: ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
             Padding(
               key: const ValueKey('adaptive-detail'),
-              padding: _paneInsets(window, detailBounds),
+              padding: paneInsets(window, detailBounds),
               child: ExcludeFocus(
                 excluding: overlay,
                 child: ExcludeSemantics(
                   excluding: overlay,
-                  child: MediaQuery(
-                    data: media.removeDisplayFeatures(detailBounds),
-                    child: widget.child,
+                  child: LiquidGlassTheme(
+                    // Keep native controls beneath the overlay barrier in
+                    // Flutter so the floating sidebar and scrim stay above them.
+                    data: overlay && glass.mode != LiquidGlassMode.opaque
+                        ? glass.copyWith(mode: LiquidGlassMode.fallback)
+                        : glass,
+                    child: MediaQuery(
+                      data: paneMediaQuery(media, detailBounds),
+                      child: DuoRailScope(
+                        controller: _rail,
+                        active: duo.hasVerticalBar,
+                        showBack: !visible,
+                        child: widget.child,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
+            if (duo.hasVerticalBar)
+              Positioned(
+                key: const ValueKey('duo-vertical-rail'),
+                left: duo.railBounds!.left,
+                top: duo.railBounds!.top,
+                width: duo.railBounds!.width,
+                height: duo.railBounds!.height,
+                child: ExcludeFocus(
+                  excluding: overlay,
+                  child: ExcludeSemantics(
+                    excluding: overlay,
+                    child: DuoVerticalRail(
+                      layout: duo,
+                      controller: _rail,
+                      verticalTabs: !visible ? widget.verticalTabs : null,
+                    ),
+                  ),
+                ),
+              ),
             if (overlay)
               ModalBarrier(
                 key: const ValueKey('sidebar-dismiss'),
@@ -159,51 +274,42 @@ class _AppSplitViewState extends State<AppSplitView> {
                 right: window.width - sidebarBounds.right,
                 bottom: window.height - sidebarBounds.bottom,
                 child: MediaQuery(
-                  data: media.removeDisplayFeatures(sidebarBounds),
-                  child: Material(
-                    color: AppColors.of(context).surface2,
-                    child: SafeArea(child: widget.sidebar),
-                  ),
+                  data: floatingOverlay
+                      ? paneMediaQuery(
+                          media,
+                          sidebarBounds,
+                        ).removePadding(removeTop: true, removeBottom: true)
+                      : paneMediaQuery(media, sidebarBounds),
+                  child: floatingOverlay
+                      ? Material(
+                          key: const ValueKey('duo-overlay-sidebar'),
+                          color: colors.surface,
+                          elevation: 12,
+                          shadowColor: Colors.black.withValues(alpha: .22),
+                          borderRadius: BorderRadius.circular(AppRadius.xl),
+                          clipBehavior: Clip.antiAlias,
+                          child: widget.sidebar,
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: BorderDirectional(
+                              end: BorderSide(color: colors.separator),
+                            ),
+                          ),
+                          child: Material(
+                            color: colors.surface2,
+                            child: SafeArea(child: widget.sidebar),
+                          ),
+                        ),
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
-
-Rect? _separatingFold(MediaQueryData media) {
-  final window = media.size;
-  for (final feature in media.displayFeatures) {
-    if (feature.type != DisplayFeatureType.hinge &&
-        feature.type != DisplayFeatureType.fold) {
-      continue;
-    }
-    final bounds = feature.bounds;
-    // Match Flutter's dialog rule: a flat, zero-width crease is unobstructed.
-    if (bounds.shortestSide == 0 &&
-        feature.state != DisplayFeatureState.postureHalfOpened) {
-      continue;
-    }
-    if (bounds.height >= window.height &&
-            bounds.left > 0 &&
-            bounds.right < window.width ||
-        bounds.width >= window.width &&
-            bounds.top > 0 &&
-            bounds.bottom < window.height) {
-      return bounds;
-    }
-  }
-  return null;
-}
-
-EdgeInsets _paneInsets(Size window, Rect bounds) => EdgeInsets.fromLTRB(
-  bounds.left,
-  bounds.top,
-  window.width - bounds.right,
-  window.height - bounds.bottom,
-);
 
 class SidebarScope extends InheritedWidget {
   const SidebarScope({

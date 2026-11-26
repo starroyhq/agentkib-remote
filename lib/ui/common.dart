@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
 import 'app_theme.dart';
+import 'duo_layout.dart';
 import 'form_fields.dart';
 import 'sheets.dart';
 import 'tokens.dart';
@@ -44,7 +45,7 @@ Future<bool> confirmAction(
   bool destructive = false,
   String? confirmLabel,
 }) async =>
-    await showLiquidGlassAlert<bool>(
+    await showPaneAwareAlert<bool>(
       context: context,
       title: Text(title),
       content: Text(message),

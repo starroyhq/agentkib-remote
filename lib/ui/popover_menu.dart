@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'app_theme.dart';
+import 'duo_layout.dart';
 import 'editor_popup.dart';
 import 'tokens.dart';
 
@@ -68,7 +68,7 @@ Future<T?> showPopoverMenu<T>(
       builder: menu,
     );
   }
-  return showLiquidGlassPopover<T>(
+  return showPaneAwarePopover<T>(
     context: context,
     anchorContext: anchorContext,
     width: width,

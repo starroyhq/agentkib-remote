@@ -185,10 +185,10 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_adaptive_liquid_glass
-      sha256: f5181a87ba9528876e7eb03ffca0534dced6753d8bfcc7df57334b05d3970406
+      sha256: "34c07aebc34996cfe4fe09a1cce3d1b60f5f592561f4c2d5fdd6ab681faff672"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.0"
+    version: "0.8.0"
   flutter_driver:
     dependency: transitive
     description: flutter
