@@ -2,6 +2,7 @@ library;
 
 export 'src/client.dart';
 export 'src/connection.dart';
+export 'src/generated/remote_protocol.g.dart';
 export 'src/models.dart';
 export 'src/notification_policy.dart';
 export 'src/pending_interactions.dart';

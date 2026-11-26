@@ -374,7 +374,7 @@ void main() {
   testWidgets('a Codex conversation offers to be a Project Agent', (
     tester,
   ) async {
-    await open(tester);
+    await open(tester, projectAgent: {'lead': true, 'worker': true});
     await tester.tap(find.byKey(const ValueKey('conversation-controls')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
@@ -385,12 +385,25 @@ void main() {
   testWidgets('a DeepSeek Harness conversation offers to be one too', (
     tester,
   ) async {
-    await open(tester, agent: 'deepseek-harness');
+    await open(
+      tester,
+      agent: 'deepseek-harness',
+      projectAgent: {'lead': true, 'worker': true},
+    );
     await tester.tap(find.byKey(const ValueKey('conversation-controls')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('menu-project-agent')), findsOneWidget);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('an absent Project Agent declaration does not expose the entry', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-project-agent')), findsNothing);
   });
 
   for (final agent in ['devin', 'antigravity']) {

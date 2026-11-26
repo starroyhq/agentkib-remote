@@ -21,6 +21,9 @@ void main() {
   testWidgets('cold access failure is logged and retries a saved pairing', (
     tester,
   ) async {
+    List<Map<String, Object?>> hostAttempts(AppDiagnostics log) =>
+        _attempts(log).where((event) => event['channel'] == 'host').toList();
+
     const address = 'https://synthetic.example.test';
     final store = MemorySecrets();
     await store.write(
@@ -44,7 +47,7 @@ void main() {
           requests.add((request.method, request.url.pathSegments.last));
           if (requests.length == 1) return first.future;
           final data = request.url.pathSegments.last == 'access'
-              ? {...approvedAccess().json, 'protocolVersion': 1}
+              ? approvedAccess().json
               : {'sessions': [], 'workspaces': []};
           return http.Response(jsonEncode(data), 200);
         }),
@@ -54,10 +57,10 @@ void main() {
     addTearDown(log.dispose);
     await host.initialize();
     await tester.pump();
-    expect(_attempts(log).single['state'], 'connecting');
+    expect(hostAttempts(log).single['state'], 'connecting');
     await tester.pump(const Duration(milliseconds: 55));
 
-    final failed = _attempts(log);
+    final failed = hostAttempts(log);
     expect(failed.map((event) => event['state']), [
       'connecting',
       'disconnected',
@@ -69,21 +72,22 @@ void main() {
     expect(failed.last['elapsedMs'], isA<int>());
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
-    expect(_attempts(log).map((event) => event['state']), [
+    expect(hostAttempts(log).map((event) => event['state']), [
       'connecting',
       'disconnected',
       'connecting',
       'connected',
     ]);
-    expect(_attempts(log).last['attempt'], isNot(failed.last['attempt']));
+    expect(hostAttempts(log).last['attempt'], isNot(failed.last['attempt']));
     expect(requests, [
       ('GET', 'access'),
       ('GET', 'access'),
       ('GET', 'catalog'),
+      ('GET', 'stream'),
     ]);
     first.complete(http.Response('{}', 200));
     await tester.pump();
-    expect(_attempts(log), hasLength(4));
+    expect(hostAttempts(log), hasLength(4));
     expect(log.exportJson(), isNot(contains(address)));
   });
 

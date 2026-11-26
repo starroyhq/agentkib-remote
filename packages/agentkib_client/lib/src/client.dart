@@ -9,6 +9,7 @@ import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
 import 'connection.dart';
 import 'conversation.dart';
+import 'generated/remote_protocol.g.dart';
 import 'models.dart';
 import 'notification_policy.dart';
 import 'pending_interactions.dart';
@@ -20,6 +21,16 @@ import 'storage.dart';
 import 'subagents.dart';
 import 'task_summary.dart';
 import 'direct_transport.dart';
+
+const _routes = AgentKibRemoteContract.remoteRequestPath;
+const _errors = AgentKibRemoteContract.remoteErrorCodes;
+const _featureVersions = AgentKibRemoteContract.remoteFeatureVersions;
+final _accessCapabilities =
+    AgentKibRemoteContract.remoteCapabilities['access'] as Map<String, String>;
+final _deviceCapabilities =
+    AgentKibRemoteContract.remoteCapabilities['device'] as Map<String, String>;
+const _outcomes = AgentKibRemoteContract.remoteControlOutcomes;
+const _protocolVersion = AgentKibRemoteContract.conversationProtocolVersion;
 
 class CancellationToken {
   final Completer<void> _cancelled = Completer<void>();
@@ -221,7 +232,7 @@ class AgentKibClient {
   Access? get accessState => _access;
   HostInfo? get hostInfo => _info;
   bool get isClosed => _closed;
-  bool get supportsControl => _access?.protocolVersion == 2;
+  bool get supportsControl => _access?.protocolVersion == _protocolVersion;
   Duration get requestBackoffRemaining => _hostBackoff.remaining;
 
   bool get _publicOfficialRelay =>
@@ -238,7 +249,7 @@ class AgentKibClient {
   bool _relaySendGrant(Access? access) {
     if (access?.status != 'approved' ||
         access!.experimentalEnabled != true ||
-        access.protocolVersion != 2 ||
+        access.protocolVersion != _protocolVersion ||
         access.bootId.isEmpty ||
         access.csrfToken.isEmpty ||
         access.device?.id.isNotEmpty != true ||
@@ -504,7 +515,10 @@ class AgentKibClient {
       _probes.add(probe);
       final result = await _readAccessProbe(probe);
       if (!current()) return;
-      await _receiveCookies(result.response, connection.endpoint('access'));
+      await _receiveCookies(
+        result.response,
+        connection.endpoint(_routes['access']!),
+      );
       if (!current()) return;
       await _applyAccess(result.access);
       // A healthy path keeps both SSE and in-flight finite requests untouched.
@@ -530,7 +544,7 @@ class AgentKibClient {
         ConnectionRouteFailureStage.networkProbe,
         ConnectionRouteFailureCategory.fromError(error),
       );
-      if (error is ApiException && error.code == 'access_ended') {
+      if (error is ApiException && error.code == _errors['accessEnded']!) {
         await _endAccess();
       } else if (confirming) {
         if (candidate != null) {
@@ -637,7 +651,10 @@ class AgentKibClient {
         if (!forceOld && _routed!.candidate == null) {
           // An out-of-band check has verified the existing route again.
           // Keep its stream and connection pool, refreshing only the grant.
-          await _receiveCookies(result.response, connection.endpoint('access'));
+          await _receiveCookies(
+            result.response,
+            connection.endpoint(_routes['access']!),
+          );
           if (!current()) return;
           await _applyAccess(next);
           if (_foreground &&
@@ -653,7 +670,9 @@ class AgentKibClient {
             previous?.protocolVersion == next.protocolVersion &&
             sameJson(previous?.device?.json, next.device?.json);
         final replacement =
-            next.approved && sameGrant && next.protocolVersion == 2
+            next.approved &&
+                sameGrant &&
+                next.protocolVersion == _protocolVersion
             ? await _prepareHandoverStreams(
                 probe,
                 ConnectionRouteState.public,
@@ -670,7 +689,7 @@ class AgentKibClient {
         _installRoute(null, probe, replacement);
         final cookies = _receiveCookies(
           result.response,
-          connection.endpoint('access'),
+          connection.endpoint(_routes['access']!),
         );
         final applied = _applyAccess(next);
         if (epoch + 1 == _routeEpoch && !_closed && _foreground) {
@@ -979,8 +998,8 @@ class AgentKibClient {
     final elapsed = Stopwatch()..start();
     final token = CancellationToken();
     final startingState = watcher.state;
-    final uri = connection.endpoint('stream', {
-      'protocolVersion': '2',
+    final uri = connection.endpoint(_routes['stream']!, {
+      'protocolVersion': _protocolVersion.toString(),
       if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
       if (watcher.sessionId.isEmpty && _supportsTaskSummary) 'taskSummary': '1',
       if (watcher.state.cursor != null && watcher.state.resyncRequired == null)
@@ -1024,13 +1043,13 @@ class AgentKibClient {
           response,
           timeout: directProbeTimeout - elapsed.elapsed,
         );
-        final streamSlots = code == 'stream_limit';
+        final streamSlots = code == _errors['streamLimit']!;
         refusalDelay = _noteHostBackoff(
           response.headers['retry-after'],
           streamSlots: streamSlots,
         );
         throw ApiException(
-          streamSlots ? 'stream_limit' : 'stream_rate_limited',
+          streamSlots ? _errors['streamLimit']! : 'stream_rate_limited',
           statusCode: 429,
         );
       }
@@ -1040,7 +1059,7 @@ class AgentKibClient {
           )) {
         await response.stream.listen(null).cancel();
         throw ApiException(
-          'stream_unavailable',
+          _errors['streamUnavailable']!,
           statusCode: response.statusCode,
         );
       }
@@ -1065,9 +1084,10 @@ class AgentKibClient {
             StreamDisconnectPhase.firstBytes => 'stream_first_bytes_timeout',
             _ => 'stream_readiness_timeout',
           },
-          ApiException(code: 'stream_limit') => 'stream_limit',
+          ApiException(:final code) when code == _errors['streamLimit'] => code,
           ApiException(code: 'stream_rate_limited') => 'stream_rate_limited',
-          ApiException(code: 'stream_unavailable') => 'stream_unavailable',
+          ApiException(:final code) when code == _errors['streamUnavailable'] =>
+            code,
           ApiException(code: 'stream_stale_state') => 'stream_stale_state',
           FormatException() || TypeError() => 'stream_invalid_event',
           _ => 'stream_connection_failed',
@@ -1103,7 +1123,7 @@ class AgentKibClient {
         'access-changed',
         'unavailable',
       }.contains(frame.event)) {
-        throw const ApiException('stream_unavailable');
+        throw ApiException(_errors['streamUnavailable']!);
       }
       if (frame.event == 'session-event' &&
           startingState.sessionId.isNotEmpty) {
@@ -1136,12 +1156,12 @@ class AgentKibClient {
           }
           bufferedBytes += bytes.length;
           if (bufferedBytes > 5 * 1024 * 1024 || buffered.length >= 4096) {
-            throw const FormatException('stream_too_large');
+            throw FormatException(_errors['streamTooLarge']!);
           }
           buffered.add(bytes);
           decoder.add(bytes);
         }
-        if (baseline == null) throw const ApiException('stream_unavailable');
+        if (baseline == null) throw ApiException(_errors['streamUnavailable']!);
       })().timeout(timeLeft);
     } catch (_) {
       token.cancel();
@@ -1241,7 +1261,7 @@ class AgentKibClient {
     final abort = CancellationToken();
     try {
       final uri = connection.endpoint(
-        'access',
+        _routes['access']!,
         rateDiagnostics ? const {'rateDiagnostics': '1'} : null,
       );
       final request =
@@ -1259,7 +1279,7 @@ class AgentKibClient {
               streamSlots: false,
             );
             await response.stream.listen(null).cancel();
-            throw const ApiException('rate_limited', statusCode: 429);
+            throw ApiException(_errors['rateLimited']!, statusCode: 429);
           }
           await response.stream.listen(null).cancel();
           throw ApiException(
@@ -1295,9 +1315,9 @@ class AgentKibClient {
   }();
   void _ensureOpen() {
     if (_closed) {
-      throw const ApiException(
+      throw ApiException(
         'client_closed',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
   }
@@ -1308,7 +1328,8 @@ class AgentKibClient {
       await _restore();
       final hint = _credentials.directHint;
       final hasCookie = _credentials.cookies.any(
-        (cookie) => cookie.matches(connection.endpoint('access'), _now()),
+        (cookie) =>
+            cookie.matches(connection.endpoint(_routes['access']!), _now()),
       );
       if (hint != null &&
           hasCookie &&
@@ -1383,7 +1404,7 @@ class AgentKibClient {
             selectedHere = true;
             await _receiveCookies(
               received.response,
-              connection.endpoint('access'),
+              connection.endpoint(_routes['access']!),
             );
             if (!current()) break;
             if (next.status == 'ended') {
@@ -1428,12 +1449,12 @@ class AgentKibClient {
   }
 
   Future<HostInfo> info() async {
-    final result = HostInfo.fromJson(await _object('info'));
+    final result = HostInfo.fromJson(await _object(_routes['info']!));
     if (!result.compatible || connection.isLan && result.transport != 'lan') {
-      throw const ApiException(
-        'incompatible_protocol',
+      throw ApiException(
+        _errors['incompatibleProtocol']!,
         statusCode: 409,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     _info = result;
@@ -1454,14 +1475,14 @@ class AgentKibClient {
     if (connection.isLan && _info == null) await info();
     final generation = _identityGeneration;
     final read = ++_accessReads;
-    final data = await _object('access', accessRead: read);
+    final data = await _object(_routes['access']!, accessRead: read);
     if (generation != _identityGeneration || read != _accessReads) {
       throw const ApiException('stale_response');
     }
     if (connection.isLan && _credentials.bearerToken.isEmpty) {
       final token = data['bearerToken'];
       if (token is! String || token.isEmpty) {
-        throw const ApiException('access_ended', statusCode: 401);
+        throw ApiException(_errors['accessEnded']!, statusCode: 401);
       }
       _credentials = HostCredentials(bearerToken: token);
       await _saveCredentials();
@@ -1474,6 +1495,9 @@ class AgentKibClient {
   }
 
   Future<Access> _applyAccess(Access next) async {
+    if (next.protocolVersion != _protocolVersion) {
+      throw ApiException(_errors['incompatibleProtocol']!);
+    }
     if (!{'unpaired', 'pending', 'approved', 'ended'}.contains(next.status)) {
       throw const ApiException('invalid_response');
     }
@@ -1504,7 +1528,9 @@ class AgentKibClient {
     }
     _access = next;
     if (old != null &&
-        (old.taskSummaryVersion == 1 || next.taskSummaryVersion == 1) &&
+        (old.taskSummaryVersion == _featureVersions['taskSummaryVersion'] ||
+            next.taskSummaryVersion ==
+                _featureVersions['taskSummaryVersion']) &&
         !_sameTaskSummaryGrant(old, next)) {
       ++_taskSummaryScopeEpoch;
       if (!identityChanged && old.approved) {
@@ -1521,7 +1547,8 @@ class AgentKibClient {
         _directInfo != null &&
         next.device?.id.isNotEmpty == true &&
         _credentials.cookies.any(
-          (cookie) => cookie.matches(connection.endpoint('access'), _now()),
+          (cookie) =>
+              cookie.matches(connection.endpoint(_routes['access']!), _now()),
         )) {
       final hint = DirectConnectionHint(
         info: _directInfo!,
@@ -1555,18 +1582,21 @@ class AgentKibClient {
     if (!RegExp(r'^\d{8}$').hasMatch(code) ||
         deviceName.trim().isEmpty ||
         deviceName.length > 80) {
-      throw const ApiException(
+      throw ApiException(
         'invalid_pairing_input',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (_access == null) await access();
-    await _request('pair', body: {'code': code, 'name': deviceName.trim()});
+    await _request(
+      _routes['pair']!,
+      body: {'code': code, 'name': deviceName.trim()},
+    );
     return access();
   }
 
   Future<Access> cancelPairing() async {
-    await _request('pair/cancel', body: {});
+    await _request(_routes['pairCancel']!, body: {});
     return access();
   }
 
@@ -1582,14 +1612,14 @@ class AgentKibClient {
         !RegExp(r'^[A-Za-z0-9._~-]{43,128}$').hasMatch(codeVerifier) ||
         !RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(hostChallenge) ||
         !RegExp(r'^[A-Za-z0-9_-]{16,128}$').hasMatch(redemptionId)) {
-      throw const ApiException(
+      throw ApiException(
         'invalid_login_proof_request',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     return AccountBinding.fromJson(
       await _object(
-        'account-binding',
+        _routes['accountBinding']!,
         body: {
           'code': code,
           'codeVerifier': codeVerifier,
@@ -1608,14 +1638,14 @@ class AgentKibClient {
         RegExp(
           r'^[a-f0-9]{32}\.control\.remote\.agentkib\.com$',
         ).hasMatch(connection.baseUri.host)) {
-      throw const ApiException(
+      throw ApiException(
         'account_binding_required',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     return AccountBinding.fromJson(
       await _object(
-        'account-binding',
+        _routes['accountBinding']!,
         body: {'sessionId': sessionId},
         mutation: false,
       ),
@@ -1635,13 +1665,13 @@ class AgentKibClient {
   }) async {
     if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(publicKey) ||
         !RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(ref)) {
-      throw const ApiException(
-        'invalid_push_subscription',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['invalidPushSubscription']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     await _object(
-      'push/subscribe',
+      _routes['pushSubscribe']!,
       body: {
         'publicKey': publicKey,
         'ref': ref,
@@ -1655,11 +1685,13 @@ class AgentKibClient {
 
   /// Stops this computer's notifications to this phone.
   Future<void> unsubscribePush() async {
-    await _object('push/unsubscribe', body: const {}, mutation: false);
+    await _object(_routes['pushUnsubscribe']!, body: const {}, mutation: false);
   }
 
   bool get canReadNotificationPolicy =>
-      !_closed && _access?.approved == true && _access?.pushPolicyVersion == 1;
+      !_closed &&
+      _access?.approved == true &&
+      _access?.pushPolicyVersion == _featureVersions['pushPolicyVersion'];
 
   bool get canUpdateNotificationPolicy =>
       canReadNotificationPolicy &&
@@ -1678,28 +1710,28 @@ class AgentKibClient {
   Future<NotificationPolicy> _notificationPolicy({JsonMap? patch}) async {
     _ensureOpen();
     if (_access?.approved != true) {
-      throw const ApiException(
-        'access_ended',
+      throw ApiException(
+        _errors['accessEnded']!,
         statusCode: 401,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (!canReadNotificationPolicy) {
-      throw const ApiException(
-        'capability_unavailable',
+      throw ApiException(
+        _errors['capabilityUnavailable']!,
         statusCode: 404,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (patch != null && !canUpdateNotificationPolicy) {
-      throw const ApiException(
-        'permission_denied',
+      throw ApiException(
+        _errors['permissionDenied']!,
         statusCode: 403,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     try {
-      final data = await _object('push/policy', body: patch);
+      final data = await _object(_routes['pushPolicy']!, body: patch);
       return NotificationPolicy.fromJson(jsonObject(data['policy']));
     } on FormatException {
       throw ApiException(
@@ -1711,7 +1743,7 @@ class AgentKibClient {
 
   Future<void> logout() async {
     try {
-      if (_access != null) await _request('logout', body: {});
+      if (_access != null) await _request(_routes['logout']!, body: {});
     } finally {
       await _endAccess();
     }
@@ -1776,7 +1808,8 @@ class AgentKibClient {
       'status': 'unpaired',
       'device': null,
       'csrfToken': '',
-      if (_access!.json['accountLogin'] case final Map login)
+      if (_access!.json[_accessCapabilities['accountLogin']]
+          case final Map login)
         'accountLogin': {...login, 'bound': false},
     });
     for (final watcher in _watchers.toList()) {
@@ -1827,7 +1860,10 @@ class AgentKibClient {
     if (body) {
       headers['Content-Type'] = 'application/json';
       headers['X-CSRF-Token'] = _access?.csrfToken ?? '';
-      if (supportsControl) headers['X-AgentKib-Protocol'] = '2';
+      if (supportsControl) {
+        headers[AgentKibRemoteContract.remoteHeaders['protocol']!] =
+            _protocolVersion.toString();
+      }
     }
     return headers;
   }
@@ -1886,34 +1922,42 @@ class AgentKibClient {
     if (_routed != null &&
         hasBody &&
         mutation &&
-        !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
+        !{
+          _routes['pair']!,
+          _routes['pairCancel']!,
+          _routes['logout']!,
+        }.contains(path) &&
         !verifiedPushApproval &&
         (!_foreground ||
             (_routeState == ConnectionRouteState.recovering &&
                 !verifiedHttpSend))) {
-      throw const ApiException(
+      throw ApiException(
         'control_not_ready',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (hasBody &&
         mutation &&
-        !{'pair', 'pair/cancel', 'logout'}.contains(path) &&
+        !{
+          _routes['pair']!,
+          _routes['pairCancel']!,
+          _routes['logout']!,
+        }.contains(path) &&
         !supportsControl) {
-      throw const ApiException(
-        'incompatible_protocol',
+      throw ApiException(
+        _errors['incompatibleProtocol']!,
         statusCode: 409,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (connection.isLan &&
-        path != 'info' &&
+        path != _routes['info']! &&
         (_info == null ||
-            (path != 'access' && _credentials.bearerToken.isEmpty))) {
-      throw const ApiException(
-        'access_ended',
+            (path != _routes['access']! && _credentials.bearerToken.isEmpty))) {
+      throw ApiException(
+        _errors['accessEnded']!,
         statusCode: 401,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
   }
@@ -1959,8 +2003,9 @@ class AgentKibClient {
       path,
       body != null,
       mutation,
-      verifiedHttpSend: path == 'send' && checkHttpSend != null,
-      verifiedPushApproval: path == 'approve' && checkPushApproval != null,
+      verifiedHttpSend: path == _routes['send']! && checkHttpSend != null,
+      verifiedPushApproval:
+          path == _routes['approve']! && checkPushApproval != null,
     );
     final uri = connection.endpoint(path, query);
     final abort = CancellationToken();
@@ -2008,7 +2053,7 @@ class AgentKibClient {
             if (_closed) {
               throw ApiException(
                 'client_closed',
-                controlOutcome: writes ? 'unknown' : null,
+                controlOutcome: writes ? _outcomes['unknown'] : null,
                 requestId: body?['requestId'] as String?,
               );
             }
@@ -2056,21 +2101,21 @@ class AgentKibClient {
       throw ApiException(
         cancelled ? 'request_cancelled' : 'request_timeout',
         statusCode: cancelled ? null : httpStatus,
-        controlOutcome: writes ? 'unknown' : null,
+        controlOutcome: writes ? _outcomes['unknown'] : null,
         requestId: body?['requestId'] as String?,
       );
     } on FormatException {
       throw ApiException(
         'invalid_response',
-        controlOutcome: writes ? 'unknown' : null,
+        controlOutcome: writes ? _outcomes['unknown'] : null,
         requestId: body?['requestId'] as String?,
       );
     } catch (_) {
       throw ApiException(
         cancellation?.isCancelled == true
             ? 'request_cancelled'
-            : 'connection_failed',
-        controlOutcome: writes ? 'unknown' : null,
+            : _errors['connectionFailed']!,
+        controlOutcome: writes ? _outcomes['unknown'] : null,
         requestId: body?['requestId'] as String?,
       );
     }
@@ -2091,10 +2136,12 @@ class AgentKibClient {
       _noteHostBackoff(response.headers['retry-after'], streamSlots: false);
       final code = await _refusalCode(response);
       throw ApiException(
-        'rate_limited',
+        _errors['rateLimited']!,
         statusCode: 429,
         controlOutcome: mutation
-            ? (code == 'rate_limited' ? 'not-dispatched' : 'unknown')
+            ? (code == _errors['rateLimited']!
+                  ? _outcomes['notDispatched']
+                  : _outcomes['unknown'])
             : null,
         requestId: requestId,
       );
@@ -2104,7 +2151,7 @@ class AgentKibClient {
       throw ApiException(
         'redirect_rejected',
         statusCode: response.statusCode,
-        controlOutcome: mutation ? 'unknown' : null,
+        controlOutcome: mutation ? _outcomes['unknown'] : null,
         requestId: requestId,
       );
     }
@@ -2112,8 +2159,8 @@ class AgentKibClient {
     await for (final chunk in response.stream) {
       if (bytes.length + chunk.length > responseLimit) {
         throw ApiException(
-          'response_too_large',
-          controlOutcome: mutation ? 'unknown' : null,
+          _errors['responseTooLarge']!,
+          controlOutcome: mutation ? _outcomes['unknown'] : null,
           requestId: requestId,
         );
       }
@@ -2122,21 +2169,21 @@ class AgentKibClient {
     if (_closed) {
       throw ApiException(
         'client_closed',
-        controlOutcome: mutation ? 'unknown' : null,
+        controlOutcome: mutation ? _outcomes['unknown'] : null,
         requestId: requestId,
       );
     }
     if (isCancelled?.call() == true) {
       throw ApiException(
         'request_cancelled',
-        controlOutcome: mutation ? 'unknown' : null,
+        controlOutcome: mutation ? _outcomes['unknown'] : null,
         requestId: requestId,
       );
     }
     if (generation != null && generation != _identityGeneration) {
       throw ApiException(
         'stale_response',
-        controlOutcome: mutation ? 'unknown' : null,
+        controlOutcome: mutation ? _outcomes['unknown'] : null,
         requestId: requestId,
       );
     }
@@ -2154,7 +2201,7 @@ class AgentKibClient {
         throw ApiException(
           'invalid_response',
           statusCode: response.statusCode,
-          controlOutcome: mutation ? 'unknown' : null,
+          controlOutcome: mutation ? _outcomes['unknown'] : null,
           requestId: requestId,
         );
       }
@@ -2164,18 +2211,20 @@ class AgentKibClient {
       final candidate = data['code'] ?? data['error'];
       final outcome = data['controlOutcome'];
       if (response.statusCode == 401 && _access?.approved == true) {
-        if (candidate == 'account_login_required') {
+        if (candidate == _errors['accountLoginRequired']!) {
           _requireAccountLogin();
-        } else if (candidate == 'access_ended') {
+        } else if (candidate == _errors['accessEnded']!) {
           // Only a host's explicit revocation ends pairing. A proxy rejection
           // or broken response fails this request without deleting credentials.
           await _endAccess();
         }
       }
       throw ApiException(
-        candidate is String ? candidate : 'request_failed',
+        candidate is String ? candidate : _errors['requestFailed']!,
         statusCode: response.statusCode,
-        controlOutcome: outcome == 'not-dispatched' || outcome == 'unknown'
+        controlOutcome:
+            outcome == _outcomes['notDispatched'] ||
+                outcome == _outcomes['unknown']
             ? outcome as String
             : mutation
             ? 'unknown'
@@ -2188,23 +2237,23 @@ class AgentKibClient {
   }
 
   Future<ConversationCatalog> catalog() async =>
-      ConversationCatalog.fromJson(await _object('catalog'));
+      ConversationCatalog.fromJson(await _object(_routes['catalog']!));
 
   /// Changes the host's pin state for a session in the paired workspace.
   Future<bool> setSessionPinned(String sessionId, bool pinned) async {
     if (_access?.approved != true || _access?.device?.organize != true) {
-      throw const ApiException(
-        'permission_denied',
+      throw ApiException(
+        _errors['permissionDenied']!,
         statusCode: 403,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final result = await _object(
-      'session-pin',
+      _routes['sessionPin']!,
       body: {'sessionId': sessionId, 'pinned': pinned},
     );
     if (result['pinned'] != pinned) {
-      throw const ApiException('outcome_unknown', controlOutcome: 'unknown');
+      throw ApiException(_errors['outcomeUnknown']!, controlOutcome: 'unknown');
     }
     return pinned;
   }
@@ -2216,7 +2265,7 @@ class AgentKibClient {
     final access = _access;
     final scopeEpoch = _taskSummaryScopeEpoch;
     final data = await _request(
-      'catalog',
+      _routes['catalog']!,
       query: const {'taskSummary': '1'},
       cancellation: cancellation,
       responseLimit: _taskSummaryResponseLimit,
@@ -2230,7 +2279,8 @@ class AgentKibClient {
   }
 
   bool get _supportsTaskSummary =>
-      _access?.approved == true && _access?.taskSummaryVersion == 1;
+      _access?.approved == true &&
+      _access?.taskSummaryVersion == _featureVersions['taskSummaryVersion'];
 
   static bool _sameTaskSummaryGrant(Access? previous, Access? next) =>
       previous?.taskSummaryVersion == next?.taskSummaryVersion &&
@@ -2246,7 +2296,7 @@ class AgentKibClient {
       ConversationReadState.fromJson(
         jsonObject(
           (await _object(
-            'read-state',
+            _routes['readState']!,
             query: {'sessionId': sessionId},
           ))['readState'],
         ),
@@ -2261,7 +2311,7 @@ class AgentKibClient {
   }) async => ConversationReadState.fromJson(
     jsonObject(
       (await _object(
-        'read-state',
+        _routes['readState']!,
         body: {
           'sessionId': sessionId,
           'expectedVersion': expectedVersion,
@@ -2273,7 +2323,7 @@ class AgentKibClient {
 
   Future<SubagentCatalog> subagents(String sessionId) async {
     final value = SubagentCatalog.fromJson(
-      await _object('subagents', query: {'sessionId': sessionId}),
+      await _object(_routes['subagents']!, query: {'sessionId': sessionId}),
     );
     if (value.sessionId != sessionId) {
       throw const ApiException('session_mismatch');
@@ -2288,7 +2338,7 @@ class AgentKibClient {
   }) async {
     final value = SubagentEventPage.fromJson(
       await _object(
-        'subagent/events',
+        _routes['subagentEvents']!,
         query: {
           'sessionId': sessionId,
           'subagentId': subagentId,
@@ -2308,7 +2358,7 @@ class AgentKibClient {
     String? cursor,
   }) async => ConversationEventPage.fromJson(
     await _object(
-      'events',
+      _routes['events']!,
       query: {'sessionId': sessionId, 'limit': '50', 'cursor': ?cursor},
     ),
   );
@@ -2319,7 +2369,7 @@ class AgentKibClient {
     String imageId,
   ) async => ConversationImageData.fromJson(
     await _object(
-      'session-images',
+      _routes['sessionImages']!,
       query: {'sessionId': sessionId, 'imageId': imageId},
     ),
   );
@@ -2329,7 +2379,7 @@ class AgentKibClient {
     final read = (_liveReadsIssued[sessionId] ?? 0) + 1;
     _liveReadsIssued[sessionId] = read;
     final result = LiveState.fromJson(
-      await _object('live', query: {'sessionId': sessionId}),
+      await _object(_routes['live']!, query: {'sessionId': sessionId}),
     );
     if (result.sessionId != sessionId) {
       throw const ApiException('session_mismatch');
@@ -2353,15 +2403,20 @@ class AgentKibClient {
 
   Future<ControlReceipt> receipt(String requestId) async =>
       ControlReceipt.fromJson(
-        await _object('requests/${Uri.encodeComponent(requestId)}'),
+        await _object(
+          _routes['receipt']!.replaceFirst(
+            '{requestId}',
+            Uri.encodeComponent(requestId),
+          ),
+        ),
       );
   String _scope() {
     final device = _access?.device;
     if (_access?.approved != true || device == null || device.id.isEmpty) {
-      throw const ApiException(
-        'access_ended',
+      throw ApiException(
+        _errors['accessEnded']!,
         statusCode: 401,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     return jsonEncode([connection.storageKey, device.id]);
@@ -2435,36 +2490,36 @@ class AgentKibClient {
     _ensureOpen();
     final access = _access;
     if (checkHttpSend == null && !_routeReadyForControl(context.sessionId)) {
-      throw const ApiException(
+      throw ApiException(
         'control_not_ready',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (access?.approved != true ||
         access?.experimentalEnabled != true ||
-        access?.protocolVersion != 2 ||
+        access?.protocolVersion != _protocolVersion ||
         context.bootId.isEmpty ||
         context.sessionId.isEmpty ||
         context.expectedRevision < 0 ||
         access?.bootId != context.bootId) {
-      throw const ApiException(
+      throw ApiException(
         'control_not_ready',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (permission != null && access!.device?.json[permission] != true) {
-      throw const ApiException(
-        'permission_denied',
+      throw ApiException(
+        _errors['permissionDenied']!,
         statusCode: 403,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final current = _live[context.sessionId];
     if (current != null && current.revision != context.expectedRevision) {
-      throw const ApiException(
+      throw ApiException(
         'revision_conflict',
         statusCode: 409,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     checkHttpSend?.call();
@@ -2504,17 +2559,17 @@ class AgentKibClient {
           ]);
     if (interactionKey != null &&
         _acceptedInteractions.contains(interactionKey)) {
-      throw const ApiException(
+      throw ApiException(
         'interaction_already_submitted',
         statusCode: 409,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final key = '$scope:${sessionId ?? 'create'}';
     if (!_controlFlights.add(key)) {
-      throw const ApiException(
+      throw ApiException(
         'control_in_flight',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final id = fixedRequestId ?? _requestId();
@@ -2528,15 +2583,15 @@ class AgentKibClient {
                       (kind != 'reconcile' || v.kind == 'reconcile')
                 : v.kind == 'create',
           )) {
-            throw const ApiException(
+            throw ApiException(
               'control_outcome_unconfirmed',
-              controlOutcome: 'not-dispatched',
+              controlOutcome: _outcomes['notDispatched'],
             );
           }
           if (pending.length >= 100) {
-            throw const ApiException(
+            throw ApiException(
               'pending_control_capacity',
-              controlOutcome: 'not-dispatched',
+              controlOutcome: _outcomes['notDispatched'],
             );
           }
           return [
@@ -2557,9 +2612,9 @@ class AgentKibClient {
       } on ApiException {
         rethrow;
       } catch (_) {
-        throw const ApiException(
-          'pending_storage_unavailable',
-          controlOutcome: 'not-dispatched',
+        throw ApiException(
+          _errors['pendingStorageUnavailable']!,
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
       if (_closed ||
@@ -2568,9 +2623,9 @@ class AgentKibClient {
           (checkHttpSend == null &&
               checkPushApproval == null &&
               !_routeReadyForControl(sessionId))) {
-        throw const ApiException(
+        throw ApiException(
           'control_not_ready',
-          controlOutcome: 'not-dispatched',
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
       final data = await _object(
@@ -2587,23 +2642,27 @@ class AgentKibClient {
       // Reconcile its receipt instead of dispatching it or treating it as new.
       final outcome =
           body.containsKey('interactionDecisionId') &&
-              error.code == 'duplicate_request'
+              error.code == _errors['duplicateRequest']!
           ? 'unknown'
           : error.controlOutcome;
-      if (remembered && outcome == 'not-dispatched') {
+      if (remembered && outcome == _outcomes['notDispatched']) {
         _settleInteraction(scope, id, false);
         await _forget(scope, id);
       }
       throw ApiException(
         error.code,
         statusCode: error.statusCode,
-        controlOutcome: outcome ?? (remembered ? 'unknown' : 'not-dispatched'),
+        controlOutcome:
+            outcome ??
+            (remembered ? _outcomes['unknown'] : _outcomes['notDispatched']),
         requestId: id,
       );
     } catch (_) {
       throw ApiException(
         'control_outcome_unconfirmed',
-        controlOutcome: remembered ? 'unknown' : 'not-dispatched',
+        controlOutcome: remembered
+            ? _outcomes['unknown']
+            : _outcomes['notDispatched'],
         requestId: id,
       );
     } finally {
@@ -2637,9 +2696,9 @@ class AgentKibClient {
     List<HistoryReference> historyReferences = const [],
     bool Function()? isCurrent,
   }) async {
-    const notReady = ApiException(
+    final notReady = ApiException(
       'control_not_ready',
-      controlOutcome: 'not-dispatched',
+      controlOutcome: _outcomes['notDispatched'],
     );
     if (!canSendWithHttpSnapshot ||
         sessionId.isEmpty ||
@@ -2672,7 +2731,10 @@ class AgentKibClient {
       publication = _livePublications[sessionId] ?? 0;
       final read = (_liveReadsIssued[sessionId] ?? 0) + 1;
       _liveReadsIssued[sessionId] = read;
-      final raw = await _object('live', query: {'sessionId': sessionId});
+      final raw = await _object(
+        _routes['live']!,
+        query: {'sessionId': sessionId},
+      );
       checkRoute();
       if (raw['sessionId'] != sessionId ||
           raw['revision'] is! int ||
@@ -2696,12 +2758,12 @@ class AgentKibClient {
       throw ApiException(
         error.code,
         statusCode: error.statusCode,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     } on FormatException {
-      throw const ApiException(
+      throw ApiException(
         'invalid_response',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
 
@@ -2736,32 +2798,36 @@ class AgentKibClient {
     required List<HistoryReference> historyReferences,
     void Function()? checkHttpSend,
   }) {
-    _guard(context, permission: 'send', checkHttpSend: checkHttpSend);
+    _guard(
+      context,
+      permission: _deviceCapabilities['send']!,
+      checkHttpSend: checkHttpSend,
+    );
     if (!validMessage(text) ||
         text.trim().isEmpty &&
             attachmentIds.isEmpty &&
             resourceIds.isEmpty &&
             historyReferences.isEmpty) {
-      throw const ApiException(
+      throw ApiException(
         'invalid_message',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (historyReferences.length > 5) {
-      throw const ApiException(
+      throw ApiException(
         'too_many_references',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final current = _live[context.sessionId];
     if (current != null &&
         (!current.sendEnabled || current.activity == 'compacting')) {
-      throw const ApiException(
+      throw ApiException(
         'send_unavailable',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
-    return _control('send', 'send', {
+    return _control(_routes['send']!, 'send', {
       ...context.toJson(),
       'text': text,
       if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
@@ -2772,14 +2838,14 @@ class AgentKibClient {
   }
 
   Future<ControlResult> stop(ControlContext context) {
-    _guard(context, permission: 'send');
+    _guard(context, permission: _deviceCapabilities['send']!);
     if (context.turnId == null) {
-      throw const ApiException(
+      throw ApiException(
         'missing_turn',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
-    return _control('stop', 'stop', {
+    return _control(_routes['stop']!, 'stop', {
       ...context.toJson(),
       'turnId': context.turnId,
     });
@@ -2797,7 +2863,7 @@ class AgentKibClient {
     ApiException refusal(String code, [int? status]) => ApiException(
       code,
       statusCode: status,
-      controlOutcome: 'not-dispatched',
+      controlOutcome: _outcomes['notDispatched'],
       requestId: id,
     );
     ApiException unresolved() => ApiException(
@@ -2815,7 +2881,7 @@ class AgentKibClient {
     if (!connection.isOfficialRelay ||
         connection.baseUri.host.split('.').first != action.device ||
         accountId.isEmpty) {
-      throw refusal('push_action_unavailable', 403);
+      throw refusal(_errors['pushActionUnavailable']!, 403);
     }
     if (!_pushApprovalFlights.add(id)) throw unresolved();
     try {
@@ -2847,15 +2913,16 @@ class AgentKibClient {
             login?.bound != true ||
             login?.accountId != accountId ||
             login?.deviceId != action.device) {
-          throw refusal('push_action_unavailable', 403);
+          throw refusal(_errors['pushActionUnavailable']!, 403);
         }
-        if (!pairing.approve) throw refusal('permission_denied', 403);
+        if (!pairing.approve) throw refusal(_errors['permissionDenied']!, 403);
         if (access?.experimentalEnabled != true ||
-            access?.protocolVersion != 2 ||
-            access?.push?.approvalActionsVersion != 1 ||
+            access?.protocolVersion != _protocolVersion ||
+            access?.push?.approvalActionsVersion !=
+                _featureVersions['approvalActionsVersion'] ||
             access?.push?.subscribed != true ||
             access?.push?.alerts != true) {
-          throw refusal('push_action_unavailable', 403);
+          throw refusal(_errors['pushActionUnavailable']!, 403);
         }
       }
 
@@ -2867,7 +2934,7 @@ class AgentKibClient {
           scope,
         )).any((entry) => entry.requestId == id);
       } catch (_) {
-        throw refusal('pending_storage_unavailable');
+        throw refusal(_errors['pendingStorageUnavailable']!);
       }
       checkGrant();
       final ControlReceipt previous;
@@ -2915,13 +2982,13 @@ class AgentKibClient {
         checkGrant();
         if (_access?.bootId != action.bootId ||
             !_now().isBefore(action.expiresAt)) {
-          throw refusal('interaction_expired', 409);
+          throw refusal(_errors['interactionExpired']!, 409);
         }
       }
 
       checkDispatch();
       return await _control(
-        'approve',
+        _routes['approve']!,
         'approve',
         action.approvalBody(),
         checkPushApproval: checkDispatch,
@@ -2942,25 +3009,25 @@ class AgentKibClient {
     _guardApproval(context, approval);
     if (nativeDecision != null) {
       if (_access?.device?.extendedApproval != true) {
-        throw const ApiException(
-          'permission_denied',
+        throw ApiException(
+          _errors['permissionDenied']!,
           statusCode: 403,
-          controlOutcome: 'not-dispatched',
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
       final options = approval.decisionOptions.where(
         (v) => sameJson(v.decision, nativeDecision),
       );
       if (options.isEmpty || decision != null) {
-        throw const ApiException(
-          'invalid_decision',
-          controlOutcome: 'not-dispatched',
+        throw ApiException(
+          _errors['invalidDecision']!,
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
       if (options.first.scope != 'once' && !confirmExtendedScope) {
-        throw const ApiException(
+        throw ApiException(
           'extended_scope_confirmation_required',
-          controlOutcome: 'not-dispatched',
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
     } else if (decision == null ||
@@ -2972,12 +3039,12 @@ class AgentKibClient {
                 ? approval.options.map((v) => v.optionId).toList()
                 : ['accept', 'decline', 'cancel'])
             .contains(decision)) {
-      throw const ApiException(
-        'invalid_decision',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['invalidDecision']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
-    return _control('approve', 'approve', {
+    return _control(_routes['approve']!, 'approve', {
       ...context.toJson(),
       'turnId': approval.turnId,
       'approvalId': approval.requestId,
@@ -3003,7 +3070,7 @@ class AgentKibClient {
       interactionDecision,
       confirmExtendedScope: confirmExtendedScope,
     );
-    return _control('approve', 'approve', {
+    return _control(_routes['approve']!, 'approve', {
       ...context.toJson(),
       'turnId': approval.turnId,
       'approvalId': approval.requestId,
@@ -3016,14 +3083,14 @@ class AgentKibClient {
     Approval approval, {
     bool projected = false,
   }) {
-    _guard(context, permission: 'approve');
+    _guard(context, permission: _deviceCapabilities['approve']!);
     final current = _live[context.sessionId];
     if ((!projected && !approval.supported) ||
         current == null ||
         !current.approvals.any((v) => sameJson(v.json, approval.json))) {
-      throw const ApiException(
+      throw ApiException(
         'approval_changed',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     return current;
@@ -3040,27 +3107,27 @@ class AgentKibClient {
     final interaction = current.interactionFor(kind, requestId, turnId);
     if (interaction == null ||
         !sameJson(interaction.binding.json, decision.binding.json)) {
-      throw const ApiException(
-        'interaction_expired',
+      throw ApiException(
+        _errors['interactionExpired']!,
         statusCode: 409,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (_access?.pendingInteractions == null ||
         !decision.available ||
         !interaction.decisions.any(decision.matches)) {
-      throw const ApiException(
-        'interaction_decision_unavailable',
+      throw ApiException(
+        _errors['interactionDecisionUnavailable']!,
         statusCode: 403,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (kind == InteractionKind.approval &&
         decision.expandsScope &&
         !confirmExtendedScope) {
-      throw const ApiException(
+      throw ApiException(
         'extended_scope_confirmation_required',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     return {
@@ -3093,23 +3160,23 @@ class AgentKibClient {
     required Map<String, List<String>> answers,
     InteractionDecision? interactionDecision,
   }) {
-    _guard(context, permission: 'send');
+    _guard(context, permission: _deviceCapabilities['send']!);
     final current = _live[context.sessionId];
     if ((interactionDecision == null && !question.supported) ||
         current == null ||
         !current.questions.any((v) => sameJson(v.json, question.json))) {
-      throw const ApiException(
+      throw ApiException(
         'question_changed',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final questions = question.questions;
     if (questions.isEmpty ||
         questions.map((v) => v.id).toSet().length != questions.length ||
         answers.length != questions.length) {
-      throw const ApiException(
-        'invalid_answers',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['invalidAnswers']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     for (final q in questions) {
@@ -3125,9 +3192,9 @@ class AgentKibClient {
                 utf8.encode(v).length > 8192 ||
                 !q.allowCustom && !q.options.any((o) => o.label == v),
           )) {
-        throw const ApiException(
-          'invalid_answers',
-          controlOutcome: 'not-dispatched',
+        throw ApiException(
+          _errors['invalidAnswers']!,
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
     }
@@ -3140,7 +3207,7 @@ class AgentKibClient {
             question.turnId,
             interactionDecision,
           );
-    return _control('answer', 'answer', {
+    return _control(_routes['answer']!, 'answer', {
       ...context.toJson(),
       'turnId': question.turnId,
       'questionId': question.requestId,
@@ -3160,9 +3227,9 @@ class AgentKibClient {
   };
   String _agent(String agent) {
     if (!controlledAgents.contains(agent)) {
-      throw const ApiException(
+      throw ApiException(
         'unsupported_agent',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     return agent;
@@ -3177,7 +3244,7 @@ class AgentKibClient {
     String? workspaceId,
   }) async => ManagedOptions.fromJson(
     await _object(
-      'managed/options',
+      _routes['managedOptions']!,
       query: {
         if (_agent(agent) != 'codex') 'agent': agent,
         'workspaceId': ?workspaceId,
@@ -3189,7 +3256,7 @@ class AgentKibClient {
     String agent = 'codex',
   }) async => ManagedInspection.fromJson(
     await _object(
-      'managed/inspect',
+      _routes['managedInspect']!,
       query: {'sessionId': sessionId, 'agent': _agent(agent)},
     ),
   );
@@ -3198,7 +3265,9 @@ class AgentKibClient {
     String agent = 'codex',
   }) async => SessionCapabilities.fromJson(
     await _object(
-      agent == 'codex' ? 'codex/capabilities' : 'managed/capabilities',
+      agent == 'codex'
+          ? _routes['codexCapabilities']!
+          : _routes['managedCapabilities']!,
       query: _agentQuery(sessionId, agent),
     ),
   );
@@ -3239,10 +3308,10 @@ class AgentKibClient {
     String? name,
   }) async {
     if (_access?.approved != true) {
-      throw const ApiException(
-        'access_ended',
+      throw ApiException(
+        _errors['accessEnded']!,
         statusCode: 401,
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final state = await live(sessionId);
@@ -3259,7 +3328,9 @@ class AgentKibClient {
     String agent = 'codex',
   }) async => SessionSettings.fromJson(
     await _object(
-      agent == 'codex' ? 'codex/session-settings' : 'managed/settings',
+      agent == 'codex'
+          ? _routes['codexSessionSettings']!
+          : _routes['managedSettings']!,
       query: _agentQuery(sessionId, agent),
     ),
   );
@@ -3273,11 +3344,11 @@ class AgentKibClient {
   }) async {
     final bootId = _access?.bootId;
     if (bootId == null || bootId.isEmpty || connection.isLan) {
-      throw const ApiException('operation_unavailable');
+      throw ApiException(_errors['operationUnavailable']!);
     }
     return SessionSettings.fromJson(
       await _object(
-        'managed/settings-prepare',
+        _routes['managedSettingsPrepare']!,
         body: {
           'sessionId': sessionId,
           'bootId': bootId,
@@ -3292,7 +3363,10 @@ class AgentKibClient {
   /// whether it could be one. Computers before it answer `not_found`.
   Future<ProjectAgentStatus> projectAgent(String sessionId) async =>
       ProjectAgentStatus.fromJson(
-        await _object('managed/project-agent', query: {'sessionId': sessionId}),
+        await _object(
+          _routes['managedProjectAgent']!,
+          query: {'sessionId': sessionId},
+        ),
       );
 
   /// Sets a Project Agent up (`designate`, with [scope]), changes its
@@ -3306,10 +3380,10 @@ class AgentKibClient {
     Map<String, Object?>? scope,
     String? worker,
   }) async {
-    if (connection.isLan) throw const ApiException('operation_unavailable');
+    if (connection.isLan) throw ApiException(_errors['operationUnavailable']!);
     return ProjectAgentStatus.fromJson(
       await _object(
-        'managed/project-agent',
+        _routes['managedProjectAgent']!,
         body: {
           'sessionId': sessionId,
           'operation': operation,
@@ -3326,7 +3400,7 @@ class AgentKibClient {
     String agent = 'codex',
   }) async => SessionQueue.fromJson(
     await _object(
-      agent == 'codex' ? 'codex/queue' : 'managed/queue',
+      agent == 'codex' ? _routes['codexQueue']! : _routes['managedQueue']!,
       query: _agentQuery(sessionId, agent),
     ),
   );
@@ -3335,7 +3409,7 @@ class AgentKibClient {
     String agent = 'codex',
   }) async => SessionGoalState.fromJson(
     await _object(
-      agent == 'codex' ? 'codex/goals' : 'managed/goals',
+      agent == 'codex' ? _routes['codexGoals']! : _routes['managedGoals']!,
       query: _agentQuery(sessionId, agent),
     ),
   );
@@ -3345,7 +3419,9 @@ class AgentKibClient {
     String? directoryId,
   }) async => SessionResources.fromJson(
     await _object(
-      agent == 'codex' ? 'codex/context-options' : 'managed/resources',
+      agent == 'codex'
+          ? _routes['codexContextOptions']!
+          : _routes['managedResources']!,
       query: {..._agentQuery(sessionId, agent), 'directoryId': ?directoryId},
     ),
   );
@@ -3363,49 +3439,43 @@ class AgentKibClient {
     // Devin starts a session with its first message, so the create carries it.
     String? prompt,
     int? expectedRevision,
-    bool? handoffConfirmed,
-    String? handoffFingerprint,
   }) {
     _agent(agent);
-    if (!{'create', 'adopt', 'release', 'reconcile'}.contains(operation)) {
-      throw const ApiException(
-        'invalid_operation',
-        controlOutcome: 'not-dispatched',
+    if (!{'create', 'release', 'reconcile'}.contains(operation)) {
+      throw ApiException(
+        _errors['invalidOperation']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (_access?.device?.manage != true ||
         _access?.experimentalEnabled != true ||
         !supportsControl) {
-      throw const ApiException(
-        'permission_denied',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['permissionDenied']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (operation == 'create' ? workspaceId == null : sessionId == null) {
-      throw const ApiException(
+      throw ApiException(
         'missing_target',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     // Devin and Antigravity start a session with its first message.
     if (operation == 'create' &&
         (agent == 'devin' || agent == 'antigravity') &&
         (prompt == null || prompt.trim().isEmpty)) {
-      throw const ApiException(
-        'missing_prompt',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['missingPrompt']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
-    if (operation == 'adopt' &&
-        (handoffConfirmed != true ||
-            agent == 'claude-code' &&
-                (handoffFingerprint == null || handoffFingerprint.isEmpty))) {
-      throw const ApiException(
-        'handoff_confirmation_required',
-        controlOutcome: 'not-dispatched',
-      );
-    }
-    return _control('managed/$operation', operation, {
+    final path = switch (operation) {
+      'create' => _routes['managedCreate']!,
+      'release' => _routes['managedRelease']!,
+      _ => _routes['managedReconcile']!,
+    };
+    return _control(path, operation, {
       'agent': agent,
       'bootId': _access!.bootId,
       'sessionId': ?sessionId,
@@ -3418,8 +3488,6 @@ class AgentKibClient {
       'agentPreset': ?agentPreset,
       'prompt': ?prompt,
       'expectedRevision': ?expectedRevision,
-      'handoffConfirmed': ?handoffConfirmed,
-      'handoffFingerprint': ?handoffFingerprint,
     }, agent: agent);
   }
 
@@ -3484,9 +3552,9 @@ class AgentKibClient {
     _agent(agent);
     if (!sessionActions.contains(action) ||
         parameters.keys.any((key) => !actionParameters.contains(key))) {
-      throw const ApiException(
-        'invalid_operation',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['invalidOperation']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (action == 'inspect' && agent != 'codex') {
@@ -3495,42 +3563,53 @@ class AgentKibClient {
     }
     _guard(
       context,
-      permission: action == 'handover-terminal' ? 'advancedControl' : null,
+      permission: action == 'handover-terminal'
+          ? _deviceCapabilities['advancedControl']!
+          : null,
     );
     if (action == 'handover-terminal') {
-      _guard(context, permission: 'send');
+      _guard(context, permission: _deviceCapabilities['send']!);
       final live = _live[context.sessionId];
       if (agent != 'claude-code' ||
           parameters.length != 1 ||
           parameters['handoffConfirmed'] != true ||
           live?.remoteTerminalHandoverAvailable != true ||
           live?.turnId != context.turnId) {
-        throw const ApiException(
-          'operation_unavailable',
-          controlOutcome: 'not-dispatched',
+        throw ApiException(
+          _errors['operationUnavailable']!,
+          controlOutcome: _outcomes['notDispatched'],
         );
       }
     }
     if (agent == 'codex' &&
         ({'queue-pause', 'queue-resume'}.contains(action) ||
             parameters.containsKey('effort') && parameters['effort'] == null)) {
-      throw const ApiException(
-        'operation_unavailable',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['operationUnavailable']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
-    final path = agent == 'codex' ? 'codex/$action' : 'managed/action';
+    final legacy = AgentKibRemoteContract.remoteLegacyCodex;
+    final usesCodexAlias =
+        agent == 'codex' &&
+        (legacy['postOperations'] as List<String>).contains(action);
+    final path = usesCodexAlias
+        ? '${(legacy['prefix'] as String).substring(1)}$action'
+        : _routes['managedAction']!;
     return _control(path, action, {
       ...parameters,
       ...context.toJson(),
       if (action == 'handover-terminal') 'turnId': ?context.turnId,
-      if (agent != 'codex') 'agent': agent,
-      if (agent != 'codex') 'operation': action,
+      if (!usesCodexAlias) 'agent': agent,
+      if (!usesCodexAlias) 'operation': action,
     }, agent: agent);
   }
 
   Future<List<UploadedAttachment>> attachments(String sessionId) async {
-    final value = await _object('attachments', query: {'sessionId': sessionId});
+    final value = await _object(
+      _routes['attachments']!,
+      query: {'sessionId': sessionId},
+    );
     return _models(value['attachments'], UploadedAttachment.fromJson);
   }
 
@@ -3540,7 +3619,7 @@ class AgentKibClient {
     required String version,
   }) async {
     await _request(
-      'attachments/delete',
+      _routes['attachmentsDelete']!,
       body: {
         'sessionId': sessionId,
         'attachmentId': attachmentId,
@@ -3563,9 +3642,9 @@ class AgentKibClient {
     await _restore();
     _ensureOpen();
     if (cancellation?.isCancelled == true) {
-      throw const ApiException(
+      throw ApiException(
         'request_cancelled',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     final generation = _identityGeneration;
@@ -3574,26 +3653,26 @@ class AgentKibClient {
     }
     final total = bytes?.length ?? length;
     if (total == null || total < 0 || total > 100 * 1024 * 1024) {
-      throw const ApiException(
+      throw ApiException(
         'invalid_attachment_size',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (connection.isLan ||
         _access?.device?.attachments != true ||
         !supportsControl) {
-      throw const ApiException(
-        'attachments_unavailable',
-        controlOutcome: 'not-dispatched',
+      throw ApiException(
+        _errors['attachmentsUnavailable']!,
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
     if (!_routeReadyForControl(sessionId)) {
-      throw const ApiException(
+      throw ApiException(
         'control_not_ready',
-        controlOutcome: 'not-dispatched',
+        controlOutcome: _outcomes['notDispatched'],
       );
     }
-    final uri = connection.endpoint('attachments', {
+    final uri = connection.endpoint(_routes['attachments']!, {
       'sessionId': sessionId,
       'name': name,
       'mime': mime,
@@ -3656,7 +3735,7 @@ class AgentKibClient {
         }
         final response = await responseResult;
         if (response is! http.StreamedResponse) {
-          throw const ApiException('upload_failed');
+          throw ApiException(_errors['uploadFailed']!);
         }
         return UploadedAttachment.fromJson(
           jsonObject(
@@ -3685,12 +3764,12 @@ class AgentKibClient {
     } on ApiException {
       rethrow;
     } catch (_) {
-      throw const ApiException('upload_failed');
+      throw ApiException(_errors['uploadFailed']!);
     }
   }
 
   Future<List<WorkspaceSummary>> fileWorkspaces() async => _models(
-    (await _object('files/workspaces'))['workspaces'],
+    (await _object(_routes['filesWorkspaces']!))['workspaces'],
     WorkspaceSummary.fromJson,
   );
   Future<ArtifactListing> listFiles(
@@ -3698,7 +3777,7 @@ class AgentKibClient {
     String? directoryId,
   }) async => ArtifactListing.fromJson(
     await _object(
-      'files/list',
+      _routes['filesList']!,
       query: {'workspaceId': workspaceId, 'directoryId': ?directoryId},
     ),
   );
@@ -3708,7 +3787,7 @@ class AgentKibClient {
     String? cursor,
   }) async => ArtifactPage.fromJson(
     await _object(
-      'artifacts',
+      _routes['artifacts']!,
       query: {
         'workspaceId': workspaceId,
         'sessionId': sessionId,
@@ -3728,7 +3807,7 @@ class AgentKibClient {
     String reference,
   ) async {
     final value = await _object(
-      'artifacts/resolve',
+      _routes['artifactsResolve']!,
       query: {
         'workspaceId': workspaceId,
         'sessionId': sessionId,
@@ -3748,7 +3827,7 @@ class AgentKibClient {
     CancellationToken? cancellation,
   }) async {
     final value = await _object(
-      'files/text',
+      _routes['filesText']!,
       query: {
         'workspaceId': workspaceId,
         'artifactId': artifactId,
@@ -3767,7 +3846,7 @@ class AgentKibClient {
   }) async {
     final ticket = ArtifactTicket.fromJson(
       await _object(
-        'artifact-tickets',
+        _routes['artifactTickets']!,
         body: {
           'workspaceId': workspaceId,
           'artifactId': artifactId,
@@ -3790,14 +3869,14 @@ class AgentKibClient {
     bool includeContext = false,
   }) async {
     if (!{'worktree', 'staged', 'commit'}.contains(kind)) {
-      throw const ApiException('invalid_diff_kind');
+      throw ApiException(_errors['invalidDiffKind']!);
     }
     if (kind == 'commit' &&
         (oid == null || !RegExp(r'^[a-fA-F0-9]{40,64}$').hasMatch(oid))) {
       throw const ApiException('invalid_commit');
     }
     final value = await _request(
-      'diff',
+      _routes['diff']!,
       query: {
         'workspaceId': workspaceId,
         'kind': kind,
@@ -3814,7 +3893,7 @@ class AgentKibClient {
     CancellationToken? cancellation,
   }) async => HistorySearchResult.fromJson(
     await _object(
-      'history/search',
+      _routes['historySearch']!,
       body: query.toJson(),
       mutation: false,
       cancellation: cancellation,
@@ -3825,7 +3904,7 @@ class AgentKibClient {
     CancellationToken? cancellation,
   }) async => HistoryLocatedRecord.fromJson(
     await _object(
-      'history/locate',
+      _routes['historyLocate']!,
       body: location.toJson(),
       mutation: false,
       cancellation: cancellation,
@@ -3837,7 +3916,7 @@ class AgentKibClient {
     if (references.length > 5) throw const ApiException('too_many_references');
     return HistoryReferencesResult.fromJson(
       await _object(
-        'history/references',
+        _routes['historyReferences']!,
         body: {'references': references.map((v) => v.toJson()).toList()},
         mutation: false,
       ),
@@ -3845,15 +3924,19 @@ class AgentKibClient {
   }
 
   Future<HistorySearchStatus> historyStatus() async =>
-      HistorySearchStatus.fromJson(await _object('history/status'));
+      HistorySearchStatus.fromJson(await _object(_routes['historyStatus']!));
   Future<HistorySearchStatus> historyConfigure(bool enabled) async =>
       HistorySearchStatus.fromJson(
-        await _object('history/configure', body: {'enabled': enabled}),
+        await _object(_routes['historyConfigure']!, body: {'enabled': enabled}),
       );
   Future<HistorySearchStatus> historyClear() async =>
-      HistorySearchStatus.fromJson(await _object('history/clear', body: {}));
+      HistorySearchStatus.fromJson(
+        await _object(_routes['historyClear']!, body: {}),
+      );
   Future<HistorySearchStatus> historyRebuild() async =>
-      HistorySearchStatus.fromJson(await _object('history/rebuild', body: {}));
+      HistorySearchStatus.fromJson(
+        await _object(_routes['historyRebuild']!, body: {}),
+      );
   static List<T> _models<T>(Object? value, T Function(JsonMap) parse) {
     if (value is! List) throw const FormatException('Expected a list');
     return List.unmodifiable(value.map((v) => parse(jsonObject(v))));
@@ -3986,7 +4069,7 @@ class AgentKibClient {
           throw const ApiException('control_not_ready');
         }
         final query = {
-          'protocolVersion': '2',
+          'protocolVersion': _protocolVersion.toString(),
           if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
           if (watcher.sessionId.isEmpty && _supportsTaskSummary)
             'taskSummary': '1',
@@ -3994,7 +4077,8 @@ class AgentKibClient {
               watcher.state.resyncRequired == null)
             'afterCursor': watcher.state.cursor!,
         };
-        final uri = opening?.uri ?? connection.endpoint('stream', query);
+        final uri =
+            opening?.uri ?? connection.endpoint(_routes['stream']!, query);
         final request =
             http.AbortableRequest(
                 'GET',
@@ -4065,7 +4149,7 @@ class AgentKibClient {
               generation != _identityGeneration) {
             continue;
           }
-          if (code == 'account_login_required') {
+          if (code == _errors['accountLoginRequired']!) {
             attempt?.finish(
               StreamAttemptState.failed,
               reason: 'stream_authentication_unavailable',
@@ -4073,7 +4157,7 @@ class AgentKibClient {
             _requireAccountLogin();
             continue;
           }
-          if (code == 'access_ended') {
+          if (code == _errors['accessEnded']!) {
             attempt?.finish(
               StreamAttemptState.failed,
               reason: 'stream_authentication_unavailable',
@@ -4094,7 +4178,7 @@ class AgentKibClient {
               generation != _identityGeneration) {
             continue;
           }
-          if (code == 'access_ended') {
+          if (code == _errors['accessEnded']!) {
             attempt?.finish(
               StreamAttemptState.failed,
               reason: 'stream_permission_unavailable',
@@ -4113,10 +4197,10 @@ class AgentKibClient {
           // （rate_limited）。两种都退避，诊断里分开记。
           final retryAfter = response.headers['retry-after'];
           final code = await _refusalCode(response);
-          final streamSlots = code == 'stream_limit';
+          final streamSlots = code == _errors['streamLimit']!;
           refusalDelay = _noteHostBackoff(retryAfter, streamSlots: streamSlots);
           throw ApiException(
-            streamSlots ? 'stream_limit' : 'stream_rate_limited',
+            streamSlots ? _errors['streamLimit']! : 'stream_rate_limited',
             statusCode: 429,
           );
         }
@@ -4125,7 +4209,7 @@ class AgentKibClient {
               'text/event-stream',
             )) {
           await response.stream.listen(null).cancel();
-          throw const ApiException('stream_unavailable');
+          throw ApiException(_errors['streamUnavailable']!);
         }
         _hostBackoff._streamRefusals = 0;
         watcher.state = watcher.state.copyWith(ready: false);
@@ -4227,7 +4311,9 @@ class AgentKibClient {
               event,
               taskSummaryScope:
                   data.containsKey('taskSummary') ||
-                      data.containsKey('taskSummaryVersion')
+                      data.containsKey(
+                        _accessCapabilities['taskSummaryVersion'],
+                      )
                   ? taskSummaryScope
                   : null,
             );
@@ -4328,11 +4414,13 @@ class AgentKibClient {
                 StreamDisconnectPhase.headers,
                 category: ConnectionRouteFailureCategory.authorization,
               );
-            case 'stream_limit' || 'stream_rate_limited':
+            case final reason
+                when reason == _errors['streamLimit'] ||
+                    reason == 'stream_rate_limited':
               disconnect(code!, StreamDisconnectPhase.headers);
-            case 'stream_unavailable':
+            case final reason when reason == _errors['streamUnavailable']:
               disconnect(
-                'stream_unavailable',
+                _errors['streamUnavailable']!,
                 StreamDisconnectPhase.headers,
                 category: httpStatus == 200
                     ? ConnectionRouteFailureCategory.invalidResponse
@@ -4398,7 +4486,7 @@ class AgentKibClient {
     if (_hostBackoff.remaining == Duration.zero) return;
     throw ApiException(
       'request_budget_paused',
-      controlOutcome: writes ? 'not-dispatched' : null,
+      controlOutcome: writes ? _outcomes['notDispatched'] : null,
     );
   }
 

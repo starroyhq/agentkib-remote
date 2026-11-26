@@ -11,6 +11,12 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "remote-contract.json",
+      "sourceCommit": "a7d9debac70b61e2e4d8996b90196d580004b3ba",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
+      "contractVersion": 1
+    },
+    {
       "fixture": "notification_policy.json",
       "sourceCommit": "e2d6d705c30330bd7ccc4d1caf755f6477e7ae5f",
       "sourceFiles": [

@@ -5,6 +5,8 @@ import '../l10n/app_localizations.dart';
 
 export '../l10n/app_localizations.dart';
 
+const _hostErrors = AgentKibRemoteContract.remoteErrorCodes;
+
 /// App text lives in `lib/l10n/app_<locale>.arb` (English is the template);
 /// `flutter gen-l10n` generates [AppLocalizations] from it.
 extension LocalizedContext on BuildContext {
@@ -59,22 +61,28 @@ extension AppValueText on AppLocalizations {
     return switch (base) {
       'claude-auth-failed' => reasonClaudeAuthFailed,
       'claude-background-task' => reasonClaudeBackgroundTask,
-      'claude-cli-unavailable' => reasonClaudeCliUnavailable,
+      final code when code == _hostErrors['claudeCliUnavailable'] =>
+        reasonClaudeCliUnavailable,
       'claude-delete-failed' => reasonClaudeDeleteFailed,
       'claude-desktop-check-unavailable' => reasonClaudeDesktopCheckUnavailable,
       'claude-desktop-session' => reasonClaudeDesktopSession,
       'claude-model-unsupported' => reasonClaudeModelUnsupported,
-      'claude-owner-check-unavailable' => reasonClaudeOwnerCheckUnavailable,
+      final code when code == _hostErrors['claudeOwnerCheckUnavailable'] =>
+        reasonClaudeOwnerCheckUnavailable,
       'claude-protocol-violation' => reasonClaudeProtocolViolation,
       'claude-unrequested-turn' => reasonClaudeUnrequestedTurn,
-      'codex-cli-unavailable' => reasonCodexCliUnavailable,
-      'codex-cli-version-unavailable' => reasonCodexCliVersionUnavailable,
+      final code when code == _hostErrors['codexCliUnavailable'] =>
+        reasonCodexCliUnavailable,
+      final code when code == _hostErrors['codexCliVersionUnavailable'] =>
+        reasonCodexCliVersionUnavailable,
       'codex-connection-failed' => reasonCodexConnectionFailed,
       'codex-context-outside-workspace' => reasonCodexContextOutsideWorkspace,
       'codex-owner-changed' => reasonCodexOwnerChanged,
-      'codex-owner-check-unavailable' => reasonCodexOwnerCheckUnavailable,
+      final code when code == _hostErrors['codexOwnerCheckUnavailable'] =>
+        reasonCodexOwnerCheckUnavailable,
       'codex-protocol-incompatible' => reasonCodexProtocolIncompatible,
-      'codex-sandbox-mismatch' => reasonCodexSandboxMismatch,
+      final code when code == _hostErrors['codexSandboxMismatch'] =>
+        reasonCodexSandboxMismatch,
       'codex-session-directory-missing' => reasonCodexSessionDirectoryMissing,
       'codex-session-directory-not-directory' =>
         reasonCodexSessionDirectoryNotDirectory,
@@ -83,52 +91,79 @@ extension AppValueText on AppLocalizations {
       'codex-session-directory-unsafe' => reasonCodexSessionDirectoryUnsafe,
       'codex-session-directory-unverified' =>
         reasonCodexSessionDirectoryUnverified,
-      'codex-workspace-mismatch' => reasonCodexWorkspaceMismatch,
+      final code when code == _hostErrors['codexWorkspaceMismatch'] =>
+        reasonCodexWorkspaceMismatch,
       'collaboration-modes-unavailable' => reasonCollaborationModesUnavailable,
       'control-disabled' => reasonControlDisabled,
-      'control-outcome-unconfirmed' => reasonControlOutcomeUnconfirmed,
-      'dsh-attachments-unavailable' => reasonDshAttachmentsUnavailable,
+      final code when code == _hostErrors['controlOutcomeUnconfirmed'] =>
+        reasonControlOutcomeUnconfirmed,
+      final code when code == _hostErrors['dshAttachmentsUnavailable'] =>
+        reasonDshAttachmentsUnavailable,
       'dsh-handle-in-native-ui' => reasonDshHandleInNativeUi,
-      'follower-operation-unverified' => reasonFollowerOperationUnverified,
+      final code when code == _hostErrors['followerOperationUnverified'] =>
+        reasonFollowerOperationUnverified,
       'interaction-answered-elsewhere' => reasonInteractionAnsweredElsewhere,
-      'native-effort-unconfirmed' => reasonNativeEffortUnconfirmed,
-      'native-model-unconfirmed' => reasonNativeModelUnconfirmed,
+      final code when code == _hostErrors['nativeEffortUnconfirmed'] =>
+        reasonNativeEffortUnconfirmed,
+      final code when code == _hostErrors['nativeModelUnconfirmed'] =>
+        reasonNativeModelUnconfirmed,
       'native-operation-not-integrated' => reasonNativeOperationNotIntegrated,
       'native-session-unconfirmed' => reasonNativeSessionUnconfirmed,
       'no-active-turn' => reasonNoActiveTurn,
       'recovery-required' => reasonRecoveryRequired,
       'session-already-managed' => reasonSessionAlreadyManaged,
       'session-archived' => reasonSessionArchived,
-      'session-busy' => reasonSessionBusy,
+      final code when code == _hostErrors['sessionBusy'] => reasonSessionBusy,
       // Devin CLI's own refusals; AgentKib does not work around them.
-      'devin-login-required' => reasonDevinLoginRequired,
-      'devin-workspace-untrusted' => reasonDevinWorkspaceUntrusted,
-      'devin-cli-unavailable' => reasonDevinCliUnavailable,
-      'devin-cli-update-required' => reasonDevinCliUpdateRequired,
-      'devin-run-failed' => reasonDevinRunFailed,
-      'devin-session-not-found' => reasonDevinSessionNotFound,
-      'devin-run-stopped' => reasonDevinRunStopped,
-      'antigravity-cli-unavailable' => reasonAntigravityCliUnavailable,
-      'antigravity-login-required' => reasonAntigravityLoginRequired,
-      'antigravity-usage-limited' => reasonAntigravityUsageLimited,
-      'antigravity-run-failed' => reasonAntigravityRunFailed,
-      'session-open-elsewhere' => reasonSessionOpenElsewhere,
-      'attachments-unsupported' => reasonAttachmentsUnsupported,
-      'session-compacting' => reasonSessionCompacting,
+      final code when code == _hostErrors['devinLoginRequired'] =>
+        reasonDevinLoginRequired,
+      final code when code == _hostErrors['devinWorkspaceUntrusted'] =>
+        reasonDevinWorkspaceUntrusted,
+      final code when code == _hostErrors['devinCliUnavailable'] =>
+        reasonDevinCliUnavailable,
+      final code when code == _hostErrors['devinCliUpdateRequired'] =>
+        reasonDevinCliUpdateRequired,
+      final code when code == _hostErrors['devinRunFailed'] =>
+        reasonDevinRunFailed,
+      final code when code == _hostErrors['devinSessionNotFound'] =>
+        reasonDevinSessionNotFound,
+      final code when code == _hostErrors['devinRunStopped'] =>
+        reasonDevinRunStopped,
+      final code when code == _hostErrors['antigravityCliUnavailable'] =>
+        reasonAntigravityCliUnavailable,
+      final code when code == _hostErrors['antigravityLoginRequired'] =>
+        reasonAntigravityLoginRequired,
+      final code when code == _hostErrors['antigravityUsageLimited'] =>
+        reasonAntigravityUsageLimited,
+      final code when code == _hostErrors['antigravityRunFailed'] =>
+        reasonAntigravityRunFailed,
+      final code when code == _hostErrors['sessionOpenElsewhere'] =>
+        reasonSessionOpenElsewhere,
+      final code when code == _hostErrors['attachmentsUnsupported'] =>
+        reasonAttachmentsUnsupported,
+      final code when code == _hostErrors['sessionCompacting'] =>
+        reasonSessionCompacting,
       'session-directory-missing' => reasonSessionDirectoryMissing,
       'session-not-archived' => reasonSessionNotArchived,
-      'session-released' => reasonSessionReleased,
+      final code when code == _hostErrors['sessionReleased'] =>
+        reasonSessionReleased,
       'session-requires-running-turn' => reasonSessionRequiresRunningTurn,
       'session-state-unavailable' => reasonSessionStateUnavailable,
       'settings-not-applied' => reasonSettingsNotApplied,
-      'unsupported-codex-cli-version' => reasonUnsupportedCodexCliVersion,
-      'unsupported-effort' => reasonUnsupportedEffort,
-      'unsupported-model' => reasonUnsupportedModel,
+      final code when code == _hostErrors['unsupportedCodexCliVersion'] =>
+        reasonUnsupportedCodexCliVersion,
+      final code when code == _hostErrors['unsupportedEffortDetail'] =>
+        reasonUnsupportedEffort,
+      final code when code == _hostErrors['unsupportedModelDetail'] =>
+        reasonUnsupportedModel,
       'open-in-original-client' => reasonOpenInOriginalClient,
-      'unverified-installation' => reasonUnverifiedInstallation,
-      'platform-unsupported' => reasonControlUnsupported,
+      final code when code == _hostErrors['unverifiedInstallation'] =>
+        reasonUnverifiedInstallation,
+      final code when code == _hostErrors['platformUnsupported'] =>
+        reasonControlUnsupported,
       'provider-unsupported' => reasonControlUnsupported,
-      'codex-cli-version-too-old' => reasonCodexCliVersionTooOld,
+      final code when code == _hostErrors['codexCliVersionTooOld'] =>
+        reasonCodexCliVersionTooOld,
       _ => null,
     };
   }
@@ -142,13 +177,18 @@ extension AppValueText on AppLocalizations {
         : value;
     return switch (code) {
       'unsupported' => unsupported,
-      'operation_unavailable' => operationUnavailable,
-      'permission_denied' => permissionDeniedError,
+      final code when code == _hostErrors['operationUnavailable'] =>
+        operationUnavailable,
+      final code when code == _hostErrors['permissionDenied'] =>
+        permissionDeniedError,
       'stale_revision' => staleRevision,
-      'interaction_expired' => requestExpired,
+      final code when code == _hostErrors['interactionExpired'] =>
+        requestExpired,
       'interaction_already_submitted' => staleRevision,
-      'interaction_verification_required' ||
-      'interaction_decision_unavailable' => operationUnavailable,
+      final code
+          when code == 'interaction_verification_required' ||
+              code == _hostErrors['interactionDecisionUnavailable'] =>
+        operationUnavailable,
       'secure_storage_unavailable' => secureStorageUnavailable,
       'network_unknown' => networkUnknown,
       'response_unknown' => responseUnknown,
@@ -158,46 +198,71 @@ extension AppValueText on AppLocalizations {
       'outcome_unconfirmed' => outcomeUnconfirmed,
       'request_in_progress' => requestInProgress,
       'invalid_name' => invalidComputerName,
-      'account_login_required' ||
-      'account_binding_required' => officialAccountRequired,
+      final code
+          when code == _hostErrors['accountLoginRequired'] ||
+              code == 'account_binding_required' =>
+        officialAccountRequired,
       'account_mismatch' || 'device_unavailable' => accountMismatch,
       'account_service_update_required' => accountServiceUpdate,
       'relay_quota_exhausted' => relayUsageExhausted,
       // The agent refused an image; the draft stays for another try.
-      'model-images-unsupported' => modelImagesUnsupported,
-      'attachment-invalid' || 'invalid_attachment_image' => attachmentInvalid,
-      'attachment-changed' || 'attachment-unavailable' => attachmentChanged,
+      final code when code == _hostErrors['modelImagesUnsupported'] =>
+        modelImagesUnsupported,
+      final code
+          when code == _hostErrors['attachmentInvalid'] ||
+              code == _hostErrors['invalidAttachmentImage'] =>
+        attachmentInvalid,
+      final code
+          when code == _hostErrors['attachmentChangedDetail'] ||
+              code == _hostErrors['attachmentUnavailable'] =>
+        attachmentChanged,
       // The computer's limits for attachments. Photos the phone picks are
       // scaled down to fit Claude Code's.
-      'attachment_too_large' => attachmentTooLarge,
-      'attachments_too_large' => attachmentsTooLarge,
-      'claude_images_too_large' => claudeImagesTooLarge,
-      'attachment_storage_full' => attachmentStorageFull,
+      final code when code == _hostErrors['attachmentTooLarge'] =>
+        attachmentTooLarge,
+      final code when code == _hostErrors['attachmentsTooLarge'] =>
+        attachmentsTooLarge,
+      final code when code == _hostErrors['claudeImagesTooLarge'] =>
+        claudeImagesTooLarge,
+      final code when code == _hostErrors['attachmentStorageFull'] =>
+        attachmentStorageFull,
       // DeepSeek Harness refused a goal change, or did not run a slash command.
-      'goal-changed' => goalChanged,
-      'goal-action-unavailable' => goalActionUnavailable,
-      'goal-rounds-exhausted' => goalRoundsExhausted,
-      'goal-token-budget-unavailable' => goalTokenBudgetUnavailable,
+      final code when code == _hostErrors['goalChanged'] => goalChanged,
+      final code when code == _hostErrors['goalActionUnavailable'] =>
+        goalActionUnavailable,
+      final code when code == _hostErrors['goalRoundsExhausted'] =>
+        goalRoundsExhausted,
+      final code when code == _hostErrors['goalTokenBudgetUnavailable'] =>
+        goalTokenBudgetUnavailable,
       'dsh-goal-unavailable' => dshGoalUnavailable,
       'dsh-permissions-unavailable' => dshPermissionsUnavailable,
-      'create-permission-unconfirmed' ||
-      'dsh-create-permission-selection-unsupported' ||
-      'dsh-create-permission-not-applied' ||
-      'invalid-policy' ||
-      'unsupported_policy' ||
-      'unsupported_permission_mode' => createPermissionChanged,
-      'dsh-command-window-only' => dshCommandWindowOnly,
-      'dsh-command-attachments' => dshCommandAttachments,
-      'dsh-command-full-access' => dshCommandFullAccess,
-      'dsh-command-unavailable' => dshCommandUnavailable,
-      'dsh-command-failed' => dshCommandFailed,
+      final code
+          when code == _hostErrors['createPermissionUnconfirmed'] ||
+              code == _hostErrors['dshCreatePermissionSelectionUnsupported'] ||
+              code == _hostErrors['dshCreatePermissionNotApplied'] ||
+              code == _hostErrors['invalidPolicy'] ||
+              code == _hostErrors['unsupportedPolicy'] ||
+              code == _hostErrors['unsupportedPermissionMode'] =>
+        createPermissionChanged,
+      final code when code == _hostErrors['dshCommandWindowOnly'] =>
+        dshCommandWindowOnly,
+      final code when code == _hostErrors['dshCommandAttachments'] =>
+        dshCommandAttachments,
+      final code when code == _hostErrors['dshCommandFullAccess'] =>
+        dshCommandFullAccess,
+      final code when code == _hostErrors['dshCommandUnavailable'] =>
+        dshCommandUnavailable,
+      final code when code == _hostErrors['dshCommandFailed'] =>
+        dshCommandFailed,
       // A DeepSeek Harness AgentKib starts in the background could not take
       // the request, or another DeepSeek Harness has the conversation open.
-      'dsh-start-failed' => dshStartFailed,
-      'dsh-version-unsupported' => dshVersionUnsupported,
-      'dsh-launcher-unavailable' => dshLauncherUnavailable,
-      'dsh-exited' => dshExited,
-      'dsh-session-in-use' => dshSessionInUse,
+      final code when code == _hostErrors['dshStartFailed'] => dshStartFailed,
+      final code when code == _hostErrors['dshVersionUnsupported'] =>
+        dshVersionUnsupported,
+      final code when code == _hostErrors['dshLauncherUnavailable'] =>
+        dshLauncherUnavailable,
+      final code when code == _hostErrors['dshExited'] => dshExited,
+      final code when code == _hostErrors['dshSessionInUse'] => dshSessionInUse,
       _ => hostReasonText(code) ?? requestFailed,
     };
   }

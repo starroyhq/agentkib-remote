@@ -1,6 +1,7 @@
 import 'dart:convert' show jsonEncode;
 import 'dart:math';
 import 'direct_transport.dart';
+import 'generated/remote_protocol.g.dart';
 import 'models.dart';
 import 'task_summary.dart';
 
@@ -225,7 +226,10 @@ ConversationState reduceSessionEvent(
   ConversationState resync(String reason) =>
       state.copyWith(resyncRequired: reason, ready: false);
   if (event.sessionId != state.sessionId) return state;
-  if (event.protocolVersion != 2) return resync('incompatible-protocol');
+  if (event.protocolVersion !=
+      AgentKibRemoteContract.conversationProtocolVersion) {
+    return resync('incompatible-protocol');
+  }
   if (event.seq < 0 || event.seq > 9007199254740991) {
     return resync('invalid-sequence');
   }

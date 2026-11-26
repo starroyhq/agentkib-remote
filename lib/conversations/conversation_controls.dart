@@ -2,15 +2,10 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
-import '../ui/app_theme.dart';
 import '../ui/common.dart';
-import '../ui/form_fields.dart';
-import '../ui/sheets.dart';
-import '../ui/tokens.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
 
@@ -150,22 +145,12 @@ class ConversationControls extends ChangeNotifier {
       c.live?.executionMode == 'claude-managed' && c.live?.status != 'released';
   bool get terminalClaude =>
       c.session.agent == 'claude-code' && c.live?.isTerminalClaude == true;
-  bool get legacyOwnershipVisible =>
-      c.session.agent != 'claude-code' || c.live != null && !terminalClaude;
   bool get terminalHandoverReady =>
       terminalClaude &&
       c.live?.remoteTerminalHandoverAvailable == true &&
       c.canControl &&
       c.host.access?.device?.send == true &&
       c.host.access?.device?.advancedControl == true;
-  bool get manageReady =>
-      legacyOwnershipVisible &&
-      c.canControl &&
-      c.host.access?.experimentalEnabled == true &&
-      c.host.access?.device?.manage == true &&
-      (!has(managed ? 'release' : 'adopt') ||
-          c.capabilities?.allows(managed ? 'release' : 'adopt') == true) &&
-      c.live?.activity != 'compacting';
 
   void _changed() {
     if (_disposed) return;
@@ -405,67 +390,6 @@ class ConversationControls extends ChangeNotifier {
 
   /// Takes over execution from the original client, or releases it back,
   /// after the person confirms the handoff.
-  Future<void> manage(BuildContext context) async {
-    if (!manageReady) return;
-    final release = managed, revision = c.live!.revision;
-    final options = await perform(
-      context,
-      () => c.client.managedOptions(agent: c.session.agent),
-    );
-    if (!context.mounted || !c.valid || options == null) return;
-    if (!options.available) {
-      error = const ApiException('operation_unavailable');
-      _notify();
-      return;
-    }
-    ManagedInspection? state;
-    if (!release && c.session.agent == 'claude-code') {
-      state = await perform(
-        context,
-        () => c.client.managedInspect(c.session.id, agent: c.session.agent),
-      );
-      if (!context.mounted || !c.valid || state == null) return;
-      if (state.sessionId != c.session.id ||
-          state.handoffFingerprint?.isNotEmpty != true) {
-        error = const ApiException('operation_unavailable');
-        _notify();
-        return;
-      }
-    }
-    if (!context.mounted) return;
-    final s = context.strings;
-    final bool confirmed;
-    if (release) {
-      confirmed = await confirmAction(context, s.release, s.releaseHint);
-    } else {
-      confirmed = await confirmTakeover(context);
-    }
-    if (!context.mounted ||
-        !confirmed ||
-        !manageReady ||
-        c.live?.revision != revision ||
-        managed != release) {
-      return;
-    }
-    final result = await perform(
-      context,
-      () => c.run(
-        (ctx) => c.client.managedAction(
-          release ? 'release' : 'adopt',
-          agent: c.session.agent,
-          sessionId: c.session.id,
-          expectedRevision: revision,
-          handoffConfirmed: !release,
-          handoffFingerprint: state?.handoffFingerprint,
-        ),
-      ),
-    );
-    if (context.mounted && c.valid && result != null) {
-      await c.initialize();
-      if (context.mounted) await load();
-    }
-  }
-
   Future<void> handoverTerminal(BuildContext context) async {
     final live = c.live, bootId = c.host.access?.bootId;
     if (live == null || !terminalHandoverReady) return;
@@ -520,71 +444,5 @@ class ConversationControls extends ChangeNotifier {
     ++_epoch;
     c.removeListener(_changed);
     super.dispose();
-  }
-}
-
-/// Asks before taking over execution: what taking over means, and the
-/// handoff the person confirms by ticking it before "Take control" works.
-Future<bool> confirmTakeover(BuildContext context) async =>
-    await showAppSheet<bool>(
-      context,
-      title: context.strings.adopt,
-      builder: (_) => const _TakeoverSheet(),
-    ) ??
-    false;
-
-class _TakeoverSheet extends StatefulWidget {
-  const _TakeoverSheet();
-
-  @override
-  State<_TakeoverSheet> createState() => _TakeoverSheetState();
-}
-
-class _TakeoverSheetState extends State<_TakeoverSheet> {
-  bool _confirmed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
-    return AppSheetPage(
-      actions: [
-        LiquidGlassAction(
-          id: 'takeover-cancel',
-          label: s.cancel,
-          onPressed: () => Navigator.pop(context, false),
-        ),
-        LiquidGlassAction(
-          id: 'takeover-confirm',
-          label: s.adopt,
-          onPressed: _confirmed ? () => Navigator.pop(context, true) : null,
-        ),
-      ],
-      children: [
-        AppSheetHeader(icon: Icons.pan_tool_outlined, title: s.adopt),
-        const SizedBox(height: 14),
-        Text(
-          s.adoptHint,
-          style: AppText.rowTitle.copyWith(
-            fontWeight: FontWeight.w400,
-            color: colors.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-          decoration: BoxDecoration(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(AppRadius.lg),
-          ),
-          child: AppCheckRow(
-            key: const ValueKey('takeover-check'),
-            value: _confirmed,
-            label: s.handoffConfirm,
-            onChanged: (value) => setState(() => _confirmed = value),
-          ),
-        ),
-        const SizedBox(height: 8),
-      ],
-    );
   }
 }

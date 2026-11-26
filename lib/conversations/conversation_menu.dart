@@ -88,8 +88,7 @@ Future<void> showConversationMenu(
             icon: Icons.swap_horiz,
           ),
       ],
-      // On older hosts the project page still checks the session's eligibility.
-      if (controls.session.projectAgent?.lead ?? controls.supported)
+      if (controls.session.projectAgent?.lead == true)
         [
           PopoverMenuItem(
             id: 'menu-project-agent',

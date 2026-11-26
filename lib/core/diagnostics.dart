@@ -14,6 +14,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_repository.dart';
 
+const _hostErrors = AgentKibRemoteContract.remoteErrorCodes;
+
 enum DiagnosticSystem { ios, android, macos, windows, linux, fuchsia, unknown }
 
 enum DiagnosticBuildMode { debug, profile, release }
@@ -42,7 +44,7 @@ enum DiagnosticDisconnectReason {
   readinessTimeout('stream_readiness_timeout'),
   closed('stream_closed'),
   invalidEvent('stream_invalid_event'),
-  unavailable('stream_unavailable'),
+  unavailable.host('streamUnavailable'),
   connectionFailed('stream_connection_failed'),
   authenticationUnavailable('stream_authentication_unavailable'),
   permissionUnavailable('stream_permission_unavailable'),
@@ -52,14 +54,16 @@ enum DiagnosticDisconnectReason {
   taskSummaryScopeChanged('task_summary_scope_changed'),
 
   /// 电脑以 HTTP 429 拒绝了事件流（流名额已满），客户端正在退避重试。
-  streamLimit('stream_limit'),
+  streamLimit.host('streamLimit'),
 
   /// 电脑以 HTTP 429 拒绝了事件流，原因是这台设备每分钟的请求额度用完，
   /// 不是流名额；客户端同样退避重试。
   rateLimited('stream_rate_limited');
 
-  const DiagnosticDisconnectReason(this.code);
-  final String code;
+  const DiagnosticDisconnectReason(this._localCode) : _hostKey = null;
+  const DiagnosticDisconnectReason.host(this._hostKey) : _localCode = null;
+  final String? _localCode, _hostKey;
+  String get code => _localCode ?? _hostErrors[_hostKey]!;
 
   static DiagnosticDisconnectReason? fromWire(Object? reason) =>
       reason is String
@@ -154,11 +158,13 @@ enum DiagnosticErrorCategory {
 enum DiagnosticLifecycleState { resumed, inactive, hidden, paused, detached }
 
 enum DiagnosticHostRatesStatus {
-  budgetPaused('budget_paused'),
-  rateLimited('rate_limited');
+  budgetPaused,
+  rateLimited;
 
-  const DiagnosticHostRatesStatus(this.code);
-  final String code;
+  String get code => switch (this) {
+    budgetPaused => 'budget_paused',
+    rateLimited => _hostErrors['rateLimited']!,
+  };
 }
 
 final class DiagnosticBuildInfo {
@@ -282,18 +288,25 @@ final class DiagnosticCapabilities {
       experimentalEnabled,
       historySearch;
 
+  static final _deviceKeys =
+      AgentKibRemoteContract.remoteCapabilities['device']
+          as Map<String, String>;
+  static final _accessKeys =
+      AgentKibRemoteContract.remoteCapabilities['access']
+          as Map<String, String>;
+
   Map<String, Object> toJson() => {
-    'send': send,
-    'approve': approve,
-    'manage': manage,
-    'files': files,
-    'attachments': attachments,
-    'advancedControl': advancedControl,
-    'organize': organize,
-    'settings': settings,
-    'extendedApproval': extendedApproval,
+    _deviceKeys['send']!: send,
+    _deviceKeys['approve']!: approve,
+    _deviceKeys['manage']!: manage,
+    _deviceKeys['files']!: files,
+    _deviceKeys['attachments']!: attachments,
+    _deviceKeys['advancedControl']!: advancedControl,
+    _deviceKeys['organize']!: organize,
+    _deviceKeys['settings']!: settings,
+    _deviceKeys['extendedApproval']!: extendedApproval,
     'experimentalEnabled': experimentalEnabled,
-    'historySearch': historySearch,
+    _accessKeys['historySearch']!: historySearch,
   };
 }
 
@@ -691,42 +704,42 @@ class AppDiagnostics extends ChangeNotifier {
 
   // Only these codes may be retained. A response's arbitrary error field,
   // exception messages and request IDs are never included in the event.
-  static const _knownErrorCodes = <String, DiagnosticErrorCategory>{
+  static final _knownErrorCodes = <String, DiagnosticErrorCategory>{
     'authentication_required': DiagnosticErrorCategory.authentication,
     'reauthentication_required': DiagnosticErrorCategory.authentication,
     'invalid_callback': DiagnosticErrorCategory.authentication,
-    'access_ended': DiagnosticErrorCategory.authentication,
+    _hostErrors['accessEnded']!: DiagnosticErrorCategory.authentication,
     'stream_authentication_unavailable': DiagnosticErrorCategory.authentication,
-    'permission_denied': DiagnosticErrorCategory.permission,
+    _hostErrors['permissionDenied']!: DiagnosticErrorCategory.permission,
     'stream_permission_unavailable': DiagnosticErrorCategory.permission,
     'request_timeout': DiagnosticErrorCategory.timeout,
     'stream_connect_timeout': DiagnosticErrorCategory.timeout,
     'stream_first_bytes_timeout': DiagnosticErrorCategory.timeout,
     'stream_readiness_timeout': DiagnosticErrorCategory.timeout,
     'stream_idle_timeout': DiagnosticErrorCategory.timeout,
-    'connection_failed': DiagnosticErrorCategory.network,
+    _hostErrors['connectionFailed']!: DiagnosticErrorCategory.network,
     'connection_attempt_failed': DiagnosticErrorCategory.unknown,
     'stream_connection_failed': DiagnosticErrorCategory.network,
     'network_unknown': DiagnosticErrorCategory.network,
     'credential_storage_unavailable': DiagnosticErrorCategory.storage,
-    'pending_storage_unavailable': DiagnosticErrorCategory.storage,
+    _hostErrors['pendingStorageUnavailable']!: DiagnosticErrorCategory.storage,
     'secure_storage_unavailable': DiagnosticErrorCategory.storage,
     'invalid_response': DiagnosticErrorCategory.invalidData,
     'response_unknown': DiagnosticErrorCategory.invalidData,
     'stream_invalid_event': DiagnosticErrorCategory.invalidData,
     'control_not_ready': DiagnosticErrorCategory.protocol,
-    'incompatible_protocol': DiagnosticErrorCategory.protocol,
+    _hostErrors['incompatibleProtocol']!: DiagnosticErrorCategory.protocol,
     'stream_recovery_failed': DiagnosticErrorCategory.protocol,
     'stream_stale_state': DiagnosticErrorCategory.protocol,
     'send_unavailable': DiagnosticErrorCategory.protocol,
-    'stream_unavailable': DiagnosticErrorCategory.protocol,
+    _hostErrors['streamUnavailable']!: DiagnosticErrorCategory.protocol,
     'stream_closed': DiagnosticErrorCategory.protocol,
-    'stream_limit': DiagnosticErrorCategory.protocol,
+    _hostErrors['streamLimit']!: DiagnosticErrorCategory.protocol,
     'request_budget_paused': DiagnosticErrorCategory.rateLimited,
-    'rate_limited': DiagnosticErrorCategory.rateLimited,
+    _hostErrors['rateLimited']!: DiagnosticErrorCategory.rateLimited,
     'stream_rate_limited': DiagnosticErrorCategory.rateLimited,
-    'request_failed': DiagnosticErrorCategory.unknown,
-    'outcome_unknown': DiagnosticErrorCategory.outcomeUnknown,
+    _hostErrors['requestFailed']!: DiagnosticErrorCategory.unknown,
+    _hostErrors['outcomeUnknown']!: DiagnosticErrorCategory.outcomeUnknown,
     'outcome_unconfirmed': DiagnosticErrorCategory.outcomeUnknown,
     'control_outcome_unconfirmed': DiagnosticErrorCategory.outcomeUnknown,
     'cancelled': DiagnosticErrorCategory.cancelled,
@@ -737,8 +750,9 @@ class AppDiagnostics extends ChangeNotifier {
 
   static String? _errorCode(Object error) => switch (error) {
     ApiException(statusCode: 429, :final code)
-        when code != 'stream_rate_limited' && code != 'stream_limit' =>
-      'rate_limited',
+        when code != 'stream_rate_limited' &&
+            code != _hostErrors['streamLimit'] =>
+      _hostErrors['rateLimited']!,
     ApiException(:final code) => code,
     AccountException(:final code) => code,
     TimeoutException(:final message)

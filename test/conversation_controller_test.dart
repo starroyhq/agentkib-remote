@@ -1363,8 +1363,6 @@ class ReviewClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
-    bool? handoffConfirmed,
-    String? handoffFingerprint,
   }) async {
     managedCalls++;
     return managedResult;
