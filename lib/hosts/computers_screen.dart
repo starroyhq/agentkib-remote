@@ -14,7 +14,10 @@ import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/computer_row.dart';
 import '../ui/form_fields.dart';
+import '../ui/group.dart';
+import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
@@ -55,6 +58,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider),
         account = ref.watch(accountProvider),
+        colors = AppColors.of(context),
         s = context.strings;
     final o = context.strings;
     navigateWhenApproved(host);
@@ -90,7 +94,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: RefreshIndicator.adaptive(
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -113,25 +117,17 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
               ),
             if (host.current == null && host.saved.isEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 28, bottom: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.only(top: 12),
+                child: AppGroup(
+                  header: o.onboardingStart,
+                  footer: o.independent,
+                  separatorIndent: SettingsRow.textInset,
                   children: [
-                    Text(
-                      o.onboardingStart,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 16),
                     if (account.profile == null)
-                      ListTile(
+                      SettingsRow(
                         key: const ValueKey('onboarding-login'),
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.account_circle_outlined),
-                        title: Text(o.findComputers),
-                        trailing: const Icon(
-                          Icons.chevron_right,
-                          size: AppIconSize.small,
-                        ),
+                        icon: Icons.account_circle_outlined,
+                        label: o.findComputers,
                         onTap: () async {
                           if (await openAccountAuthentication(context) &&
                               mounted) {
@@ -139,55 +135,42 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                           }
                         },
                       ),
-                    ListTile(
+                    SettingsRow(
                       key: const ValueKey('onboarding-scan'),
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.qr_code_scanner),
-                      title: Text(s.scan),
-                      trailing: const Icon(
-                        Icons.chevron_right,
-                        size: AppIconSize.small,
-                      ),
+                      icon: Icons.qr_code_scanner,
+                      label: s.scan,
                       onTap: host.busy ? null : connectByScan,
                     ),
-                    ListTile(
+                    SettingsRow(
                       key: const ValueKey('onboarding-manual'),
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.link),
-                      title: Text(o.manual),
-                      trailing: const Icon(
-                        Icons.chevron_right,
-                        size: AppIconSize.small,
-                      ),
+                      icon: Icons.link,
+                      label: o.manual,
                       onTap: host.busy ? null : connectByAddress,
-                    ),
-                    Text(
-                      o.independent,
-                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                 ),
               ),
             if (host.current != null) currentComputerSection(host),
-            const SizedBox(height: 24),
             if (account.profile == null &&
-                (host.current != null || host.saved.isNotEmpty))
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.account_circle_outlined),
-                title: Text(s.login),
-                subtitle: Text(s.loginHint),
-                trailing: const Icon(
-                  Icons.chevron_right,
-                  size: AppIconSize.small,
-                ),
-                onTap: () async {
-                  if (await openAccountAuthentication(context) && mounted) {
-                    await connectByScan();
-                  }
-                },
+                (host.current != null || host.saved.isNotEmpty)) ...[
+              const SizedBox(height: AppSpace.section),
+              AppGroup(
+                children: [
+                  SettingsRow(
+                    icon: Icons.account_circle_outlined,
+                    label: s.login,
+                    subtitle: s.loginHint,
+                    onTap: () async {
+                      if (await openAccountAuthentication(context) && mounted) {
+                        await connectByScan();
+                      }
+                    },
+                  ),
+                ],
               ),
-            if (_devices != null && identity.valid)
+            ],
+            if (_devices != null && identity.valid) ...[
+              const SizedBox(height: AppSpace.section),
               FutureBuilder<List<AccountDevice>>(
                 key: ValueKey(_accountGeneration),
                 future: _devices,
@@ -197,55 +180,54 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   }
                   if (snapshot.connectionState != ConnectionState.done ||
                       !snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CircularProgressIndicator.adaptive()),
+                    );
                   }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${s.computers} · ${account.profile?.deviceCount ?? 0}',
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      if (snapshot.data!.isEmpty) ...[
-                        Text(
-                          o.noAccountDevices,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        TextButton.icon(
-                          onPressed: _refresh,
-                          icon: const Icon(Icons.refresh),
-                          label: Text(s.refresh),
+                  final items = account.hasDeviceDirectory
+                      ? account.cachedDevices
+                      : snapshot.data!;
+                  final header =
+                      '${s.computers} · ${account.profile?.deviceCount ?? 0}';
+                  if (items.isEmpty) {
+                    return AppGroup(
+                      header: header,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Text(
+                            o.noAccountDevices,
+                            style: AppText.rowSubtitle.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
                         ),
                       ],
-                      for (final device
-                          in account.hasDeviceDirectory
-                              ? account.cachedDevices
-                              : snapshot.data!)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            Icons.computer,
-                            color: device.online
-                                ? Theme.of(context).colorScheme.onSurface
-                                : Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                          ),
-                          title: Text(
-                            s.accountDeviceName(device),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${device.revoked
-                                ? s.revoked
-                                : device.online
-                                ? s.online
-                                : s.offline} · ${displayTime(context, device.lastSeenAt)}',
-                          ),
+                    );
+                  }
+                  return AppGroup(
+                    header: header,
+                    separatorIndent: ComputerRow.textInset,
+                    children: [
+                      for (final device in items)
+                        ComputerRow(
+                          name: s.accountDeviceName(device),
+                          icon: device.revoked
+                              ? Icons.desktop_access_disabled_outlined
+                              : Icons.laptop_mac_outlined,
+                          tone: !device.revoked && device.online
+                              ? StatusTone.completed
+                              : StatusTone.neutral,
+                          state: device.revoked
+                              ? s.revoked
+                              : device.online
+                              ? s.online
+                              : s.offline,
+                          detail: displayTime(context, device.lastSeenAt),
+                          hint: !device.revoked && !device.online
+                              ? s.offlineComputerHint
+                              : null,
                           onTap:
                               device.revoked ||
                                   device.connectionUri == null ||
@@ -263,7 +245,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                     if (device.renamable)
                                       IconButton(
                                         tooltip: s.rename,
-                                        icon: const Icon(Icons.edit_outlined),
+                                        icon: Icon(
+                                          Icons.edit_outlined,
+                                          size: AppIconSize.small,
+                                          color: colors.textSecondary,
+                                        ),
                                         onPressed:
                                             account.busy || account.uncertain
                                             ? null
@@ -282,7 +268,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                       ),
                                     IconButton(
                                       tooltip: s.revoke,
-                                      icon: const Icon(Icons.link_off),
+                                      icon: Icon(
+                                        Icons.link_off,
+                                        size: AppIconSize.small,
+                                        color: colors.textSecondary,
+                                      ),
                                       onPressed:
                                           account.busy || account.uncertain
                                           ? null
@@ -337,33 +327,30 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   );
                 },
               ),
+            ],
             if (others.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              Text(
-                s.paired,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              const SizedBox(height: AppSpace.section),
+              AppGroup(
+                header: s.paired,
+                separatorIndent: ComputerRow.textInset,
+                children: [
+                  for (final saved in others)
+                    ComputerRow(
+                      name: context.computerName(saved),
+                      tone: StatusTone.neutral,
+                      state: saved.authorized ? s.paired : s.notPaired,
+                      detail: saved.address,
+                      trailing: Icon(
+                        Icons.chevron_right,
+                        size: AppIconSize.small,
+                        color: colors.textTertiary,
+                      ),
+                      onTap: host.busy
+                          ? null
+                          : () => connectTo(saved.address, name: saved.name),
+                    ),
+                ],
               ),
-              const SizedBox(height: 8),
-              for (final saved in others)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.computer_outlined),
-                  title: Text(context.computerName(saved)),
-                  subtitle: Text(
-                    saved.authorized
-                        ? saved.address
-                        : '${s.notPaired} · ${saved.address}',
-                  ),
-                  trailing: const Icon(
-                    Icons.chevron_right,
-                    size: AppIconSize.small,
-                  ),
-                  onTap: host.busy
-                      ? null
-                      : () => connectTo(saved.address, name: saved.name),
-                ),
             ],
           ],
         ),

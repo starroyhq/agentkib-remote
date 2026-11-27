@@ -168,13 +168,13 @@ void main() {
       tester,
       'Computer bbbbbbbb',
       ComputersScreen,
-      ListTile,
+      ComputerRow,
     );
     expect(
       find.descendant(of: legacy, matching: find.byTooltip('Rename')),
       findsNothing,
     );
-    final named = await _row(tester, 'Studio', ComputersScreen, ListTile);
+    final named = await _row(tester, 'Studio', ComputersScreen, ComputerRow);
     await tester.tap(
       find.descendant(of: named, matching: find.byTooltip('Rename')),
     );

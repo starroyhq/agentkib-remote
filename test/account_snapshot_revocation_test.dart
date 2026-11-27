@@ -159,7 +159,7 @@ Future<void> _openRevocation(
   await tester.pumpAndSettle();
   final row = find.ancestor(
     of: target,
-    matching: find.byType(computers ? ListTile : ComputerRow),
+    matching: find.byType(ComputerRow),
   );
   await tester.tap(
     find.descendant(of: row, matching: find.byTooltip('Revoke')),
