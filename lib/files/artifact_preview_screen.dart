@@ -279,7 +279,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       prominent: true,
       icon: Icons.refresh,
       sfSymbol: 'arrow.clockwise',
-      label: s.refresh,
+      label: s.retry,
       onPressed: busy ? null : model.load,
     );
     return switch (code) {

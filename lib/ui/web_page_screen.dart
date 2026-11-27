@@ -187,7 +187,7 @@ class _WebPageScreenState extends State<WebPageScreen> {
                           prominent: true,
                           icon: Icons.refresh,
                           sfSymbol: 'arrow.clockwise',
-                          label: s.refresh,
+                          label: s.retry,
                           onPressed: _reload,
                         ),
                         LiquidGlassButton(

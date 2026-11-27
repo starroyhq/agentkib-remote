@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
@@ -273,27 +274,51 @@ class _ConversationConnectionGateState
                 padding: EdgeInsets.only(bottom: 16),
                 child: CircularProgressIndicator(),
               )
-            else if (authorization)
-              FilledButton(
+            else if (authorization) ...[
+              LiquidGlassButton(
                 key: const ValueKey('conversation-reauthorize'),
+                id: 'conversation-reauthorize',
+                prominent: true,
+                icon: Icons.key_outlined,
+                sfSymbol: 'key',
+                label: s.reauthorizeComputer,
                 onPressed: _chooseComputer,
-                child: Text(s.reauthorizeComputer),
-              )
-            else if (sameIdentity && _address != null)
-              FilledButton(
-                key: const ValueKey('conversation-retry-connection'),
-                onPressed: _attemptConnection,
-                child: Text(s.retryConnection),
               ),
-            TextButton(
-              key: const ValueKey('conversation-connection-back'),
-              onPressed: _back,
-              child: Text(MaterialLocalizations.of(context).backButtonTooltip),
-            ),
-            TextButton(
-              key: const ValueKey('conversation-switch-computer'),
-              onPressed: _chooseComputer,
-              child: Text(s.switchComputer),
+              const SizedBox(height: 12),
+            ] else if (sameIdentity && _address != null) ...[
+              LiquidGlassButton(
+                key: const ValueKey('conversation-retry-connection'),
+                id: 'conversation-retry-connection',
+                prominent: true,
+                icon: Icons.refresh,
+                sfSymbol: 'arrow.clockwise',
+                label: s.retryConnection,
+                onPressed: _attemptConnection,
+              ),
+              const SizedBox(height: 12),
+            ],
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                LiquidGlassButton(
+                  key: const ValueKey('conversation-connection-back'),
+                  id: 'conversation-connection-back',
+                  icon: Icons.arrow_back,
+                  sfSymbol: 'arrow.left',
+                  label: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: _back,
+                ),
+                LiquidGlassButton(
+                  key: const ValueKey('conversation-switch-computer'),
+                  id: 'conversation-switch-computer',
+                  icon: Icons.computer,
+                  sfSymbol: 'desktopcomputer',
+                  label: s.switchComputer,
+                  onPressed: _chooseComputer,
+                ),
+              ],
             ),
           ],
         ),

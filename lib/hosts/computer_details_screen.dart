@@ -1,7 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../account/computer_names.dart';
@@ -40,18 +39,7 @@ class ComputerDetailsScreen extends ConsumerWidget {
             AppPageHeader(
               title: s.computerDetails,
               detail: current == null ? null : context.computerName(current),
-              actions: (_) => [
-                if (current != null)
-                  LiquidGlassAction(
-                    id: 'computer-refresh',
-                    label: s.refresh,
-                    icon: Icons.refresh,
-                    sfSymbol: 'arrow.clockwise',
-                    onPressed: host.busy || host.client == null
-                        ? null
-                        : () => perform(context, host.refresh),
-                  ),
-              ],
+              actions: (_) => const [],
             ),
             if (host.busy) const LinearProgressIndicator(minHeight: 2),
             Expanded(
@@ -109,7 +97,8 @@ class _Details extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
       child: Text(text, style: note),
     );
-    return ListView(
+    final list = ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
         AppSpace.gutter,
         8,
@@ -330,6 +319,11 @@ class _Details extends StatelessWidget {
           footnote(s.endAccessHint),
         ],
       ],
+    );
+    if (host.client == null) return list;
+    return RefreshIndicator.adaptive(
+      onRefresh: () => perform(context, host.refresh),
+      child: list,
     );
   }
 }

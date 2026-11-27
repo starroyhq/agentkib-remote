@@ -96,7 +96,7 @@ class RelayUsagePanel extends StatelessWidget {
                           : () => account.refreshRelayUsage().catchError(
                               (Object _) => null,
                             ),
-                      child: Text(s.refresh),
+                      child: Text(s.retry),
                     ),
                   ),
               ],

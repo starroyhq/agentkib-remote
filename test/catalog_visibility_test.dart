@@ -283,7 +283,7 @@ void main() {
       ),
     ]);
     expect(find.text(onboarding.noSessionsTitle), findsOneWidget);
-    expect(find.byKey(const ValueKey('catalog-empty-refresh')), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-empty-refresh')), findsNothing);
     expect(find.byKey(const ValueKey('catalog-clear-empty')), findsNothing);
     expect(find.text('Internal workspace'), findsNothing);
     // Internal agents never become filter choices.

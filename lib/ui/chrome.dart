@@ -253,11 +253,12 @@ class AppPageHeader extends StatelessWidget {
               );
             },
           );
+    final canPop = Navigator.canPop(context);
     if (mergeIntoRail) {
       final backLabel = MaterialLocalizations.of(context).backButtonTooltip;
       return DuoRailContribution(
         entry: DuoRailEntry(
-          backAction: rail.showBack
+          backAction: rail.showBack && canPop
               ? LiquidGlassAction(
                   id: 'page-back',
                   label: backLabel,
@@ -304,14 +305,17 @@ class AppPageHeader extends StatelessWidget {
             LiquidGlassButtonGroup(actions: [sidebar]),
             const SizedBox(width: 8),
           ],
-          LiquidGlassButton(
-            id: 'page-back',
-            semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
-            sfSymbol: 'chevron.left',
-            icon: Icons.arrow_back_ios_new,
-            onPressed: () => Navigator.maybePop(context),
-          ),
-          const SizedBox(width: 8),
+          if (canPop) ...[
+            LiquidGlassButton(
+              id: 'page-back',
+              semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
+              sfSymbol: 'chevron.left',
+              icon: Icons.arrow_back_ios_new,
+              onPressed: () => Navigator.maybePop(context),
+            ),
+            const SizedBox(width: 8),
+          ] else if (sidebar == null)
+            const SizedBox(width: 56),
           Expanded(child: titleWidget),
           if (dotWidget != null) ...[
             const SizedBox(width: 6),
