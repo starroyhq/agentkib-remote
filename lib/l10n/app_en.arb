@@ -11,10 +11,10 @@
   "accepted": "Accepted by computer",
   "pendingRequests": "Operations awaiting verification",
   "pendingHint": "Check receipts before sending another operation. Do not repeat an operation whose outcome is unknown",
-  "unsupported": "This host does not support this operation",
+  "unsupported": "This computer does not support this operation",
   "handoffHint": "Confirm that the desktop conversation is ready to transfer control. Other clients must stop sending new turns",
   "uploading": "Uploading…",
-  "truncated": "Content was truncated by the host",
+  "truncated": "Content was truncated by the computer",
   "customAnswer": "Custom answer",
   "contextUsage": "Context usage",
   "jumpLatest": "Latest message",
@@ -503,7 +503,7 @@
   "effort": "Reasoning effort",
   "createPermissionChanged": "The selected permission could not be applied. Choose it again before starting.",
   "permission": "Permissions",
-  "inherit": "Use host default",
+  "inherit": "Use computer default",
   "pause": "Pause",
   "resume": "Resume",
   "start": "Start",
@@ -714,16 +714,16 @@
   "inspect": "Inspect state",
   "reconcileManaged": "Verify execution state",
   "managedConfirmed": "Execution state verified",
-  "managedUnconfirmed": "The host cannot confirm the previous execution yet. Do not resend it",
-  "advancedDiagnostics": "Host capabilities",
+  "managedUnconfirmed": "The computer cannot confirm the previous execution yet. Do not resend it",
+  "advancedDiagnostics": "Computer capabilities",
   "unavailableFeatures": "Unavailable operations",
   "staleDraft": "The conversation changed. Reload this form before submitting",
   "reloadDraft": "Reload form",
   "settingsWhileRunning": "Settings can be changed when the conversation is idle",
   "settingsWhileRunningModel": "The model and reasoning effort can be changed when the conversation is idle",
-  "settingsPending": "The host has accepted the settings; application is pending",
+  "settingsPending": "The computer has accepted the settings; application is pending",
   "settingsUnknown": "The applied settings are not confirmed. Refresh to verify",
-  "restoreDefaults": "Restore host defaults",
+  "restoreDefaults": "Restore computer defaults",
   "mode": "Collaboration mode",
   "policy": "Execution policy",
   "serviceTier": "Service tier",
@@ -2086,7 +2086,7 @@
   "questionWaiting": "Question waiting",
   "terminalOccupied": "In terminal",
   "endTerminalAndTakeOver": "End terminal and take over",
-  "terminalOccupiedHandoverHint": "Occupied by a terminal session. Take over to continue here.",
+  "terminalOccupiedHandoverHint": "Take over to continue here.",
   "terminalHandoverNoPermission": "This device does not have permission to take over sessions.",
   "terminalHandoverNotEligible": "This session is not eligible for remote takeover.",
   "terminalHandoverUnavailableNow": "Takeover is currently unavailable.",
@@ -2098,7 +2098,160 @@
       }
     }
   },
-  "uncertainSendChecking": "Checking the result automatically. It will not be sent again automatically; your draft stays selectable below.",
-  "uncertainSendUnresolved": "Could not confirm delivery. It will not be sent again automatically; check the messages above or copy your draft below.",
-  "unlockInputAfterCheck": "Checked, unlock input"
+  "uncertainSendChecking": "Checking delivery automatically. It will not be sent again automatically.",
+  "uncertainSendUnresolved": "Could not confirm delivery. It will not be sent again automatically.",
+  "unlockInputAfterCheck": "Checked, unlock input",
+  "compactionBoundaryLabel": "Context compacted",
+  "compactionTriggerAuto": "auto",
+  "compactionTriggerManual": "manual",
+  "compactionBoundaryWithTrigger": "{label} ({trigger})",
+  "@compactionBoundaryWithTrigger": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "trigger": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportsBatchTitle": "{count} Worker reports",
+  "@workerReportsBatchTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workerReportNeedsActionCount": "{count} need action",
+  "@workerReportNeedsActionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workerReportCompletedCount": "{count} completed",
+  "@workerReportCompletedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workerReportFailedCount": "{count} failed",
+  "@workerReportFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workerReportOpenSession": "Open",
+  "workerReportHandleNow": "Handle",
+  "workerReportExpandReply": "Show full reply",
+  "workerReportCollapseReply": "Show less",
+  "workerReportShowMoreBatch": "Show {count} more reports",
+  "@workerReportShowMoreBatch": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workerReportHideMoreBatch": "Show fewer reports",
+  "workerReportOmittedDetails": "Some details were omitted. Open a Worker to view its full conversation.",
+  "workerReportReplyTruncated": "Reply truncated",
+  "workerReportBadgeEnded": "Ended",
+  "workerReportBadgeCancelled": "Cancelled",
+  "workerReportBadgeNeedsApproval": "Needs approval",
+  "workerReportBadgeApprovalDelegable": "Approval · delegable",
+  "workerReportBadgeNeedsAnswer": "Needs answer",
+  "workerReportBadgeQuestionDelegable": "Question · delegable",
+  "workerReportDelegableHint": "Project Agent or you can decide.",
+  "workerReportBadgeStalled": "May be stalled",
+  "workerReportStalledDetail": "No progress observed for {duration}.",
+  "@workerReportStalledDetail": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportBadgeLongCommand": "Long command",
+  "workerReportLongCommandDetail": "A command has been running for at least {duration}.",
+  "@workerReportLongCommandDetail": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportBadgeRestartUserOnly": "Manual restart needed",
+  "workerReportRestartUserOnlyDetail": "Requires your action to reconnect or restart this session.",
+  "workerReportBadgeRestartRateLimit": "Restart limit reached",
+  "workerReportRestartRateLimitDetail": "Reached the restart limit in the past hour. Manual action needed.",
+  "workerReportRetryAfter": "Retry after {time}",
+  "@workerReportRetryAfter": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportBadgeRestartAccepted": "Restart accepted",
+  "workerReportRestartAcceptedDetail": "Restart accepted. Check the Worker before sending new work.",
+  "workerReportBadgeRestartRefused": "Restart refused",
+  "workerReportRestartRefusedDetail": "Restart request was refused.",
+  "workerReportBadgeRestartUnknown": "Restart unconfirmed",
+  "workerReportRestartUnknownDetail": "Could not confirm whether restart succeeded. Verify before retrying.",
+  "workerReportBadgeControlUnconfirmed": "Control unconfirmed",
+  "workerReportControlUnconfirmedDetail": "Has an unconfirmed control outcome. Verify this session first.",
+  "workerReportBadgeOfflineUser": "Offline · action needed",
+  "workerReportOfflineDetail": "Offline for {duration}.",
+  "@workerReportOfflineDetail": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportOfflineUserHint": "Reconnect or restore access to continue.",
+  "workerReportBadgeRecovered": "Reconnected",
+  "workerReportRecoveredDetail": "Connection recovered.",
+  "workerReportBadgeUsageLimit": "Usage limit",
+  "workerReportUsageLimitAutoContinue": "Will continue automatically at {time}.",
+  "@workerReportUsageLimitAutoContinue": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportUsageLimitReset": "Resets at {time}.",
+  "@workerReportUsageLimitReset": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "workerReportUsageLimitNeedsUser": "Reset time is unknown. Manual action needed.",
+  "workerReportUsageLimitUnscheduled": "No automatic continuation time is currently available.",
+  "workerReportBadgeInterruptedContinued": "Resumed",
+  "workerReportBadgeInterruptedStopped": "Interrupted",
+  "workerReportBadgeInterruptedUnknown": "Resume unconfirmed",
+  "workerReportInterruptedByQuit": "Interrupted when AgentKib quit.",
+  "workerReportInterruptedByUpgrade": "Interrupted by an AgentKib upgrade.",
+  "workerReportInterruptedContinuedSuffix": "Continuation started in the same session.",
+  "workerReportInterruptedNotContinuedSuffix": "Did not continue automatically.",
+  "workerReportInterruptedUnknownSuffix": "Could not confirm whether a continuation started.",
+  "workerReportBadgeDeferredSent": "Queued message sent",
+  "workerReportDeferredSentDetail": "Waiting message was delivered.",
+  "workerReportDeferredInterveningDetail": "Waiting message was delivered after other external turns ran.",
+  "workerReportBadgeDeferredRefused": "Queued message refused",
+  "workerReportDeferredRefusedDetail": "Waiting message could not be delivered.",
+  "workerReportBadgeUserIntervention": "Direct user action",
+  "workerReportUserInterventionSend": "You sent a message directly to this Worker.",
+  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly."
 }

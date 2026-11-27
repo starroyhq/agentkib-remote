@@ -214,7 +214,7 @@ void main() {
     );
     expect(find.text('Read only'), findsOneWidget);
     expect(
-      find.text('This host does not support this operation'),
+      find.text('This computer does not support this operation'),
       findsNothing,
     );
   });

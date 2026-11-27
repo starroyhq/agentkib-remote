@@ -9,6 +9,7 @@ import '../account/computer_names.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/compaction_boundary.dart';
 import '../ui/duo_layout.dart';
 import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
@@ -749,7 +750,9 @@ class _SubagentSheetState extends State<_SubagentSheet> {
               Padding(
                 key: ValueKey('subagent-item:${item.id}'),
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: item.tool != null
+                child: item.isCompactionBoundary
+                    ? CompactionBoundaryDivider(item: item)
+                    : item.tool != null
                     ? ToolDetailRow(item: item)
                     : item.toolName != null || item.kind.contains('tool')
                     ? Column(

@@ -327,7 +327,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.verifying => (
         StatusTone.verify,
         s.statusVerify,
-        s.draftKept,
+        null,
         null,
         null,
       ),

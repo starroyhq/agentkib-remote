@@ -270,7 +270,7 @@ void main() {
       verifyNever(() => controller.run(any()));
       expect(
         find.text(
-          'The host cannot confirm the previous execution yet. Do not resend it',
+          'The computer cannot confirm the previous execution yet. Do not resend it',
         ),
         findsOneWidget,
       );
@@ -1360,7 +1360,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Parent folder'), findsOneWidget);
     expect(
-      find.text('This host does not support this operation'),
+      find.text('This computer does not support this operation'),
       findsNothing,
     );
     await tester.tap(find.text('icon.psd'));
