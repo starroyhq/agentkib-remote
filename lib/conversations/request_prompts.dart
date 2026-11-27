@@ -243,10 +243,21 @@ class QuestionPrompt extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     final state = questionCardState(controller, question);
-    final terminalOccupied =
-        isTerminalClaudeSession(controller) &&
-        state == RequestCardState.readOnly;
-    final handover = terminalOccupied
+    // Terminal ownership and answerability are independent states (desktop #427):
+    // if the host later marks a terminal question answerable, the card works
+    // interactively without changing its layout or gating.
+    final terminalOwned = isTerminalClaudeSession(controller);
+    final answerable = questionContentUsable(question);
+    final observed = isObservedTerminalQuestion(controller.live, question);
+    final viewable =
+        answerable ||
+        ((terminalOwned || state == RequestCardState.readOnly) && observed);
+    final canAnswerNow =
+        state == RequestCardState.pending &&
+        controller.questionCurrent(question) &&
+        answerable;
+    final showTerminalHandover = terminalOwned && !canAnswerNow;
+    final handover = showTerminalHandover
         ? terminalHandoverAvailability(controller, s)
         : null;
     final footer = handover == null
@@ -261,17 +272,6 @@ class QuestionPrompt extends StatelessWidget {
                   )
                 : null,
           );
-    if (isObservedTerminalQuestion(controller.live, question) &&
-        state == RequestCardState.readOnly) {
-      return HistoryQuestionCard.fromRequest(
-        question,
-        key: ValueKey(
-          'observed-question:${question.requestId}:${question.turnId}',
-        ),
-        statusLabel: terminalOccupied ? s.terminalOccupied : null,
-        footer: footer,
-      );
-    }
     final interaction = controller.questionInteraction(question);
     final decision = controller.questionDecision(question);
     Future<void> showDetails() async {
@@ -295,18 +295,18 @@ class QuestionPrompt extends StatelessWidget {
       agent: controller.session.agent,
       title: title,
       subtitle: subtitle,
-      statusLabel: terminalOccupied ? s.terminalOccupied : null,
+      statusLabel: terminalOwned ? s.terminalOccupied : null,
       state: state,
-      enabled:
-          state == RequestCardState.pending &&
-          controller.questionCurrent(question),
-      supported: !terminalOccupied && questionContentUsable(question),
+      enabled: canAnswerNow,
+      supported: answerable,
+      viewable: viewable,
+      terminalOwned: terminalOwned,
       explanation: interactionSummary(interaction),
       risk: interactionRiskTag(context, interaction),
       onSubmit: (answers) => onAnswer(answers, decision),
-      onCustomAnswer: showDetails,
+      onCustomAnswer: canAnswerNow ? showDetails : null,
       onDetails:
-          !terminalOccupied &&
+          !terminalOwned &&
               (state == RequestCardState.readOnly ||
                   state == RequestCardState.expired)
           ? showDetails

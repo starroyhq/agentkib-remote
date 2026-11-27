@@ -2263,5 +2263,13 @@
   "workerReportDeferredRefusedDetail": "Waiting message could not be delivered.",
   "workerReportBadgeUserIntervention": "You intervened directly",
   "workerReportUserInterventionSend": "You sent a message directly to this Worker.",
-  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly."
+  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly.",
+  "questionPrev": "Back",
+  "@questionPrev": {
+    "description": "Moves to the previous question in a multi-question card."
+  },
+  "questionNext": "Next",
+  "@questionNext": {
+    "description": "Moves to the next question in a multi-question card."
+  }
 }

@@ -1091,5 +1091,7 @@
   "workerReportDeferredRefusedDetail": "待機中のメッセージを送信できませんでした。",
   "workerReportBadgeUserIntervention": "直接操作しました",
   "workerReportUserInterventionSend": "この Worker に直接メッセージを送信しました。",
-  "workerReportUserInterventionStop": "この Worker のターンを直接停止しました。"
+  "workerReportUserInterventionStop": "この Worker のターンを直接停止しました。",
+  "questionPrev": "戻る",
+  "questionNext": "次へ"
 }
