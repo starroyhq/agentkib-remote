@@ -455,7 +455,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('In terminal'), findsOneWidget);
-        expect(find.text('Take over to continue here.'), findsOneWidget);
+        expect(find.text('Take over to continue here.'), findsNothing);
         expect(find.textContaining('Occupied by a terminal'), findsNothing);
 
         final receiptFlight = Completer<ControlReceipt>();

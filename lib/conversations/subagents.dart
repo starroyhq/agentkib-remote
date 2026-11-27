@@ -666,12 +666,13 @@ class _SubagentSheetState extends State<_SubagentSheet> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        Text(
-                          selected == null ? s.subagentsReadOnly : subtitle,
-                          style: AppText.rowSubtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        if (selected != null)
+                          Text(
+                            subtitle,
+                            style: AppText.rowSubtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                       ],
                     ),
                   ),

@@ -105,28 +105,17 @@ class ContextUsageWatch {
       : 'unavailable';
 
   /// The short form, such as "Context 42%", or null when there is nothing
-  /// to show.
+  /// to show. Shows the latest known percentage without recency prose (U68).
   String? summary(AppLocalizations s, ConversationController controller) {
     final value = status(controller);
-    return value == 'unavailable' || value == 'compacting'
-        ? null
-        : value == 'ready'
-        ? s.contextPercent(percent!.round())
-        : contextReport(s, value);
+    if (value == 'unavailable' || value == 'compacting') return null;
+    if (percent != null) return s.contextPercent(percent!.round());
+    return null;
   }
 }
 
-String contextReport(AppLocalizations s, String key) => switch (key) {
-  'ready' => s.contextReportReady,
-  'stale' => s.contextReportStale,
-  'pending' => s.contextReportPending,
-  'compacting' => s.contextReportCompacting,
-  'offline' => s.contextReportOffline,
-  'tokens' => s.contextReportTokens,
-  _ => s.contextReportUnavailable,
-};
-
-/// The context usage report, kept current while it is open.
+/// The context usage report, kept current while it is open. Shows only values
+/// (or compacting state) without recency/freshness explanations (U68).
 Future<void> showContextUsage(
   BuildContext context,
   ConversationController controller,
@@ -145,38 +134,22 @@ Future<void> showContextUsage(
       usage.observe(controller);
       final authorized = ContextUsageWatch.authorized(controller);
       final percent = usage.percent;
+      final state = usage.status(controller);
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            contextReport(s, usage.status(controller)),
-            textAlign: TextAlign.center,
-          ),
-          if (!controller.connected && authorized)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                contextReport(s, 'offline'),
-                textAlign: TextAlign.center,
-              ),
-            ),
+          if (state == 'compacting')
+            Text(s.compacting, textAlign: TextAlign.center),
           if (authorized && percent != null) ...[
-            const SizedBox(height: 16),
-            Text(contextReport(s, 'tokens'), textAlign: TextAlign.center),
+            if (state == 'compacting') const SizedBox(height: 12),
             Text(
               '${usage.usage!.usedTokens} / ${usage.usage!.contextWindow} (${percent.round()}%)',
+              textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             LinearProgressIndicator(value: percent / 100),
-          ],
-          if (authorized && usage.usage?.reason != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: SelectableText(
-                usage.usage!.reason!,
-                textAlign: TextAlign.center,
-              ),
-            ),
+          ] else if (state != 'compacting')
+            const Text('—', textAlign: TextAlign.center),
         ],
       );
     },

@@ -203,43 +203,33 @@ class SlashCommandMenu extends StatelessWidget {
           : options,
       query,
     );
-    // 目录已知却无匹配时什么都不显示；目录未知时用空态提示填补。
-    if (matches.isEmpty && catalogKnown) return const SizedBox.shrink();
-    final s = context.strings, colors = AppColors.of(context);
+    // 无匹配时不展示空态说明（U68）。
+    if (matches.isEmpty) return const SizedBox.shrink();
     return LiquidGlassSurface(
       radius: AppRadius.xl,
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Semantics(
         container: true,
         label: label,
-        child: matches.isEmpty
-            ? Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Text(
-                  s.slashMenuEmpty,
-                  key: const ValueKey('slash-command-empty'),
-                  style: AppText.meta.copyWith(color: colors.textSecondary),
-                ),
-              )
-            : ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: ListView(
-                    shrinkWrap: true,
-                    padding: EdgeInsets.zero,
-                    children: [
-                      for (final option in matches)
-                        _SlashCommandRow(
-                          option,
-                          option.name == 'plan' && onPlan != null
-                              ? (_) => onPlan!()
-                              : onChoose,
-                        ),
-                    ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 240),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListView(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              children: [
+                for (final option in matches)
+                  _SlashCommandRow(
+                    option,
+                    option.name == 'plan' && onPlan != null
+                        ? (_) => onPlan!()
+                        : onChoose,
                   ),
-                ),
-              ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

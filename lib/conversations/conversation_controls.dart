@@ -21,48 +21,22 @@ bool isTerminalHandoverReady(ConversationController c) =>
     c.host.access?.device?.send == true &&
     c.host.access?.device?.advancedControl == true;
 
-/// Availability and single objective reason for terminal takeover on [c].
+/// Availability of terminal takeover on [c]. Disabled state is shown by
+/// dimming the button without extra explanatory prose (U16 / U68).
 class TerminalHandoverAvailability {
   const TerminalHandoverAvailability({
     required this.canHandover,
-    required this.reason,
+    this.reason,
   });
 
   final bool canHandover;
-  final String reason;
+  final String? reason;
 }
 
 TerminalHandoverAvailability terminalHandoverAvailability(
   ConversationController c,
   AppLocalizations s,
-) {
-  if (isTerminalHandoverReady(c)) {
-    return TerminalHandoverAvailability(
-      canHandover: true,
-      reason: s.terminalOccupiedHandoverHint,
-    );
-  }
-  final device = c.host.access?.device;
-  if (!c.client.supportsControl ||
-      c.host.access?.experimentalEnabled != true ||
-      device?.send != true ||
-      device?.advancedControl != true) {
-    return TerminalHandoverAvailability(
-      canHandover: false,
-      reason: s.terminalHandoverNoPermission,
-    );
-  }
-  if (c.live?.remoteTerminalHandoverAvailable != true) {
-    return TerminalHandoverAvailability(
-      canHandover: false,
-      reason: s.terminalHandoverNotEligible,
-    );
-  }
-  return TerminalHandoverAvailability(
-    canHandover: false,
-    reason: s.terminalHandoverUnavailableNow,
-  );
-}
+) => TerminalHandoverAvailability(canHandover: isTerminalHandoverReady(c));
 
 /// Shared destructive confirmation + handover-terminal dispatch used by both
 /// conversation menus and terminal-occupied approval/question cards.
