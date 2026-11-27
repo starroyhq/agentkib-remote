@@ -119,8 +119,11 @@ void main() {
     expect(client.uploads, ['large.jpg', 'small.png']);
     expect(calls.single.method, 'pickMultiImage');
     expect(calls.single.arguments, containsPair('limit', 10));
-    expect(find.textContaining('Photo · Compressed · '), findsOneWidget);
-    expect(find.textContaining('Photo · '), findsNWidgets(2));
+    expect(
+      find.byKey(const ValueKey('attachment-preview-image')),
+      findsNWidgets(2),
+    );
+    expect(find.byKey(const ValueKey('composer-attachment-strip')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

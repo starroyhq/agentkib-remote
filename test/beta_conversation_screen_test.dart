@@ -750,7 +750,10 @@ void main() {
           'Review the attached text',
         );
         await tester.pumpAndSettle();
-        expect(find.text('review.txt'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('composer-attachment-card:attachment-a')),
+          findsOneWidget,
+        );
         if (operation == 'steer') {
           // While the agent runs, a tap inserts into the turn by default.
           await tester.tap(find.byKey(const ValueKey('composer-send')));
@@ -772,7 +775,10 @@ void main() {
         expect(parameters['historyReferences'], [reference.json]);
         expect(parameters['turnId'], operation == 'steer' ? 'turn-a' : isNull);
         expect(_composer(tester).controller!.text, isEmpty);
-        expect(find.text('review.txt'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('composer-attachment-card:attachment-a')),
+          findsNothing,
+        );
         expect(client.sends, 0);
         await tester.pumpWidget(const SizedBox.shrink());
       },

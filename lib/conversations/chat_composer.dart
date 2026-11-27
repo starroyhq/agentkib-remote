@@ -1,29 +1,67 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
-import '../files/files_screen.dart' show formatBytes;
 import '../ui/app_theme.dart';
 import '../ui/editor_popup.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
+import 'composer_attachments.dart';
 
 /// One item waiting to go with the next message: an uploaded file, a
-/// history reference or a workspace resource.
+/// history reference, a workspace resource, or an in-flight / failed upload.
 class ComposerAttachment {
   const ComposerAttachment({
     required this.label,
     required this.icon,
+    this.keyId,
+    this.mime,
     this.detail,
+    this.previewBytes,
+    this.contentPreview,
+    this.uploading = false,
+    this.progress,
+    this.failed = false,
+    this.onRetry,
     this.onRemove,
+    this.removeKey,
+    this.iconKind,
   });
   final String label;
   final IconData icon;
+  final String? keyId;
+  final String? mime;
   final String? detail;
+  final Uint8List? previewBytes;
+  final AttachmentContentPreview? contentPreview;
+  final bool uploading;
+  final double? progress;
+  final bool failed;
+  final VoidCallback? onRetry;
   final VoidCallback? onRemove;
+  final Key? removeKey;
+  final AttachmentIconKind? iconKind;
+
+  ComposerAttachmentItem toItem() => ComposerAttachmentItem(
+    label: label,
+    icon: icon,
+    keyId: keyId,
+    mime: mime,
+    detail: detail,
+    previewBytes: previewBytes,
+    contentPreview: contentPreview,
+    uploading: uploading,
+    progress: progress,
+    failed: failed,
+    onRetry: onRetry,
+    onRemove: onRemove,
+    removeKey: removeKey,
+    iconKind: iconKind,
+  );
 }
 
 /// The floating composer rests as one line, expanding while editing or holding
@@ -210,16 +248,8 @@ class _ChatComposerState extends State<ChatComposer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (composer.attachments.isNotEmpty)
-            SizedBox(
-              height: 64,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-                itemCount: composer.attachments.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) =>
-                    _AttachmentCard(composer.attachments[index]),
-              ),
+            ComposerAttachmentStrip(
+              items: [for (final item in composer.attachments) item.toItem()],
             ),
           // Keep the field in the same tree position across both layouts so
           // focus, selection and an IME composing range survive expansion.
@@ -557,95 +587,23 @@ class _PlanCapsule extends StatelessWidget {
   }
 }
 
-class _AttachmentCard extends StatelessWidget {
-  const _AttachmentCard(this.item);
-  final ComposerAttachment item;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 220),
-      decoration: BoxDecoration(
-        color: colors.surface2,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      padding: const EdgeInsets.only(left: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-            ),
-            child: Icon(
-              item.icon,
-              size: AppIconSize.small,
-              color: colors.textSecondary,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.rowTitle.copyWith(
-                    fontSize: 15,
-                    color: colors.textPrimary,
-                  ),
-                ),
-                if (item.detail != null)
-                  Text(
-                    item.detail!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.meta.copyWith(color: colors.textSecondary),
-                  ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: '${s.remove} ${item.label}',
-            onPressed: item.onRemove,
-            icon: Icon(
-              Icons.close,
-              size: AppIconSize.tiny,
-              color: colors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The card of an uploaded file: a photo or the file's size. A photo the
-/// phone scaled down before sending ([compressed]) says so.
+/// The card of an uploaded file for [ComposerAttachmentStrip].
 ComposerAttachment uploadedAttachment(
   AppLocalizations s,
   UploadedAttachment item, {
   VoidCallback? onRemove,
   bool compressed = false,
+  Uint8List? previewBytes,
+  AttachmentContentPreview? contentPreview,
 }) {
   final image = item.mime.startsWith('image/');
   return ComposerAttachment(
+    keyId: item.id,
     label: item.name,
+    mime: item.mime,
     icon: image ? Icons.image_outlined : Icons.insert_drive_file_outlined,
-    detail: image
-        ? [
-            s.photo,
-            if (compressed) s.photoCompressed,
-            formatBytes(item.size),
-          ].join(' · ')
-        : formatBytes(item.size),
+    previewBytes: previewBytes,
+    contentPreview: contentPreview,
     onRemove: onRemove,
   );
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
@@ -34,6 +35,7 @@ import '../ui/turn_cards.dart';
 import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
 import 'chat_composer.dart';
+import 'composer_attachments.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'delegation.dart';
@@ -965,12 +967,56 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         );
         if (!mounted || !controller.valid || result == null) return;
         for (final file in result.files) {
-          if (file.readStream != null) {
+          final mime = attachmentMime(file.name);
+          final path = file.path;
+          final bytes = file.bytes;
+          Uint8List? imageBytes;
+          AttachmentContentPreview? contentPreview;
+          if (path != null) {
+            if (mime.startsWith('image/') && file.size <= 12 * 1024 * 1024) {
+              try {
+                imageBytes = await File(path).readAsBytes();
+              } catch (_) {}
+            } else {
+              contentPreview = await loadAttachmentContentPreviewFromPath(
+                path,
+                name: file.name,
+                mime: mime,
+              );
+            }
+            if (!mounted || !controller.valid) return;
+            await controller.startUpload(
+              file.name,
+              mime,
+              () => File(path).openRead(),
+              file.size,
+              previewBytes: imageBytes,
+              contentPreview: contentPreview,
+            );
+          } else if (bytes != null) {
+            if (mime.startsWith('image/')) {
+              imageBytes = bytes;
+            } else {
+              contentPreview = buildAttachmentContentPreviewFromBytes(
+                bytes,
+                name: file.name,
+                mime: mime,
+              );
+            }
+            await controller.startUpload(
+              file.name,
+              mime,
+              () => Stream<List<int>>.value(bytes),
+              file.size,
+              previewBytes: imageBytes,
+              contentPreview: contentPreview,
+            );
+          } else if (file.readStream != null) {
             await perform(
               context,
               () => controller.upload(
                 file.name,
-                attachmentMime(file.name),
+                mime,
                 file.readStream!,
                 file.size,
               ),
@@ -984,22 +1030,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           () => pickPhotos(ImagePicker(), camera: choice == 'camera'),
         );
         if (!mounted || !controller.valid || photos == null) return;
-        // One upload runs at a time; the first that fails stops the rest.
+        // One upload runs at a time; failed photos remain on the strip to retry.
         for (final photo in photos) {
           final compressed = await photoWasCompressed(photo);
           final length = await photo.length();
+          Uint8List? previewBytes;
+          try {
+            previewBytes = await photo.readAsBytes();
+          } catch (_) {}
           if (!mounted || !controller.valid) return;
-          final uploaded = await perform(context, () async {
-            await controller.upload(
-              photo.name,
-              photo.mimeType ?? attachmentMime(photo.name),
-              photo.openRead(),
-              length,
-              compressed: compressed,
-            );
-            return true;
-          });
-          if (uploaded != true) return;
+          final uploaded = await controller.startUpload(
+            photo.name,
+            photo.mimeType ?? attachmentMime(photo.name),
+            () => photo.openRead(),
+            length,
+            compressed: compressed,
+            previewBytes: previewBytes,
+          );
+          if (!uploaded) return;
         }
       case 'resources':
         await _resources();
@@ -1291,7 +1339,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     double composerBottom, {
     required bool readOnly,
   }) {
-    final s = context.strings;
     _scheduleFooterMeasure();
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1347,27 +1394,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           key: _footerControlsKey,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (controller.uploadProgress != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: LinearProgressIndicator(
-                                        value: controller.uploadProgress,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: s.cancel,
-                                      onPressed:
-                                          controller.uploadCancellation?.cancel,
-                                      icon: const Icon(Icons.close),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             if (const {
                               'codex',
                               'claude-code',
@@ -2007,7 +2033,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ];
     final sendable =
         !readOnly &&
-        controller.uploadCancellation == null &&
+        !controller.hasUploadingDrafts &&
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
         (controller.canSubmitDraft('send') ||
@@ -2046,24 +2072,53 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             s,
             item,
             compressed: controller.compressedAttachmentIds.contains(item.id),
+            previewBytes: controller.attachmentImagePreviews[item.id],
+            contentPreview: controller.attachmentContentPreviews[item.id],
             onRemove: readOnly || controller.acting
                 ? null
                 : () =>
                       perform(context, () => controller.removeAttachment(item)),
           ),
+        for (final draft in controller.draftUploads)
+          ComposerAttachment(
+            keyId: draft.id,
+            label: draft.name,
+            mime: draft.mime,
+            icon: draft.mime.startsWith('image/')
+                ? Icons.image_outlined
+                : Icons.insert_drive_file_outlined,
+            previewBytes: draft.previewBytes,
+            contentPreview: draft.contentPreview,
+            uploading: draft.status == DraftUploadStatus.uploading,
+            progress: draft.progress,
+            failed: draft.status == DraftUploadStatus.failed,
+            onRetry:
+                !readOnly &&
+                    !controller.acting &&
+                    draft.status == DraftUploadStatus.failed
+                ? () => unawaited(controller.retryDraftUpload(draft.id))
+                : null,
+            onRemove: readOnly || controller.acting
+                ? null
+                : () => controller.removeDraftUpload(draft.id),
+          ),
         for (final item in controller.references)
           ComposerAttachment(
+            keyId: 'ref:${item.recordId}',
             label: s.reference,
             detail: item.recordId,
             icon: Icons.format_quote_outlined,
+            iconKind: AttachmentIconKind.reference,
             onRemove: readOnly || controller.acting
                 ? null
                 : () => controller.removeReference(item),
           ),
         for (final id in controller.resourceIds)
           ComposerAttachment(
+            keyId: 'res:$id',
             label: s.resources,
             icon: Icons.account_tree_outlined,
+            iconKind: AttachmentIconKind.resource,
             onRemove: readOnly || controller.acting
                 ? null
                 : () => controller.toggleResource(id),
@@ -2675,6 +2730,10 @@ String attachmentMime(String name) =>
       'txt' || 'md' || 'log' => 'text/plain',
       'json' => 'application/json',
       'csv' => 'text/csv',
+      'tsv' => 'text/tab-separated-values',
+      'zip' => 'application/zip',
+      'xml' => 'application/xml',
+      'yaml' || 'yml' => 'application/x-yaml',
       'mp4' => 'video/mp4',
       'mp3' => 'audio/mpeg',
       _ => 'application/octet-stream',

@@ -2312,5 +2312,6 @@
   "workerReportDeferredRefusedDetail": "Waiting message could not be delivered.",
   "workerReportBadgeUserIntervention": "You intervened directly",
   "workerReportUserInterventionSend": "You sent a message directly to this Worker.",
-  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly."
+  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly.",
+  "uploadFailed": "Upload failed"
 }

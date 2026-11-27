@@ -1124,5 +1124,6 @@
   "workerReportDeferredRefusedDetail": "等待中的訊息未能發出。",
   "workerReportBadgeUserIntervention": "你已直接介入",
   "workerReportUserInterventionSend": "你直接向此 Worker 傳送了訊息。",
-  "workerReportUserInterventionStop": "你直接停止了此 Worker 的目前輪次。"
+  "workerReportUserInterventionStop": "你直接停止了此 Worker 的目前輪次。",
+  "uploadFailed": "上傳失敗"
 }
