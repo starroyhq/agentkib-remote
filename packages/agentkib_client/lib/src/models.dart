@@ -447,6 +447,31 @@ class ProjectAgentScope extends WireModel {
   bool get answers => flag('answers');
 }
 
+/// A Worker's configured model, as reported on `GET /managed/project-agent`.
+class WorkerModelOption extends WireModel {
+  WorkerModelOption.fromJson(super.value);
+  String get id => string('id');
+  String? get label => optionalString('label');
+}
+
+/// A Worker's configured speed tier, as reported on `GET /managed/project-agent`.
+class WorkerSpeedOption extends WireModel {
+  WorkerSpeedOption.fromJson(super.value);
+  String? get id => optionalString('id');
+  String? get label => optionalString('label');
+}
+
+/// A Worker's current model settings from `GET /managed/project-agent`.
+/// Absent on older computers or when unavailable.
+class WorkerModelSettings extends WireModel {
+  WorkerModelSettings.fromJson(super.value);
+  WorkerModelOption? get model => object('model', WorkerModelOption.fromJson);
+  String? get reasoningEffort => optionalString('reasoningEffort');
+  WorkerSpeedOption? get speed => object('speed', WorkerSpeedOption.fromJson);
+  bool get editable => flag('editable');
+  String? get reason => optionalString('reason');
+}
+
 class ProjectAgentWorker extends WireModel {
   ProjectAgentWorker.fromJson(super.value);
   String get name => string('name');
@@ -458,6 +483,10 @@ class ProjectAgentWorker extends WireModel {
   bool get stopEnabled => flag('stopEnabled');
   String? get title => optionalString('title');
   DateTime? get lastReportAt => dateValue(json['lastReportAt']);
+
+  /// The host's current Worker model settings, when available.
+  WorkerModelSettings? get settings =>
+      object('settings', WorkerModelSettings.fromJson);
 }
 
 class ProjectAgent extends WireModel {

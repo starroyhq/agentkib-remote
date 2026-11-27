@@ -13,6 +13,7 @@ class SettingsRow extends StatelessWidget {
     required this.label,
     this.icon,
     this.subtitle,
+    this.detail,
     this.value,
     this.trailing,
     this.onTap,
@@ -29,7 +30,8 @@ class SettingsRow extends StatelessWidget {
     required ValueChanged<bool>? onChanged,
     this.icon,
     this.subtitle,
-  }) : value = null,
+  }) : detail = null,
+       value = null,
        onTap = null,
        destructive = false,
        disabled = false,
@@ -43,6 +45,10 @@ class SettingsRow extends StatelessWidget {
   final String label;
   final IconData? icon;
   final String? subtitle;
+
+  /// Optional second line below [subtitle], e.g. task title and last report time
+  /// underneath a Worker's model summary.
+  final String? detail;
 
   /// Current value shown before the chevron, such as the language.
   final String? value;
@@ -96,6 +102,17 @@ class SettingsRow extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
                         subtitle!,
+                        style: AppText.meta.copyWith(
+                          height: 1.4,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  if (detail != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        detail!,
                         style: AppText.meta.copyWith(
                           height: 1.4,
                           color: colors.textSecondary,

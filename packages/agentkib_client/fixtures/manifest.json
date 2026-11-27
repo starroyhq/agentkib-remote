@@ -12,7 +12,7 @@
   "additionalSources": [
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "cf51df6d1090f3827a39ff245ebbe519ca663430",
+      "sourceCommit": "ad1af3bbc50547c47c52417af876c475ee621cd1",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
       "contractVersion": 1
     },

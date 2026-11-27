@@ -119,6 +119,115 @@ void main() {
     });
   });
 
+  group('isHiddenBlankMessage', () {
+    test('隐藏纯空白 agent-message 与空 user-message（对齐桌面 #409）', () {
+      expect(
+        isHiddenBlankMessage(
+          item('b1', kind: 'agent-message', content: ' \n\t '),
+        ),
+        isTrue,
+      );
+      expect(
+        isHiddenBlankMessage(item('b2', kind: 'user-message', content: '   ')),
+        isTrue,
+      );
+    });
+
+    test('保留含文本、附件、图片、截断标记、提问或汇报卡的消息，以及工具和压缩分界线', () {
+      expect(
+        isHiddenBlankMessage(item('a1', kind: 'agent-message', content: 'Done')),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(
+          ConversationItem.fromJson({
+            'id': 'a2',
+            'kind': 'agent-message',
+            'content': '',
+            'attachment_count': 1,
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(
+          ConversationItem.fromJson({
+            'id': 'a3',
+            'kind': 'agent-message',
+            'content': '',
+            'truncated': true,
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(
+          ConversationItem.fromJson({
+            'id': 'a4',
+            'kind': 'agent-message',
+            'content': '',
+            'questionnaire': {
+              'status': 'pending',
+              'questions': [
+                {'id': 'q1', 'question': 'Pick one?', 'options': <Object>[]},
+              ],
+            },
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(
+          ConversationItem.fromJson({
+            'id': 'u1',
+            'kind': 'user-message',
+            'content': '',
+            'images': [
+              {'id': 'img-1', 'mime': 'image/png'},
+            ],
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(
+          ConversationItem.fromJson({
+            'id': 'u2',
+            'kind': 'user-message',
+            'content': '',
+            'worker_reports': {
+              'report_id': 'r1',
+              'parts': [
+                {
+                  'kind': 'completed',
+                  'worker_session_id': 'w1',
+                  'worker_name': 'api',
+                  'agent': 'codex',
+                  'occurred_at': '2026-11-27T01:00:00Z',
+                },
+              ],
+            },
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(
+          ConversationItem.fromJson({
+            'id': 'c1',
+            'kind': 'compaction-boundary',
+            'content': '',
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        isHiddenBlankMessage(item('t1', kind: 'tool-summary', content: '')),
+        isFalse,
+      );
+    });
+  });
+
   group('turnDurationOf', () {
     test('取首个有效值', () {
       final items = [

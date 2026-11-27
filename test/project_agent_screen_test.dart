@@ -543,4 +543,116 @@ void main() {
       expect(find.text('Release'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'displays Worker model, reasoning effort, and speed summary like desktop (U55)',
+    (tester) async {
+      when(() => client.projectAgent('s')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            ..._lead,
+            'workers': [
+              {
+                'name': 'codex-fast',
+                'sessionId': 'w-1',
+                'status': 'running',
+                'title': 'Refactor auth',
+                'settings': {
+                  'model': {'id': 'gpt-5.4', 'label': 'GPT-5.4'},
+                  'reasoningEffort': 'high',
+                  'speed': {'id': 'priority', 'label': 'Priority'},
+                  'editable': true,
+                },
+              },
+              {
+                'name': 'claude-max',
+                'sessionId': 'w-2',
+                'status': 'idle',
+                'title': null,
+                'settings': {
+                  'model': {'id': 'claude-opus-4-6', 'label': 'Opus 4.6'},
+                  'reasoningEffort': 'max',
+                  'speed': null,
+                  'editable': false,
+                  'reason': 'running',
+                },
+              },
+              {
+                'name': 'codex-std',
+                'sessionId': 'w-3',
+                'status': 'idle',
+                'settings': {
+                  'model': {'id': 'o3', 'label': ''},
+                  'reasoningEffort': 'none',
+                  'speed': {'id': null},
+                  'editable': true,
+                },
+              },
+              {
+                'name': 'codex-ultra',
+                'sessionId': 'w-4',
+                'status': 'idle',
+                'settings': {
+                  'model': null,
+                  'reasoningEffort': null,
+                  'speed': {'id': 'ultrafast'},
+                  'editable': true,
+                },
+              },
+              {
+                'name': 'custom-tier',
+                'sessionId': 'w-5',
+                'status': 'idle',
+                'settings': {
+                  'model': null,
+                  'reasoningEffort': 'ultra',
+                  'speed': {'id': 'turbo', 'label': 'Turbo'},
+                  'editable': true,
+                },
+              },
+              {
+                'name': 'legacy-worker',
+                'sessionId': 'w-6',
+                'status': 'idle',
+                'title': 'Legacy task',
+              },
+            ],
+          },
+        }),
+      );
+
+      // Simplified Chinese formatting.
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProjectAgentScreen(controller: controller),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('GPT-5.4 · 高 · 快速'), findsOneWidget);
+      expect(find.text('Refactor auth'), findsOneWidget);
+      expect(find.text('Opus 4.6 · 最高'), findsOneWidget);
+      expect(find.text('o3 · 无 · 标准'), findsOneWidget);
+      expect(find.text('超快'), findsOneWidget);
+      expect(find.text('Ultra · Turbo'), findsOneWidget);
+      expect(find.text('Legacy task'), findsOneWidget);
+      // Read-only: no extra hint telling the user to open the conversation to edit.
+      expect(find.textContaining('running'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // English formatting.
+      await pump(tester);
+      expect(find.text('GPT-5.4 · High · Fast'), findsOneWidget);
+      expect(find.text('Opus 4.6 · Maximum'), findsOneWidget);
+      expect(find.text('o3 · None · Standard'), findsOneWidget);
+      expect(find.text('Ultrafast'), findsOneWidget);
+      expect(find.text('Ultra · Turbo'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

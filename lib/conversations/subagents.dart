@@ -747,8 +747,9 @@ class _SubagentSheetState extends State<_SubagentSheet> {
               ErrorNotice(history.error!, retry: () => watch.refreshHistory()),
             if (history.loaded && history.items.isEmpty) Text(s.subagentsEmpty),
             for (final item in history.items)
-              Padding(
-                key: ValueKey('subagent-item:${item.id}'),
+              if (!isHiddenWrapperTool(item) && !isHiddenBlankMessage(item))
+                Padding(
+                  key: ValueKey('subagent-item:${item.id}'),
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: item.isCompactionBoundary
                     ? CompactionBoundaryDivider(item: item)
