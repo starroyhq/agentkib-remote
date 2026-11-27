@@ -54,7 +54,6 @@ class VerifyCard extends StatelessWidget {
         Text(
           message ?? s.pendingHint,
           style: AppText.meta.copyWith(
-            height: 1.45,
             color: colors.textSecondary,
           ),
         ),

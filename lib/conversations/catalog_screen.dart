@@ -175,7 +175,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           ),
           Expanded(
             child: host.restoringSelection || host.busy
-                ? const Center(child: CircularProgressIndicator())
+                ? const DelayedSpinner()
                 : host.current != null
                 ? ListView(
                     padding: const EdgeInsets.symmetric(

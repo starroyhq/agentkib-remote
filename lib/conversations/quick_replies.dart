@@ -343,8 +343,7 @@ class _QuickReplyEditorState extends ConsumerState<_QuickReplyEditor> {
                 child: Text(
                   s.quickRepliesNote,
                   style: AppText.meta.copyWith(
-                    height: 1.45,
-                    color: colors.textTertiary,
+                    color: colors.textSecondary,
                   ),
                 ),
               ),

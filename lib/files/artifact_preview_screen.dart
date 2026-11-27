@@ -629,7 +629,7 @@ class _IsolatedHtmlState extends State<_IsolatedHtml> {
   @override
   Widget build(BuildContext context) => ready
       ? WebViewWidget(controller: controller)
-      : const Center(child: CircularProgressIndicator());
+      : const DelayedSpinner();
 }
 
 class _MediaPreview extends StatefulWidget {
@@ -705,7 +705,7 @@ class _MediaPreviewState extends State<_MediaPreview>
   @override
   Widget build(BuildContext context) {
     final s = context.strings, value = player;
-    if (value == null) return const Center(child: CircularProgressIndicator());
+    if (value == null) return const DelayedSpinner();
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: value,
       builder: (context, state, _) => Padding(

@@ -1538,7 +1538,7 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
             if (!snapshot.hasError &&
                 (snapshot.connectionState != ConnectionState.done ||
                     !snapshot.hasData)) {
-              return const Center(child: CircularProgressIndicator());
+              return const DelayedSpinner();
             }
             const padding = EdgeInsets.fromLTRB(
               AppSpace.gutter,

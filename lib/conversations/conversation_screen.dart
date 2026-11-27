@@ -2189,7 +2189,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 commandRefusalText(s, noticeReason),
                 key: const ValueKey('composer-command-notice'),
                 style: AppText.meta.copyWith(
-                  color: AppColors.of(context).textTertiary,
+                  color: AppColors.of(context).waiting.text,
                 ),
               ),
             ),
@@ -3275,7 +3275,7 @@ class _ResourcePickerState extends State<ResourcePicker> {
                   }
                   final value = snapshot.data;
                   if (value == null) {
-                    return const Center(child: CircularProgressIndicator());
+                    return const DelayedSpinner();
                   }
                   final root = workspace ?? s.resources;
                   final parentName = _path.length > 1

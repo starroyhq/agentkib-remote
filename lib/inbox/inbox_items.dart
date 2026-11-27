@@ -303,7 +303,7 @@ class _DoneCard extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 s.leavingSoon,
-                style: AppText.meta.copyWith(color: colors.textTertiary),
+                style: AppText.meta.copyWith(color: colors.textSecondary),
               ),
             ],
           ),

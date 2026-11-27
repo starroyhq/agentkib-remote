@@ -218,7 +218,7 @@ class SlashCommandMenu extends StatelessWidget {
                 child: Text(
                   s.slashMenuEmpty,
                   key: const ValueKey('slash-command-empty'),
-                  style: AppText.meta.copyWith(color: colors.textTertiary),
+                  style: AppText.meta.copyWith(color: colors.textSecondary),
                 ),
               )
             : ConstrainedBox(

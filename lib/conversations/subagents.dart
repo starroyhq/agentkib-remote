@@ -712,7 +712,7 @@ class _SubagentSheetState extends State<_SubagentSheet> {
     final s = context.strings;
     if (!value.readable) return Center(child: Text(s.subagentsUnavailable));
     if (history.loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedSpinner();
     }
     return Stack(
       children: [
