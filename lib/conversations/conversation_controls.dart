@@ -24,18 +24,13 @@ bool isTerminalHandoverReady(ConversationController c) =>
 /// Availability of terminal takeover on [c]. Disabled state is shown by
 /// dimming the button without extra explanatory prose (U16 / U68).
 class TerminalHandoverAvailability {
-  const TerminalHandoverAvailability({
-    required this.canHandover,
-    this.reason,
-  });
+  const TerminalHandoverAvailability({required this.canHandover});
 
   final bool canHandover;
-  final String? reason;
 }
 
 TerminalHandoverAvailability terminalHandoverAvailability(
   ConversationController c,
-  AppLocalizations s,
 ) => TerminalHandoverAvailability(canHandover: isTerminalHandoverReady(c));
 
 /// Shared destructive confirmation + handover-terminal dispatch used by both

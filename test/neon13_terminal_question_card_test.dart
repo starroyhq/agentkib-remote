@@ -73,7 +73,6 @@ void main() {
                 onSubmit: (_) => submitted++,
                 onCustomAnswer: () => customTapped++,
                 footer: TerminalHandoverBar(
-                  reason: '接管后可在当前页面继续。',
                   onHandover: () => handedOver++,
                 ),
               ),

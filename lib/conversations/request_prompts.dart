@@ -47,7 +47,7 @@ class ApprovalPrompt extends StatelessWidget {
             !controller.approvalSupported(approval) &&
                 state == RequestCardState.pending);
     final handover = terminalOccupied
-        ? terminalHandoverAvailability(controller, s)
+        ? terminalHandoverAvailability(controller)
         : null;
     void decide(ApprovalChoice choice) async {
       if (choice.broad && !await confirmBroadGrant(context, choice)) {
@@ -116,7 +116,6 @@ class ApprovalPrompt extends StatelessWidget {
       footer: handover == null
           ? null
           : TerminalHandoverBar(
-              reason: handover.reason,
               onHandover: handover.canHandover
                   ? () => confirmAndHandoverTerminal(
                       context,
@@ -258,12 +257,11 @@ class QuestionPrompt extends StatelessWidget {
         answerable;
     final showTerminalHandover = terminalOwned && !canAnswerNow;
     final handover = showTerminalHandover
-        ? terminalHandoverAvailability(controller, s)
+        ? terminalHandoverAvailability(controller)
         : null;
     final footer = handover == null
         ? null
         : TerminalHandoverBar(
-            reason: handover.reason,
             onHandover: handover.canHandover
                 ? () => confirmAndHandoverTerminal(
                     context,
