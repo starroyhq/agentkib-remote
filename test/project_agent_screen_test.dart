@@ -651,4 +651,81 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'displays Worker row status labels matching desktop project-agent-copy across 4 locales',
+    (tester) async {
+      when(() => client.projectAgent('s')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            ..._lead,
+            'workers': [
+              {'name': 'w-idle', 'sessionId': 'w1', 'status': 'idle'},
+              {'name': 'w-run', 'sessionId': 'w2', 'status': 'running'},
+              {'name': 'w-start', 'sessionId': 'w3', 'status': 'starting'},
+              {
+                'name': 'w-approve',
+                'sessionId': 'w4',
+                'status': 'awaiting-approval',
+              },
+              {'name': 'w-input', 'sessionId': 'w5', 'status': 'waiting-input'},
+              {
+                'name': 'w-unknown',
+                'sessionId': 'w6',
+                'status': 'unavailable',
+              },
+            ],
+          },
+        }),
+      );
+
+      final expected = <(Locale, List<String>)>[
+        (
+          const Locale('zh'),
+          ['空闲', '运行中', '启动中', '等你审批', '等你回答', '状态未知'],
+        ),
+        (
+          const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+          ['閒置', '執行中', '啟動中', '等你核准', '等你回答', '狀態未知'],
+        ),
+        (
+          const Locale('ja'),
+          ['待機中', '実行中', '起動中', '承認待ち', '回答待ち', '状態不明'],
+        ),
+        (
+          const Locale('en'),
+          [
+            'Idle',
+            'Running',
+            'Starting',
+            'Waiting for your approval',
+            'Waiting for your answer',
+            'Status unknown',
+          ],
+        ),
+      ];
+
+      for (final (locale, labels) in expected) {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: ProjectAgentScreen(controller: controller),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        for (final label in labels) {
+          expect(
+            find.text(label),
+            findsOneWidget,
+            reason: 'Expected "$label" for locale $locale',
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
 }
