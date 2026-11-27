@@ -319,11 +319,6 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                 }
               },
             ),
-            const SizedBox(height: 8),
-            Text(
-              selected.broad ? s.scopeHint(selected.scope) : s.scopeOnceHint,
-              style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
-            ),
           ],
           const SizedBox(height: 8),
         ],

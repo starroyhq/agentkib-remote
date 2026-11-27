@@ -140,7 +140,7 @@ void main() {
       ),
     );
 
-    testWidgets('shows the empty-state hint when the catalog is unknown', (
+    testWidgets('hides the menu when the catalog is unknown and no matches exist (U68)', (
       tester,
     ) async {
       await pumpMenu(
@@ -150,7 +150,7 @@ void main() {
         catalogKnown: false,
       );
       await tester.pump();
-      expect(find.text(en.slashMenuEmpty), findsOneWidget);
+      expect(find.byKey(const ValueKey('slash-command-empty')), findsNothing);
     });
 
     testWidgets('renders nothing once the draft is no longer a bare query', (

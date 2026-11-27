@@ -137,17 +137,16 @@ class RequestCardNotice extends StatelessWidget {
 }
 
 /// Amber-tinted footer bar inside a terminal-occupied approval or question card
-/// (aligned with desktop PR #397): terminal icon + one concise non-duplicative
-/// sentence + secondary takeover button, or U16-disabled button with one
-/// objective reason when takeover is unavailable.
+/// (aligned with desktop PR #397 and U16/U68): terminal icon + takeover button
+/// (dimmed when disabled; optional [reason] omitted under U68).
 class TerminalHandoverBar extends StatelessWidget {
   const TerminalHandoverBar({
     super.key,
-    required this.reason,
-    required this.onHandover,
+    this.reason,
+    this.onHandover,
   });
 
-  final String reason;
+  final String? reason;
   final VoidCallback? onHandover;
 
   @override
@@ -158,13 +157,6 @@ class TerminalHandoverBar extends StatelessWidget {
       Icons.terminal,
       size: AppIconSize.tiny,
       color: colors.waiting.text,
-    );
-    final label = Text(
-      reason,
-      key: const ValueKey('card-terminal-handover-reason'),
-      style: AppText.meta.copyWith(
-        color: colors.waiting.text,
-      ),
     );
     final button = OutlinedButton(
       key: const ValueKey('card-terminal-handover'),
@@ -182,6 +174,7 @@ class TerminalHandoverBar extends StatelessWidget {
       ),
       child: Text(s.endTerminalAndTakeOver),
     );
+    final text = reason?.trim();
     return DecoratedBox(
       key: const ValueKey('card-terminal-handover-bar'),
       decoration: BoxDecoration(
@@ -191,39 +184,65 @@ class TerminalHandoverBar extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final inline =
-                constraints.maxWidth >= 380 &&
-                MediaQuery.textScalerOf(context).scale(1) <= 1.2;
-            if (inline) {
-              return Row(
+        child: text == null || text.isEmpty
+            ? Row(
                 children: [
                   icon,
                   const SizedBox(width: 8),
-                  Expanded(child: label),
-                  const SizedBox(width: 10),
-                  button,
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: button,
+                    ),
+                  ),
                 ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(padding: const EdgeInsets.only(top: 1), child: icon),
-                    const SizedBox(width: 8),
-                    Expanded(child: label),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Align(alignment: AlignmentDirectional.centerEnd, child: button),
-              ],
-            );
-          },
-        ),
+              )
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final label = Text(
+                    text,
+                    key: const ValueKey('card-terminal-handover-reason'),
+                    style: AppText.meta.copyWith(
+                      color: colors.waiting.text,
+                    ),
+                  );
+                  final inline =
+                      constraints.maxWidth >= 380 &&
+                      MediaQuery.textScalerOf(context).scale(1) <= 1.2;
+                  if (inline) {
+                    return Row(
+                      children: [
+                        icon,
+                        const SizedBox(width: 8),
+                        Expanded(child: label),
+                        const SizedBox(width: 10),
+                        button,
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: icon,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(child: label),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: button,
+                      ),
+                    ],
+                  );
+                },
+              ),
       ),
     );
   }

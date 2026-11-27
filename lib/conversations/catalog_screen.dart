@@ -1301,25 +1301,7 @@ class _ChosenImages extends StatelessWidget {
   static const _size = 56.0;
 
   @override
-  Widget build(BuildContext context) {
-    if (!compressed) return _strip(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _strip(context),
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
-            context.strings.largePhotosCompressed,
-            key: const ValueKey('create-images-compressed'),
-            style: AppText.meta.copyWith(
-              color: AppColors.of(context).textSecondary,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => _strip(context);
 
   Widget _strip(BuildContext context) {
     final s = context.strings;

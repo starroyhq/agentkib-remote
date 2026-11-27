@@ -96,10 +96,6 @@
   "@photoCompressed": {
     "description": "Shown with a photo the phone scaled down before sending."
   },
-  "largePhotosCompressed": "Large photos were compressed",
-  "@largePhotosCompressed": {
-    "description": "Under the images chosen for a new conversation when some were scaled down."
-  },
   "attachmentTooLarge": "This file is larger than 25 MB, the most the computer takes",
   "@attachmentTooLarge": {
     "description": "Error attachment_too_large: one attachment is over the computer's limit."
@@ -580,7 +576,6 @@
   "filesShort": "Files",
   "inbox": "Inbox",
   "allClear": "All caught up",
-  "allClearHint": "Approvals and questions from this computer will appear here",
   "welcomeTitle": "Connect your computer",
   "welcomeHint": "Once connected, you can handle the approvals and questions of agents on your computer right here",
   "scanConnect": "Scan to connect",
@@ -606,7 +601,7 @@
   "searchTitlesHint": "Search conversation titles",
   "fullTextUnavailable": "Full-text search is not enabled on this computer",
   "needsYou": "Needs you",
-  "inboxOverflow": "{n, plural, =1{1 more conversation is waiting. Open it from Conversations} other{{n} more conversations are waiting. Open them from Conversations}}",
+  "inboxOverflow": "{n, plural, =1{1 more waiting} other{{n} more waiting}}",
   "@inboxOverflow": {
     "placeholders": {
       "n": {
@@ -625,7 +620,6 @@
   "scopeOnce": "This time",
   "scopeSession": "This session",
   "scopePersistent": "Always",
-  "scopeOnceHint": "Allows only this request. Similar requests will ask again",
   "broadenTitle": "Grant more than this request?",
   "broadenHint": "Similar requests will not ask again within this scope",
   "fullRequest": "Full request",
@@ -711,7 +705,6 @@
   "managed": "AgentKib controls execution",
   "externalControl": "The original client controls execution",
   "handoffConfirm": "I have ended the current turn, handled approvals and background commands, and closed the original execution client",
-  "releaseHint": "Control of this session will return to the original client",
   "inspect": "Inspect state",
   "reconcileManaged": "Verify execution state",
   "managedConfirmed": "Execution state verified",
@@ -720,8 +713,6 @@
   "unavailableFeatures": "Unavailable operations",
   "staleDraft": "The conversation changed. Reload this form before submitting",
   "reloadDraft": "Reload form",
-  "settingsWhileRunning": "Settings can be changed when the conversation is idle",
-  "settingsWhileRunningModel": "The model and reasoning effort can be changed when the conversation is idle",
   "settingsPending": "The computer has accepted the settings; application is pending",
   "settingsUnknown": "The applied settings are not confirmed. Check the latest settings before changing again",
   "restoreDefaults": "Restore computer defaults",
@@ -730,7 +721,7 @@
   "serviceTier": "Service tier",
   "queuePaused": "The queue is paused. Resume it to continue",
   "queueRecovery": "The queue will not continue automatically. Verify it, then resume",
-  "queueAttachments": "Contains attachments; text editing is unavailable",
+  "queueAttachments": "With attachments",
   "moveUp": "Move up",
   "addQueue": "Add to queue",
   "objective": "Objective",
@@ -772,7 +763,7 @@
   "nameRequired": "Enter a name so you can identify this phone on the computer",
   "scanHint": "Scan the QR code shown in AgentKib remote access on your computer",
   "invalidQr": "This is not an AgentKib computer address. Scan its remote-access QR code or enter the address manually",
-  "noFilterResults": "No conversations match these filters. Show all conversations to include archived ones",
+  "noFilterResults": "No matching conversations",
   "clearSearch": "Clear search",
   "showAll": "Show all conversations",
   "historyStart": "Search message text, code, or tool output from indexed conversations",
@@ -840,9 +831,6 @@
   "verifying": "Verify the previous result before sending again",
   "loading": "Loading conversation…",
   "reconnecting": "Restoring connection… You can keep editing your draft",
-  "readOnlyProtocol": "Read only — this computer does not support remote controls",
-  "readOnlyHost": "Read only — remote controls are disabled on this computer",
-  "readOnlyPermission": "Read only — this device has no sending permission",
   "submitting": "Submitting operation…",
   "resolving": "Preparing references…",
   "composerUploading": "Uploading attachment…",
@@ -899,16 +887,8 @@
   "selectText": "Select the source text to reference (up to 8 KiB)",
   "selectAll": "Select all",
   "invalidReference": "Select a non-empty range of at most 8 KiB. The source must still match",
-  "contextReportReady": "Latest report",
-  "contextReportStale": "Previous report",
-  "contextReportPending": "Waiting for report",
-  "contextReportUnavailable": "Unavailable",
-  "contextReportCompacting": "Compacting",
-  "contextReportOffline": "Disconnected. These values are from an earlier report",
-  "contextReportTokens": "Tokens used / context window",
   "filterConversations": "Filter conversations",
   "sessionSettings": "Conversation settings",
-  "sessionSettingsHint": "Applies to this conversation only. Defaults come from AgentKib on the computer",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
   "relaySendUnavailable": "Remote access temporarily unavailable",
@@ -955,18 +935,7 @@
   "takePhoto": "Take photo",
   "workspaceResources": "Workspace resources",
   "referenceHistory": "Reference history",
-  "steerHint": "The agent reads it after the current step",
-  "queueHint": "Sent when this turn ends",
-  "queueHintCount": "{n, plural, =1{Sent when this turn ends. 1 is queued} other{Sent when this turn ends. {n} are queued}}",
-  "@queueHintCount": {
-    "placeholders": {
-      "n": {
-        "type": "int"
-      }
-    }
-  },
   "uncertainSendTitle": "The last message’s outcome is unknown",
-  "uncertainSendHint": "It may have reached the computer while the network was down. It is not sent again before you verify",
   "effortNone": "None",
   "effortOff": "Off",
   "effortMinimal": "Minimal",
@@ -1214,8 +1183,6 @@
   "needsPairing": "Needs pairing",
   "continuePairing": "Continue pairing",
   "quickReplies": "Quick replies",
-  "quickRepliesHint": "Tap one to fill it in. Nothing is sent",
-  "quickRepliesNote": "Drag the handle to reorder. Quick replies are saved on this device and work in every conversation",
   "quickRepliesEdit": "Edit quick replies",
   "quickReplyAdd": "Add quick reply",
   "quickReplyNew": "New quick reply",
@@ -1379,7 +1346,6 @@
   },
   "singleChoice": "Single choice",
   "multipleChoice": "Multiple choice",
-  "tokenBudgetHint": "Leave blank for no budget",
   "goalTokens": "{used} of {budget} tokens used",
   "@goalTokens": {
     "placeholders": {
@@ -1442,7 +1408,6 @@
     }
   },
   "slashMenuLabel": "Claude Code commands",
-  "slashMenuEmpty": "Commands are listed here once Claude Code has run in this session.",
   "slashMenuCodexLabel": "Codex commands",
   "slashMenuDshLabel": "DeepSeek Harness commands",
   "slashModel": "Change the next-turn model",
@@ -1772,7 +1737,6 @@
   "subagentsApproval": "Waiting for approval",
   "subagentsStopped": "Stopped",
   "subagentsUnknown": "Status unknown",
-  "subagentsReadOnly": "Read-only activity for this conversation",
   "subagentsUnavailable": "No verified conversation record is available yet",
   "subagentsEmpty": "No messages yet",
   "@subagentsActive": {
@@ -1798,7 +1762,6 @@
   "reviewFailed": "Failed",
   "reviewCancelled": "Cancelled",
   "reviewEnded": "Ended",
-  "reviewStale": "Reading state is being refreshed",
   "reviewViewResult": "View result",
   "relayUsageTitle": "Monthly relay data",
   "relayUsageHint": "Shared by all your computers. Both relay directions count; local network connections do not. GB uses decimal bytes.",
@@ -1848,10 +1811,6 @@
   "projectAgentMenu": "Project Agent…",
   "@projectAgentMenu": {
     "description": "Conversation menu row that opens the Project Agent page."
-  },
-  "projectAgentHint": "This session can give tasks to the workers you assign and receive their reports.",
-  "@projectAgentHint": {
-    "description": "What making a conversation a Project Agent does."
   },
   "projectAgentDesignate": "Make Project Agent",
   "@projectAgentDesignate": {
@@ -1911,10 +1870,6 @@
         "type": "int"
       }
     }
-  },
-  "projectAgentNone": "Assign workers from the desktop session directory.",
-  "@projectAgentNone": {
-    "description": "A Project Agent without workers."
   },
   "projectAgentPause": "Pause delegation",
   "@projectAgentPause": {
@@ -2134,10 +2089,6 @@
   "questionWaiting": "Question waiting",
   "terminalOccupied": "In terminal",
   "endTerminalAndTakeOver": "End terminal and take over",
-  "terminalOccupiedHandoverHint": "Take over to continue here.",
-  "terminalHandoverNoPermission": "This device does not have permission to take over sessions.",
-  "terminalHandoverNotEligible": "This session is not eligible for remote takeover.",
-  "terminalHandoverUnavailableNow": "Takeover is currently unavailable.",
   "toolFailedCount": "{count} failed",
   "@toolFailedCount": {
     "placeholders": {

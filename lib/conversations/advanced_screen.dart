@@ -272,14 +272,16 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                               ? '—'
                               : s.executionModeName(capabilities.executionMode),
                         ),
-                        if (usage != null)
+                        if (usage != null &&
+                            (usage.percent != null ||
+                                usageStatus == 'compacting'))
                           SettingsRow(
                             key: const ValueKey('details-context'),
                             icon: Icons.data_usage,
                             label: s.contextUsage,
-                            value: usageStatus == 'ready'
-                                ? '${usage.percent!.round()}%'
-                                : contextReport(s, usageStatus!),
+                            value: usageStatus == 'compacting'
+                                ? s.compacting
+                                : '${usage.percent!.round()}%',
                             disabled: !ContextUsageWatch.authorized(c),
                             onTap: ContextUsageWatch.authorized(c)
                                 ? () => showContextUsage(context, c, usage)
@@ -912,16 +914,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             // Settings shown from the last visit are replaced by the read in flight.
             if (stale && !loading)
               notice(s.staleDraft, tone: StatusTone.verify),
-            // A DeepSeek Harness permission preset changes during a turn; its
-            // model and effort wait for the turn to end.
-            if (c.live?.status != 'idle')
-              notice(
-                c.session.agent == 'deepseek-harness' &&
-                        draft.writable('policy')
-                    ? s.settingsWhileRunningModel
-                    : s.settingsWhileRunning,
-                tone: StatusTone.running,
-              ),
             if (settings.applicationStatus == 'unknown')
               notice(s.settingsUnknown, tone: StatusTone.verify),
             AppGroup(
@@ -1273,7 +1265,6 @@ class _GoalSheetState extends State<_GoalSheet> {
                 enabled: enabled('set'),
                 mono: true,
                 keyboardType: TextInputType.number,
-                helper: s.tokenBudgetHint,
                 errorText: validBudget ? null : s.positiveInteger,
                 onChanged: (_) => setState(() {}),
               ),

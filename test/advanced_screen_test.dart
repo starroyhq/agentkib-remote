@@ -409,7 +409,7 @@ void main() {
         find.text(
           'The model and reasoning effort can be changed when the conversation is idle',
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.text('Settings can be changed when the conversation is idle'),
@@ -556,10 +556,7 @@ void main() {
       expect(button('queue-edit-1').onPressed, isNull);
       expect(button('queue-edit-2').onPressed, isNull);
       expect(button('queue-edit-3').onPressed, isNotNull);
-      expect(
-        find.text('Contains attachments; text editing is unavailable'),
-        findsOneWidget,
-      );
+      expect(find.text('With attachments'), findsOneWidget);
       // Only a pending item after the first pending one moves up.
       expect(button('queue-up-1').onPressed, isNull);
       expect(button('queue-up-2').onPressed, isNull);
