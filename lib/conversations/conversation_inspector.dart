@@ -188,25 +188,36 @@ class _InspectorPaneState extends State<_InspectorPane> {
                   ),
                 Expanded(
                   child: widget.controller.valid
-                      ? LiquidGlassMenuButton<_Section>(
-                          key: const ValueKey('inspector-section'),
-                          label: label,
-                          builder: (context, open) => LiquidGlassButton(
+                      ? Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: LiquidGlassMenuButton<_Section>(
+                            key: const ValueKey('inspector-section'),
                             id: 'inspector-section',
                             label: label,
+                            icon: null,
+                            sfSymbol: null,
                             menuIndicator: true,
-                            onPressed: open,
+                            items: [
+                              for (final entry in sections.entries)
+                                LiquidGlassMenuItem(
+                                  value: entry.key,
+                                  label: entry.value,
+                                  icon: switch (entry.key) {
+                                    _Section.files => Icons.folder_outlined,
+                                    _Section.tools => Icons.terminal,
+                                    _Section.details => Icons.info_outline,
+                                  },
+                                  sfSymbol: switch (entry.key) {
+                                    _Section.files => 'folder',
+                                    _Section.tools => 'terminal',
+                                    _Section.details => 'info.circle',
+                                  },
+                                  selected: entry.key == section,
+                                ),
+                            ],
+                            onSelected: (value) =>
+                                setState(() => _selection = value),
                           ),
-                          items: [
-                            for (final entry in sections.entries)
-                              LiquidGlassMenuItem(
-                                value: entry.key,
-                                label: entry.value,
-                                selected: entry.key == section,
-                              ),
-                          ],
-                          onSelected: (value) =>
-                              setState(() => _selection = value),
                         )
                       : Text(context.strings.details),
                 ),

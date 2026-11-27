@@ -117,6 +117,28 @@ abstract final class AgentKibRemoteContract {
     ],
   };
 
+  static const remoteConversationEvents = {
+    "userMessage": {
+      "kind": "user-message",
+    },
+    "agentMessage": {
+      "kind": "agent-message",
+    },
+    "toolSummary": {
+      "kind": "tool-summary",
+    },
+    "compactionBoundary": {
+      "kind": "compaction-boundary",
+      "timestampField": "timestamp",
+      "triggerField": "compaction_trigger",
+      "triggers": [
+        "auto",
+        "manual",
+        "unknown",
+      ],
+    },
+  };
+
   static const remoteHeaders = {
     "protocol": "X-AgentKib-Protocol",
   };
@@ -126,9 +148,164 @@ abstract final class AgentKibRemoteContract {
     "unknown": "unknown",
   };
 
+  static const remoteWorkerReportContract = {
+    "field": "worker_reports",
+    "eventKind": "user-message",
+    "optional": true,
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reportId",
+        "parts",
+      ],
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "description": "Identity of the recorded delivery.",
+        },
+        "omittedDetails": {
+          "type": "boolean",
+          "description": "Some details exceeded the delivery size budget.",
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "\$ref": "#/\$defs/WorkerReportPart",
+          },
+          "minItems": 1,
+        },
+      },
+      "\$defs": {
+        "WorkerReportKind": {
+          "type": "string",
+          "enum": [
+            "turn-ended",
+            "waiting-approval",
+            "waiting-question",
+            "stalled",
+            "long-command",
+            "restart-user-only",
+            "restart-rate-limit",
+            "restart-result",
+            "offline",
+            "recovered",
+            "usage-limit",
+            "interrupted-by-quit",
+            "deferred-send",
+            "user-intervention",
+          ],
+        },
+        "WorkerReportWaitingItem": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "summary",
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "command",
+                "file-change",
+                "question",
+                "other",
+              ],
+            },
+            "summary": {
+              "type": "string",
+            },
+            "detail": {
+              "type": "string",
+            },
+          },
+        },
+        "WorkerReportPart": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "workerSessionId",
+            "workerName",
+            "agent",
+            "occurredAt",
+            "requiresUser",
+          ],
+          "properties": {
+            "kind": {
+              "\$ref": "#/\$defs/WorkerReportKind",
+            },
+            "workerSessionId": {
+              "type": "string",
+            },
+            "workerName": {
+              "type": "string",
+            },
+            "agent": {
+              "type": "string",
+            },
+            "occurredAt": {
+              "type": "string",
+              "description": "ISO 8601 event time, independent of delivery time.",
+            },
+            "requiresUser": {
+              "type": "boolean",
+            },
+            "outcome": {
+              "type": "string",
+            },
+            "durationMs": {
+              "type": "integer",
+              "minimum": 0,
+            },
+            "reply": {
+              "type": "string",
+              "description": "Worker reply Markdown captured for this report.",
+            },
+            "replyTruncated": {
+              "type": "boolean",
+            },
+            "delegable": {
+              "type": "boolean",
+            },
+            "waitingItems": {
+              "type": "array",
+              "items": {
+                "\$ref": "#/\$defs/WorkerReportWaitingItem",
+              },
+            },
+            "reasonCode": {
+              "type": "string",
+            },
+            "resetAt": {
+              "type": "string",
+              "description": "ISO 8601 time.",
+            },
+            "autoContinueAt": {
+              "type": "string",
+              "description": "ISO 8601 time.",
+            },
+            "meta": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
   static const remoteRouteBase = "/api/web/v1";
 
   static const remoteRoute = {
+    "abandonRequest": "/requests/abandon",
     "pushPolicy": "/push/policy",
     "pushActivity": "/push/activity",
     "approvalAudit": "/approval-audit",
@@ -204,6 +381,7 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteRequestPath = {
+    "abandonRequest": "requests/abandon",
     "pushPolicy": "push/policy",
     "pushActivity": "push/activity",
     "approvalAudit": "approval-audit",
@@ -386,6 +564,10 @@ abstract final class AgentKibRemoteContract {
       "/subagent/events": <String, Object?>{},
     },
     "POST": {
+      "/requests/abandon": {
+        "lan": true,
+        "control": true,
+      },
       "/push/policy": {
         "control": true,
       },
@@ -830,6 +1012,7 @@ abstract final class AgentKibRemoteContract {
     "notificationPolicyUnavailable": "notification_policy_unavailable",
     "operationBusy": "operation_busy",
     "operationUnavailable": "operation_unavailable",
+    "outcomeGracePeriod": "outcome_grace_period",
     "outcomeUnknown": "outcome_unknown",
     "ownerOpenedElsewhere": "owner-opened-elsewhere",
     "ownerRequired": "owner_required",
@@ -860,6 +1043,7 @@ abstract final class AgentKibRemoteContract {
     "readStateUnsupportedDetail": "read-state-unsupported",
     "receiptUnavailable": "receipt_unavailable",
     "relayUnavailable": "relay_unavailable",
+    "requestNotAuthorized": "request_not_authorized",
     "remoteEnableUnavailable": "remote_enable_unavailable",
     "remoteEnvironmentNotSupported": "remote-environment-not-supported",
     "requestConflict": "request_conflict",
@@ -3498,6 +3682,15 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "outcomeGracePeriod": {
+      "code": "outcome_grace_period",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "outcomeUnknown": {
       "code": "outcome_unknown",
       "http": {
@@ -3774,6 +3967,15 @@ abstract final class AgentKibRemoteContract {
       "code": "relay_unavailable",
       "ipc": {
         "kind": "transport",
+      },
+    },
+    "requestNotAuthorized": {
+      "code": "request_not_authorized",
+      "http": {
+        "status": 403,
+      },
+      "ipc": {
+        "kind": "none",
       },
     },
     "remoteEnableUnavailable": {
