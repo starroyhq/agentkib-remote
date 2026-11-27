@@ -2271,5 +2271,6 @@
   "questionNext": "Next",
   "@questionNext": {
     "description": "Moves to the next question in a multi-question card."
-  }
+  },
+  "uploadFailed": "Upload failed"
 }

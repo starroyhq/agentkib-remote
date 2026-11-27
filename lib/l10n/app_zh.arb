@@ -1093,5 +1093,6 @@
   "workerReportUserInterventionSend": "你直接向该 Worker 发送了消息。",
   "workerReportUserInterventionStop": "你直接停止了该 Worker 的当前轮次。",
   "questionPrev": "上一题",
-  "questionNext": "下一步"
+  "questionNext": "下一步",
+  "uploadFailed": "上传失败"
 }

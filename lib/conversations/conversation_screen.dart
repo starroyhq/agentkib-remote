@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
@@ -34,6 +35,7 @@ import '../ui/turn_cards.dart';
 import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
 import 'chat_composer.dart';
+import 'composer_attachments.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'delegation.dart';
@@ -965,15 +967,56 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         );
         if (!mounted || !controller.valid || result == null) return;
         for (final file in result.files) {
-          if (file.readStream != null) {
-            await perform(
-              context,
-              () => controller.upload(
-                file.name,
-                attachmentMime(file.name),
-                file.readStream!,
-                file.size,
-              ),
+          final mime = attachmentMime(file.name);
+          final path = file.path;
+          final bytes = file.bytes;
+          String? imageFilePath;
+          Uint8List? thumbBytes;
+          AttachmentContentPreview? contentPreview;
+          if (path != null && File(path).existsSync()) {
+            if (mime.startsWith('image/')) {
+              imageFilePath = path;
+            } else {
+              contentPreview = await loadAttachmentContentPreviewFromPath(
+                path,
+                name: file.name,
+                mime: mime,
+              );
+            }
+            if (!mounted || !controller.valid) return;
+            await controller.startUpload(
+              file.name,
+              mime,
+              openStream: () => File(path).openRead(),
+              size: file.size,
+              previewFilePath: imageFilePath,
+              contentPreview: contentPreview,
+            );
+          } else if (bytes != null) {
+            if (mime.startsWith('image/')) {
+              thumbBytes = await buildAttachmentImageThumbnailBytes(bytes);
+            } else {
+              contentPreview = buildAttachmentContentPreviewFromBytes(
+                bytes,
+                name: file.name,
+                mime: mime,
+              );
+            }
+            if (!mounted || !controller.valid) return;
+            await controller.startUpload(
+              file.name,
+              mime,
+              openStream: () => Stream<List<int>>.value(bytes),
+              size: file.size,
+              previewBytes: thumbBytes,
+              contentPreview: contentPreview,
+            );
+          } else if (file.readStream != null) {
+            await controller.startUpload(
+              file.name,
+              mime,
+              stream: file.readStream!,
+              size: file.size,
             );
           }
         }
@@ -984,22 +1027,22 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           () => pickPhotos(ImagePicker(), camera: choice == 'camera'),
         );
         if (!mounted || !controller.valid || photos == null) return;
-        // One upload runs at a time; the first that fails stops the rest.
+        // One upload runs at a time; failed photos remain on the strip to retry.
         for (final photo in photos) {
           final compressed = await photoWasCompressed(photo);
           final length = await photo.length();
+          final preview = await _imagePreviewForXFile(photo);
           if (!mounted || !controller.valid) return;
-          final uploaded = await perform(context, () async {
-            await controller.upload(
-              photo.name,
-              photo.mimeType ?? attachmentMime(photo.name),
-              photo.openRead(),
-              length,
-              compressed: compressed,
-            );
-            return true;
-          });
-          if (uploaded != true) return;
+          final uploaded = await controller.startUpload(
+            photo.name,
+            photo.mimeType ?? attachmentMime(photo.name),
+            openStream: () => photo.openRead(),
+            size: length,
+            compressed: compressed,
+            previewFilePath: preview.filePath,
+            previewBytes: preview.bytes,
+          );
+          if (!uploaded) return;
         }
       case 'resources':
         await _resources();
@@ -1034,29 +1077,49 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   VoidCallback? _firstMessageListener;
 
+  /// Resolves a memory-safe thumbnail source for [image]: uses its file path
+  /// directly when the file exists on disk so full photo bytes are never held
+  /// in Dart memory, and falls back to a downscaled thumbnail PNG only for
+  /// in-memory [XFile] instances without an on-disk path.
+  Future<({String? filePath, Uint8List? bytes})> _imagePreviewForXFile(
+    XFile image,
+  ) async {
+    final path = image.path;
+    if (path.isNotEmpty && File(path).existsSync()) {
+      return (filePath: path, bytes: null);
+    }
+    try {
+      final raw = await image.readAsBytes();
+      if (raw.length <= 256 * 1024) {
+        return (filePath: null, bytes: raw);
+      }
+      final thumb = await buildAttachmentImageThumbnailBytes(raw);
+      return (filePath: null, bytes: thumb);
+    } catch (_) {
+      return (filePath: null, bytes: null);
+    }
+  }
+
   /// Uploads the images chosen with the new conversation, then sends the
   /// first message with them, unless the person changed the draft meanwhile.
   Future<void> _uploadFirstImages(String message) async {
     if (!await _whenUploadable()) return;
     for (final image in widget.firstImages) {
       if (!mounted || !controller.valid || composer.text != message) return;
-      try {
-        final compressed = await photoWasCompressed(image);
-        final length = await image.length();
-        await controller.upload(
-          image.name,
-          image.mimeType ?? attachmentMime(image.name),
-          image.openRead(),
-          length,
-          compressed: compressed,
-        );
-      } catch (error) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.strings.errorText(error))),
-        );
-        return;
-      }
+      final compressed = await photoWasCompressed(image);
+      final length = await image.length();
+      final preview = await _imagePreviewForXFile(image);
+      if (!mounted || !controller.valid || composer.text != message) return;
+      final uploaded = await controller.startUpload(
+        image.name,
+        image.mimeType ?? attachmentMime(image.name),
+        openStream: () => image.openRead(),
+        size: length,
+        compressed: compressed,
+        previewFilePath: preview.filePath,
+        previewBytes: preview.bytes,
+      );
+      if (!uploaded) return;
     }
     if (mounted && controller.valid && composer.text == message) {
       _sendFirstMessage(message);
@@ -1291,7 +1354,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     double composerBottom, {
     required bool readOnly,
   }) {
-    final s = context.strings;
     _scheduleFooterMeasure();
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1347,27 +1409,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           key: _footerControlsKey,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (controller.uploadProgress != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: LinearProgressIndicator(
-                                        value: controller.uploadProgress,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: s.cancel,
-                                      onPressed:
-                                          controller.uploadCancellation?.cancel,
-                                      icon: const Icon(Icons.close),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             if (const {
                               'codex',
                               'claude-code',
@@ -2007,7 +2048,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ];
     final sendable =
         !readOnly &&
-        controller.uploadCancellation == null &&
+        !controller.hasUploadingDrafts &&
+        !controller.hasFailedDraftUploads &&
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
         (controller.canSubmitDraft('send') ||
@@ -2046,24 +2088,56 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             s,
             item,
             compressed: controller.compressedAttachmentIds.contains(item.id),
+            previewFilePath: controller.attachmentImagePaths[item.id],
+            previewBytes: controller.attachmentImagePreviews[item.id],
+            contentPreview: controller.attachmentContentPreviews[item.id],
             onRemove: readOnly || controller.acting
                 ? null
                 : () =>
                       perform(context, () => controller.removeAttachment(item)),
           ),
+        for (final draft in controller.draftUploads)
+          ComposerAttachment(
+            keyId: draft.id,
+            label: draft.name,
+            mime: draft.mime,
+            icon: draft.mime.startsWith('image/')
+                ? Icons.image_outlined
+                : Icons.insert_drive_file_outlined,
+            previewFilePath: draft.previewFilePath,
+            previewBytes: draft.previewBytes,
+            contentPreview: draft.contentPreview,
+            uploading: draft.status == DraftUploadStatus.uploading,
+            progress: draft.progress,
+            failed: draft.status == DraftUploadStatus.failed,
+            onRetry:
+                !readOnly &&
+                    !controller.acting &&
+                    draft.status == DraftUploadStatus.failed &&
+                    draft.canRetry
+                ? () => unawaited(controller.retryDraftUpload(draft.id))
+                : null,
+            onRemove: readOnly || controller.acting
+                ? null
+                : () => controller.removeDraftUpload(draft.id),
+          ),
         for (final item in controller.references)
           ComposerAttachment(
+            keyId: 'ref:${item.recordId}',
             label: s.reference,
             detail: item.recordId,
             icon: Icons.format_quote_outlined,
+            iconKind: AttachmentIconKind.reference,
             onRemove: readOnly || controller.acting
                 ? null
                 : () => controller.removeReference(item),
           ),
         for (final id in controller.resourceIds)
           ComposerAttachment(
+            keyId: 'res:$id',
             label: s.resources,
             icon: Icons.account_tree_outlined,
+            iconKind: AttachmentIconKind.resource,
             onRemove: readOnly || controller.acting
                 ? null
                 : () => controller.toggleResource(id),
@@ -2672,6 +2746,10 @@ String attachmentMime(String name) =>
       'txt' || 'md' || 'log' => 'text/plain',
       'json' => 'application/json',
       'csv' => 'text/csv',
+      'tsv' => 'text/tab-separated-values',
+      'zip' => 'application/zip',
+      'xml' => 'application/xml',
+      'yaml' || 'yml' => 'application/x-yaml',
       'mp4' => 'video/mp4',
       'mp3' => 'audio/mpeg',
       _ => 'application/octet-stream',

@@ -5,6 +5,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -160,7 +161,7 @@ void main() {
   });
 
   testWidgets(
-    'nothing is sent when an image does not upload; the draft stays',
+    'nothing is sent when an image does not upload; failed card shows and blocks send',
     (tester) async {
       await open(
         tester,
@@ -171,6 +172,14 @@ void main() {
       expect(client.uploads, ['a.png']);
       expect(client.sent, isEmpty);
       expect(find.text('Compare these'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('attachment-upload-failed')),
+        findsOneWidget,
+      );
+      final sendButton = tester.widget<LiquidGlassButton>(
+        find.byKey(const ValueKey('composer-send')),
+      );
+      expect(sendButton.onPressed, isNull);
       expect(tester.takeException(), isNull);
     },
   );

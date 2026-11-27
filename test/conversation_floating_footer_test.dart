@@ -224,7 +224,12 @@ void main() {
       ];
       client.publish();
       await tester.pumpAndSettle();
-      expect(find.text('Synthetic attachment.txt'), findsOneWidget);
+      expect(
+        find.byKey(
+          const ValueKey('composer-attachment-card:synthetic-attachment'),
+        ),
+        findsOneWidget,
+      );
       expect(tester.getRect(footer).height, greaterThan(before + 40));
       await jumpToLatest(tester);
       expectReplyClearOfFooter(tester);

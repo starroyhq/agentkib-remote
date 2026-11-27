@@ -4,6 +4,47 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
+import 'composer_attachments.dart';
+
+enum DraftUploadStatus { uploading, failed }
+
+/// One attachment currently uploading or failed on the composer strip, holding
+/// its local preview and an optional re-openable stream factory so failed cards
+/// can retry inline. One-shot streams (`openStream == null`) cannot retry and
+/// offer removal only when they fail.
+class DraftAttachmentUpload {
+  DraftAttachmentUpload({
+    required this.id,
+    required this.name,
+    required this.mime,
+    required this.size,
+    this.openStream,
+    this.compressed = false,
+    this.previewFilePath,
+    this.previewBytes,
+    this.contentPreview,
+    this.status = DraftUploadStatus.uploading,
+    this.progress = 0,
+    this.error,
+    this.cancellation,
+  });
+
+  final String id;
+  final String name;
+  final String mime;
+  final int size;
+  final Stream<List<int>> Function()? openStream;
+  final bool compressed;
+  final String? previewFilePath;
+  final Uint8List? previewBytes;
+  final AttachmentContentPreview? contentPreview;
+  DraftUploadStatus status;
+  double? progress;
+  Object? error;
+  CancellationToken? cancellation;
+
+  bool get canRetry => openStream != null;
+}
 
 enum ComposerAvailability {
   ended,
@@ -243,6 +284,11 @@ class ConversationController extends ChangeNotifier {
           (live?.questions.any(questionChecking) ?? false));
 
   List<UploadedAttachment> attachments = [];
+  List<DraftAttachmentUpload> draftUploads = [];
+  final attachmentImagePaths = <String, String>{};
+  final attachmentImagePreviews = <String, Uint8List>{};
+  final attachmentContentPreviews = <String, AttachmentContentPreview>{};
+  int _nextDraftUploadId = 0;
   List<HistoryReference> references = [];
   List<ResolvedHistoryReference> resolvedReferences = [];
   List<String> resourceIds = [];
@@ -283,8 +329,6 @@ class ConversationController extends ChangeNotifier {
       _historyReloadEpoch = 0;
   Future<void>? _historyReloadFlight;
   Object? _referenceFlight;
-  CancellationToken? uploadCancellation;
-  double? uploadProgress;
   String _draftText = '';
   _SubmittedDraft? _uncertainSend;
   bool _uncertainSendReceiptMissing = false;
@@ -317,9 +361,14 @@ class ConversationController extends ChangeNotifier {
       _suspended ||
       !connected ||
       client.routeState == ConnectionRouteState.recovering;
+  bool get hasUploadingDrafts =>
+      draftUploads.any((item) => item.status == DraftUploadStatus.uploading);
+  bool get hasFailedDraftUploads =>
+      draftUploads.any((item) => item.status == DraftUploadStatus.failed);
   bool get hasDraft =>
       _draftText.isNotEmpty ||
       attachments.isNotEmpty ||
+      draftUploads.isNotEmpty ||
       references.isNotEmpty ||
       resourceIds.isNotEmpty;
   ComposerAvailability get composerAvailability {
@@ -340,7 +389,7 @@ class ConversationController extends ChangeNotifier {
     }
     if (acting) return ComposerAvailability.submitting;
     if (resolvingReferences) return ComposerAvailability.resolving;
-    if (uploadCancellation != null) return ComposerAvailability.uploading;
+    if (hasUploadingDrafts) return ComposerAvailability.uploading;
     if (invalidAttachmentIds.isNotEmpty) {
       return ComposerAvailability.invalidAttachments;
     }
@@ -362,7 +411,8 @@ class ConversationController extends ChangeNotifier {
   }
 
   bool canSubmitDraft(String operation) {
-    if (uploadCancellation != null ||
+    if (hasUploadingDrafts ||
+        hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
         !attachments.every((item) => _acceptsAttachment(item.mime))) {
       return false;
@@ -512,7 +562,7 @@ class ConversationController extends ChangeNotifier {
       !hasUncertainSend &&
       host.access?.device?.attachments == true &&
       (_acceptsFiles || _acceptsImages) &&
-      uploadCancellation == null;
+      !hasUploadingDrafts;
   bool get _acceptsImages =>
       capabilities?.features['attachments']?.allowsImageAttachment == true;
   bool get _acceptsFiles =>
@@ -569,9 +619,13 @@ class ConversationController extends ChangeNotifier {
     ++_historyReloadEpoch;
     unawaited(_subscription?.cancel());
     _subscription = null;
-    uploadCancellation?.cancel();
-    uploadCancellation = null;
-    uploadProgress = null;
+    for (final entry in draftUploads) {
+      entry.cancellation?.cancel();
+    }
+    draftUploads = [];
+    attachmentImagePaths.clear();
+    attachmentImagePreviews.clear();
+    attachmentContentPreviews.clear();
     history.clear();
     live = null;
     capabilities = null;
@@ -610,8 +664,14 @@ class ConversationController extends ChangeNotifier {
       resolvingReferences = false;
     }
     if (valid && host.access?.device?.attachments != true) {
-      uploadCancellation?.cancel();
+      for (final entry in draftUploads) {
+        entry.cancellation?.cancel();
+      }
+      draftUploads = [];
       attachments = [];
+      attachmentImagePaths.clear();
+      attachmentImagePreviews.clear();
+      attachmentContentPreviews.clear();
       invalidAttachmentIds.clear();
     }
     if (valid && _resumeRequested && recovered && host.isForeground) {
@@ -1071,7 +1131,12 @@ class ConversationController extends ChangeNotifier {
     ++_historyReloadEpoch;
     unawaited(_subscription?.cancel());
     _subscription = null;
-    uploadCancellation?.cancel();
+    for (final entry in draftUploads) {
+      entry.cancellation?.cancel();
+    }
+    draftUploads = draftUploads
+        .where((item) => item.status == DraftUploadStatus.failed)
+        .toList();
     connected = loading = resolvingReferences = false;
     _controlsInitialized = false;
     _changed();
@@ -1585,6 +1650,12 @@ class ConversationController extends ChangeNotifier {
     attachments = attachments
         .where((value) => !draft.attachments.any((sent) => sent.id == value.id))
         .toList();
+    for (final sent in draft.attachments) {
+      attachmentImagePaths.remove(sent.id);
+      attachmentImagePreviews.remove(sent.id);
+      attachmentContentPreviews.remove(sent.id);
+      compressedAttachmentIds.remove(sent.id);
+    }
     references = references
         .where(
           (value) =>
@@ -1843,54 +1914,127 @@ class ConversationController extends ChangeNotifier {
   /// can say so.
   final compressedAttachmentIds = <String>{};
 
-  /// Uploads a file for the next message. [compressed] marks a photo the
-  /// phone scaled down first.
-  Future<void> upload(
+  /// Starts an attachment upload tracked as a card on the composer strip
+  /// (uploading progress ring -> uploaded card, or inline failed card).
+  /// Pass [openStream] when the source can be reopened for retry, or a one-shot
+  /// [stream] when retry is unavailable (failed cards offer removal only).
+  Future<bool> startUpload(
     String name,
-    String mime,
-    Stream<List<int>> data,
-    int size, {
+    String mime, {
+    Stream<List<int>> Function()? openStream,
+    Stream<List<int>>? stream,
+    required int size,
     bool compressed = false,
+    String? previewFilePath,
+    Uint8List? previewBytes,
+    AttachmentContentPreview? contentPreview,
   }) async {
-    if (!canUpload || !_acceptsAttachment(mime)) {
-      throw const ApiException(
-        'operation_unavailable',
-        controlOutcome: 'not-dispatched',
-      );
+    assert(openStream != null || stream != null);
+    if (!canUpload || !_acceptsAttachment(mime)) return false;
+    final entry = DraftAttachmentUpload(
+      id: 'draft-${++_nextDraftUploadId}',
+      name: name,
+      mime: mime,
+      size: size,
+      openStream: openStream,
+      compressed: compressed,
+      previewFilePath: previewFilePath,
+      previewBytes: previewFilePath == null ? previewBytes : null,
+      contentPreview: contentPreview,
+    );
+    draftUploads = [...draftUploads, entry];
+    return _runDraftUpload(entry, initialStream: stream);
+  }
+
+  /// Retries a failed draft attachment upload card in place.
+  Future<bool> retryDraftUpload(String id) async {
+    final entry = draftUploads.where((item) => item.id == id).firstOrNull;
+    if (entry == null ||
+        entry.status != DraftUploadStatus.failed ||
+        !entry.canRetry ||
+        !canUpload ||
+        !_acceptsAttachment(entry.mime)) {
+      return false;
     }
+    entry
+      ..status = DraftUploadStatus.uploading
+      ..progress = 0
+      ..error = null;
+    return _runDraftUpload(entry);
+  }
+
+  /// Cancels an active draft upload or dismisses a failed attachment card.
+  void removeDraftUpload(String id) {
+    final entry = draftUploads.where((item) => item.id == id).firstOrNull;
+    if (entry == null) return;
+    entry.cancellation?.cancel();
+    draftUploads = draftUploads.where((item) => item.id != id).toList();
+    _changed();
+  }
+
+  Future<bool> _runDraftUpload(
+    DraftAttachmentUpload entry, {
+    Stream<List<int>>? initialStream,
+  }) async {
     final token = CancellationToken(), epoch = _loadEpoch;
-    uploadCancellation = token;
-    uploadProgress = 0;
+    entry.cancellation = token;
     _changed();
     try {
+      final data = initialStream ?? entry.openStream!();
       final result = await client.uploadAttachment(
         session.id,
-        name: name,
-        mime: mime,
+        name: entry.name,
+        mime: entry.mime,
         stream: data,
-        length: size,
+        length: entry.size,
         cancellation: token,
         onProgress: (sent, total) {
-          if (_current(epoch) && !token.isCancelled) {
-            uploadProgress = total == 0 ? 1 : sent / total;
+          if (_current(epoch) &&
+              !token.isCancelled &&
+              draftUploads.contains(entry)) {
+            entry.progress = total == 0 ? 1 : sent / total;
             _changed();
           }
         },
       );
       if (_current(epoch) &&
           !token.isCancelled &&
+          draftUploads.contains(entry) &&
           host.access?.device?.attachments == true) {
+        draftUploads = draftUploads.where((item) => item != entry).toList();
         attachments = [...attachments, result];
-        if (compressed) compressedAttachmentIds.add(result.id);
+        if (entry.compressed) compressedAttachmentIds.add(result.id);
+        if (entry.previewFilePath != null) {
+          attachmentImagePaths[result.id] = entry.previewFilePath!;
+        } else if (entry.previewBytes != null) {
+          attachmentImagePreviews[result.id] = entry.previewBytes!;
+        }
+        if (entry.contentPreview != null) {
+          attachmentContentPreviews[result.id] = entry.contentPreview!;
+        }
         _changed();
-      } else {
-        await _cleanupAttachments([result]);
+        return true;
       }
-    } finally {
-      if (!_disposed && identical(uploadCancellation, token)) {
-        uploadCancellation = null;
-        uploadProgress = null;
+      await _cleanupAttachments([result]);
+      return false;
+    } catch (e) {
+      if (_current(epoch) && draftUploads.contains(entry)) {
+        if (token.isCancelled ||
+            (e is ApiException && e.code == 'cancelled')) {
+          draftUploads = draftUploads.where((item) => item != entry).toList();
+        } else {
+          entry
+            ..status = DraftUploadStatus.failed
+            ..progress = null
+            ..error = e
+            ..cancellation = null;
+        }
         _changed();
+      }
+      return false;
+    } finally {
+      if (identical(entry.cancellation, token)) {
+        entry.cancellation = null;
       }
     }
   }
@@ -1907,6 +2051,9 @@ class ConversationController extends ChangeNotifier {
     if (valid) {
       invalidAttachmentIds.remove(value.id);
       compressedAttachmentIds.remove(value.id);
+      attachmentImagePaths.remove(value.id);
+      attachmentImagePreviews.remove(value.id);
+      attachmentContentPreviews.remove(value.id);
       attachments = attachments.where((item) => item.id != value.id).toList();
       _changed();
     }

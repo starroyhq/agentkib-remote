@@ -478,11 +478,11 @@ void main() {
     () async {
       final controller = await open('one');
       client.uploadResult = Completer<UploadedAttachment>();
-      final uploading = controller.upload(
+      final uploading = controller.startUpload(
         'late.txt',
         'text/plain',
-        Stream.value([1, 2]),
-        2,
+        openStream: () => Stream.value([1, 2]),
+        size: 2,
       );
       await _settle();
       expect(client.currentUpload?.isCancelled, false);
@@ -492,7 +492,7 @@ void main() {
       await uploading;
       expect(controller.attachments, isEmpty);
       expect(client.deleted, ['late']);
-      expect(controller.uploadCancellation, isNull);
+      expect(controller.hasUploadingDrafts, isFalse);
     },
   );
 }
