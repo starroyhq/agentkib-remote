@@ -1008,13 +1008,13 @@ void main() {
     await ready();
     final delayed = Completer<UploadedAttachment>();
     client.onUpload = () => delayed.future;
-    final upload = controller.upload(
+    final upload = controller.startUpload(
       'file.txt',
       'text/plain',
-      Stream.value([1]),
-      1,
+      openStream: () => Stream.value([1]),
+      size: 1,
     );
-    controller.uploadCancellation!.cancel();
+    controller.removeDraftUpload(controller.draftUploads.single.id);
     delayed.complete(uploaded());
     await upload;
     expect(controller.attachments, isEmpty);
@@ -1026,11 +1026,11 @@ void main() {
       await ready();
       final delayed = Completer<UploadedAttachment>();
       client.onUpload = () => delayed.future;
-      final upload = controller.upload(
+      final upload = controller.startUpload(
         'file.txt',
         'text/plain',
-        Stream.value([1]),
-        1,
+        openStream: () => Stream.value([1]),
+        size: 1,
       );
       client.identity = approvedAccess('replacement');
       host.synchronizeAccess();

@@ -970,13 +970,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           final mime = attachmentMime(file.name);
           final path = file.path;
           final bytes = file.bytes;
-          Uint8List? imageBytes;
+          String? imageFilePath;
+          Uint8List? thumbBytes;
           AttachmentContentPreview? contentPreview;
-          if (path != null) {
-            if (mime.startsWith('image/') && file.size <= 12 * 1024 * 1024) {
-              try {
-                imageBytes = await File(path).readAsBytes();
-              } catch (_) {}
+          if (path != null && File(path).existsSync()) {
+            if (mime.startsWith('image/')) {
+              imageFilePath = path;
             } else {
               contentPreview = await loadAttachmentContentPreviewFromPath(
                 path,
@@ -988,14 +987,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             await controller.startUpload(
               file.name,
               mime,
-              () => File(path).openRead(),
-              file.size,
-              previewBytes: imageBytes,
+              openStream: () => File(path).openRead(),
+              size: file.size,
+              previewFilePath: imageFilePath,
               contentPreview: contentPreview,
             );
           } else if (bytes != null) {
             if (mime.startsWith('image/')) {
-              imageBytes = bytes;
+              thumbBytes = await buildAttachmentImageThumbnailBytes(bytes);
             } else {
               contentPreview = buildAttachmentContentPreviewFromBytes(
                 bytes,
@@ -1003,23 +1002,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 mime: mime,
               );
             }
+            if (!mounted || !controller.valid) return;
             await controller.startUpload(
               file.name,
               mime,
-              () => Stream<List<int>>.value(bytes),
-              file.size,
-              previewBytes: imageBytes,
+              openStream: () => Stream<List<int>>.value(bytes),
+              size: file.size,
+              previewBytes: thumbBytes,
               contentPreview: contentPreview,
             );
           } else if (file.readStream != null) {
-            await perform(
-              context,
-              () => controller.upload(
-                file.name,
-                mime,
-                file.readStream!,
-                file.size,
-              ),
+            await controller.startUpload(
+              file.name,
+              mime,
+              stream: file.readStream!,
+              size: file.size,
             );
           }
         }
@@ -1034,18 +1031,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         for (final photo in photos) {
           final compressed = await photoWasCompressed(photo);
           final length = await photo.length();
-          Uint8List? previewBytes;
-          try {
-            previewBytes = await photo.readAsBytes();
-          } catch (_) {}
+          final preview = await _imagePreviewForXFile(photo);
           if (!mounted || !controller.valid) return;
           final uploaded = await controller.startUpload(
             photo.name,
             photo.mimeType ?? attachmentMime(photo.name),
-            () => photo.openRead(),
-            length,
+            openStream: () => photo.openRead(),
+            size: length,
             compressed: compressed,
-            previewBytes: previewBytes,
+            previewFilePath: preview.filePath,
+            previewBytes: preview.bytes,
           );
           if (!uploaded) return;
         }
@@ -1082,29 +1077,49 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   VoidCallback? _firstMessageListener;
 
+  /// Resolves a memory-safe thumbnail source for [image]: uses its file path
+  /// directly when the file exists on disk so full photo bytes are never held
+  /// in Dart memory, and falls back to a downscaled thumbnail PNG only for
+  /// in-memory [XFile] instances without an on-disk path.
+  Future<({String? filePath, Uint8List? bytes})> _imagePreviewForXFile(
+    XFile image,
+  ) async {
+    final path = image.path;
+    if (path.isNotEmpty && File(path).existsSync()) {
+      return (filePath: path, bytes: null);
+    }
+    try {
+      final raw = await image.readAsBytes();
+      if (raw.length <= 256 * 1024) {
+        return (filePath: null, bytes: raw);
+      }
+      final thumb = await buildAttachmentImageThumbnailBytes(raw);
+      return (filePath: null, bytes: thumb);
+    } catch (_) {
+      return (filePath: null, bytes: null);
+    }
+  }
+
   /// Uploads the images chosen with the new conversation, then sends the
   /// first message with them, unless the person changed the draft meanwhile.
   Future<void> _uploadFirstImages(String message) async {
     if (!await _whenUploadable()) return;
     for (final image in widget.firstImages) {
       if (!mounted || !controller.valid || composer.text != message) return;
-      try {
-        final compressed = await photoWasCompressed(image);
-        final length = await image.length();
-        await controller.upload(
-          image.name,
-          image.mimeType ?? attachmentMime(image.name),
-          image.openRead(),
-          length,
-          compressed: compressed,
-        );
-      } catch (error) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.strings.errorText(error))),
-        );
-        return;
-      }
+      final compressed = await photoWasCompressed(image);
+      final length = await image.length();
+      final preview = await _imagePreviewForXFile(image);
+      if (!mounted || !controller.valid || composer.text != message) return;
+      final uploaded = await controller.startUpload(
+        image.name,
+        image.mimeType ?? attachmentMime(image.name),
+        openStream: () => image.openRead(),
+        size: length,
+        compressed: compressed,
+        previewFilePath: preview.filePath,
+        previewBytes: preview.bytes,
+      );
+      if (!uploaded) return;
     }
     if (mounted && controller.valid && composer.text == message) {
       _sendFirstMessage(message);
@@ -2034,6 +2049,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final sendable =
         !readOnly &&
         !controller.hasUploadingDrafts &&
+        !controller.hasFailedDraftUploads &&
         controller.validDraft(composer.text) &&
         _hasDraftContent &&
         (controller.canSubmitDraft('send') ||
@@ -2072,6 +2088,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             s,
             item,
             compressed: controller.compressedAttachmentIds.contains(item.id),
+            previewFilePath: controller.attachmentImagePaths[item.id],
             previewBytes: controller.attachmentImagePreviews[item.id],
             contentPreview: controller.attachmentContentPreviews[item.id],
             onRemove: readOnly || controller.acting
@@ -2087,6 +2104,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             icon: draft.mime.startsWith('image/')
                 ? Icons.image_outlined
                 : Icons.insert_drive_file_outlined,
+            previewFilePath: draft.previewFilePath,
             previewBytes: draft.previewBytes,
             contentPreview: draft.contentPreview,
             uploading: draft.status == DraftUploadStatus.uploading,
@@ -2095,7 +2113,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             onRetry:
                 !readOnly &&
                     !controller.acting &&
-                    draft.status == DraftUploadStatus.failed
+                    draft.status == DraftUploadStatus.failed &&
+                    draft.canRetry
                 ? () => unawaited(controller.retryDraftUpload(draft.id))
                 : null,
             onRemove: readOnly || controller.acting

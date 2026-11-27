@@ -334,7 +334,7 @@ void main() {
         isNotNull,
       );
       expect(_composer(tester).controller!.text, 'Keep this draft');
-      expect(_controller(tester).uploadProgress, isNull);
+      expect(_controller(tester).hasUploadingDrafts, isFalse);
       client.publish(connected: false);
       await tester.pumpAndSettle();
       // Silent under 2s; quiet header status dot after settleDelay (desktop #378).

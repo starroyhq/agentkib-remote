@@ -21,6 +21,7 @@ class ComposerAttachment {
     this.keyId,
     this.mime,
     this.detail,
+    this.previewFilePath,
     this.previewBytes,
     this.contentPreview,
     this.uploading = false,
@@ -36,6 +37,7 @@ class ComposerAttachment {
   final String? keyId;
   final String? mime;
   final String? detail;
+  final String? previewFilePath;
   final Uint8List? previewBytes;
   final AttachmentContentPreview? contentPreview;
   final bool uploading;
@@ -52,6 +54,7 @@ class ComposerAttachment {
     keyId: keyId,
     mime: mime,
     detail: detail,
+    previewFilePath: previewFilePath,
     previewBytes: previewBytes,
     contentPreview: contentPreview,
     uploading: uploading,
@@ -593,6 +596,7 @@ ComposerAttachment uploadedAttachment(
   UploadedAttachment item, {
   VoidCallback? onRemove,
   bool compressed = false,
+  String? previewFilePath,
   Uint8List? previewBytes,
   AttachmentContentPreview? contentPreview,
 }) {
@@ -602,6 +606,7 @@ ComposerAttachment uploadedAttachment(
     label: item.name,
     mime: item.mime,
     icon: image ? Icons.image_outlined : Icons.insert_drive_file_outlined,
+    previewFilePath: previewFilePath,
     previewBytes: previewBytes,
     contentPreview: contentPreview,
     onRemove: onRemove,

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -13,6 +14,11 @@ import '../ui/tokens.dart';
 /// Maximum file prefix bytes read for composer attachment content previews
 /// (matches desktop PR #428: 32 KiB).
 const int kComposerAttachmentPreviewMaxBytes = 32 * 1024;
+
+/// Maximum decoded pixel edge for composer attachment image thumbnails
+/// (84pt card × 3x Retina = 252px; capped at 256px so thumbnail memory is
+/// independent of original photo resolution).
+const int kComposerAttachmentThumbnailMaxPx = 256;
 
 const int _kMaxTableRows = 6;
 const int _kMaxTableCols = 4;
@@ -71,7 +77,10 @@ class AttachmentTextPreview extends AttachmentContentPreview {
 /// Splits [name] into `(stem, ext)` so narrow filename bars truncate the middle
 /// of the stem while preserving the extension (matches desktop PR #428).
 ({String stem, String ext}) splitAttachmentFilename(String name) {
-  if (isEnvAttachmentFile(name)) return (stem: name, ext: '');
+  final base = name.split(RegExp(r'[/\\]')).last.toLowerCase();
+  if (base == '.env' || base.startsWith('.env.')) {
+    return (stem: name, ext: '');
+  }
   final dot = name.lastIndexOf('.');
   if (dot <= 0 || dot == name.length - 1 || name.length - dot > 8) {
     return (stem: name, ext: '');
@@ -79,11 +88,15 @@ class AttachmentTextPreview extends AttachmentContentPreview {
   return (stem: name.substring(0, dot), ext: name.substring(dot));
 }
 
-/// Files ending with `.env` (or named `.env` / `.env.*`) must never display
-/// content previews to avoid leaking secrets in the composer.
+/// Files named `.env`, ending with `.env`, starting with `.env.`, or
+/// containing `.env.` (such as `secrets.env.yaml`, `app.env.json`,
+/// `config.env.txt`) must never display content previews (matches desktop #438).
 bool isEnvAttachmentFile(String name) {
   final base = name.split(RegExp(r'[/\\]')).last.toLowerCase();
-  return base == '.env' || base.endsWith('.env') || base.startsWith('.env.');
+  return base == '.env' ||
+      base.endsWith('.env') ||
+      base.startsWith('.env.') ||
+      base.contains('.env.');
 }
 
 const _codeExtensions = <String>{
@@ -389,6 +402,54 @@ Future<AttachmentContentPreview?> loadAttachmentContentPreviewFromPath(
   }
 }
 
+/// Decodes [sourceBytes] at thumbnail scale (at most [maxDimension] px on the
+/// longer edge) using [ui.ImageDescriptor] so full-resolution bitmaps are never
+/// allocated, and re-encodes to a compact PNG for in-memory-only sources.
+Future<Uint8List?> buildAttachmentImageThumbnailBytes(
+  Uint8List sourceBytes, {
+  int maxDimension = kComposerAttachmentThumbnailMaxPx,
+}) async {
+  if (sourceBytes.isEmpty) return null;
+  ui.ImmutableBuffer? buffer;
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    buffer = await ui.ImmutableBuffer.fromUint8List(sourceBytes);
+    descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final width = descriptor.width;
+    final height = descriptor.height;
+    if (width <= 0 || height <= 0) return null;
+    if (width <= maxDimension && height <= maxDimension) {
+      return sourceBytes;
+    }
+    final resizeByWidth = width >= height;
+    codec = await descriptor.instantiateCodec(
+      targetWidth: resizeByWidth ? maxDimension : null,
+      targetHeight: resizeByWidth ? null : maxDimension,
+    );
+    final frame = await codec.getNextFrame();
+    image = frame.image;
+    final data = await image
+        .toByteData(format: ui.ImageByteFormat.png)
+        .timeout(const Duration(seconds: 2));
+    return data?.buffer.asUint8List();
+  } catch (_) {
+    return null;
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer?.dispose();
+  }
+}
+
+/// Computes the physical pixel decode extent for a composer attachment card.
+int attachmentThumbnailDecodeExtent(double devicePixelRatio) {
+  final logical = (ComposerAttachmentStrip.cardSize * devicePixelRatio).round();
+  return logical.clamp(1, kComposerAttachmentThumbnailMaxPx);
+}
+
 /// One visual attachment item rendered in [ComposerAttachmentStrip].
 class ComposerAttachmentItem {
   const ComposerAttachmentItem({
@@ -397,6 +458,7 @@ class ComposerAttachmentItem {
     this.keyId,
     this.mime,
     this.detail,
+    this.previewFilePath,
     this.previewBytes,
     this.contentPreview,
     this.uploading = false,
@@ -413,6 +475,7 @@ class ComposerAttachmentItem {
   final String? keyId;
   final String? mime;
   final String? detail;
+  final String? previewFilePath;
   final Uint8List? previewBytes;
   final AttachmentContentPreview? contentPreview;
   final bool uploading;
@@ -437,7 +500,7 @@ class ComposerAttachmentStrip extends StatelessWidget {
   final EdgeInsetsGeometry padding;
 
   static const double cardSize = 84;
-  static const double stripHeight = 98;
+  static const double stripHeight = 100;
 
   @override
   Widget build(BuildContext context) {
@@ -467,7 +530,22 @@ class _AttachmentTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final classification = classifyAttachmentFile(item.label, item.mime ?? '');
     final kind = item.iconKind ?? classification.icon;
-    final showImage = item.previewBytes != null && !item.failed;
+    final hasImageSource =
+        item.previewFilePath != null || item.previewBytes != null;
+    final showImage = hasImageSource && !item.failed;
+    final decodeExtent = attachmentThumbnailDecodeExtent(
+      MediaQuery.devicePixelRatioOf(context),
+    );
+    final ImageProvider? imageProvider = !showImage
+        ? null
+        : ResizeImage(
+            item.previewFilePath != null
+                ? FileImage(File(item.previewFilePath!))
+                : MemoryImage(item.previewBytes!),
+            width: decodeExtent,
+            height: decodeExtent,
+            policy: ResizeImagePolicy.fit,
+          );
     final radius = BorderRadius.circular(AppRadius.md);
     final borderColor = item.failed
         ? scheme.error.withValues(alpha: 0.65)
@@ -505,9 +583,9 @@ class _AttachmentTile extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (showImage)
-                      Image.memory(
-                        item.previewBytes!,
+                    if (imageProvider != null)
+                      Image(
+                        image: imageProvider,
                         key: const ValueKey('attachment-preview-image'),
                         fit: BoxFit.cover,
                         gaplessPlayback: true,
@@ -840,7 +918,7 @@ class _FailedOverlayBody extends StatelessWidget {
                   onTap: onRetry,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
+                      horizontal: 6,
                       vertical: 3,
                     ),
                     child: Row(
@@ -852,12 +930,16 @@ class _FailedOverlayBody extends StatelessWidget {
                           color: colors.textPrimary,
                         ),
                         const SizedBox(width: 2),
-                        Text(
-                          s.retry,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w500,
-                            color: colors.textPrimary,
+                        Flexible(
+                          child: Text(
+                            s.retry,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w500,
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ),
                       ],
