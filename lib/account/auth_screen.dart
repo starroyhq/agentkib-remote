@@ -434,11 +434,8 @@ class _AccountAuthenticationScreenState
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _loading
-                            ? const Padding(
+                            ? const DelayedSpinner(
                                 padding: EdgeInsets.only(top: 80),
-                                child: Center(
-                                  child: CircularProgressIndicator(),
-                                ),
                               )
                             : _config == null
                             ? _unavailable(s)
@@ -717,8 +714,7 @@ class _AccountAuthenticationScreenState
               s.signupDisabled,
               textAlign: TextAlign.center,
               style: AppText.meta.copyWith(
-                height: 1.4,
-                color: colors.textTertiary,
+                color: colors.textSecondary,
               ),
             ),
           ),

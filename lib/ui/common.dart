@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
@@ -6,6 +8,58 @@ import 'duo_layout.dart';
 import 'form_fields.dart';
 import 'sheets.dart';
 import 'tokens.dart';
+
+/// Adaptive loading indicator that waits [delay] (300 ms by default, U44)
+/// before appearing so fast loads do not flash a spinner.
+class DelayedSpinner extends StatefulWidget {
+  const DelayedSpinner({
+    super.key,
+    this.delay = const Duration(milliseconds: 300),
+    this.centered = true,
+    this.padding,
+  });
+
+  final Duration delay;
+  final bool centered;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  State<DelayedSpinner> createState() => _DelayedSpinnerState();
+}
+
+class _DelayedSpinnerState extends State<DelayedSpinner> {
+  Timer? _timer;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.delay <= Duration.zero) {
+      _visible = true;
+    } else {
+      _timer = Timer(widget.delay, () {
+        if (mounted) setState(() => _visible = true);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    Widget child = const CircularProgressIndicator.adaptive();
+    if (widget.centered) child = Center(child: child);
+    if (widget.padding case final padding?) {
+      child = Padding(padding: padding, child: child);
+    }
+    return child;
+  }
+}
 
 Future<T?> perform<T>(
   BuildContext context,
@@ -236,7 +290,6 @@ class EmptyState extends StatelessWidget {
                         color: colors.textPrimary,
                       )
                     : AppText.rowSubtitle.copyWith(
-                        height: 1.45,
                         color: colors.textSecondary,
                       ),
               ),

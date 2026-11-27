@@ -289,7 +289,7 @@ class HistoryFilterChips extends StatelessWidget {
                   [final a, final b] => s.listAnd2(a, b),
                   _ => s.listAnd3(rest[0], rest[1], rest[2]),
                 }, s.all),
-                style: AppText.rowSubtitle.copyWith(color: colors.textTertiary),
+                style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
               ),
             ),
           ),
@@ -508,7 +508,7 @@ class HistoryHitRow extends StatelessWidget {
                             Text(
                               displayTime(context, time.toIso8601String()),
                               style: AppText.meta.copyWith(
-                                color: colors.textTertiary,
+                                color: colors.textSecondary,
                               ),
                             ),
                           ],
@@ -530,7 +530,7 @@ class HistoryHitRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppText.meta.copyWith(
-                          color: colors.textTertiary,
+                          color: colors.textSecondary,
                         ),
                       ),
                     ],
@@ -563,7 +563,7 @@ class _HistoryCoverageNoteState extends State<HistoryCoverageNote> {
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
     final status = widget.status, coverage = status.coverage;
-    final style = AppText.meta.copyWith(color: colors.textTertiary);
+    final style = AppText.meta.copyWith(color: colors.textSecondary);
     final summary = coverage.ready >= coverage.total
         ? s.indexCoverage(coverage.ready, coverage.total)
         : s.indexCoveragePartial(coverage.ready, coverage.total);

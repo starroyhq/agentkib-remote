@@ -262,7 +262,7 @@ class FieldMessage extends StatelessWidget {
     if (!error) {
       return Text(
         text,
-        style: AppText.meta.copyWith(height: 1.4, color: colors.textTertiary),
+        style: AppText.meta.copyWith(color: colors.textSecondary),
       );
     }
     return Semantics(
@@ -642,7 +642,6 @@ class OutcomeBanner extends StatelessWidget {
                     Text(
                       message,
                       style: AppText.rowSubtitle.copyWith(
-                        height: 1.45,
                         color: title == null
                             ? colors.textPrimary
                             : colors.textSecondary,

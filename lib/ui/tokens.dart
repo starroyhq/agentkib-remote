@@ -69,10 +69,10 @@ abstract final class AppText {
   );
 
   /// Second line of a list row.
-  static const rowSubtitle = TextStyle(fontSize: 13);
+  static const rowSubtitle = TextStyle(fontSize: 13, height: 1.4);
 
   /// Times, counts and other details below a row title.
-  static const meta = TextStyle(fontSize: 12);
+  static const meta = TextStyle(fontSize: 12, height: 1.4);
 
   /// Label of a status tag.
   static const tag = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);

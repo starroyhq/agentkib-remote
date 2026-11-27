@@ -73,7 +73,6 @@ class AppGroup extends StatelessWidget {
             child: Text(
               footer!,
               style: AppText.rowSubtitle.copyWith(
-                height: 1.45,
                 color: colors.textSecondary,
               ),
             ),

@@ -460,7 +460,7 @@ class _DiffMeta extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     s.renamedFrom(from),
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
+                    style: AppText.meta.copyWith(color: colors.textSecondary),
                   ),
                 ),
             ],
@@ -713,7 +713,7 @@ class _DiffBodyState extends State<DiffBody> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Text(
             s.diffContextOmitted(count),
-            style: AppText.rowSubtitle.copyWith(color: colors.textTertiary),
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
           ),
         ),
         _LineRow(:final line) => ColoredBox(

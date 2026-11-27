@@ -546,7 +546,7 @@ class _HistoryOptionRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     desc,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
+                    style: AppText.meta.copyWith(color: colors.textSecondary),
                   ),
                 ],
               ],

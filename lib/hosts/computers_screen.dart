@@ -197,7 +197,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   }
                   if (snapshot.connectionState != ConnectionState.done ||
                       !snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
+                    return const DelayedSpinner();
                   }
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -473,7 +473,6 @@ class _AddressSheetState extends State<_AddressSheet> {
                   child: Text(
                     s.lanWarning,
                     style: AppText.rowSubtitle.copyWith(
-                      height: 1.4,
                       color: colors.textSecondary,
                     ),
                   ),

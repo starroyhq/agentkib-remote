@@ -238,7 +238,6 @@ class _InboxSummary extends StatelessWidget {
     final s = context.strings;
     final style = AppText.rowSubtitle.copyWith(
       color: AppColors.of(context).textSecondary,
-      height: 1.45,
     );
     Widget refresh() => LiquidGlassButton(
       key: const ValueKey('inbox-refresh'),
@@ -249,10 +248,7 @@ class _InboxSummary extends StatelessWidget {
       onPressed: busy ? null : onRefresh,
     );
     if (!inbox.hasItems && inbox.loading) {
-      return Padding(
-        padding: EdgeInsets.only(top: hasRunning ? 24 : 64),
-        child: const Center(child: CircularProgressIndicator()),
-      );
+      return DelayedSpinner(padding: EdgeInsets.only(top: hasRunning ? 24 : 64));
     }
     final unconfirmed = inbox.statusUnconfirmed;
     if (inbox.hasItems && !unconfirmed) return const SizedBox.shrink();
@@ -401,7 +397,7 @@ class _Welcome extends StatelessWidget {
           Center(
             child: Text(
               s.noSignInNeeded,
-              style: AppText.meta.copyWith(color: colors.textTertiary),
+              style: AppText.meta.copyWith(color: colors.textSecondary),
             ),
           ),
         ],

@@ -227,7 +227,6 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       child: Text(
                         s.diagnosticHint,
                         style: AppText.rowSubtitle.copyWith(
-                          height: 1.45,
                           color: colors.textSecondary,
                         ),
                       ),

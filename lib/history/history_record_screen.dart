@@ -275,7 +275,7 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
             Expanded(
               child: value == null
                   ? history.busy
-                        ? const Center(child: CircularProgressIndicator())
+                        ? const DelayedSpinner()
                         : const SizedBox.shrink()
                   : _RecordBody(
                       record: value,
@@ -396,7 +396,7 @@ class _RecordBody extends StatelessWidget {
                     ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
+                    style: AppText.meta.copyWith(color: colors.textSecondary),
                   ),
                 ],
               ),

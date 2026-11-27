@@ -269,9 +269,9 @@ class _ConversationConnectionGateState
           mainAxisSize: MainAxisSize.min,
           children: [
             if (connecting)
-              const Padding(
+              const DelayedSpinner(
+                centered: false,
                 padding: EdgeInsets.only(bottom: 16),
-                child: CircularProgressIndicator(),
               )
             else if (authorization)
               FilledButton(

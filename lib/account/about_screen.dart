@@ -158,7 +158,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               if (packages == null) {
                 return const Padding(
                   padding: EdgeInsets.all(24),
-                  child: Center(child: CircularProgressIndicator()),
+                  child: DelayedSpinner(),
                 );
               }
               return AppGroup(

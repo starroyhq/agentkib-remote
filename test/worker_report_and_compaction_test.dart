@@ -376,7 +376,7 @@ void main() {
         expect(find.text('Worker N5'), findsOneWidget);
         expect(find.text('Worker N6'), findsOneWidget);
         expect(
-          find.textContaining('Some details were omitted'),
+          find.textContaining('Details were omitted from some long reports'),
           findsOneWidget,
         );
 

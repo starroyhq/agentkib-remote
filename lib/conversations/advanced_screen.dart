@@ -614,7 +614,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       c.host.rememberSessionSettings(next);
       if (draft.edited.isEmpty) {
         setState(
-          () => draft = AdvancedSettingsDraft(next, claude: draft.claude),
+          () => draft = AdvancedSettingsDraft(
+            next,
+            claude: draft.claude,
+            devin: draft.devin,
+            antigravity: draft.antigravity,
+          ),
         );
       }
     } catch (_) {
@@ -658,7 +663,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       );
       if (mounted && c.valid) {
         setState(
-          () => draft = AdvancedSettingsDraft(settings, claude: draft.claude),
+          () => draft = AdvancedSettingsDraft(
+            settings,
+            claude: draft.claude,
+            devin: draft.devin,
+            antigravity: draft.antigravity,
+          ),
         );
       }
     } catch (e) {

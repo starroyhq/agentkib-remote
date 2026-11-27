@@ -103,7 +103,6 @@ class SettingsRow extends StatelessWidget {
                       child: Text(
                         subtitle!,
                         style: AppText.meta.copyWith(
-                          height: 1.4,
                           color: colors.textSecondary,
                         ),
                       ),
@@ -114,7 +113,6 @@ class SettingsRow extends StatelessWidget {
                       child: Text(
                         detail!,
                         style: AppText.meta.copyWith(
-                          height: 1.4,
                           color: colors.textSecondary,
                         ),
                       ),

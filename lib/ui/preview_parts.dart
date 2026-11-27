@@ -184,7 +184,6 @@ class PreviewStateCard extends StatelessWidget {
                   message,
                   textAlign: TextAlign.center,
                   style: AppText.rowSubtitle.copyWith(
-                    height: 1.45,
                     color: colors.textSecondary,
                   ),
                 ),

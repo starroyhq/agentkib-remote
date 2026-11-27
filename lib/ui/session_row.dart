@@ -342,7 +342,7 @@ class ContextUsageMeter extends StatelessWidget {
             context.strings.contextPercent(percent),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppText.meta.copyWith(color: colors.textTertiary),
+            style: AppText.meta.copyWith(color: colors.textSecondary),
           ),
         ),
       ],
@@ -467,7 +467,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
                           Icon(
                             Icons.account_tree_outlined,
                             size: AppIconSize.tiny,
-                            color: colors.textTertiary,
+                            color: colors.textSecondary,
                           ),
                           const SizedBox(width: 3),
                           Flexible(
@@ -476,7 +476,7 @@ class WorkspaceGroupHeader extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppText.meta.copyWith(
-                                color: colors.textTertiary,
+                                color: colors.textSecondary,
                               ),
                             ),
                           ),

@@ -851,7 +851,9 @@
   "composerAwaitingAnswer": "Waiting for your answer",
   "composerRunning": "Agent is working. You can prepare your next message",
   "conversationWorking": "Working…",
-  "@conversationWorking": {"description": "Short transcript-tail status shown only while the host reports active work."},
+  "@conversationWorking": {
+    "description": "Short transcript-tail status shown only while the host reports active work."
+  },
   "unavailable": "The computer cannot accept a message right now",
   "ready": "",
   "composerModel": "Model settings",
@@ -1809,9 +1811,30 @@
   "officialAccountHint": "Use the same account as this computer. Its eight-digit pairing code and approval are still required.",
   "accountMismatch": "Sign in with the account that owns this computer.",
   "accountServiceUpdate": "This account service does not support secure sign-in.",
-  "@relayUsageReset": {"placeholders": {"date": {"type": "String"}}},
-  "@relayUsageAmounts": {"placeholders": {"used": {"type": "String"}, "limit": {"type": "String"}}},
-  "@relayUsageRemaining": {"placeholders": {"amount": {"type": "String"}}},
+  "@relayUsageReset": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "@relayUsageAmounts": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "@relayUsageRemaining": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
   "loginVerificationHint": "Your password is verified. Enter the code from your authenticator to finish signing in",
   "loginVerificationExpired": "Verification expired. Enter your username and password again",
   "totpRejected": "The verification code is incorrect or was already used. Enter a new code",
@@ -2129,7 +2152,7 @@
       }
     }
   },
-  "workerReportNeedsActionCount": "{count} need action",
+  "workerReportNeedsActionCount": "{count} needs you",
   "@workerReportNeedsActionCount": {
     "placeholders": {
       "count": {
@@ -2146,6 +2169,14 @@
     }
   },
   "workerReportFailedCount": "{count} failed",
+  "workerReportOtherCount": "{count} other",
+  "@workerReportOtherCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@workerReportFailedCount": {
     "placeholders": {
       "count": {
@@ -2153,8 +2184,9 @@
       }
     }
   },
-  "workerReportOpenSession": "Open",
+  "workerReportOpenSession": "View session",
   "workerReportHandleNow": "Handle",
+  "workerReportVerifyNow": "Verify",
   "workerReportExpandReply": "Show full reply",
   "workerReportCollapseReply": "Show less",
   "workerReportShowMoreBatch": "Show {count} more reports",
@@ -2166,14 +2198,14 @@
     }
   },
   "workerReportHideMoreBatch": "Show fewer reports",
-  "workerReportOmittedDetails": "Some details were omitted. Open a Worker to view its full conversation.",
+  "workerReportOmittedDetails": "Details were omitted from some long reports. The full record is in each Worker session.",
   "workerReportReplyTruncated": "Reply truncated",
   "workerReportBadgeEnded": "Ended",
   "workerReportBadgeCancelled": "Cancelled",
-  "workerReportBadgeNeedsApproval": "Needs approval",
-  "workerReportBadgeApprovalDelegable": "Approval · delegable",
-  "workerReportBadgeNeedsAnswer": "Needs answer",
-  "workerReportBadgeQuestionDelegable": "Question · delegable",
+  "workerReportBadgeNeedsApproval": "Waiting for approval",
+  "workerReportBadgeApprovalDelegable": "Approval · Delegable",
+  "workerReportBadgeNeedsAnswer": "Waiting for answer",
+  "workerReportBadgeQuestionDelegable": "Question · Delegable",
   "workerReportDelegableHint": "Project Agent or you can decide.",
   "workerReportBadgeStalled": "May be stalled",
   "workerReportStalledDetail": "No progress observed for {duration}.",
@@ -2184,7 +2216,7 @@
       }
     }
   },
-  "workerReportBadgeLongCommand": "Long command",
+  "workerReportBadgeLongCommand": "Long-running command",
   "workerReportLongCommandDetail": "A command has been running for at least {duration}.",
   "@workerReportLongCommandDetail": {
     "placeholders": {
@@ -2193,7 +2225,7 @@
       }
     }
   },
-  "workerReportBadgeRestartUserOnly": "Manual restart needed",
+  "workerReportBadgeRestartUserOnly": "Reconnect or restart",
   "workerReportRestartUserOnlyDetail": "Requires your action to reconnect or restart this session.",
   "workerReportBadgeRestartRateLimit": "Restart limit reached",
   "workerReportRestartRateLimitDetail": "Reached the restart limit in the past hour. Manual action needed.",
@@ -2205,15 +2237,16 @@
       }
     }
   },
-  "workerReportBadgeRestartAccepted": "Restart accepted",
-  "workerReportRestartAcceptedDetail": "Restart accepted. Check the Worker before sending new work.",
+  "workerReportBadgeRestartAccepted": "Restart started",
+  "workerReportRestartAcceptedDetail": "Restart started. Check the Worker before sending new work.",
   "workerReportBadgeRestartRefused": "Restart refused",
   "workerReportRestartRefusedDetail": "Restart request was refused.",
-  "workerReportBadgeRestartUnknown": "Restart unconfirmed",
+  "workerReportBadgeRestartUnknown": "Verify restart",
   "workerReportRestartUnknownDetail": "Could not confirm whether restart succeeded. Verify before retrying.",
-  "workerReportBadgeControlUnconfirmed": "Control unconfirmed",
+  "workerReportBadgeControlUnconfirmed": "Verify control",
   "workerReportControlUnconfirmedDetail": "Has an unconfirmed control outcome. Verify this session first.",
-  "workerReportBadgeOfflineUser": "Offline · action needed",
+  "workerReportBadgeOfflineUser": "Offline · Action needed",
+  "workerReportBadgeOfflineTemporary": "Temporarily offline",
   "workerReportOfflineDetail": "Offline for {duration}.",
   "@workerReportOfflineDetail": {
     "placeholders": {
@@ -2225,7 +2258,8 @@
   "workerReportOfflineUserHint": "Reconnect or restore access to continue.",
   "workerReportBadgeRecovered": "Reconnected",
   "workerReportRecoveredDetail": "Connection recovered.",
-  "workerReportBadgeUsageLimit": "Usage limit",
+  "workerReportBadgeUsageLimit": "Usage limit reached",
+  "workerReportBadgeUsageLimitUser": "Usage limit · Action needed",
   "workerReportUsageLimitAutoContinue": "Will continue automatically at {time}.",
   "@workerReportUsageLimitAutoContinue": {
     "placeholders": {
@@ -2244,9 +2278,9 @@
   },
   "workerReportUsageLimitNeedsUser": "Reset time is unknown. Manual action needed.",
   "workerReportUsageLimitUnscheduled": "No automatic continuation time is currently available.",
-  "workerReportBadgeInterruptedContinued": "Resumed",
-  "workerReportBadgeInterruptedStopped": "Interrupted",
-  "workerReportBadgeInterruptedUnknown": "Resume unconfirmed",
+  "workerReportBadgeInterruptedContinued": "Continued after interruption",
+  "workerReportBadgeInterruptedStopped": "Stopped after interruption",
+  "workerReportBadgeInterruptedUnknown": "Verify continuation",
   "workerReportInterruptedByQuit": "Interrupted when AgentKib quit.",
   "workerReportInterruptedByUpgrade": "Interrupted by an AgentKib upgrade.",
   "workerReportInterruptedContinuedSuffix": "Continuation started in the same session.",
@@ -2257,7 +2291,7 @@
   "workerReportDeferredInterveningDetail": "Waiting message was delivered after other external turns ran.",
   "workerReportBadgeDeferredRefused": "Queued message refused",
   "workerReportDeferredRefusedDetail": "Waiting message could not be delivered.",
-  "workerReportBadgeUserIntervention": "Direct user action",
+  "workerReportBadgeUserIntervention": "You intervened directly",
   "workerReportUserInterventionSend": "You sent a message directly to this Worker.",
   "workerReportUserInterventionStop": "You stopped this Worker’s turn directly."
 }

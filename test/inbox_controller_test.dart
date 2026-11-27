@@ -1649,6 +1649,7 @@ void main() {
         expect(inbox.sessions, orderedEquals(controllers));
         expect(inbox.loading, isTrue);
         expect(inbox.statusUnconfirmed, isTrue);
+        await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
         expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
         expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);

@@ -226,7 +226,7 @@ class _SwitcherSheetState extends State<_SwitcherSheet> {
                 else if (_devices != null && !snapshot.hasData)
                   const Padding(
                     padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator()),
+                    child: DelayedSpinner(),
                   ),
                 if (widget.account.profile case final profile?)
                   Padding(
