@@ -120,11 +120,13 @@ Future<_InspectorClient> _openConversation(WidgetTester tester) async {
   return client;
 }
 
-VoidCallback? _headerAction(WidgetTester tester, String id) => tester
-    .widgetList<LiquidGlassButtonGroup>(find.byType(LiquidGlassButtonGroup))
-    .expand((group) => group.actions)
-    .singleWhere((action) => action.id == id)
-    .onPressed;
+VoidCallback? _headerAction(WidgetTester tester, String id) {
+  final matches = tester
+      .widgetList<LiquidGlassButtonGroup>(find.byType(LiquidGlassButtonGroup))
+      .expand((group) => group.actions)
+      .where((action) => action.id == id);
+  return matches.isEmpty ? null : matches.single.onPressed;
+}
 
 void main() {
   testWidgets(
@@ -161,9 +163,7 @@ void main() {
         find.text('To change files, ask the agent in a conversation'),
         findsNothing,
       );
-      _headerAction(tester, 'files-refresh')!();
-      await tester.pumpAndSettle();
-      expect(client.diffReads, 2);
+      expect(_headerAction(tester, 'files-refresh'), isNull);
 
       await tester.tap(inPane(find.text('private.txt')));
       await tester.pumpAndSettle();
@@ -182,8 +182,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(inPane(find.text('private.txt')), findsOneWidget);
       expect(back, findsNothing);
-      expect(_headerAction(tester, 'files-refresh'), isNotNull);
-      expect(client.diffReads, 2);
+      expect(_headerAction(tester, 'files-refresh'), isNull);
+      expect(client.diffReads, 1);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant({TargetPlatform.iOS}),

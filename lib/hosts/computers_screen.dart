@@ -209,17 +209,11 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                         ),
                       ),
                       const SizedBox(height: 8),
-                      if (snapshot.data!.isEmpty) ...[
+                      if (snapshot.data!.isEmpty)
                         Text(
                           o.noAccountDevices,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        TextButton.icon(
-                          onPressed: _refresh,
-                          icon: const Icon(Icons.refresh),
-                          label: Text(s.refresh),
-                        ),
-                      ],
                       for (final device
                           in account.hasDeviceDirectory
                               ? account.cachedDevices

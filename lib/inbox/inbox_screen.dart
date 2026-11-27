@@ -239,12 +239,12 @@ class _InboxSummary extends StatelessWidget {
     final style = AppText.rowSubtitle.copyWith(
       color: AppColors.of(context).textSecondary,
     );
-    Widget refresh() => LiquidGlassButton(
+    Widget retryButton() => LiquidGlassButton(
       key: const ValueKey('inbox-refresh'),
       id: 'inbox-refresh',
       icon: Icons.refresh,
       sfSymbol: 'arrow.clockwise',
-      label: s.refresh,
+      label: s.retry,
       onPressed: busy ? null : onRefresh,
     );
     if (!inbox.hasItems && inbox.loading) {
@@ -275,7 +275,7 @@ class _InboxSummary extends StatelessWidget {
               ),
               if (unconfirmed) ...[
                 const SizedBox(height: 12),
-                Align(alignment: Alignment.centerLeft, child: refresh()),
+                Align(alignment: Alignment.centerLeft, child: retryButton()),
               ],
             ],
           ),
@@ -289,7 +289,6 @@ class _InboxSummary extends StatelessWidget {
         icon: Icons.check_circle_outline,
         title: s.allClear,
         message: s.allClearHint,
-        action: refresh(),
       ),
     );
   }

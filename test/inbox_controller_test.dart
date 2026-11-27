@@ -453,13 +453,13 @@ void main() {
       'nativeDecision': 'accept',
       'confirmExtendedScope': false,
     });
-    expect(find.text('Allowed · Received by the computer'), findsOneWidget);
+    expect(find.text('Allowed'), findsOneWidget);
     expect(find.text('flutter build ios'), findsNothing);
     // The live state still lists the request; the badge counts it no more.
     expect(_badge('1'), findsOneWidget);
     await tester.pump(InboxController.doneDuration);
     await tester.pumpAndSettle();
-    expect(find.text('Allowed · Received by the computer'), findsNothing);
+    expect(find.text('Allowed'), findsNothing);
   });
 
   testWidgets('a broader grant is confirmed before it is sent', (tester) async {
@@ -576,7 +576,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.calls, hasLength(1));
     expect(client.calls.single.kind, 'approve');
-    expect(find.text('Allowed · Received by the computer'), findsOneWidget);
+    expect(find.text('Allowed'), findsOneWidget);
     // The synthetic live endpoint still repeats the same request.
     await tester.pump(InboxController.doneDuration);
     await tester.pumpAndSettle();
@@ -607,7 +607,7 @@ void main() {
     expect(client.calls, hasLength(1));
     expect(host.pending, hasLength(1));
     expect(find.byKey(const ValueKey('inbox-verify')), findsOneWidget);
-    expect(find.text('Allowed · Received by the computer'), findsNothing);
+    expect(find.text('Allowed'), findsNothing);
     // With a pending control the conversation cannot act; nothing is resent.
     final allow = find.text('Allow once');
     if (allow.evaluate().isNotEmpty) {
@@ -635,7 +635,7 @@ void main() {
     expect(call.payload, {
       'style': ['Native tabs'],
     });
-    expect(find.text('Answered · Received by the computer'), findsOneWidget);
+    expect(find.text('Answered'), findsOneWidget);
   });
 
   testWidgets('a late live response after changing computers is dropped', (
@@ -855,7 +855,7 @@ void main() {
         await tester.pump();
         expect(inbox.sessions, orderedEquals(controllers));
         expect(inbox.done, contains(done));
-        expect(find.text('Allowed · Received by the computer'), findsOneWidget);
+        expect(find.text('Allowed'), findsOneWidget);
         expect(find.text('Which navigation style?'), findsOneWidget);
 
         if (change == 'computer') {

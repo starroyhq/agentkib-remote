@@ -494,7 +494,7 @@ class _AccountAuthenticationScreenState
         _heading(s.signIn, null),
         ErrorNotice(error, message: s.authErrorText(error)),
         const SizedBox(height: 16),
-        LiquidGlassButton(onPressed: _loadConfig, label: s.refresh),
+        LiquidGlassButton(onPressed: _loadConfig, label: s.retry),
       ],
     );
   }

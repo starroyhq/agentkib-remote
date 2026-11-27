@@ -429,7 +429,7 @@ class ErrorNotice extends StatelessWidget {
             id: 'error-refresh',
             icon: Icons.refresh,
             sfSymbol: 'arrow.clockwise',
-            label: s.refresh,
+            label: s.retry,
             onPressed: retry,
           );
     // Large text puts the refresh button below the message.
