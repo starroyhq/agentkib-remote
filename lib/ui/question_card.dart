@@ -31,7 +31,9 @@ class QuestionCard extends StatefulWidget {
     this.supported = true,
     this.viewable,
     this.terminalOwned = false,
+    this.allowAnswerNotes = false,
     this.onSubmit,
+    this.onSubmitWithNotes,
     this.onCustomAnswer,
     this.explanation,
     this.risk,
@@ -70,8 +72,21 @@ class QuestionCard extends StatefulWidget {
   /// process; does not couple answerability to terminal ownership.
   final bool terminalOwned;
 
+  /// True only when this session's host advertised `answerNotesVersion: 1` on
+  /// `GET /api/web/v1/access`. Controls visibility and submission of optional
+  /// notes beneath single-choice option previews.
+  final bool allowAnswerNotes;
+
   /// Receives the chosen option labels by question ID.
   final ValueChanged<Map<String, List<String>>>? onSubmit;
+
+  /// Receives the chosen option labels and optional sanitized preview notes
+  /// (null when no non-empty note applies or notes are unsupported).
+  final void Function(
+    Map<String, List<String>> answers,
+    Map<String, String>? answerNotes,
+  )?
+  onSubmitWithNotes;
   final VoidCallback? onCustomAnswer;
   final String? explanation;
   final Widget? risk;
@@ -86,19 +101,60 @@ class QuestionCard extends StatefulWidget {
 
 class _QuestionCardState extends State<QuestionCard> {
   final selected = <String, Set<String>>{};
+  final _noteControllers = <String, TextEditingController>{};
   int _pageIndex = 0;
+
+  TextEditingController _noteControllerFor(String questionId) =>
+      _noteControllers.putIfAbsent(questionId, TextEditingController.new);
+
+  void _clearNote(String questionId) {
+    final controller = _noteControllers[questionId];
+    if (controller != null && controller.text.isNotEmpty) {
+      controller.clear();
+    }
+  }
+
+  void _clearAllNotes() {
+    for (final controller in _noteControllers.values) {
+      controller.clear();
+    }
+  }
+
+  Map<String, String> get _rawNotes => {
+    for (final entry in _noteControllers.entries) entry.key: entry.value.text,
+  };
+
+  @override
+  void dispose() {
+    for (final controller in _noteControllers.values) {
+      controller.clear();
+      controller.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(QuestionCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final wasInteractive =
+        oldWidget.enabled &&
+        oldWidget.supported &&
+        oldWidget.state == RequestCardState.pending;
     if (!sameJson(oldWidget.request.json, widget.request.json) ||
         widget.state == RequestCardState.expired) {
       selected.clear();
+      _clearAllNotes();
       _pageIndex = 0;
-    } else if (_pageIndex >= widget.request.questions.length) {
-      _pageIndex = widget.request.questions.isEmpty
-          ? 0
-          : widget.request.questions.length - 1;
+    } else {
+      if ((wasInteractive && !_interactive) ||
+          (oldWidget.allowAnswerNotes && !widget.allowAnswerNotes)) {
+        _clearAllNotes();
+      }
+      if (_pageIndex >= widget.request.questions.length) {
+        _pageIndex = widget.request.questions.isEmpty
+            ? 0
+            : widget.request.questions.length - 1;
+      }
     }
   }
 
@@ -109,22 +165,76 @@ class _QuestionCardState extends State<QuestionCard> {
       widget.supported &&
       widget.state == RequestCardState.pending;
 
+  bool get _canSubmitCallback =>
+      widget.onSubmitWithNotes != null || widget.onSubmit != null;
+
+  bool _noteTooLongFor(UserQuestion question) {
+    if (!widget.allowAnswerNotes || question.multiSelect) return false;
+    final option = _selectedPreviewOption(question);
+    if (option == null) return false;
+    final note = _noteControllers[question.id]?.text ?? '';
+    return note.trim().isNotEmpty && !answerNoteWithinLimits(note);
+  }
+
+  QuestionOption? _selectedPreviewOption(UserQuestion question) {
+    if (question.multiSelect) return null;
+    final chosen = selected[question.id];
+    if (chosen == null || chosen.length != 1) return null;
+    final label = chosen.first;
+    final option = question.options.where((o) => o.label == label).firstOrNull;
+    if (option == null || option.preview == null || option.preview!.isEmpty) {
+      return null;
+    }
+    return option;
+  }
+
   bool get _answerable =>
       _interactive &&
-      widget.onSubmit != null &&
+      _canSubmitCallback &&
       widget.request.questions.every((q) {
         final values = selected[q.id] ?? const <String>{};
-        return values.isNotEmpty && values.every(answerWithinLimits);
+        return values.isNotEmpty &&
+            values.every(answerWithinLimits) &&
+            !_noteTooLongFor(q);
       });
 
   void _toggle(UserQuestion question, String label) => setState(() {
     final previous = selected[question.id] ?? <String>{};
-    selected[question.id] = previous.contains(label)
-        ? ({...previous}..remove(label))
-        : question.multiSelect
-        ? {...previous, label}
-        : {label};
+    if (question.multiSelect) {
+      selected[question.id] = previous.contains(label)
+          ? ({...previous}..remove(label))
+          : {...previous, label};
+      return;
+    }
+    if (previous.contains(label)) {
+      selected[question.id] = {};
+      _clearNote(question.id);
+    } else {
+      selected[question.id] = {label};
+      _clearNote(question.id);
+    }
   });
+
+  void _submit() {
+    if (!_answerable) return;
+    final answers = {
+      for (final q in widget.request.questions) q.id: [...?selected[q.id]],
+    };
+    final notes = widget.allowAnswerNotes
+        ? sanitizeAnswerNotes(widget.request, answers, _rawNotes)
+        : null;
+    if (widget.onSubmitWithNotes != null) {
+      widget.onSubmitWithNotes!(answers, notes);
+    } else {
+      widget.onSubmit?.call(answers);
+    }
+    if (widget.request.questions.any((q) => q.isSecret)) {
+      setState(() {
+        selected.clear();
+        _clearAllNotes();
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -140,6 +250,33 @@ class _QuestionCardState extends State<QuestionCard> {
         : _pageIndex.clamp(0, questions.length - 1);
     final activeQuestion = questions.isEmpty ? null : questions[page];
     final lastPage = !multiPage || page >= questions.length - 1;
+    final selectedPreview =
+        _viewable && _interactive && activeQuestion != null
+        ? _selectedPreviewOption(activeQuestion)
+        : null;
+    final multiSelectPreviews =
+        _viewable &&
+            _interactive &&
+            activeQuestion != null &&
+            activeQuestion.multiSelect
+        ? [
+            for (final option in activeQuestion.options)
+              if (option.preview != null &&
+                  option.preview!.isNotEmpty &&
+                  (selected[activeQuestion.id]?.contains(option.label) ??
+                      false))
+                option,
+          ]
+        : const <QuestionOption>[];
+    final readOnlyPreviews =
+        _viewable && !_interactive && activeQuestion != null
+        ? [
+            for (final option in activeQuestion.options)
+              if (option.preview != null && option.preview!.isNotEmpty) option,
+          ]
+        : const <QuestionOption>[];
+    final activeNoteTooLong =
+        activeQuestion != null && _noteTooLongFor(activeQuestion);
     // Observed terminal questions report allowCustom=false even though Claude
     // Code offers a free-text option; render it dimmed alongside options.
     final showCustomRow =
@@ -256,11 +393,74 @@ class _QuestionCardState extends State<QuestionCard> {
                       : null,
                 ),
               ],
+              if (selectedPreview != null) ...[
+                const SizedBox(height: 10),
+                QuestionPreviewBlock(
+                  key: ValueKey(
+                    'question-preview-${activeQuestion.id}-${selectedPreview.label}',
+                  ),
+                  label: selectedPreview.label,
+                  preview: selectedPreview.preview!,
+                  footer: widget.allowAnswerNotes
+                      ? QuestionNoteInput(
+                          questionId: activeQuestion.id,
+                          questionText: activeQuestion.question,
+                          controller: _noteControllerFor(activeQuestion.id),
+                          enabled: _interactive,
+                          onChanged: (_) => setState(() {}),
+                          onSubmitted: (_) {
+                            if (multiPage && !lastPage) {
+                              if (!activeNoteTooLong) {
+                                setState(() => _pageIndex = page + 1);
+                              }
+                            } else if (_answerable) {
+                              _submit();
+                            }
+                          },
+                        )
+                      : null,
+                ),
+                if (activeNoteTooLong)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      s.questionNoteTooLong,
+                      key: ValueKey('question-note-error-${activeQuestion.id}'),
+                      style: AppText.meta.copyWith(color: colors.failed.text),
+                    ),
+                  ),
+              ],
+              for (final option in multiSelectPreviews) ...[
+                const SizedBox(height: 10),
+                QuestionPreviewBlock(
+                  key: ValueKey(
+                    'question-preview-${activeQuestion.id}-${option.label}',
+                  ),
+                  label: option.label,
+                  preview: option.preview!,
+                ),
+              ],
+              for (final option in readOnlyPreviews) ...[
+                const SizedBox(height: 10),
+                QuestionPreviewBlock(
+                  key: ValueKey(
+                    'question-preview-readonly-${activeQuestion.id}-${option.label}',
+                  ),
+                  label: option.label,
+                  preview: option.preview!,
+                  dimmed: true,
+                ),
+              ],
               if (showCustomRow) ...[
                 const SizedBox(height: 10),
                 _CustomAnswerRow(
                   label: s.customAnswer,
-                  onTap: _interactive ? widget.onCustomAnswer : null,
+                  onTap: _interactive
+                      ? () {
+                          setState(() => _clearNote(activeQuestion.id));
+                          widget.onCustomAnswer?.call();
+                        }
+                      : null,
                 ),
               ],
             ],
@@ -296,7 +496,9 @@ class _QuestionCardState extends State<QuestionCard> {
                   if (multiPage && !lastPage)
                     OutlinedButton(
                       key: const ValueKey('question-next-page'),
-                      onPressed: () => setState(() => _pageIndex = page + 1),
+                      onPressed: activeNoteTooLong
+                          ? null
+                          : () => setState(() => _pageIndex = page + 1),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 38),
                         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -306,12 +508,7 @@ class _QuestionCardState extends State<QuestionCard> {
                   else
                     FilledButton(
                       key: const ValueKey('question-submit'),
-                      onPressed: _answerable
-                          ? () => widget.onSubmit!({
-                              for (final q in widget.request.questions)
-                                q.id: [...?selected[q.id]],
-                            })
-                          : null,
+                      onPressed: _answerable ? _submit : null,
                       child: Text(s.submit),
                     ),
                 ],
@@ -495,31 +692,7 @@ class HistoryQuestionCard extends StatelessWidget {
                   ),
                 ),
               ],
-              for (final preview in _previewsFor(question)) ...[
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 200),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: colors.surface2,
-                      border: Border.all(color: colors.separator),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                    ),
-                    child: SingleChildScrollView(
-                      child: SelectableText(
-                        preview,
-                        style: appMono.copyWith(
-                          fontSize: 11,
-                          height: 1.45,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ..._buildHistoryPreviewAndNotes(context, question),
               if (matchedImageQuestion &&
                   imageQuestionId == question.id &&
                   attachments != null) ...[
@@ -538,6 +711,32 @@ class HistoryQuestionCard extends StatelessWidget {
     );
   }
 
+  static List<Widget> _buildHistoryPreviewAndNotes(
+    BuildContext context,
+    QuestionnaireQuestion question,
+  ) {
+    final previews = _previewsFor(question);
+    final rawNotes = question.answer?.notes?.trim();
+    final hasNotes = rawNotes != null && rawNotes.isNotEmpty;
+    if (previews.isEmpty && !hasNotes) return const [];
+    final noteRow = hasNotes ? QuestionHistoryNoteRow(notes: rawNotes) : null;
+    if (previews.isNotEmpty) {
+      return [
+        for (var i = 0; i < previews.length; i++) ...[
+          const SizedBox(height: 8),
+          QuestionPreviewBlock(
+            preview: previews[i],
+            footer: i == previews.length - 1 ? noteRow : null,
+          ),
+        ],
+      ];
+    }
+    return [
+      const SizedBox(height: 8),
+      QuestionHistoryNoteRow(notes: rawNotes!, standalone: true),
+    ];
+  }
+
   static List<String> _previewsFor(QuestionnaireQuestion question) {
     final answer = question.answer;
     if (answer == null) return const [];
@@ -551,6 +750,241 @@ class HistoryQuestionCard extends StatelessWidget {
             option.preview!,
     ];
     return raw.toSet().toList();
+  }
+}
+
+/// Untrusted plain-text preview panel for a question option. Preserves
+/// newlines, indentation, and literal code/markup without parsing HTML or
+/// rendering Markdown, bounds height with a dedicated scroll controller, and
+/// optionally attaches a header label and bottom note slot.
+class QuestionPreviewBlock extends StatefulWidget {
+  const QuestionPreviewBlock({
+    super.key,
+    required this.preview,
+    this.label,
+    this.dimmed = false,
+    this.maxHeight = 176,
+    this.footer,
+  });
+
+  final String preview;
+  final String? label;
+  final bool dimmed;
+  final double maxHeight;
+  final Widget? footer;
+
+  @override
+  State<QuestionPreviewBlock> createState() => _QuestionPreviewBlockState();
+}
+
+class _QuestionPreviewBlockState extends State<QuestionPreviewBlock> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final label = widget.label?.trim();
+    final block = Container(
+      decoration: BoxDecoration(
+        color: colors.surface2,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      foregroundDecoration: BoxDecoration(
+        border: Border.all(color: colors.separator),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (label != null && label.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.45),
+                  border: Border(bottom: BorderSide(color: colors.separator)),
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.meta.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: widget.maxHeight),
+              child: Scrollbar(
+                controller: _scrollController,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SelectableText(
+                      widget.preview,
+                      style: appMono.copyWith(
+                        fontSize: 12,
+                        height: 1.5,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (widget.footer != null) ...[
+              Divider(height: 1, thickness: 1, color: colors.separator),
+              widget.footer!,
+            ],
+          ],
+        ),
+      ),
+    );
+    return widget.dimmed ? Opacity(opacity: 0.6, child: block) : block;
+  }
+}
+
+/// Optional inline note row rendered inside the footer of [QuestionPreviewBlock]
+/// for an interactive single-choice option with a preview when the host reports
+/// `answerNotesVersion: 1`.
+class QuestionNoteInput extends StatelessWidget {
+  const QuestionNoteInput({
+    super.key,
+    required this.questionId,
+    required this.questionText,
+    required this.controller,
+    required this.enabled,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final String questionId;
+  final String questionText;
+  final TextEditingController controller;
+  final bool enabled;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    return Container(
+      color: colors.surface,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            s.questionNote,
+            style: AppText.meta.copyWith(
+              fontWeight: FontWeight.w600,
+              color: colors.textSecondary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Semantics(
+              label: '$questionText · ${s.questionNotePlaceholder}',
+              child: TextField(
+                key: ValueKey('question-note-$questionId'),
+                controller: controller,
+                enabled: enabled,
+                minLines: 1,
+                maxLines: 3,
+                style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
+                decoration: InputDecoration(
+                  isDense: true,
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                  hintText: s.questionNotePlaceholder,
+                  hintStyle: AppText.rowSubtitle.copyWith(
+                    color: colors.textTertiary,
+                  ),
+                ),
+                textInputAction: TextInputAction.done,
+                onChanged: onChanged,
+                onSubmitted: onSubmitted,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Read-only note row for [HistoryQuestionCard], rendered either as the footer
+/// of a [QuestionPreviewBlock] or as a standalone rounded block.
+class QuestionHistoryNoteRow extends StatelessWidget {
+  const QuestionHistoryNoteRow({
+    super.key,
+    required this.notes,
+    this.standalone = false,
+  });
+
+  final String notes;
+  final bool standalone;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            s.questionNote,
+            style: AppText.meta.copyWith(
+              fontWeight: FontWeight.w600,
+              color: colors.textSecondary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SelectableText(
+              notes,
+              style: AppText.meta.copyWith(
+                color: colors.textPrimary,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!standalone) {
+      return ColoredBox(color: colors.surface, child: row);
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface2,
+        border: Border.all(color: colors.separator),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: row,
+    );
   }
 }
 

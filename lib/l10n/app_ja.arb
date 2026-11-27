@@ -1094,5 +1094,8 @@
   "workerReportUserInterventionStop": "この Worker のターンを直接停止しました。",
   "questionPrev": "戻る",
   "questionNext": "次へ",
-  "uploadFailed": "アップロード失敗"
+  "uploadFailed": "アップロード失敗",
+  "questionNote": "メモ",
+  "questionNotePlaceholder": "メモを追加（任意）",
+  "questionNoteTooLong": "各メモはUTF-8で8192バイト以内にしてください。"
 }

@@ -7,7 +7,8 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
-import '../ui/question_card.dart' show answerWithinLimits;
+import '../ui/question_card.dart'
+    show QuestionNoteInput, QuestionPreviewBlock, answerWithinLimits;
 import '../ui/request_card.dart';
 import '../ui/sheets.dart';
 import '../ui/status_tag.dart';
@@ -75,11 +76,12 @@ class InteractionScreen extends StatelessWidget {
                         question: question,
                         title: s.questionKind,
                         subtitle: agentName(controller.session.agent),
-                        onAnswer: (answers, decision) => perform(
+                        onAnswer: (answers, decision, {answerNotes}) => perform(
                           context,
                           () => controller.answer(
                             question,
                             answers,
+                            answerNotes: answerNotes,
                             interactionDecision: decision,
                           ),
                         ),
@@ -100,18 +102,19 @@ class InteractionScreen extends StatelessWidget {
                             final decision = controller.questionDecision(
                               question,
                             );
-                            final answers = await showQuestionSheet(
+                            final result = await showQuestionSheet(
                               context,
                               controller: controller,
                               request: question,
                               decision: decision,
                             );
-                            if (answers != null && context.mounted) {
+                            if (result != null && context.mounted) {
                               await perform(
                                 context,
                                 () => controller.answer(
                                   question,
-                                  answers,
+                                  result.answers,
+                                  answerNotes: result.answerNotes,
                                   interactionDecision: decision,
                                 ),
                               );
@@ -126,16 +129,24 @@ class InteractionScreen extends StatelessWidget {
   );
 }
 
+/// Answer payload returned by [showQuestionSheet].
+class QuestionSheetResult {
+  const QuestionSheetResult({required this.answers, this.answerNotes});
+
+  final Map<String, List<String>> answers;
+  final Map<String, String>? answerNotes;
+}
+
 /// Opens the full answer form for [request]: several questions, single and
-/// multiple choice, custom answers and secret input. Returns the answers by
-/// question ID, or null when cancelled or when the question is no longer
+/// multiple choice, option previews with optional notes, custom answers and
+/// secret input. Returns null when cancelled or when the question is no longer
 /// current.
-Future<Map<String, List<String>>?> showQuestionSheet(
+Future<QuestionSheetResult?> showQuestionSheet(
   BuildContext context, {
   required ConversationController controller,
   required UserQuestionRequest request,
   InteractionDecision? decision,
-}) => showAppSheet<Map<String, List<String>>>(
+}) => showAppSheet<QuestionSheetResult>(
   context,
   title: context.strings.answer,
   builder: (_) => _QuestionSheet(
@@ -167,6 +178,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
   late final custom = {
     for (final q in widget.request.questions) q.id: TextEditingController(),
   };
+  late final notes = {
+    for (final q in widget.request.questions) q.id: TextEditingController(),
+  };
+
   @override
   void initState() {
     super.initState();
@@ -192,10 +207,17 @@ class _QuestionSheetState extends State<_QuestionSheet> {
     if (!mounted) return;
     if (_bindingChanged) ended = true;
     if (ended || !widget.controller.questionCurrent(widget.request)) {
-      // A stale or locked form must not retain a previous secret or selection.
+      // A stale or locked form must not retain a previous secret, selection, or note.
       selected.clear();
       customChosen.clear();
       for (final value in custom.values) {
+        value.clear();
+      }
+      for (final value in notes.values) {
+        value.clear();
+      }
+    } else if (!widget.controller.supportsAnswerNotes) {
+      for (final value in notes.values) {
         value.clear();
       }
     }
@@ -206,6 +228,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
   void dispose() {
     widget.controller.removeListener(_changed);
     for (final c in custom.values) {
+      c.clear();
+      c.dispose();
+    }
+    for (final c in notes.values) {
       c.clear();
       c.dispose();
     }
@@ -222,6 +248,24 @@ class _QuestionSheetState extends State<_QuestionSheet> {
     return [...?selected[q.id], if (own) text];
   }
 
+  QuestionOption? _selectedPreviewOption(UserQuestion q) {
+    if (q.multiSelect || _usesCustom(q)) return null;
+    final chosen = selected[q.id];
+    if (chosen == null || chosen.length != 1) return null;
+    final label = chosen.first;
+    final option = q.options.where((o) => o.label == label).firstOrNull;
+    if (option == null || option.preview == null || option.preview!.isEmpty) {
+      return null;
+    }
+    return option;
+  }
+
+  bool _noteTooLong(UserQuestion q, {required bool allowNotes}) {
+    if (!allowNotes || _selectedPreviewOption(q) == null) return false;
+    final text = notes[q.id]!.text;
+    return text.trim().isNotEmpty && !answerNoteWithinLimits(text);
+  }
+
   void _choose(UserQuestion q, String label) => setState(() {
     final previous = selected[q.id] ?? <String>{};
     if (q.multiSelect) {
@@ -233,6 +277,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
     selected[q.id] = previous.contains(label) ? {} : {label};
     customChosen.remove(q.id);
     custom[q.id]!.clear();
+    notes[q.id]!.clear();
   });
 
   void _chooseCustom(UserQuestion q) => setState(() {
@@ -241,7 +286,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
       return;
     }
     customChosen.add(q.id);
-    if (!q.multiSelect) selected[q.id] = {};
+    if (!q.multiSelect) {
+      selected[q.id] = {};
+      notes[q.id]!.clear();
+    }
   });
 
   @override
@@ -268,6 +316,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
     final open =
         state == RequestCardState.pending &&
         widget.controller.questionCurrent(widget.request);
+    final allowNotes = open && widget.controller.supportsAnswerNotes;
     final interaction = widget.controller.questionInteraction(widget.request);
     final explanation = interactionSummary(interaction);
     final risk = interactionRiskTag(context, interaction);
@@ -276,7 +325,8 @@ class _QuestionSheetState extends State<_QuestionSheet> {
         !questions.any(
           (q) =>
               values(q).isEmpty ||
-              values(q).any((value) => !answerWithinLimits(value)),
+              values(q).any((value) => !answerWithinLimits(value)) ||
+              _noteTooLong(q, allowNotes: allowNotes),
         );
     return AppSheetPage(
       actions: [
@@ -290,9 +340,24 @@ class _QuestionSheetState extends State<_QuestionSheet> {
           label: s.submit,
           onPressed: !answerable
               ? null
-              : () => Navigator.pop(context, {
-                  for (final q in questions) q.id: values(q),
-                }),
+              : () {
+                  final answers = {
+                    for (final q in questions) q.id: values(q),
+                  };
+                  final cleanNotes = allowNotes
+                      ? sanitizeAnswerNotes(widget.request, answers, {
+                          for (final entry in notes.entries)
+                            entry.key: entry.value.text,
+                        })
+                      : null;
+                  Navigator.pop(
+                    context,
+                    QuestionSheetResult(
+                      answers: answers,
+                      answerNotes: cleanNotes,
+                    ),
+                  );
+                },
         ),
       ],
       children: [
@@ -396,6 +461,66 @@ class _QuestionSheetState extends State<_QuestionSheet> {
                 onTap: open ? () => _choose(q, option.label) : null,
               ),
             ),
+          if (open)
+            if (_selectedPreviewOption(q) case final selectedPreview?) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: QuestionPreviewBlock(
+                key: ValueKey(
+                  'question-sheet-preview-${q.id}-${selectedPreview.label}',
+                ),
+                label: selectedPreview.label,
+                preview: selectedPreview.preview!,
+                footer: allowNotes
+                    ? QuestionNoteInput(
+                        questionId: q.id,
+                        questionText: q.question,
+                        controller: notes[q.id]!,
+                        enabled: open,
+                        onChanged: (_) => setState(() {}),
+                      )
+                    : null,
+              ),
+            ),
+            if (_noteTooLong(q, allowNotes: allowNotes))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  s.questionNoteTooLong,
+                  key: ValueKey('question-sheet-note-error-${q.id}'),
+                  style: AppText.meta.copyWith(color: colors.failed.text),
+                ),
+              ),
+          ],
+          if (open && q.multiSelect)
+            for (final option in q.options)
+              if (option.preview != null &&
+                  option.preview!.isNotEmpty &&
+                  (selected[q.id]?.contains(option.label) ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: QuestionPreviewBlock(
+                    key: ValueKey(
+                      'question-sheet-preview-${q.id}-${option.label}',
+                    ),
+                    label: option.label,
+                    preview: option.preview!,
+                  ),
+                ),
+          if (!open)
+            for (final option in q.options)
+              if (option.preview != null && option.preview!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: QuestionPreviewBlock(
+                    key: ValueKey(
+                      'question-sheet-preview-readonly-${q.id}-${option.label}',
+                    ),
+                    label: option.label,
+                    preview: option.preview!,
+                    dimmed: true,
+                  ),
+                ),
           if (q.allowCustom && q.options.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

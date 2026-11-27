@@ -1338,10 +1338,16 @@ class ReviewClient extends FakeHostClient {
     ControlContext context, {
     required UserQuestionRequest question,
     required Map<String, List<String>> answers,
+    Map<String, String>? answerNotes,
   }) async {
     answerCalls++;
     if (answerFailure case final error?) throw error;
-    return super.answer(context, question: question, answers: answers);
+    return super.answer(
+      context,
+      question: question,
+      answers: answers,
+      answerNotes: answerNotes,
+    );
   }
 
   int managedCalls = 0;

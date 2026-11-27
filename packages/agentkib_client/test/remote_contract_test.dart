@@ -59,11 +59,13 @@ void main() {
     () {
       final access = jsonObject(fixture['access']);
       final accessCapabilities = jsonObject(capabilities['access']);
-      for (final status in ['unpaired', 'approved']) {
+      for (final status in ['unpaired', 'approved', 'approvedWithAnswerNotes']) {
         final sample = jsonObject(access[status]);
         final parsed = Access.fromJson(sample);
-        expect(parsed.status, status);
-        expect(parsed.approved, status == 'approved');
+        final expectedStatus =
+            status == 'approvedWithAnswerNotes' ? 'approved' : status;
+        expect(parsed.status, expectedStatus);
+        expect(parsed.approved, expectedStatus == 'approved');
         expect(parsed.csrfToken, isNotEmpty);
         expect(parsed.bootId, isNotEmpty);
         expect(
@@ -75,6 +77,13 @@ void main() {
           expect(parsed.device?.send, isTrue);
           expect(parsed.device?.approve, isTrue);
           expect(parsed.taskSummaryVersion, features['taskSummaryVersion']);
+          if (status == 'approvedWithAnswerNotes') {
+            expect(parsed.answerNotesVersion, features['answerNotesVersion']);
+            expect(parsed.supportsAnswerNotes, isTrue);
+          } else {
+            expect(parsed.answerNotesVersion, isNull);
+            expect(parsed.supportsAnswerNotes, isFalse);
+          }
           expect(parsed.pendingInteractions, isNotNull);
           expect(
             jsonObject(
@@ -84,6 +93,8 @@ void main() {
           );
         } else {
           expect(parsed.device, isNull);
+          expect(parsed.answerNotesVersion, isNull);
+          expect(parsed.supportsAnswerNotes, isFalse);
           expect(parsed.pendingInteractions, isNull);
         }
       }
@@ -262,6 +273,75 @@ void main() {
         samples.events.any((item) => item.workerReports == null),
         isTrue,
       );
+    },
+  );
+
+  test(
+    'shared question preview fixture decodes live preview, notes sanitization, and history notes',
+    () {
+      const contract = AgentKibRemoteContract.remoteSessionQuestionContract;
+      expect(
+        jsonObject(jsonObject(contract['option'])['properties']),
+        contains('preview'),
+      );
+      expect(
+        jsonObject(jsonObject(contract['reply'])['properties']),
+        contains('answerNotes'),
+      );
+
+      final sample = jsonObject(
+        jsonDecode(
+          File('fixtures/session-question-preview.json').readAsStringSync(),
+        ),
+      );
+      final live = UserQuestionRequest.fromJson(jsonObject(sample['live']));
+      expect(live.supported, isTrue);
+      expect(live.questions, hasLength(1));
+      final liveQuestion = live.questions.single;
+      expect(liveQuestion.options, hasLength(2));
+      expect(
+        liveQuestion.options.first.preview,
+        'Open\n  Review draft\nDone\n  Merge update',
+      );
+      expect(liveQuestion.options.last.preview, isNull);
+
+      final withNotes = jsonObject(sample['answerWithNotes']);
+      final answers = {
+        for (final entry in jsonObject(withNotes['answers']).entries)
+          entry.key: (entry.value as List).cast<String>(),
+      };
+      final rawNotes = {
+        for (final entry in jsonObject(withNotes['answerNotes']).entries)
+          entry.key: entry.value as String,
+      };
+      expect(
+        sanitizeAnswerNotes(live, answers, rawNotes),
+        rawNotes,
+      );
+      expect(
+        sanitizeAnswerNotes(live, {liveQuestion.id: ['By date']}, rawNotes),
+        isNull,
+      );
+      expect(
+        sanitizeAnswerNotes(live, answers, {liveQuestion.id: '   '}),
+        isNull,
+      );
+
+      final history = ConversationQuestionnaire.fromJson(
+        jsonObject(sample['history']),
+      );
+      expect(history.status, 'answered');
+      final historyQuestion = history.questions.single;
+      expect(
+        historyQuestion.options.first.preview,
+        'Open\n  Review draft\nDone\n  Merge update',
+      );
+      expect(historyQuestion.answer?.selected, ['By status']);
+      expect(
+        historyQuestion.answer?.preview,
+        'Open\n  Review draft\nDone\n  Merge update',
+      );
+      expect(historyQuestion.answer?.notes, 'Put open entries first.');
     },
   );
 }

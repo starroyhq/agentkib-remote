@@ -3140,17 +3140,25 @@ class AgentKibClient {
     ControlContext context, {
     required UserQuestionRequest question,
     required Map<String, List<String>> answers,
-  }) => _answer(context, question: question, answers: answers);
+    Map<String, String>? answerNotes,
+  }) => _answer(
+    context,
+    question: question,
+    answers: answers,
+    answerNotes: answerNotes,
+  );
 
   Future<ControlResult> answerInteraction(
     ControlContext context, {
     required UserQuestionRequest question,
     required Map<String, List<String>> answers,
+    Map<String, String>? answerNotes,
     required InteractionDecision interactionDecision,
   }) => _answer(
     context,
     question: question,
     answers: answers,
+    answerNotes: answerNotes,
     interactionDecision: interactionDecision,
   );
 
@@ -3158,6 +3166,7 @@ class AgentKibClient {
     ControlContext context, {
     required UserQuestionRequest question,
     required Map<String, List<String>> answers,
+    Map<String, String>? answerNotes,
     InteractionDecision? interactionDecision,
   }) {
     _guard(context, permission: _deviceCapabilities['send']!);
@@ -3198,6 +3207,16 @@ class AgentKibClient {
         );
       }
     }
+    final cleanNotes = sanitizeAnswerNotes(question, answers, answerNotes);
+    if (cleanNotes != null &&
+        cleanNotes.values.any(
+          (note) => utf8.encode(note).length > maxAnswerNoteBytes,
+        )) {
+      throw ApiException(
+        _errors['invalidAnswers']!,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
     final interaction = interactionDecision == null
         ? const <String, Object?>{}
         : _interactionEnvelope(
@@ -3212,6 +3231,7 @@ class AgentKibClient {
       'turnId': question.turnId,
       'questionId': question.requestId,
       'answers': answers,
+      'answerNotes': ?cleanNotes,
       ...interaction,
     }, interactionMethod: question.method);
   }
