@@ -514,10 +514,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }
 
   String _workerStatus(AppLocalizations s, String status) => switch (status) {
-    'running' || 'starting' => s.running,
+    'running' => s.running,
+    'starting' => s.projectAgentWorkerStarting,
     'idle' => s.idle,
-    'awaiting-approval' => s.awaitingApproval,
-    'waiting-input' => s.awaitingAnswer,
+    'awaiting-approval' => s.projectAgentWorkerAwaitingApproval,
+    'waiting-input' => s.projectAgentWorkerWaitingInput,
+    'unavailable' => s.projectAgentWorkerUnavailable,
     _ => '—',
   };
 }

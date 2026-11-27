@@ -2016,6 +2016,22 @@
       }
     }
   },
+  "projectAgentWorkerStarting": "Starting",
+  "@projectAgentWorkerStarting": {
+    "description": "Status label for a worker starting its turn on the Project Agent page."
+  },
+  "projectAgentWorkerAwaitingApproval": "Waiting for your approval",
+  "@projectAgentWorkerAwaitingApproval": {
+    "description": "Status label for a worker waiting for the user's approval on the Project Agent page."
+  },
+  "projectAgentWorkerWaitingInput": "Waiting for your answer",
+  "@projectAgentWorkerWaitingInput": {
+    "description": "Status label for a worker waiting for the user's answer on the Project Agent page."
+  },
+  "projectAgentWorkerUnavailable": "Status unknown",
+  "@projectAgentWorkerUnavailable": {
+    "description": "Status label for a worker whose current state is unknown on the Project Agent page."
+  },
   "usageLimitFiveHour": "You've hit your 5-hour limit",
   "@usageLimitFiveHour": {
     "description": "A usage-limit notice above the composer."
