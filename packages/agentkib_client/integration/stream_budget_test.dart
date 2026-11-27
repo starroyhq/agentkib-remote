@@ -1,15 +1,12 @@
-// 真实宿主服务（WebAccessService）的事件流名额：每台设备最多 2 条。v0.23.0 对多出
-// 的回 HTTP 429 stream_limit；之后的宿主修复（PR #169）改为结束这台设备最早的流
-// （event: unavailable）再接纳新流，只在全机 16 条已满时回 429。App 只用目录流和
-// 正在看的会话流两条，切换会话先关旧流；被 429 拒绝时客户端退避重试（宿主给
-// Retry-After 时照它等），不再每 2 秒重撞。
+// AgentKib 0.36.1 的真实 WebAccessService 每台设备允许四条事件流。
+// 达到限额时优先替换详情流。同一会话重连时可以替换半开的旧详情流。
+// App 的常规目录与当前会话仍只用两条流。429 退避另在 stream_limit_test.dart 覆盖。
 //
 // 运行：cd packages/agentkib_client &&
 //   AGENTKIB_SOURCE=/path/to/agentkib dart test integration/stream_budget_test.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:http/io_client.dart';
@@ -89,36 +86,28 @@ class _Fixture {
     return (client, credentials, (await client.catalog()).sessions.single.id);
   }
 
-  /// 绕过客户端直接再要一条流，看宿主拒绝还是接纳：状态码和 Retry-After 秒数。
-  /// 被接纳的流随即关掉。
-  Future<(int, int?)> probe(
+  /// 模拟同一设备的另一个目录订阅，保持连接直到用例结束。
+  Future<void> openCatalogStream(
     MemoryCredentialStore credentials,
     HostConnection connection,
   ) async {
     final stored = (await credentials.read(connection.storageKey))!;
     final raw = HttpClient(context: context);
-    try {
-      final request = await raw.getUrl(
-        connection.endpoint('stream', {'protocolVersion': '2'}),
+    addTearDown(() => raw.close(force: true));
+    final request = await raw.getUrl(
+      connection.endpoint('stream', {'protocolVersion': '2'}),
+    );
+    request.headers
+      ..set('Origin', origin.origin)
+      ..set('Accept', 'text/event-stream')
+      ..set(
+        'Cookie',
+        stored.cookies.map((c) => '${c.name}=${c.value}').join('; '),
       );
-      request.headers
-        ..set('Origin', origin.origin)
-        ..set('Accept', 'text/event-stream')
-        ..set(
-          'Cookie',
-          stored.cookies.map((c) => '${c.name}=${c.value}').join('; '),
-        );
-      final response = await request.close();
-      final retryAfter = response.headers.value('retry-after');
-      // 真被接受的话这是一条不会结束的流，下面的 force 关闭会断开它。
-      if (response.statusCode != 200) await response.drain<void>();
-      return (
-        response.statusCode,
-        retryAfter == null ? null : int.tryParse(retryAfter.trim()),
-      );
-    } finally {
-      raw.close(force: true);
-    }
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    expect(response.statusCode, 200);
+    final subscription = response.listen(null);
+    addTearDown(subscription.cancel);
   }
 }
 
@@ -130,7 +119,7 @@ class _Link {
 
 /// 测试宿主前面的一层本机 TCP 转发，用来模拟网络中断：[freeze] 之后此刻已有
 /// 的连接不再转发、也不关闭，宿主那头就成了半开连接，继续占着流名额；新连接
-/// 照常转发。[release] 断开冻结的连接，宿主随之释放它们占着的名额。
+/// 照常转发。
 class _FreezingProxy {
   _FreezingProxy._(this._server);
 
@@ -181,14 +170,6 @@ class _FreezingProxy {
     }
   }
 
-  void release() {
-    for (final link in _links.where((link) => link.frozen).toList()) {
-      link.upstream.destroy();
-      link.client.destroy();
-      _links.remove(link);
-    }
-  }
-
   Future<void> _close() async {
     for (final link in _links) {
       link.upstream.destroy();
@@ -199,339 +180,152 @@ class _FreezingProxy {
   }
 }
 
-/// 每条订阅收到的更新，带上距开始的时间。
-class _Timeline {
-  final _clock = Stopwatch()..start();
-  final _events = <String, List<(Duration, ConversationUpdate)>>{};
-
-  Duration get now => _clock.elapsed;
-
-  void Function(ConversationUpdate) listener(String label) {
-    final events = _events[label] = [];
-    return (update) => events.add((_clock.elapsed, update));
+class _ObservedStream {
+  _ObservedStream(AgentKibClient client, String sessionId) {
+    _subscription = client.watchSession(sessionId).listen((update) {
+      _events.add(update.event);
+      for (final notify in _waiters) {
+        notify();
+      }
+    });
+    addTearDown(cancel);
   }
 
-  bool ready(String label) =>
-      _events[label]!.isNotEmpty && _events[label]!.last.$2.state.ready;
+  final _events = <HostEvent>[];
+  final _waiters = <void Function()>{};
+  late final StreamSubscription<ConversationUpdate> _subscription;
 
-  bool saw(String label, String type) =>
-      _events[label]!.any((event) => event.$2.event.type == type);
+  Iterable<Object?> get disconnects => _events
+      .where((event) => event.type == 'disconnected')
+      .map((event) => event.data['reason']);
 
-  int drops(String label) => _events[label]!
-      .where((event) => event.$2.event.type == 'disconnected')
-      .length;
+  bool saw(String type) => _events.any((event) => event.type == type);
 
-  /// 以 [reason] 断开的时间。
-  List<Duration> disconnects(String label, String reason) => [
-    for (final (at, update) in _events[label]!)
-      if (update.event.type == 'disconnected' &&
-          update.event.data['reason'] == reason)
-        at,
-  ];
+  Future<void> cancel() => _subscription.cancel();
 
-  List<Duration> refusals(String label) => disconnects(label, 'stream_limit');
+  Future<void> waitFor(String type, {int count = 1}) async {
+    bool received() =>
+        _events.where((event) => event.type == type).length >= count;
+    if (received()) return;
 
-  /// [after] 之后第一次收到 session-ready 的时间。
-  Duration? readyAfter(String label, Duration after) {
-    for (final (at, update) in _events[label]!) {
-      if (at > after && update.event.type == 'session-ready') return at;
+    final done = Completer<void>();
+    void notify() {
+      if (received() && !done.isCompleted) done.complete();
     }
-    return null;
+
+    _waiters.add(notify);
+    try {
+      await done.future.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => fail('Did not receive $type ($count): $this'),
+      );
+    } finally {
+      _waiters.remove(notify);
+    }
   }
 
   @override
-  String toString() {
-    final lines = <String>[];
-    for (final MapEntry(:key, :value) in _events.entries) {
-      final events = [
-        for (final (at, update) in value)
-          '${(at.inMilliseconds / 1000).toStringAsFixed(1)}s '
-              '${update.event.type}'
-              '${update.event.data['reason'] == null ? '' : '(${update.event.data['reason']})'}',
-      ];
-      lines.add('$key: ${events.join(' | ')}');
-    }
-    return lines.join('\n');
-  }
+  String toString() => _events
+      .map((event) {
+        final reason = event.data['reason'];
+        return reason == null ? event.type : '${event.type}($reason)';
+      })
+      .join(' | ');
 }
-
-Future<void> _until(
-  bool Function() condition,
-  String reason, {
-  Duration timeout = const Duration(seconds: 10),
-}) async {
-  final deadline = DateTime.now().add(timeout);
-  while (!condition()) {
-    if (DateTime.now().isAfter(deadline)) fail(reason);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-  }
-}
-
-/// 允许的计时误差。
-const _slack = Duration(milliseconds: 20);
 
 void main() {
   test(
-    'catalog and one conversation stay connected; switching closes the old stream first',
+    'catalog and the selected conversation use two streams when switching',
     () async {
       final fixture = await _Fixture.start();
       final (client, _, sessionId) = await fixture.pair();
-      final timeline = _Timeline();
-      final catalog = client
-          .watchSession('')
-          .listen(timeline.listener('catalog'));
-      addTearDown(catalog.cancel);
-      var conversation = client
-          .watchSession(sessionId)
-          .listen(timeline.listener('conversation'));
-      await _until(
-        () =>
-            timeline.saw('catalog', 'session-ready') &&
-            timeline.ready('conversation'),
-        'Streams did not become ready\n$timeline',
-      );
+      final catalog = _ObservedStream(client, '');
+      final conversation = _ObservedStream(client, sessionId);
+      await catalog.waitFor('session-ready');
+      await conversation.waitFor('session-ready');
       expect(await fixture.streams(), 2);
 
-      // 原来的复现里多出的流每 2 秒断一次；两条以内一次都不应断。
-      await Future<void>.delayed(const Duration(seconds: 5));
-      expect(timeline.drops('catalog'), 0, reason: '$timeline');
-      expect(timeline.drops('conversation'), 0, reason: '$timeline');
-
-      // 和 App 切换会话一样：先关掉旧会话的流，读一次实时状态，再开新的。
+      // 和 App 一样，关闭旧订阅并读取实时状态后再打开详情流。
       await conversation.cancel();
       await client.live(sessionId);
-      conversation = client
-          .watchSession(sessionId)
-          .listen(timeline.listener('next'));
-      addTearDown(conversation.cancel);
-      await _until(
-        () => timeline.ready('next'),
-        'Next conversation stream did not become ready\n$timeline',
-      );
-      expect(timeline.drops('next'), 0, reason: '$timeline');
-      expect(timeline.drops('catalog'), 0, reason: '$timeline');
+      final next = _ObservedStream(client, sessionId);
+      await next.waitFor('session-ready');
       expect(await fixture.streams(), 2);
+      expect(conversation.disconnects, isEmpty, reason: '$conversation');
+      expect(next.disconnects, isEmpty, reason: '$next');
+      expect(catalog.disconnects, isEmpty, reason: '$catalog');
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(
-    'a stream beyond the budget backs off instead of retrying every 2 seconds, '
-    'or replaces the oldest stream',
+    'a device retains four streams then replaces a detail before a catalog',
     () async {
       final fixture = await _Fixture.start();
       final (client, credentials, sessionId) = await fixture.pair();
-      final timeline = _Timeline();
-      // 目录流登记好了再开会话流，宿主那边最早的流就是目录流。
-      final catalog = client
-          .watchSession('')
-          .listen(timeline.listener('catalog'));
-      addTearDown(catalog.cancel);
-      await _until(
-        () => timeline.saw('catalog', 'session-ready'),
-        'Catalog stream did not become ready\n$timeline',
-      );
-      final conversation = client
-          .watchSession(sessionId)
-          .listen(timeline.listener('conversation'));
-      addTearDown(conversation.cancel);
-      await _until(
-        () => timeline.ready('conversation'),
-        'Conversation stream did not become ready\n$timeline',
-      );
-      final (status, retryAfter) = await fixture.probe(
-        credentials,
-        client.connection,
-      );
+      final catalog = _ObservedStream(client, '');
+      await catalog.waitFor('session-ready');
+      final detail = _ObservedStream(client, sessionId);
+      await detail.waitFor('session-ready');
 
-      if (status == 200) {
-        // 宿主用新流替换了这台设备最早的流（宿主修复 PR #169）：目录流收到
-        // unavailable 后按普通断流等 2 秒重连，不被拒绝；会话流不受影响。探测的
-        // 流已经关掉。这里不再开常驻的第三条流，三条常驻的流会轮流把最早的挤掉。
-        await _until(
-          () => timeline.disconnects('catalog', 'stream_closed').isNotEmpty,
-          'The oldest stream was not replaced\n$timeline',
-        );
-        expect(
-          timeline.saw('catalog', 'unavailable'),
-          isTrue,
-          reason: '$timeline',
-        );
-        final closedAt = timeline
-            .disconnects('catalog', 'stream_closed')
-            .single;
-        await _until(
-          () => timeline.readyAfter('catalog', closedAt) != null,
-          'The replaced stream did not reconnect\n$timeline',
-        );
-        final delay = timeline.readyAfter('catalog', closedAt)! - closedAt;
-        expect(
-          delay,
-          greaterThanOrEqualTo(client.reconnectDelay - _slack),
-          reason: '$timeline',
-        );
-        expect(
-          delay,
-          lessThan(client.reconnectDelay + const Duration(seconds: 2)),
-          reason: '$timeline',
-        );
-        expect(await fixture.streams(), 2);
-        expect(timeline.refusals('catalog'), isEmpty, reason: '$timeline');
-        expect(timeline.drops('catalog'), 1, reason: '$timeline');
-        expect(
-          timeline.saw('conversation', 'unavailable'),
-          isFalse,
-          reason: '$timeline',
-        );
-        expect(timeline.drops('conversation'), 0, reason: '$timeline');
-        return;
+      for (final expectedCount in [3, 4]) {
+        await fixture.openCatalogStream(credentials, client.connection);
+        expect(await fixture.streams(), expectedCount);
+        expect(detail.disconnects, isEmpty, reason: '$detail');
+        expect(catalog.disconnects, isEmpty, reason: '$catalog');
       }
 
-      // 宿主拒绝第三条流（v0.23.0 起每台设备 2 条）。
-      expect(
-        status,
-        429,
-        reason:
-            'The host must refuse a third stream from one device, '
-            'or replace its oldest stream',
-      );
-
-      // 以前收件箱为每个关注的会话各开一条，这就是第三条。
-      final extra = client
-          .watchSession(sessionId)
-          .listen(timeline.listener('extra'));
-      await Future<void>.delayed(const Duration(seconds: 9));
-      await extra.cancel();
-
-      final refusals = timeline.refusals('extra');
-      expect(refusals.length, greaterThanOrEqualTo(2), reason: '$timeline');
-      for (var i = 1; i < refusals.length; i++) {
-        // 没有 Retry-After：2s、4s、8s… 翻倍；有就照它等，但不短于 2s。
-        final wait = retryAfter == null
-            ? Duration(seconds: 2 << (i - 1))
-            : Duration(seconds: max(retryAfter, 2));
-        expect(
-          refusals[i] - refusals[i - 1],
-          greaterThanOrEqualTo(wait - _slack),
-          reason: 'refusal $i\n$timeline',
-        );
-      }
-      // 固定 2 秒重试在 9 秒里会被拒 5 次。
-      if (retryAfter == null) {
-        expect(refusals.length, lessThanOrEqualTo(3), reason: '$timeline');
-      }
-      expect(timeline.drops('catalog'), 0, reason: '$timeline');
-      expect(timeline.drops('conversation'), 0, reason: '$timeline');
-      expect(await fixture.streams(), 2);
+      await fixture.openCatalogStream(credentials, client.connection);
+      await detail.waitFor('disconnected');
+      // 关掉已被逐出的详情订阅，避免它自动重连并占用下一条名额。
+      await detail.cancel();
+      expect(detail.saw('unavailable'), isTrue, reason: '$detail');
+      expect(detail.disconnects, ['stream_closed'], reason: '$detail');
+      expect(catalog.disconnects, isEmpty, reason: '$catalog');
+      expect(await fixture.streams(), 4);
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
 
-  test('after a network interruption, half-open old streams cause backoff, '
-      'and the streams come back once the host frees them', () async {
-    final fixture = await _Fixture.start();
-    final proxy = await _FreezingProxy.start(fixture.origin.port);
-    final context = fixture.context;
-    final (client, _, sessionId) = await fixture.pair(
-      http: HttpClient(context: context)
-        // 冻结时池里空闲的长连接也冻住了；1 秒不用就关掉，重连不会挑中它们。
-        ..idleTimeout = const Duration(seconds: 1)
-        ..connectionFactory = (_, _, _) => SecureSocket.startConnect(
-          InternetAddress.loopbackIPv4.address,
-          proxy.port,
-          context: context,
-        ),
-      // 宿主每 15 秒发一次心跳；这里 5 秒收不到字节就算断流，不必等 45 秒。
-      streamIdleTimeout: const Duration(seconds: 5),
-    );
-    const labels = ['catalog', 'conversation'];
-    final timeline = _Timeline();
-    for (final label in labels) {
-      final subscription = client
-          .watchSession(label == 'catalog' ? '' : sessionId)
-          .listen(timeline.listener(label));
-      addTearDown(subscription.cancel);
-    }
-    await _until(
-      () =>
-          timeline.saw('catalog', 'session-ready') &&
-          timeline.ready('conversation'),
-      'Streams did not become ready\n$timeline',
-    );
-    expect(await fixture.streams(), 2);
-
-    // 网络中断：两条流的旧连接在宿主那头成了半开连接。
-    proxy.freeze();
-    final frozenAt = timeline.now;
-    await _until(
-      () => labels.every(
-        (label) =>
-            timeline.refusals(label).isNotEmpty ||
-            timeline.readyAfter(label, frozenAt) != null,
-      ),
-      'Streams did not reconnect after the interruption\n$timeline',
-      timeout: const Duration(seconds: 20),
-    );
-    for (final label in labels) {
-      expect(
-        timeline.disconnects(label, 'stream_idle_timeout'),
-        isNotEmpty,
-        reason: '$label\n$timeline',
+  test(
+    'after a network interruption, both streams reconnect with ghosts present',
+    () async {
+      final fixture = await _Fixture.start();
+      final proxy = await _FreezingProxy.start(fixture.origin.port);
+      final context = fixture.context;
+      final (client, _, sessionId) = await fixture.pair(
+        http: HttpClient(context: context)
+          // 冻结后的新连接不复用已空闲的 TCP 连接。
+          ..idleTimeout = const Duration(seconds: 1)
+          ..connectionFactory = (_, _, _) => SecureSocket.startConnect(
+            InternetAddress.loopbackIPv4.address,
+            proxy.port,
+            context: context,
+          ),
+        // 宿主每 15 秒发一次心跳，5 秒收不到字节时触发客户端的空闲超时。
+        streamIdleTimeout: const Duration(seconds: 5),
       );
-    }
-
-    if (labels.every((label) => timeline.refusals(label).isEmpty)) {
-      // 宿主用新流替换了这台设备占着名额的旧流（并行的宿主修复）：空闲超时后
-      // 第一次重连就成功，不被拒绝。
-      for (final label in labels) {
-        expect(
-          timeline.readyAfter(label, frozenAt)! - frozenAt,
-          lessThan(const Duration(seconds: 10)),
-          reason: '$label\n$timeline',
-        );
-      }
+      final catalog = _ObservedStream(client, '');
+      final detail = _ObservedStream(client, sessionId);
+      final streams = [catalog, detail];
+      await Future.wait(
+        streams.map((stream) => stream.waitFor('session-ready')),
+      );
       expect(await fixture.streams(), 2);
-      return;
-    }
 
-    // 宿主还让半开旧连接占着名额（v0.23.0）：重连被 429 拒绝，客户端按 2、4、
-    // 8 秒退避，而不是每 2 秒重撞。
-    await _until(
-      () => labels.every((label) => timeline.refusals(label).length >= 3),
-      'Refusals did not continue with backoff\n$timeline',
-      timeout: const Duration(seconds: 30),
-    );
-    // 宿主释放旧连接（这里断开冻结的连接；真实网络里要等宿主发现连接已死）。
-    proxy.release();
-    final releasedAt = timeline.now;
-    await _until(
-      () => labels.every(
-        (label) => timeline.readyAfter(label, releasedAt) != null,
-      ),
-      'Streams did not come back after the host freed them\n$timeline',
-      timeout: const Duration(seconds: 20),
-    );
-    for (final label in labels) {
-      final refusals = timeline.refusals(label);
-      // 第 4 次重连在放开之后，直接连上。
-      expect(refusals, hasLength(3), reason: '$label\n$timeline');
-      expect(
-        refusals[1] - refusals[0],
-        greaterThanOrEqualTo(const Duration(seconds: 2) - _slack),
-        reason: '$label\n$timeline',
+      proxy.freeze();
+      expect(await fixture.streams(), 2);
+      await Future.wait(
+        streams.map((stream) => stream.waitFor('session-ready', count: 2)),
       );
-      expect(
-        refusals[2] - refusals[1],
-        greaterThanOrEqualTo(const Duration(seconds: 4) - _slack),
-        reason: '$label\n$timeline',
-      );
-      // 下一次在 8 秒起、至多 10 秒的退避之后。
-      expect(
-        timeline.readyAfter(label, releasedAt)! - refusals[2],
-        lessThan(const Duration(seconds: 12)),
-        reason: '$label\n$timeline',
-      );
-    }
-    expect(await fixture.streams(), 2);
-  }, timeout: const Timeout(Duration(seconds: 90)));
+      for (final stream in streams) {
+        expect(stream.disconnects, ['stream_idle_timeout'], reason: '$stream');
+      }
+
+      // 同一会话的旧详情流已经被替换。旧目录仍占一个名额，所以新目录和
+      // 新详情就绪后总计三条。冻结连接在夹具清理时关闭。
+      expect(await fixture.streams(), 3);
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }
