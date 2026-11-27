@@ -476,6 +476,7 @@ class _CatalogFilters extends StatelessWidget {
     if (agents.isEmpty) return scopes;
     final filter = LiquidGlassMenuButton<String>(
       key: const ValueKey('catalog-agent'),
+      id: 'catalog-agent',
       label: agent.isEmpty ? s.allAgents : agentName(agent),
       icon: Icons.filter_list,
       sfSymbol: 'line.3.horizontal.decrease',

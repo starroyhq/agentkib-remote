@@ -552,6 +552,20 @@ class ConversationItem extends WireModel {
   ConversationQuestionnaire? get questionnaire =>
       object('questionnaire', ConversationQuestionnaire.fromJson);
 
+  /// 上下文压缩分界线事件（`kind == 'compaction-boundary'`）。
+  bool get isCompactionBoundary =>
+      kind ==
+      (AgentKibRemoteContract
+              .remoteConversationEvents['compactionBoundary']!['kind']
+          as String);
+
+  /// 压缩触发来源：`auto`、`manual` 或 `unknown`；非分界线事件为 null。
+  String? get compactionTrigger => optionalString('compaction_trigger');
+
+  /// 经由 AgentKib 正式投递的 Worker 汇报结构化展示数据；缺失时必须视为普通消息。
+  WorkerReportView? get workerReports =>
+      object('worker_reports', WorkerReportView.fromJson);
+
   /// 纯终端输出消息，按原文等宽展示而不做 Markdown 解析。
   bool get cliOutput => flag('cli_output');
 
@@ -559,6 +573,64 @@ class ConversationItem extends WireModel {
   /// on its own through [AgentKibClient.sessionImage].
   List<ConversationImage> get images =>
       list('images', (value) => ConversationImage.fromJson(jsonObject(value)));
+}
+
+/// Worker 汇报中等待处理的审批或提问条目。
+class WorkerReportWaitingItem extends WireModel {
+  WorkerReportWaitingItem.fromJson(super.value);
+
+  /// `command`、`file-change`、`question` 或 `other`。
+  String get kind => string('kind');
+  String get summary => string('summary');
+  String? get detail => optionalString('detail');
+}
+
+/// 单条 Worker 汇报事件，字段与 runtime-protocol 的 `WorkerReportPart` 对齐。
+class WorkerReportPart extends WireModel {
+  WorkerReportPart.fromJson(super.value);
+
+  String get kind => string('kind');
+  String get workerSessionId => string('workerSessionId');
+  String get workerName => string('workerName');
+  String get agent => string('agent');
+  DateTime? get occurredAt => dateValue(json['occurredAt']);
+  String get occurredAtRaw => string('occurredAt');
+  bool get requiresUser => flag('requiresUser');
+  String? get outcome => optionalString('outcome');
+  int? get durationMs => optionalInt('durationMs');
+  String? get reply => optionalString('reply');
+  bool get replyTruncated => flag('replyTruncated');
+  bool? get delegable =>
+      json['delegable'] is bool ? json['delegable'] as bool : null;
+  List<WorkerReportWaitingItem> get waitingItems => list(
+    'waitingItems',
+    (v) => WorkerReportWaitingItem.fromJson(jsonObject(v)),
+  );
+  String? get reasonCode => optionalString('reasonCode');
+  DateTime? get resetAt => dateValue(json['resetAt']);
+  DateTime? get autoContinueAt => dateValue(json['autoContinueAt']);
+  JsonMap? get meta => json['meta'] == null ? null : jsonObject(json['meta']);
+
+  DateTime? get retryAt => dateValue(meta?['retryAt']);
+  String? get limitKind =>
+      meta?['limitKind'] is String ? meta!['limitKind'] as String : null;
+  String? get interruptedBy => meta?['interruptedBy'] is String
+      ? meta!['interruptedBy'] as String
+      : null;
+  bool get interveningExternalTurns =>
+      meta?['interveningExternalTurns'] == true;
+  String? get operation =>
+      meta?['operation'] is String ? meta!['operation'] as String : null;
+}
+
+/// 附着在 `user-message` 上的正式 Worker 汇报视图，对应 `worker_reports`。
+class WorkerReportView extends WireModel {
+  WorkerReportView.fromJson(super.value);
+
+  String get reportId => string('reportId');
+  bool get omittedDetails => flag('omittedDetails');
+  List<WorkerReportPart> get parts =>
+      list('parts', (v) => WorkerReportPart.fromJson(jsonObject(v)));
 }
 
 /// 历史提问的单个选项。

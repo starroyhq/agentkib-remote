@@ -135,6 +135,135 @@ void main() {
       }
     }
   });
+
+  test(
+    'shared compaction boundary fixtures decode against timeline contract',
+    () {
+      final examples = jsonObject(
+        jsonDecode(
+          File(
+            'fixtures/conversation-compaction-boundaries.json',
+          ).readAsStringSync(),
+        ),
+      );
+      final spec = jsonObject(
+        AgentKibRemoteContract.remoteConversationEvents['compactionBoundary'],
+      );
+      final kind = spec['kind'] as String;
+      final triggerField = spec['triggerField'] as String;
+      final triggers = (spec['triggers'] as List).cast<String>();
+      final declaredKinds = {
+        for (final entry
+            in AgentKibRemoteContract.remoteConversationEvents.values)
+          entry['kind'] as String,
+      };
+
+      final seenTriggers = <String>[];
+      for (final agentKey in ['claudeCode', 'codex']) {
+        final page = ConversationEventPage.fromJson(
+          jsonObject(examples[agentKey]),
+        );
+        expect(page.events, isNotEmpty);
+        for (var i = 0; i < page.events.length; i++) {
+          final item = page.events[i];
+          expect(declaredKinds, contains(item.kind));
+          if (item.kind != kind) {
+            expect(item.isCompactionBoundary, isFalse);
+            expect(item.compactionTrigger, isNull);
+            expect(item.json.containsKey(triggerField), isFalse);
+            continue;
+          }
+          expect(item.isCompactionBoundary, isTrue);
+          expect(item.content, isEmpty);
+          expect(item.attachmentCount, 0);
+          expect(item.truncated, isFalse);
+          expect(item.timestamp, isNotNull);
+          expect(
+            page.events[i - 1].timestamp!.isBefore(item.timestamp!),
+            isTrue,
+          );
+          expect(
+            item.timestamp!.isBefore(page.events[i + 1].timestamp!),
+            isTrue,
+          );
+          expect(item.compactionTrigger, isNotNull);
+          seenTriggers.add(item.compactionTrigger!);
+        }
+      }
+      expect(seenTriggers, triggers);
+    },
+  );
+
+  test(
+    'shared worker report fixtures decode against optional worker_reports contract',
+    () {
+      final samples = ConversationEventPage.fromJson(
+        jsonObject(
+          jsonDecode(File('fixtures/worker-reports.json').readAsStringSync()),
+        ),
+      );
+      const contract = AgentKibRemoteContract.remoteWorkerReportContract;
+      expect(contract['optional'], isTrue);
+      expect(contract['field'], 'worker_reports');
+      final eventKind = contract['eventKind'] as String;
+      final schema = jsonObject(contract['schema']);
+      final defs = jsonObject(schema[r'$defs']);
+      final declaredKinds =
+          (jsonObject(defs['WorkerReportKind'])['enum'] as List).cast<String>();
+      final waitingItemKinds =
+          (jsonObject(
+                    jsonObject(
+                      defs['WorkerReportWaitingItem'],
+                    )['properties'],
+                  )['kind']
+                  as Map)['enum']
+              as List;
+
+      final coveredKinds = <String>{};
+      final deliveries = <String>{};
+      for (final item in samples.events) {
+        final report = item.workerReports;
+        if (report == null) {
+          expect(item.id, 'message-without-delivery');
+          expect(item.content, startsWith('[AgentKib report]'));
+          continue;
+        }
+        expect(item.kind, eventKind);
+        expect(deliveries.add(report.reportId), isTrue);
+        expect(report.parts, isNotEmpty);
+        expect(
+          jsonEncode(report.toJson()),
+          isNot(matches(RegExp(r'\[AgentKib report(?:\]| ID:)|Use worker_read'))),
+        );
+        for (final part in report.parts) {
+          coveredKinds.add(part.kind);
+          expect(part.workerSessionId, isNotEmpty);
+          expect(part.workerName, isNotEmpty);
+          expect(part.agent, isNotEmpty);
+          expect(part.occurredAt, isNotNull);
+          if (part.durationMs != null) {
+            expect(part.durationMs, greaterThanOrEqualTo(0));
+          }
+          for (final waiting in part.waitingItems) {
+            expect(waitingItemKinds, contains(waiting.kind));
+            expect(waiting.summary, isNotEmpty);
+          }
+        }
+      }
+
+      expect(coveredKinds, unorderedEquals(declaredKinds));
+      final batch = samples.events
+          .firstWhere((item) => item.id == 'batch-mixed')
+          .workerReports!;
+      expect(batch.omittedDetails, isTrue);
+      expect(batch.parts.length, greaterThan(1));
+      expect(batch.parts.any((part) => part.requiresUser), isTrue);
+      expect(
+        samples.events.any((item) => item.workerReports == null),
+        isTrue,
+      );
+    },
+  );
 }
 
 void _expectIpc(JsonMap spec, Object? sample, String code, String name) {

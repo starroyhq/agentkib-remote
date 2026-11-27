@@ -12,9 +12,21 @@
   "additionalSources": [
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "a7d9debac70b61e2e4d8996b90196d580004b3ba",
+      "sourceCommit": "cf51df6d1090f3827a39ff245ebbe519ca663430",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
       "contractVersion": 1
+    },
+    {
+      "fixture": "worker-reports.json",
+      "sourceCommit": "cf51df6d1090f3827a39ff245ebbe519ca663430",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/worker-reports.json"],
+      "status": "Structured worker_reports contract on user-message events, merged to desktop main via #394"
+    },
+    {
+      "fixture": "conversation-compaction-boundaries.json",
+      "sourceCommit": "cf51df6d1090f3827a39ff245ebbe519ca663430",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/conversation-compaction-boundaries.json"],
+      "status": "Compaction boundary timeline events, merged to desktop main via #392"
     },
     {
       "fixture": "notification_policy.json",
