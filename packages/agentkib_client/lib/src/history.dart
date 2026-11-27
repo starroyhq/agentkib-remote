@@ -1,3 +1,4 @@
+import 'connection.dart';
 import 'conversation.dart';
 import 'models.dart';
 
@@ -206,6 +207,11 @@ Set<String> _ids(Object? value) =>
 /// to [mergePage]; a cache epoch reset then rejects stale in-flight results.
 /// [applyStream] returns true when an authoritative history reread is required.
 class ConversationHistory {
+  static final _dshHistoryWarnings = {
+    SessionHistoryReadReason.dshHistoryTimeout.code,
+    SessionHistoryReadReason.dshHistoryUnavailable.code,
+  };
+
   List<ConversationItem> _items = const [], _sourceItems = const [];
   NativeHistoryCoverage _coverage = NativeHistoryCoverage();
   String? _historyCacheEpoch;
@@ -313,7 +319,11 @@ class ConversationHistory {
       nextCursor = page.nextCursor;
       _cursorPage = [for (final item in page.events) item.id];
     }
-    warnings = List.unmodifiable({...warnings, ...page.warnings});
+    warnings = List.unmodifiable({
+      for (final warning in warnings)
+        if (older || !_dshHistoryWarnings.contains(warning)) warning,
+      ...page.warnings,
+    });
     return true;
   }
 

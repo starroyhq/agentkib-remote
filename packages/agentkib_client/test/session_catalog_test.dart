@@ -21,6 +21,105 @@ List<WorkspaceSummary> _workspaces(Object? value) => (value as List)
     .toList();
 
 void main() {
+  test('catalog preserves optional completeness on older hosts', () {
+    final legacy = ConversationCatalog.fromJson({'sessions': []});
+    expect(legacy.complete, isNull);
+    expect(legacy.incompleteSources, isNull);
+    expect(legacy.sourceIssues, isNull);
+
+    final unknownCoverage = ConversationCatalog.fromJson({
+      'sessions': [],
+      'complete': false,
+    });
+    expect(unknownCoverage.complete, isFalse);
+    expect(unknownCoverage.incompleteSources, isNull);
+
+    final knownCoverage = ConversationCatalog.fromJson({
+      'sessions': [],
+      'complete': true,
+      'incompleteSources': [],
+    });
+    expect(knownCoverage.complete, isTrue);
+    expect(knownCoverage.incompleteSources, isEmpty);
+  });
+
+  test('catalog exposes registered source issues for visible workspaces', () {
+    final catalog = ConversationCatalog.fromJson({
+      'sessions': [],
+      'workspaces': [
+        {'id': 'visible'},
+      ],
+      'complete': false,
+      'incompleteSources': [
+        {'workspaceId': 'visible', 'agent': 'devin'},
+        {'workspaceId': 'outside', 'agent': 'devin'},
+        {'workspaceId': 'visible', 'agent': ''},
+      ],
+      'sourceIssues': [
+        {
+          'workspaceId': 'visible',
+          'agent': 'devin',
+          'reasons': [
+            'devin-source-busy',
+            'devin-source-busy',
+            'devin-source-corrupt',
+            'unknown-source-error',
+            'Native exception: synthetic detail',
+            5,
+          ],
+        },
+        {
+          'workspaceId': 'outside',
+          'agent': 'devin',
+          'reasons': ['devin-source-busy'],
+        },
+        {
+          'workspaceId': 'visible',
+          'agent': 'antigravity',
+          'reasons': ['antigravity-acp-disabled'],
+        },
+        {'workspaceId': 'visible', 'agent': 'codex', 'reasons': 'invalid'},
+        {
+          'workspaceId': 'visible',
+          'reasons': ['source-unavailable'],
+        },
+        null,
+      ],
+    });
+
+    expect(catalog.sessions, isEmpty);
+    expect(catalog.complete, isFalse);
+    final incomplete = catalog.incompleteSources!.single;
+    expect(incomplete.workspaceId, 'visible');
+    expect(incomplete.agent, 'devin');
+    final issue = catalog.sourceIssues!.single;
+    expect(issue.workspaceId, 'visible');
+    expect(issue.agent, 'devin');
+    expect(issue.reasons, ['devin-source-busy', 'devin-source-corrupt']);
+  });
+
+  test(
+    'catalog omits unscoped source entries without breaking session reads',
+    () {
+      final catalog = ConversationCatalog.fromJson({
+        'sessions': [
+          {'id': 'session'},
+        ],
+        'sourceIssues': [
+          {
+            'workspaceId': 'missing',
+            'agent': 'devin',
+            'reasons': ['devin-source-busy'],
+          },
+        ],
+        'incompleteSources': 'invalid',
+      });
+      expect(catalog.sessions.single.id, 'session');
+      expect(catalog.sourceIssues, isEmpty);
+      expect(catalog.incompleteSources, isNull);
+    },
+  );
+
   test('displaySessionTitle unwraps internal titles and falls back', () {
     final untitled = _catalog['untitled'] as String;
     for (final entry in (_catalog['titles'] as List).map(jsonObject)) {

@@ -117,9 +117,16 @@ void main() {
       final http = spec['http'];
       if (http != null) {
         final httpSpec = jsonObject(http);
+        final primaryCode = httpSpec['reasonFor'];
+        if (primaryCode != null) {
+          expect(codes.values, contains(primaryCode), reason: name);
+        }
         expect(sample['http'], {
           'status': httpSpec['status'],
-          'body': {'error': code},
+          'body': {
+            'error': primaryCode ?? code,
+            if (primaryCode != null) 'reason': code,
+          },
         }, reason: name);
         expect(
           sample['httpStatusOverrides'],

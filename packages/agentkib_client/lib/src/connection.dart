@@ -90,15 +90,40 @@ class HostConnection {
   }
 }
 
+/// Additional public failure reasons for GET /events.
+enum SessionHistoryReadReason {
+  staleCursor,
+  transcriptCursorStale,
+  transcriptCursorInvalid,
+  transcriptUnreadable,
+  transcriptScanStateLimit,
+  historyReadFailed,
+  historyReadMissing,
+  dshHistoryTimeout,
+  dshHistoryUnavailable,
+  runtimeReadTimeout,
+  antigravityAcpDisabled;
+
+  String get code => AgentKibRemoteContract.remoteErrorCodes[name]!;
+
+  static final _byCode = {for (final reason in values) reason.code: reason};
+
+  static SessionHistoryReadReason? fromWire(Object? value) => _byCode[value];
+}
+
 class ApiException implements Exception {
   const ApiException(
     this.code, {
     this.statusCode,
+    this.reason,
     this.controlOutcome,
     this.requestId,
   });
   final String code;
   final int? statusCode;
+
+  /// Optional history-read detail from hosts that return it alongside [code].
+  final SessionHistoryReadReason? reason;
 
   /// Unknown writes must be reconciled through their receipt, never retried.
   final String? controlOutcome;

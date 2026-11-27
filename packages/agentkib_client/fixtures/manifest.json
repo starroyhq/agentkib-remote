@@ -14,7 +14,28 @@
       "fixture": "remote-contract.json",
       "sourceCommit": "e7f95ab2e44ffb0df9d75e8ab746ae2198b12fed",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
-      "contractVersion": 1
+      "contractVersion": 1,
+      "errorOverrides": {
+        "sourceCommit": "6ea6dcedee8836b06be7a659316bad5f8d0e6114",
+        "sourceFiles": [
+          "packages/runtime-protocol/remote-contract.json",
+          "packages/runtime-protocol/src/session-history-reasons.ts",
+          "packages/runtime-protocol/test/fixtures/remote-contract.json"
+        ],
+        "keys": [
+          "staleCursor",
+          "transcriptCursorStale",
+          "transcriptCursorInvalid",
+          "transcriptUnreadable",
+          "transcriptScanStateLimit",
+          "historyReadFailed",
+          "historyReadMissing",
+          "dshHistoryTimeout",
+          "dshHistoryUnavailable",
+          "antigravityAcpDisabled",
+          "runtimeReadTimeout"
+        ]
+      }
     },
     {
       "fixture": "session-question-preview.json",

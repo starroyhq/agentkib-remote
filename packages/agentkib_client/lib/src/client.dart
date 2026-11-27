@@ -2042,6 +2042,7 @@ class AgentKibClient {
               response,
               uri,
               mutation: writes,
+              historyRead: body == null && path == _routes['events'],
               requestId: body?['requestId'] as String?,
               generation: generation,
               routeEpoch: writes ? null : routeEpoch,
@@ -2125,6 +2126,7 @@ class AgentKibClient {
     http.StreamedResponse response,
     Uri uri, {
     bool mutation = false,
+    bool historyRead = false,
     String? requestId,
     int? generation,
     int? routeEpoch,
@@ -2210,6 +2212,9 @@ class AgentKibClient {
       final data = value is Map ? jsonObject(value) : const <String, Object?>{};
       final candidate = data['code'] ?? data['error'];
       final outcome = data['controlOutcome'];
+      final historyReason = historyRead
+          ? SessionHistoryReadReason.fromWire(data['reason'])
+          : null;
       if (response.statusCode == 401 && _access?.approved == true) {
         if (candidate == _errors['accountLoginRequired']!) {
           _requireAccountLogin();
@@ -2222,6 +2227,16 @@ class AgentKibClient {
       throw ApiException(
         candidate is String ? candidate : _errors['requestFailed']!,
         statusCode: response.statusCode,
+        reason: switch (historyReason) {
+          SessionHistoryReadReason.runtimeReadTimeout =>
+            response.statusCode == 504 && candidate == _errors['outcomeUnknown']
+                ? historyReason
+                : null,
+          _ when response.statusCode == 500 &&
+              candidate == _errors['requestFailed'] =>
+            historyReason,
+          _ => null,
+        },
         controlOutcome:
             outcome == _outcomes['notDispatched'] ||
                 outcome == _outcomes['unknown']

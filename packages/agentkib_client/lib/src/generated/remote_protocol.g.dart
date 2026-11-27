@@ -814,6 +814,7 @@ abstract final class AgentKibRemoteContract {
     "antigravitySummaryRecord": "antigravity-summary-record",
     "antigravitySummarySource": "antigravity-summary-source",
     "antigravityTrajectoryRecord": "antigravity-trajectory-record",
+    "antigravityAcpDisabled": "antigravity-acp-disabled",
     "antigravityCliUnavailable": "antigravity-cli-unavailable",
     "antigravityLoginRequired": "antigravity-login-required",
     "antigravityRunFailed": "antigravity-run-failed",
@@ -960,6 +961,8 @@ abstract final class AgentKibRemoteContract {
     "dshLauncherUnavailable": "dsh-launcher-unavailable",
     "dshModelsUnavailable": "dsh-models-unavailable",
     "dshNativeStatusUnknown": "dsh-native-status-unknown",
+    "dshHistoryTimeout": "dsh-history-timeout",
+    "dshHistoryUnavailable": "dsh-history-unavailable",
     "dshRuntimeOffline": "dsh-runtime-offline",
     "dshSessionInUse": "dsh-session-in-use",
     "dshStartFailed": "dsh-start-failed",
@@ -985,6 +988,8 @@ abstract final class AgentKibRemoteContract {
     "historySourceChanged": "history-source-changed",
     "historySourceOwnerChanged": "history-source-owner-changed",
     "historySourceStale": "history-source-stale",
+    "historyReadFailed": "history-read-failed",
+    "historyReadMissing": "history-read-missing",
     "historySourceUnavailable": "history-source-unavailable",
     "imageChanged": "image_changed",
     "imageTooLarge": "image_too_large",
@@ -1129,6 +1134,7 @@ abstract final class AgentKibRemoteContract {
     "remoteEnvironmentNotSupported": "remote-environment-not-supported",
     "requestConflict": "request_conflict",
     "requestFailed": "request_failed",
+    "runtimeReadTimeout": "runtime_read_timeout",
     "requestIdConflict": "request_id_conflict",
     "resourcesNotSupported": "resources_not_supported",
     "resourceUnavailable": "resource_unavailable",
@@ -1174,6 +1180,8 @@ abstract final class AgentKibRemoteContract {
     "tooManyInputItems": "too_many_input_items",
     "transcriptCursorInvalid": "TRANSCRIPT_CURSOR_INVALID",
     "transcriptCursorStale": "TRANSCRIPT_CURSOR_STALE",
+    "transcriptScanStateLimit": "TRANSCRIPT_SCAN_STATE_LIMIT",
+    "transcriptUnreadable": "TRANSCRIPT_UNREADABLE",
     "turnUnavailable": "turn_unavailable",
     "unpaired": "unpaired",
     "unsupportedCodexCliVersion": "unsupported-codex-cli-version",
@@ -1338,6 +1346,18 @@ abstract final class AgentKibRemoteContract {
       "retry": "after-backoff",
       "ipc": {
         "kind": "none",
+      },
+    },
+    "antigravityAcpDisabled": {
+      "code": "antigravity-acp-disabled",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "antigravity-acp-disabled",
       },
     },
     "antigravityCliUnavailable": {
@@ -2886,6 +2906,32 @@ abstract final class AgentKibRemoteContract {
         "reason": "dsh-native-status-unknown",
       },
     },
+    "dshHistoryTimeout": {
+      "code": "dsh-history-timeout",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "dsh-history-timeout",
+      },
+    },
+    "dshHistoryUnavailable": {
+      "code": "dsh-history-unavailable",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "dsh-history-unavailable",
+      },
+    },
     "dshRuntimeOffline": {
       "code": "dsh-runtime-offline",
       "retry": "unclassified",
@@ -3176,6 +3222,32 @@ abstract final class AgentKibRemoteContract {
         "kind": "rpc",
         "rpcCode": -32000,
         "detail": "history-source-stale",
+      },
+    },
+    "historyReadFailed": {
+      "code": "history-read-failed",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "history-read-failed",
+      },
+    },
+    "historyReadMissing": {
+      "code": "history-read-missing",
+      "retry": "never",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "history-read-missing",
       },
     },
     "historySourceUnavailable": {
@@ -4675,6 +4747,17 @@ abstract final class AgentKibRemoteContract {
         "rpcCode": -32000,
       },
     },
+    "runtimeReadTimeout": {
+      "code": "runtime_read_timeout",
+      "retry": "after-backoff",
+      "http": {
+        "status": 504,
+        "reasonFor": "outcome_unknown",
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "requestIdConflict": {
       "code": "request_id_conflict",
       "retry": "unclassified",
@@ -4993,7 +5076,7 @@ abstract final class AgentKibRemoteContract {
     },
     "staleCursor": {
       "code": "stale_cursor",
-      "retry": "unclassified",
+      "retry": "after-refresh",
       "http": {
         "status": 409,
       },
@@ -5089,7 +5172,11 @@ abstract final class AgentKibRemoteContract {
     },
     "transcriptCursorInvalid": {
       "code": "TRANSCRIPT_CURSOR_INVALID",
-      "retry": "unclassified",
+      "retry": "never",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
       "ipc": {
         "kind": "rpc",
         "rpcCode": -32000,
@@ -5098,11 +5185,41 @@ abstract final class AgentKibRemoteContract {
     },
     "transcriptCursorStale": {
       "code": "TRANSCRIPT_CURSOR_STALE",
-      "retry": "unclassified",
+      "retry": "after-refresh",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
       "ipc": {
         "kind": "rpc",
         "rpcCode": -32000,
         "detail": "TRANSCRIPT_CURSOR_STALE",
+      },
+    },
+    "transcriptScanStateLimit": {
+      "code": "TRANSCRIPT_SCAN_STATE_LIMIT",
+      "retry": "never",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "TRANSCRIPT_SCAN_STATE_LIMIT",
+      },
+    },
+    "transcriptUnreadable": {
+      "code": "TRANSCRIPT_UNREADABLE",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "TRANSCRIPT_UNREADABLE",
       },
     },
     "turnUnavailable": {

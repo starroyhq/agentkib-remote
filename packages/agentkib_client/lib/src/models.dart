@@ -569,14 +569,108 @@ class WorkspaceSummary extends WireModel {
   CatalogCheckout? get checkout => object('checkout', CatalogCheckout.fromJson);
 }
 
+class IncompleteSessionSource {
+  const IncompleteSessionSource({
+    required this.workspaceId,
+    required this.agent,
+  });
+
+  final String workspaceId;
+  final String agent;
+}
+
+class ConversationCatalogSourceIssue {
+  ConversationCatalogSourceIssue({
+    required this.workspaceId,
+    required this.agent,
+    required Iterable<String> reasons,
+  }) : reasons = List.unmodifiable(reasons);
+
+  final String workspaceId;
+  final String agent;
+  final List<String> reasons;
+}
+
 class ConversationCatalog extends WireModel {
   ConversationCatalog.fromJson(super.value);
+
+  static final _sourceReasonCodes = {
+    for (final code in AgentKibRemoteContract.remoteErrorCodes.values)
+      // ACP being off is expected and only affects role eligibility.
+      if (code != 'antigravity-acp-disabled') code,
+  };
+
   List<SessionSummary> get sessions =>
       list('sessions', (v) => SessionSummary.fromJson(jsonObject(v)));
   List<WorkspaceSummary>? get workspaces => json.containsKey('workspaces')
       ? list('workspaces', (v) => WorkspaceSummary.fromJson(jsonObject(v)))
       : null;
   bool get indexEnabled => flag('indexEnabled');
+
+  /// Older hosts omit completeness. An incomplete result may omit its sources
+  /// when the host cannot attribute missing managed history to a workspace.
+  bool? get complete => switch (json['complete']) {
+    final bool value => value,
+    _ => null,
+  };
+
+  List<IncompleteSessionSource>? get incompleteSources =>
+      json['incompleteSources'] is List
+      ? List.unmodifiable([
+          for (final entry in _scopedSources('incompleteSources'))
+            IncompleteSessionSource(
+              workspaceId: entry.workspaceId,
+              agent: entry.agent,
+            ),
+        ])
+      : null;
+
+  /// Only registered source failures in this catalog's workspace scope.
+  List<ConversationCatalogSourceIssue>? get sourceIssues {
+    if (json['sourceIssues'] is! List) return null;
+    final issues = <ConversationCatalogSourceIssue>[];
+    for (final entry in _scopedSources('sourceIssues')) {
+      final raw = entry.reasons;
+      if (raw is! List) continue;
+      final reasons = raw
+          .whereType<String>()
+          .where(_sourceReasonCodes.contains)
+          .toSet();
+      if (reasons.isEmpty) continue;
+      issues.add(
+        ConversationCatalogSourceIssue(
+          workspaceId: entry.workspaceId,
+          agent: entry.agent,
+          reasons: reasons,
+        ),
+      );
+    }
+    return List.unmodifiable(issues);
+  }
+
+  Iterable<({String workspaceId, String agent, Object? reasons})>
+  _scopedSources(String field) sync* {
+    final entries = json[field], scope = json['workspaces'];
+    if (entries is! List || scope is! List) return;
+    final workspaceIds = {
+      for (final workspace in scope)
+        if (workspace case {'id': final String id} when id.isNotEmpty) id,
+    };
+    for (final entry in entries) {
+      if (entry is! Map) continue;
+      final workspaceId = entry['workspaceId'], agent = entry['agent'];
+      if (workspaceId is String &&
+          workspaceIds.contains(workspaceId) &&
+          agent is String &&
+          agent.isNotEmpty) {
+        yield (
+          workspaceId: workspaceId,
+          agent: agent,
+          reasons: entry['reasons'],
+        );
+      }
+    }
+  }
 }
 
 class ConversationItem extends WireModel {

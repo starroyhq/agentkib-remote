@@ -266,6 +266,31 @@ void main() {
     },
   );
 
+  test('only a fresh first page replaces transient DSH history warnings', () {
+    final history = ConversationHistory();
+    ConversationEventPage page(List<String> warnings) =>
+        ConversationEventPage.fromJson({'events': [], 'warnings': warnings});
+    const durable = 'TRANSCRIPT_SCAN_STATE_LIMIT';
+    const timeout = 'dsh-history-timeout';
+    const offline = 'dsh-history-unavailable';
+
+    history.mergePage(page([durable, timeout]));
+    history.mergePage(page([]), older: true);
+    expect(history.warnings, [durable, timeout]);
+
+    history.mergePage(page([offline]));
+    expect(history.warnings, [durable, offline]);
+
+    expect(
+      history.mergePage(page([]), generation: history.generation - 1),
+      isFalse,
+    );
+    expect(history.warnings, [durable, offline]);
+
+    history.mergePage(page([]), generation: history.generation);
+    expect(history.warnings, [durable]);
+  });
+
   test('live state and fallback text bursts retain history list identity', () {
     final history = ConversationHistory();
     var state = baseline(items: [item('reply', content: 'persisted')]);
