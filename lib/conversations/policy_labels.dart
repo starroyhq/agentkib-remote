@@ -179,6 +179,57 @@ const _composerShortPermissions = <String, Map<CopyLocale, String>>{
   },
 };
 
+/// Localized Claude Code permission mode labels aligned with desktop
+/// (`packages/session-ui/src/agents/claude-code/permissions.ts` and
+/// `permission-observation.ts`). No explanatory subtitles are attached (U68).
+const _claudePermissionLabels = <String, Map<CopyLocale, String>>{
+  'default': {
+    CopyLocale.zhHans: '手动审批',
+    CopyLocale.zhHant: '手動核准',
+    CopyLocale.ja: '手動承認',
+    CopyLocale.en: 'Manual approval',
+  },
+  'acceptEdits': {
+    CopyLocale.zhHans: '自动接受编辑',
+    CopyLocale.zhHant: '自動接受編輯',
+    CopyLocale.ja: '編集を自動承認',
+    CopyLocale.en: 'Accept edits',
+  },
+  'plan': {
+    CopyLocale.zhHans: '计划模式',
+    CopyLocale.zhHant: '計畫模式',
+    CopyLocale.ja: '計画モード',
+    CopyLocale.en: 'Plan mode',
+  },
+  'auto': {
+    CopyLocale.zhHans: '自动批准',
+    CopyLocale.zhHant: '自動核准',
+    CopyLocale.ja: '自動承認',
+    CopyLocale.en: 'Auto approval',
+  },
+  'dontAsk': {
+    CopyLocale.zhHans: '不询问',
+    CopyLocale.zhHant: '不詢問',
+    CopyLocale.ja: '確認しない',
+    CopyLocale.en: "Don't ask",
+  },
+  'bypassPermissions': {
+    CopyLocale.zhHans: '跳过权限检查',
+    CopyLocale.zhHant: '略過權限檢查',
+    CopyLocale.ja: '権限確認をスキップ',
+    CopyLocale.en: 'Bypass permissions',
+  },
+};
+
+/// Localized label for a Claude Code permission mode id, or null when unknown.
+String? claudePermissionLabel(String id, Locale locale) =>
+    _claudePermissionLabels[id]?[copyLocale(locale)];
+
+/// Whether a Claude Code permission mode grants broad/automatic approval and
+/// should use the risky accent when interactive or observed in terminal.
+bool isClaudeRiskyPermissionMode(String? id) =>
+    id == 'auto' || id == 'dontAsk' || id == 'bypassPermissions';
+
 /// Compact permission label for the composer capsule, or null if [id] has no
 /// dedicated short label.
 String? composerPermissionShortLabel(String id, Locale locale) =>

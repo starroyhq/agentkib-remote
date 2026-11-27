@@ -16,6 +16,7 @@ class PopoverMenuItem<T> {
     this.enabled = true,
     this.reason,
     this.destructive = false,
+    this.risky = false,
     this.selected = false,
     this.id,
   });
@@ -35,6 +36,10 @@ class PopoverMenuItem<T> {
   /// reason show it once, below the section.
   final String? reason;
   final bool destructive;
+
+  /// Highlights an enabled risky choice (such as Claude `auto` approval) in
+  /// amber; disabled rows always stay neutral grey.
+  final bool risky;
   final bool selected;
 
   /// A stable key for tests and accessibility tooling.
@@ -147,6 +152,8 @@ class _PopoverMenuRow<T> extends StatelessWidget {
         ? colors.textTertiary
         : item.destructive
         ? colors.failed.main
+        : item.risky
+        ? colors.waiting.main
         : colors.textPrimary;
     return Semantics(
       button: true,

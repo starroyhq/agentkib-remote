@@ -212,7 +212,12 @@ class ConversationController extends ChangeNotifier {
         ],
         'permissionModes': [
           for (final item in options.permissionModes)
-            {'id': item.id, 'name': item.name},
+            {
+              'id': item.id,
+              'name': item.name,
+              if (item.json.containsKey('available'))
+                'available': item.available,
+            },
         ],
       },
     });

@@ -120,6 +120,8 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
     required this.choices,
     required this.onChanged,
     this.icon,
+    this.disabledChoices = const {},
+    this.riskyChoices = const {},
   });
   final String label;
   final T? value;
@@ -129,10 +131,18 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
   /// Leads the row like a `SettingsRow` icon, for groups that mix both.
   final IconData? icon;
 
+  /// Choice keys shown dimmed and unselectable without a reason line (U16/U68).
+  final Set<T> disabledChoices;
+
+  /// Choice keys styled with the risky accent when enabled.
+  final Set<T> riskyChoices;
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final shown = value == null ? null : choices[value];
+    final showValueRisky =
+        onChanged != null && value != null && riskyChoices.contains(value);
     return LayoutBuilder(
       builder: (context, constraints) => _PickerMenu<T>(
         semanticLabel: label,
@@ -141,11 +151,13 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
         width: constraints.maxWidth.isFinite
             ? constraints.maxWidth.clamp(200, 420)
             : 300,
+        riskyValues: riskyChoices,
         items: [
           for (final entry in choices.entries)
             LiquidGlassMenuItem<T>(
               value: entry.key,
               label: entry.value,
+              enabled: !disabledChoices.contains(entry.key),
               selected: entry.key == value,
             ),
         ],
@@ -196,7 +208,9 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
                       textAlign: TextAlign.end,
                       style: AppText.rowTitle.copyWith(
                         fontWeight: FontWeight.w400,
-                        color: colors.textSecondary,
+                        color: showValueRisky
+                            ? colors.waiting.main
+                            : colors.textSecondary,
                       ),
                     ),
                     mark: Icon(
@@ -225,6 +239,7 @@ class _PickerMenu<T extends Object> extends StatefulWidget {
     required this.width,
     required this.items,
     required this.builder,
+    this.riskyValues = const {},
   });
 
   final String semanticLabel;
@@ -233,6 +248,7 @@ class _PickerMenu<T extends Object> extends StatefulWidget {
   final double width;
   final List<LiquidGlassMenuItem<T>> items;
   final Widget Function(BuildContext, VoidCallback?) builder;
+  final Set<T> riskyValues;
 
   @override
   State<_PickerMenu<T>> createState() => _PickerMenuState<T>();
@@ -257,6 +273,7 @@ class _PickerMenuState<T extends Object> extends State<_PickerMenu<T>> {
                 value: item.value,
                 label: item.label,
                 enabled: item.enabled,
+                risky: widget.riskyValues.contains(item.value),
                 selected: item.selected,
               ),
           ],
@@ -272,7 +289,8 @@ class _PickerMenuState<T extends Object> extends State<_PickerMenu<T>> {
 
   @override
   Widget build(BuildContext context) {
-    if (!EditorPopupScope.preservesFocusOf(context)) {
+    if (!EditorPopupScope.preservesFocusOf(context) &&
+        widget.riskyValues.isEmpty) {
       return LiquidGlassMenuButton<T>(
         semanticLabel: widget.semanticLabel,
         enabled: widget.enabled,

@@ -84,6 +84,8 @@ class ChatComposer extends StatefulWidget {
     this.model,
     this.onModel,
     this.permission,
+    this.permissionRisky = false,
+    this.permissionDimmed = false,
     this.onPermission,
     this.onStop,
     this.showStop = false,
@@ -110,6 +112,8 @@ class ChatComposer extends StatefulWidget {
   final String? model;
   final VoidCallback? onModel;
   final String? permission;
+  final bool permissionRisky;
+  final bool permissionDimmed;
   final VoidCallback? onPermission;
   final VoidCallback? onStop;
 
@@ -350,6 +354,8 @@ class _ChatComposerState extends State<ChatComposer> {
                                         'composer-permission',
                                       ),
                                       icon: Icons.shield_outlined,
+                                      risky: composer.permissionRisky,
+                                      dimmed: composer.permissionDimmed,
                                       onPressed: composer.enabled
                                           ? composer.onPermission
                                           : null,
@@ -489,17 +495,27 @@ class _ModelCapsule extends StatelessWidget {
     required this.label,
     required this.controlKey,
     this.icon,
+    this.risky = false,
+    this.dimmed = false,
     this.onPressed,
   });
   final String label;
   final Key controlKey;
   final IconData? icon;
+  final bool risky;
+  final bool dimmed;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final color = onPressed == null ? colors.textTertiary : colors.textPrimary;
+    final color = dimmed
+        ? colors.textTertiary
+        : risky
+        ? colors.waiting.main
+        : onPressed == null
+        ? colors.textTertiary
+        : colors.textPrimary;
     return Material(
       color: colors.surface2,
       shape: const StadiumBorder(),
