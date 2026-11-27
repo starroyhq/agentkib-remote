@@ -234,8 +234,9 @@ class QuestionPrompt extends StatelessWidget {
   final bool checkAutomatically;
   final Future<void> Function(
     Map<String, List<String>> answers,
-    InteractionDecision? decision,
-  )
+    InteractionDecision? decision, {
+    Map<String, String>? answerNotes,
+  })
   onAnswer;
 
   @override
@@ -255,6 +256,7 @@ class QuestionPrompt extends StatelessWidget {
         state == RequestCardState.pending &&
         controller.questionCurrent(question) &&
         answerable;
+    final allowAnswerNotes = canAnswerNow && controller.supportsAnswerNotes;
     final showTerminalHandover = terminalOwned && !canAnswerNow;
     final handover = showTerminalHandover
         ? terminalHandoverAvailability(controller)
@@ -273,13 +275,19 @@ class QuestionPrompt extends StatelessWidget {
     final interaction = controller.questionInteraction(question);
     final decision = controller.questionDecision(question);
     Future<void> showDetails() async {
-      final answers = await showQuestionSheet(
+      final result = await showQuestionSheet(
         context,
         controller: controller,
         request: question,
         decision: decision,
       );
-      if (answers != null && context.mounted) await onAnswer(answers, decision);
+      if (result != null && context.mounted) {
+        await onAnswer(
+          result.answers,
+          decision,
+          answerNotes: result.answerNotes,
+        );
+      }
     }
 
     return QuestionCard(
@@ -299,9 +307,11 @@ class QuestionPrompt extends StatelessWidget {
       supported: answerable,
       viewable: viewable,
       terminalOwned: terminalOwned,
+      allowAnswerNotes: allowAnswerNotes,
       explanation: interactionSummary(interaction),
       risk: interactionRiskTag(context, interaction),
-      onSubmit: (answers) => onAnswer(answers, decision),
+      onSubmitWithNotes: (answers, answerNotes) =>
+          onAnswer(answers, decision, answerNotes: answerNotes),
       onCustomAnswer: canAnswerNow ? showDetails : null,
       onDetails:
           !terminalOwned &&

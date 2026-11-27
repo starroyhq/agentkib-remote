@@ -187,7 +187,8 @@ void main() {
                 question: req,
                 title: '提问',
                 subtitle: 'Claude Code',
-                onAnswer: (answers, _) async => submittedAnswers = answers,
+                onAnswer: (answers, _, {answerNotes}) async =>
+                    submittedAnswers = answers,
               ),
             ),
           ),

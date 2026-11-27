@@ -219,12 +219,13 @@ class _QuestionItem extends StatelessWidget {
     question: question,
     title: _title(controller),
     subtitle: _subtitle(context, controller, context.strings.questionKind),
-    onAnswer: (answers, decision) => perform(
+    onAnswer: (answers, decision, {answerNotes}) => perform(
       context,
       () => inbox.answer(
         controller,
         question,
         answers,
+        answerNotes: answerNotes,
         interactionDecision: decision,
       ),
     ),

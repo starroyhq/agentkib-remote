@@ -120,6 +120,18 @@ class Access extends WireModel {
         _ => null,
       };
 
+  /// Version of optional question answer notes (`answerNotes`) accepted on
+  /// question replies. Older hosts or unsupported versions read as absent.
+  int? get answerNotesVersion =>
+      switch (json[_accessCapabilities['answerNotesVersion']]) {
+        final int version => version,
+        _ => null,
+      };
+
+  /// Whether this host accepts `answerNotes` in the version this client speaks.
+  bool get supportsAnswerNotes =>
+      answerNotesVersion == _featureVersions['answerNotesVersion'];
+
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
   String get bootId => string('bootId');
@@ -690,6 +702,7 @@ class QuestionnaireAnswer extends WireModel {
   List<String> get selected => strings('selected');
   String? get custom => optionalString('custom');
   String? get preview => optionalString('preview');
+  String? get notes => optionalString('notes');
 }
 
 /// 历史提问中的一道题。
@@ -923,6 +936,40 @@ class QuestionOption extends WireModel {
   String get label => string('label');
   String? get description => optionalString('description');
   String? get preview => optionalString('preview');
+}
+
+/// Maximum UTF-8 byte length for one question answer note.
+const int maxAnswerNoteBytes = 8192;
+
+/// Whether [value] (after trimming) fits within the host's note byte limit.
+bool answerNoteWithinLimits(String value) =>
+    utf8.encode(value.trim()).length <= maxAnswerNoteBytes;
+
+/// Keeps only non-empty trimmed notes attached to a selected single-choice
+/// option that has a non-empty preview. Returns null when nothing applies.
+Map<String, String>? sanitizeAnswerNotes(
+  UserQuestionRequest question,
+  Map<String, List<String>> answers,
+  Map<String, String>? answerNotes,
+) {
+  if (answerNotes == null || answerNotes.isEmpty) return null;
+  final cleaned = <String, String>{};
+  for (final q in question.questions) {
+    if (q.multiSelect) continue;
+    final raw = answerNotes[q.id];
+    if (raw == null) continue;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    final selected = answers[q.id];
+    if (selected == null || selected.length != 1) continue;
+    final choice = selected.first;
+    final option = q.options.where((o) => o.label == choice).firstOrNull;
+    if (option == null || option.preview == null || option.preview!.isEmpty) {
+      continue;
+    }
+    cleaned[q.id] = trimmed;
+  }
+  return cleaned.isEmpty ? null : Map<String, String>.unmodifiable(cleaned);
 }
 
 class LiveState extends WireModel {

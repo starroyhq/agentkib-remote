@@ -12,9 +12,15 @@
   "additionalSources": [
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "ad1af3bbc50547c47c52417af876c475ee621cd1",
+      "sourceCommit": "e7f95ab2e44ffb0df9d75e8ab746ae2198b12fed",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
       "contractVersion": 1
+    },
+    {
+      "fixture": "session-question-preview.json",
+      "sourceCommit": "e7f95ab2e44ffb0df9d75e8ab746ae2198b12fed",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/session-question-preview.json"],
+      "status": "Managed Claude question option previews and optional answerNotes contract"
     },
     {
       "fixture": "worker-reports.json",

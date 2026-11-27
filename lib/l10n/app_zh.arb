@@ -1094,5 +1094,8 @@
   "workerReportUserInterventionStop": "你直接停止了该 Worker 的当前轮次。",
   "questionPrev": "上一题",
   "questionNext": "下一步",
-  "uploadFailed": "上传失败"
+  "uploadFailed": "上传失败",
+  "questionNote": "备注",
+  "questionNotePlaceholder": "补充备注（可选）",
+  "questionNoteTooLong": "每条备注不超过 8192 个 UTF-8 字节，请缩短备注。"
 }

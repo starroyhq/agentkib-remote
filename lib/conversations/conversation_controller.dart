@@ -2134,6 +2134,12 @@ class ConversationController extends ChangeNotifier {
       ? questionInteraction(value) != null && questionContentUsable(value)
       : questionRenderable(value);
 
+  /// Whether this session's host advertised `answerNotesVersion: 1` on
+  /// `GET /api/web/v1/access`. Never inferred from `pendingInteractions`,
+  /// option previews, or another host.
+  bool get supportsAnswerNotes =>
+      valid && host.access?.supportsAnswerNotes == true;
+
   bool approvalOffered(Approval value) =>
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
@@ -2260,6 +2266,7 @@ class ConversationController extends ChangeNotifier {
   Future<ControlResult> answer(
     UserQuestionRequest value,
     Map<String, List<String>> answers, {
+    Map<String, String>? answerNotes,
     InteractionDecision? interactionDecision,
   }) {
     if (!questionCurrent(value) ||
@@ -2270,19 +2277,37 @@ class ConversationController extends ChangeNotifier {
         controlOutcome: 'not-dispatched',
       );
     }
+    final notes = supportsAnswerNotes
+        ? sanitizeAnswerNotes(value, answers, answerNotes)
+        : null;
     return _runInteraction(
       ('answer', value.requestId, value.turnId),
       interactionDecision,
       (context) {
         if (interactionDecision != null) {
-          return client.answerInteraction(
-            context,
-            question: value,
-            answers: answers,
-            interactionDecision: interactionDecision,
-          );
+          return notes != null
+              ? client.answerInteraction(
+                  context,
+                  question: value,
+                  answers: answers,
+                  answerNotes: notes,
+                  interactionDecision: interactionDecision,
+                )
+              : client.answerInteraction(
+                  context,
+                  question: value,
+                  answers: answers,
+                  interactionDecision: interactionDecision,
+                );
         }
-        return client.answer(context, question: value, answers: answers);
+        return notes != null
+            ? client.answer(
+                context,
+                question: value,
+                answers: answers,
+                answerNotes: notes,
+              )
+            : client.answer(context, question: value, answers: answers);
       },
     );
   }
@@ -2535,7 +2560,12 @@ bool questionContentUsable(UserQuestionRequest value) {
               question.id.isNotEmpty &&
               question.question.isNotEmpty &&
               (question.allowCustom || question.options.isNotEmpty) &&
-              question.options.every((option) => option.label.isNotEmpty) &&
+              question.options.every((option) {
+                // Validate optional wire fields are strings when present.
+                option.description;
+                option.preview;
+                return option.label.isNotEmpty;
+              }) &&
               question.options.map((option) => option.label).toSet().length ==
                   question.options.length,
         );

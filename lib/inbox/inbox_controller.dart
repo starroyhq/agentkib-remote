@@ -568,17 +568,25 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     ConversationController controller,
     UserQuestionRequest question,
     Map<String, List<String>> answers, {
+    Map<String, String>? answerNotes,
     InteractionDecision? interactionDecision,
   }) => _control(
     controller,
     question.requestId,
     InboxOutcome.answered,
     null,
-    () => controller.answer(
-      question,
-      answers,
-      interactionDecision: interactionDecision,
-    ),
+    () => answerNotes != null
+        ? controller.answer(
+            question,
+            answers,
+            answerNotes: answerNotes,
+            interactionDecision: interactionDecision,
+          )
+        : controller.answer(
+            question,
+            answers,
+            interactionDecision: interactionDecision,
+          ),
   );
 
   Future<ControlResult> _control(

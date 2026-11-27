@@ -2272,5 +2272,17 @@
   "@questionNext": {
     "description": "Moves to the next question in a multi-question card."
   },
-  "uploadFailed": "Upload failed"
+  "uploadFailed": "Upload failed",
+  "questionNote": "Note",
+  "@questionNote": {
+    "description": "Label for an optional note attached to a selected question option preview."
+  },
+  "questionNotePlaceholder": "Add a note (optional)",
+  "@questionNotePlaceholder": {
+    "description": "Hint inside the optional note field beneath a question option preview."
+  },
+  "questionNoteTooLong": "Each note must fit within 8192 UTF-8 bytes. Shorten your note.",
+  "@questionNoteTooLong": {
+    "description": "Shown when a question preview note exceeds the 8192 UTF-8 byte host limit."
+  }
 }

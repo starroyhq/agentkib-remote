@@ -1997,11 +1997,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             title: s.questionKind,
             subtitle: agentName(widget.session.agent),
             checkAutomatically: true,
-            onAnswer: (answers, decision) => _performControl(
+            onAnswer: (answers, decision, {answerNotes}) => _performControl(
               context,
               () => controller.answer(
                 question,
                 answers,
+                answerNotes: answerNotes,
                 interactionDecision: decision,
               ),
             ),

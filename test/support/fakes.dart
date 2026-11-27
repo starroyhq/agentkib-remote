@@ -36,6 +36,7 @@ class FakeHostClient extends AgentKibClient {
   Future<ControlResult> Function()? onSend;
   int sends = 0, eventReads = 0, liveReads = 0;
   Map<String, List<String>>? lastAnswers;
+  Map<String, String>? lastAnswerNotes;
   bool closed = false;
   @override
   Access? get accessState => identity;
@@ -70,11 +71,15 @@ class FakeHostClient extends AgentKibClient {
   @override
   Future<ControlResult> send(ControlContext context, {String text = '', List<String> attachmentIds = const [], List<String> resourceIds = const [], List<HistoryReference> historyReferences = const []}) async { sends++; return onSend != null ? onSend!() : ControlResult.fromJson({'accepted': true, 'requestId': 'send-test'}); }
   @override
-  Future<ControlResult> answer(ControlContext context, {required UserQuestionRequest question, required Map<String, List<String>> answers}) async {
+  Future<ControlResult> answer(ControlContext context, {required UserQuestionRequest question, required Map<String, List<String>> answers, Map<String, String>? answerNotes}) async {
     if (!state.questions.any((value) => sameJson(value.json, question.json))) throw const ApiException('question_changed', controlOutcome: 'not-dispatched');
     lastAnswers = answers;
+    lastAnswerNotes = answerNotes;
     return ControlResult.fromJson({'accepted': true});
   }
+  @override
+  Future<ControlResult> answerInteraction(ControlContext context, {required UserQuestionRequest question, required Map<String, List<String>> answers, Map<String, String>? answerNotes, required InteractionDecision interactionDecision}) =>
+      answer(context, question: question, answers: answers, answerNotes: answerNotes);
   void ready() => updates.add(ConversationUpdate(state: ConversationState(sessionId: 'session-test', live: state, ready: true), event: const HostEvent(type: 'session-ready')));
   @override
   void close() { if (closed) return; closed = true; updates.close(); super.close(); }

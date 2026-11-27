@@ -322,9 +322,13 @@ class _InboxClient extends FakeHostClient {
     ControlContext context, {
     required UserQuestionRequest question,
     required Map<String, List<String>> answers,
+    Map<String, String>? answerNotes,
   }) async {
     calls.add(
-      _Call('answer', context.sessionId, context.expectedRevision, answers),
+      _Call('answer', context.sessionId, context.expectedRevision, {
+        ...answers,
+        '_answerNotes': ?answerNotes,
+      }),
     );
     return ControlResult.fromJson({'accepted': true});
   }
