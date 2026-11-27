@@ -305,37 +305,61 @@ class _ChatComposerState extends State<ChatComposer> {
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsetsDirectional.only(start: 8),
-                          child: Row(
-                            children: [
-                              if (composer.permission case final permission?)
-                                Flexible(
-                                  child: _ModelCapsule(
-                                    label: permission,
-                                    controlKey: const ValueKey(
-                                      'composer-permission',
-                                    ),
-                                    icon: Icons.shield_outlined,
-                                    onPressed: composer.enabled
-                                        ? composer.onPermission
-                                        : null,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final permission = composer.permission;
+                              final model = composer.model;
+                              final permissionChip = permission == null
+                                  ? null
+                                  : _ModelCapsule(
+                                      label: permission,
+                                      controlKey: const ValueKey(
+                                        'composer-permission',
+                                      ),
+                                      icon: Icons.shield_outlined,
+                                      onPressed: composer.enabled
+                                          ? composer.onPermission
+                                          : null,
+                                    );
+                              final modelChip = model == null
+                                  ? null
+                                  : _ModelCapsule(
+                                      label: model,
+                                      controlKey: const ValueKey(
+                                        'composer-model',
+                                      ),
+                                      onPressed: composer.enabled
+                                          ? composer.onModel
+                                          : null,
+                                    );
+                              if (permissionChip != null && modelChip != null) {
+                                final limit = BoxConstraints(
+                                  maxWidth: constraints.maxWidth,
+                                );
+                                return SingleChildScrollView(
+                                  key: const ValueKey('composer-capsules'),
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ConstrainedBox(
+                                        constraints: limit,
+                                        child: permissionChip,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      ConstrainedBox(
+                                        constraints: limit,
+                                        child: modelChip,
+                                      ),
+                                    ],
                                   ),
-                                ),
-                              if (composer.permission != null &&
-                                  composer.model != null)
-                                const SizedBox(width: 6),
-                              if (composer.model case final model?)
-                                Flexible(
-                                  child: _ModelCapsule(
-                                    label: model,
-                                    controlKey: const ValueKey(
-                                      'composer-model',
-                                    ),
-                                    onPressed: composer.enabled
-                                        ? composer.onModel
-                                        : null,
-                                  ),
-                                ),
-                            ],
+                                );
+                              }
+                              return Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: permissionChip ?? modelChip!,
+                              );
+                            },
                           ),
                         ),
                       )
@@ -453,12 +477,12 @@ class _ModelCapsule extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (icon != null) ...[
-                  Icon(icon, size: AppIconSize.tiny, color: color),
+                  Icon(icon, size: 15, color: color),
                   const SizedBox(width: 4),
                 ],
                 Flexible(
@@ -466,15 +490,12 @@ class _ModelCapsule extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.rowSubtitle.copyWith(
-                      fontSize: 15,
-                      color: color,
-                    ),
+                    style: AppText.rowSubtitle.copyWith(color: color),
                   ),
                 ),
                 if (icon == null) ...[
-                  const SizedBox(width: 4),
-                  Icon(Icons.expand_more, size: AppIconSize.tiny, color: color),
+                  const SizedBox(width: 3),
+                  Icon(Icons.expand_more, size: 15, color: color),
                 ],
               ],
             ),
@@ -510,25 +531,22 @@ class _PlanCapsule extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
                     Icons.lightbulb_outline,
-                    size: AppIconSize.tiny,
+                    size: 15,
                     color: color,
                   ),
                   const SizedBox(width: 4),
                   Text(
                     s.planChip,
-                    style: AppText.rowSubtitle.copyWith(
-                      fontSize: 15,
-                      color: color,
-                    ),
+                    style: AppText.rowSubtitle.copyWith(color: color),
                   ),
                   const SizedBox(width: 4),
-                  Icon(Icons.close, size: AppIconSize.tiny, color: color),
+                  Icon(Icons.close, size: 15, color: color),
                 ],
               ),
             ),

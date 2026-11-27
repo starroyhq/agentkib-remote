@@ -88,6 +88,9 @@ Future<void> showConversationMenu(
             icon: Icons.swap_horiz,
           ),
       ],
+      // `projectAgent.lead` is the host's provider capability declaration
+      // (sessions of this kind can become a Project Agent), distinct from
+      // `orchestration.role` (whether this session is currently a Project Agent).
       if (controls.session.projectAgent?.lead == true)
         [
           PopoverMenuItem(

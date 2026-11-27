@@ -298,6 +298,19 @@ extension AppValueText on AppLocalizations {
     _ => effort,
   };
 
+  /// Localized label of a Codex / Worker speed tier (`default`/`standard` →
+  /// Standard, `priority`/`fast` → Fast, `ultrafast` → Ultrafast), shared by
+  /// both Codex session settings and the Project Agent page.
+  String speedLabel(String? id, {String? fallback}) {
+    if (id == null || id.isEmpty || id == 'default' || id == 'standard') {
+      return speedStandard;
+    }
+    if (id == 'priority' || id == 'fast') return speedFast;
+    if (id == 'ultrafast') return speedUltrafast;
+    if (fallback != null && fallback.isNotEmpty) return fallback;
+    return id;
+  }
+
   /// A Worker's model, reasoning effort, and speed tier formatted like the
   /// desktop Project Agent panel (`Model · Effort · Speed`), omitting absent
   /// parts. Returns null when nothing is reported.
@@ -312,26 +325,13 @@ extension AppValueText on AppLocalizations {
       final value? when value.isNotEmpty => effortLabel(value),
       _ => null,
     };
-    String? speedLabel;
-    if (settings.speed case final speed?) {
-      final id = speed.id;
-      if (id == null || id == 'default' || id == 'standard') {
-        speedLabel = speedStandard;
-      } else if (id == 'priority' || id == 'fast') {
-        speedLabel = speedFast;
-      } else if (id == 'ultrafast') {
-        speedLabel = speedUltrafast;
-      } else {
-        speedLabel = switch (speed.label) {
-          final label? when label.isNotEmpty => label,
-          _ => id.isNotEmpty ? id : null,
-        };
-      }
-    }
+    final speedText = settings.speed == null
+        ? null
+        : speedLabel(settings.speed!.id, fallback: settings.speed!.label);
     final parts = [
       if (modelLabel != null && modelLabel.isNotEmpty) modelLabel,
       ?effort,
-      ?speedLabel,
+      ?speedText,
     ];
     return parts.isEmpty ? null : parts.join(' · ');
   }
