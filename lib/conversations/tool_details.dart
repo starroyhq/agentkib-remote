@@ -349,7 +349,11 @@ class ToolDetailBody extends StatelessWidget {
               if (entry.truncated) _note(context, s.previewTruncated),
               _pre(
                 context,
-                '${hasCommand ? '\$ $command\n' : ''}${output ?? ''}',
+                hasCommand && hasOutput
+                    ? '\$ $command\n$output'
+                    : hasCommand
+                    ? '\$ $command'
+                    : output!,
               ),
               if (showExitCode && code != null && code != 0)
                 Padding(

@@ -157,4 +157,79 @@ void main() {
       );
     },
   );
+
+  test('parses optional Worker model, reasoning effort, and speed settings', () {
+    final status = ProjectAgentStatus.fromJson({
+      'capable': true,
+      'lead': {
+        'sessionId': 'lead-1',
+        'paused': false,
+        'reason': null,
+        'scope': {'workspaceIds': ['w1'], 'policies': <String>[]},
+        'pendingReports': 0,
+        'workers': [
+          {
+            'name': 'codex-fast',
+            'sessionId': 'w-1',
+            'status': 'running',
+            'settings': {
+              'model': {'id': 'gpt-5.4', 'label': 'GPT-5.4'},
+              'reasoningEffort': 'high',
+              'speed': {'id': 'fast', 'label': 'Fast'},
+              'editable': true,
+            },
+          },
+          {
+            'name': 'claude-max',
+            'sessionId': 'w-2',
+            'status': 'idle',
+            'settings': {
+              'model': {'id': 'claude-opus-4-6', 'label': 'Opus 4.6'},
+              'reasoningEffort': 'max',
+              'speed': null,
+              'editable': false,
+              'reason': 'worker-busy',
+            },
+          },
+          {
+            'name': 'codex-default-speed',
+            'sessionId': 'w-3',
+            'status': 'idle',
+            'settings': {
+              'model': {'id': 'o3'},
+              'reasoningEffort': null,
+              'speed': {'id': null},
+              'editable': true,
+            },
+          },
+          {
+            'name': 'legacy-worker',
+            'sessionId': 'w-4',
+            'status': 'idle',
+          },
+        ],
+      },
+    });
+    final workers = status.lead!.workers;
+    expect(workers[0].settings?.model?.id, 'gpt-5.4');
+    expect(workers[0].settings?.model?.label, 'GPT-5.4');
+    expect(workers[0].settings?.reasoningEffort, 'high');
+    expect(workers[0].settings?.speed?.id, 'fast');
+    expect(workers[0].settings?.speed?.label, 'Fast');
+    expect(workers[0].settings?.editable, isTrue);
+
+    expect(workers[1].settings?.model?.label, 'Opus 4.6');
+    expect(workers[1].settings?.reasoningEffort, 'max');
+    expect(workers[1].settings?.speed, isNull);
+    expect(workers[1].settings?.editable, isFalse);
+    expect(workers[1].settings?.reason, 'worker-busy');
+
+    expect(workers[2].settings?.model?.id, 'o3');
+    expect(workers[2].settings?.model?.label, isNull);
+    expect(workers[2].settings?.reasoningEffort, isNull);
+    expect(workers[2].settings?.speed, isNotNull);
+    expect(workers[2].settings?.speed?.id, isNull);
+
+    expect(workers[3].settings, isNull);
+  });
 }

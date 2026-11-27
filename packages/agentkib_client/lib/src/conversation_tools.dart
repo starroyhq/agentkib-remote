@@ -1,3 +1,4 @@
+import 'message_text.dart';
 import 'models.dart';
 
 /// 工具状态里视为失败的取值（忽略大小写与首尾空白）。
@@ -12,6 +13,27 @@ bool isHiddenWrapperTool(ConversationItem item) =>
     item.kind == 'tool-summary' &&
     (item.tool?.children ?? 0) > 0 &&
     !isFailed(item.toolStatus);
+
+/// 没有可见正文、提问、汇报卡、附件、图片或截断提示的空白消息（如 Claude 工具调用
+/// 之间偶发的纯空白 assistant 记录）。过滤后避免在「执行过程」里出现空白行或打断
+/// 同轮连续工具调用的分组（对齐桌面端 #409）。
+bool isHiddenBlankMessage(ConversationItem item) {
+  if (item.kind == 'user-message') {
+    return item.workerReports == null &&
+        displayUserMessageText(item.content, item.images).trim().isEmpty &&
+        item.attachmentCount == 0 &&
+        item.images.isEmpty &&
+        !item.truncated;
+  }
+  if (item.kind == 'agent-message') {
+    return item.questionnaire == null &&
+        item.content.trim().isEmpty &&
+        item.attachmentCount == 0 &&
+        item.images.isEmpty &&
+        !item.truncated;
+  }
+  return false;
+}
 
 /// 取该轮任意一项携带的用时：返回首个有限且 >=0 的 turn_meta.duration_ms。
 int? turnDurationOf(Iterable<ConversationItem> items) {

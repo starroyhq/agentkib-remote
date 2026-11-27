@@ -286,13 +286,55 @@ extension AppValueText on AppLocalizations {
 
   /// The label of a reasoning effort.
   String effortLabel(String effort) => switch (effort) {
+    'none' => effortNone,
+    'off' => effortOff,
     'minimal' => effortMinimal,
     'low' => effortLow,
     'medium' => effortMedium,
     'high' => effortHigh,
     'xhigh' => effortXhigh,
+    'max' => effortMax,
+    'ultra' => 'Ultra',
     _ => effort,
   };
+
+  /// A Worker's model, reasoning effort, and speed tier formatted like the
+  /// desktop Project Agent panel (`Model · Effort · Speed`), omitting absent
+  /// parts. Returns null when nothing is reported.
+  String? workerModelSummary(WorkerModelSettings? settings) {
+    if (settings == null) return null;
+    final model = settings.model;
+    final modelLabel = switch (model?.label) {
+      final label? when label.isNotEmpty => label,
+      _ => model?.id,
+    };
+    final effort = switch (settings.reasoningEffort) {
+      final value? when value.isNotEmpty => effortLabel(value),
+      _ => null,
+    };
+    String? speedLabel;
+    if (settings.speed case final speed?) {
+      final id = speed.id;
+      if (id == null || id == 'default' || id == 'standard') {
+        speedLabel = speedStandard;
+      } else if (id == 'priority' || id == 'fast') {
+        speedLabel = speedFast;
+      } else if (id == 'ultrafast') {
+        speedLabel = speedUltrafast;
+      } else {
+        speedLabel = switch (speed.label) {
+          final label? when label.isNotEmpty => label,
+          _ => id.isNotEmpty ? id : null,
+        };
+      }
+    }
+    final parts = [
+      if (modelLabel != null && modelLabel.isNotEmpty) modelLabel,
+      ?effort,
+      ?speedLabel,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 
   /// The label of a tool call's status, mirroring the web client: synonyms
   /// collapse to one of the known states, and an unknown status is shown as

@@ -1672,11 +1672,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _dockedQuestionKey != dockedKey) {
       _transcriptItems = controller.items;
       _dockedQuestionKey = dockedKey;
-      // 隐藏被包装的工具项（其内部原生项会替代它显示），以及当前由底部实时交互卡接管的
-      // 待回答历史提问项，避免重复展示。
+      // 隐藏被包装的工具项（其内部原生项会替代它显示）、纯空白消息（避免在「执行过程」里
+      // 产生空白行或打断连续工具调用分组），以及当前由底部实时交互卡接管的待回答历史提问项。
       final visible = [
         for (final item in controller.items)
-          if (!isHiddenWrapperTool(item) && !dockedQuestions.contains(item.id))
+          if (!isHiddenWrapperTool(item) &&
+              !isHiddenBlankMessage(item) &&
+              !dockedQuestions.contains(item.id))
             item,
       ];
       // 状态、额度或输入框变化不必重新计算未变化的会话分组。
@@ -2823,10 +2825,8 @@ class MessageCard extends StatelessWidget {
     final otherAttachments =
         math.max(item.attachmentCount, item.images.length) - images.length;
     final bubble =
-        !user ||
-        text.trim().isNotEmpty ||
-        otherAttachments > 0 ||
-        item.truncated;
+        text.trim().isNotEmpty || otherAttachments > 0 || item.truncated;
+    if (!bubble && images.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? 14 : 16),
       child: Align(

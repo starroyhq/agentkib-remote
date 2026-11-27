@@ -326,27 +326,14 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         AppGroup(
           children: [
             for (final worker in lead.workers)
-              SettingsRow(
-                label: worker.name,
-                value: _workerStatus(s, worker.status),
-                subtitle: [
-                  ?worker.title,
-                  if (worker.lastReportAt case final at?)
-                    displayTime(context, at.toIso8601String()),
-                ].join(' · '),
-                chevron: true,
-                trailing: _workerActions(
-                  worker,
-                  // Stopping a turn is a stop like any other; letting a
-                  // worker go is as ending the Project Agent is.
-                  mayStop: mayPause,
-                  mayRemove: mayRelease,
-                ),
-                // In place of this conversation and its page: one
-                // conversation is on screen at a time and owns the stream.
-                onTap: () => context.pushReplacement(
-                  '/conversation/${Uri.encodeComponent(worker.sessionId)}',
-                ),
+              _workerRow(
+                context,
+                s,
+                worker,
+                // Stopping a turn is a stop like any other; letting a
+                // worker go is as ending the Project Agent is.
+                mayStop: mayPause,
+                mayRemove: mayRelease,
               ),
           ],
         ),
@@ -384,6 +371,36 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           child: Text(s.projectAgentRelease),
         ),
     ];
+  }
+
+  Widget _workerRow(
+    BuildContext context,
+    AppLocalizations s,
+    ProjectAgentWorker worker, {
+    required bool mayStop,
+    required bool mayRemove,
+  }) {
+    final modelSummary = s.workerModelSummary(worker.settings);
+    final title = worker.title;
+    final lastReportAt = worker.lastReportAt;
+    final meta = [
+      if (title != null && title.isNotEmpty) title,
+      if (lastReportAt != null) displayTime(context, lastReportAt.toIso8601String()),
+    ].join(' · ');
+    final metaLine = meta.isEmpty ? null : meta;
+    return SettingsRow(
+      label: worker.name,
+      value: _workerStatus(s, worker.status),
+      subtitle: modelSummary ?? metaLine,
+      detail: modelSummary != null ? metaLine : null,
+      chevron: true,
+      trailing: _workerActions(worker, mayStop: mayStop, mayRemove: mayRemove),
+      // In place of this conversation and its page: one
+      // conversation is on screen at a time and owns the stream.
+      onTap: () => context.pushReplacement(
+        '/conversation/${Uri.encodeComponent(worker.sessionId)}',
+      ),
+    );
   }
 
   /// What this device may do with one worker besides opening it: stop the
