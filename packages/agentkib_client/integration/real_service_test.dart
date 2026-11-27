@@ -96,8 +96,26 @@ void main() {
         deviceName: 'Synthetic read-state B',
       );
       expect((await second.readState(id)).status, 'read');
+      Future<ConversationReadState> observeNativeReadState(
+        String status,
+      ) async {
+        // Native app-servers are separate processes. The host can reuse its
+        // directory receipt for two seconds before it queries native state again.
+        final elapsed = Stopwatch()..start();
+        while (true) {
+          final state = await second.readState(id);
+          if (state.current && state.status == status) return state;
+          if (elapsed.elapsed >= const Duration(seconds: 8)) {
+            fail(
+              'Native read state did not become $status (last: ${state.status})',
+            );
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+
       await command({'operation': 'native-unread'});
-      final unread = await second.readState(id);
+      final unread = await observeNativeReadState('unread');
       expect(unread.unread, isTrue);
       expect(unread.firstUnread?['type'], 'threadStart');
       await expectLater(
@@ -115,7 +133,7 @@ void main() {
         ),
       );
       await command({'operation': 'native-read'});
-      expect((await second.readState(id)).status, 'read');
+      await observeNativeReadState('read');
       expect(await second.pendingControls(), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 3)),
@@ -294,20 +312,13 @@ void main() {
         return result;
       }
 
-      Future<void> waitFor(bool Function() ready, String reason) async {
-        final deadline = DateTime.now().add(const Duration(seconds: 10));
-        while (!ready()) {
-          if (DateTime.now().isAfter(deadline)) fail(reason);
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-      }
-
       final context = SecurityContext(withTrustedRoots: false)
         ..setTrustedCertificates(config['certificate'] as String);
       final connection = HostConnection.https(
         Uri.parse(config['origin'] as String),
       );
       final credentials = MemoryCredentialStore();
+      var networkClock = DateTime.now();
       final client = AgentKibClient(
         connection: connection,
         credentialStore: credentials,
@@ -315,8 +326,9 @@ void main() {
         directSecurityContext: context,
         requestTimeout: const Duration(seconds: 2),
         directProbeTimeout: const Duration(milliseconds: 500),
+        now: () => networkClock,
       );
-      addTearDown(client.close);
+      addTearDown(client.closeAndWait);
       expect((await client.connect()).approved, false);
       final paired = await client.pair(
         code: config['code'] as String,
@@ -329,26 +341,45 @@ void main() {
       ))!;
       expect(initialCredentials.cookies.single.secure, true);
       final session = (await client.catalog()).sessions.single;
-      final updates = <ConversationUpdate>[];
-      final subscription = client.watchSession(session.id).listen(updates.add);
+      var targetRoute = ConnectionRouteState.public;
+      var readiness = Completer<ConversationUpdate>();
+      Future<ConversationUpdate> nextReady(ConnectionRouteState route) {
+        targetRoute = route;
+        readiness = Completer<ConversationUpdate>();
+        return readiness.future.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () =>
+              fail('The ${route.name} session stream did not become ready'),
+        );
+      }
+
+      final initialReady = nextReady(ConnectionRouteState.public);
+      final streamClosed = Completer<void>();
+      final subscription = client.watchSession(session.id).listen((update) {
+        if (!readiness.isCompleted &&
+            client.routeState == targetRoute &&
+            update.event.type == 'session-ready' &&
+            update.state.ready) {
+          readiness.complete(update);
+        }
+      }, onDone: streamClosed.complete);
       addTearDown(subscription.cancel);
-      bool ready() => updates.isNotEmpty && updates.last.state.ready;
-      await waitFor(ready, 'Initial public stream did not become ready');
-      expect(client.routeState, ConnectionRouteState.public);
-      final cursor = updates.last.state.cursor;
-      await command({'operation': 'route', 'direct': true});
+      final cursor = (await initialReady).state.cursor;
+      // Finish the unsuccessful LAN probe while the fixture still rejects LAN.
       await client.networkChanged();
-      await waitFor(
-        () => client.routeState == ConnectionRouteState.lan && ready(),
-        'LAN stream did not become ready',
-      );
+      expect(client.routeState, ConnectionRouteState.public);
+      final lanReady = nextReady(ConnectionRouteState.lan);
+      await command({'operation': 'route', 'direct': true});
+      // A network change keeps a healthy public route's LAN probe cooldown.
+      await client.networkChanged();
+      expect(client.routeState, ConnectionRouteState.public);
+      networkClock = networkClock.add(client.directFailureCooldown);
+      await client.networkChanged();
+      final lanState = (await lanReady).state;
       expect(client.connection.storageKey, connection.storageKey);
       expect(client.accessState!.device!.id, paired.device!.id);
-      expect(updates.last.state.cursor, cursor);
-      expect(
-        updates.last.state.items.single.content,
-        'Synthetic integration history',
-      );
+      expect(lanState.cursor, cursor);
+      expect(lanState.items.single.content, 'Synthetic integration history');
 
       final listing = await client.listFiles('integration-workspace');
       final html = listing.entries.singleWhere(
@@ -384,19 +415,16 @@ void main() {
       expect(jsonObject(stats['routeRequests'])['previewDirect'], 2);
       expect(jsonObject(stats['routeRequests'])['previewPublic'], 0);
 
+      final publicFallback = nextReady(ConnectionRouteState.public);
       await command({'operation': 'route', 'direct': false});
-      await waitFor(
-        () => client.routeState == ConnectionRouteState.public && ready(),
-        'Public fallback did not recover',
-      );
+      await publicFallback;
       expect(client.accessState!.device!.id, paired.device!.id);
       expect(await client.pendingControls(), isEmpty);
+      final lanFallback = nextReady(ConnectionRouteState.lan);
       await command({'operation': 'route', 'direct': true, 'public': false});
+      networkClock = networkClock.add(client.directFailureCooldown);
       await client.networkChanged();
-      await waitFor(
-        () => client.routeState == ConnectionRouteState.lan && ready(),
-        'Cached LAN locator could not recover with public route unavailable',
-      );
+      await lanFallback;
       expect((await client.catalog()).sessions.single.id, session.id);
       await command({
         'operation': 'route',
@@ -404,6 +432,7 @@ void main() {
         'dropNextSendResponse': true,
       });
       final live = await client.live(session.id);
+      final publicAfterSend = nextReady(ConnectionRouteState.public);
       await expectLater(
         client.send(
           ControlContext.from(client.accessState!, live),
@@ -418,10 +447,7 @@ void main() {
         ),
       );
       expect(await client.pendingControls(), hasLength(1));
-      await waitFor(
-        () => client.routeState == ConnectionRouteState.public && ready(),
-        'Dropped control response did not recover',
-      );
+      await publicAfterSend;
       expect(await client.reconcilePending(), isEmpty);
       expect((await command({'operation': 'stats'}))['sendCount'], 1);
       final finalCredentials = (await credentials.read(connection.storageKey))!;
@@ -429,6 +455,9 @@ void main() {
         finalCredentials.cookies.single.value,
         initialCredentials.cookies.single.value,
       );
+      // Let the host end the verified replacement stream before disposing the client.
+      await command({'operation': 'revoke', 'id': paired.device!.id});
+      await streamClosed.future.timeout(const Duration(seconds: 10));
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
