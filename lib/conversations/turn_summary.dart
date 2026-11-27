@@ -134,7 +134,11 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
     startsBeforePage = lastMessage < 0 && hasOlder;
     turn = items.sublist(lastMessage + 1);
   }
-  if (!turn.any((item) => item.kind != 'user-message')) return null;
+  if (!turn.any(
+    (item) => item.kind != 'user-message' && !item.isCompactionBoundary,
+  )) {
+    return null;
+  }
 
   String? outcome;
   TurnSummaryReport? report;
@@ -273,6 +277,8 @@ List<List<ConversationItem>> conversationTurns(List<ConversationItem> items) {
     final id = item.turnId;
     final boundary =
         item.kind == 'user-message' ||
+        item.isCompactionBoundary ||
+        current.first.isCompactionBoundary ||
         (id != null && currentId != null && id != currentId);
     if (boundary) {
       turns.add([item]);

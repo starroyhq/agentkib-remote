@@ -363,7 +363,7 @@ void main() {
         QuestionCard(request: _question(), supported: false),
       );
       expect(
-        find.text('This host does not support this operation'),
+        find.text('This computer does not support this operation'),
         findsNothing,
       );
       expect(find.text('Read only'), findsOneWidget);

@@ -136,9 +136,10 @@ class RequestCardNotice extends StatelessWidget {
   }
 }
 
-/// Footer inside a terminal-occupied approval or question card offering direct
-/// takeover from the terminal, or a U16-disabled button with one objective
-/// reason when takeover is unavailable.
+/// Amber-tinted footer bar inside a terminal-occupied approval or question card
+/// (aligned with desktop PR #397): terminal icon + one concise non-duplicative
+/// sentence + secondary takeover button, or U16-disabled button with one
+/// objective reason when takeover is unavailable.
 class TerminalHandoverBar extends StatelessWidget {
   const TerminalHandoverBar({
     super.key,
@@ -152,29 +153,79 @@ class TerminalHandoverBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Divider(height: 1, color: colors.separator),
-        const SizedBox(height: 10),
-        Text(
-          reason,
-          key: const ValueKey('card-terminal-handover-reason'),
-          style: AppText.meta.copyWith(
-            height: 1.45,
-            color: colors.textSecondary,
-          ),
+    final enabled = onHandover != null;
+    final icon = Icon(
+      Icons.terminal,
+      size: AppIconSize.tiny,
+      color: colors.waiting.text,
+    );
+    final label = Text(
+      reason,
+      key: const ValueKey('card-terminal-handover-reason'),
+      style: AppText.meta.copyWith(
+        height: 1.4,
+        color: colors.waiting.text,
+      ),
+    );
+    final button = OutlinedButton(
+      key: const ValueKey('card-terminal-handover'),
+      onPressed: onHandover,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 38),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        backgroundColor: enabled ? colors.surface : Colors.transparent,
+        foregroundColor: enabled ? colors.textPrimary : colors.textTertiary,
+        side: BorderSide(
+          color: enabled
+              ? colors.waiting.main.withValues(alpha: 0.45)
+              : colors.waiting.main.withValues(alpha: 0.25),
         ),
-        const SizedBox(height: 10),
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: OutlinedButton(
-            key: const ValueKey('card-terminal-handover'),
-            onPressed: onHandover,
-            child: Text(s.endTerminalAndTakeOver),
-          ),
+      ),
+      child: Text(s.endTerminalAndTakeOver),
+    );
+    return DecoratedBox(
+      key: const ValueKey('card-terminal-handover-bar'),
+      decoration: BoxDecoration(
+        color: colors.waiting.soft,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: colors.waiting.main.withValues(alpha: 0.35)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final inline =
+                constraints.maxWidth >= 380 &&
+                MediaQuery.textScalerOf(context).scale(1) <= 1.2;
+            if (inline) {
+              return Row(
+                children: [
+                  icon,
+                  const SizedBox(width: 8),
+                  Expanded(child: label),
+                  const SizedBox(width: 10),
+                  button,
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(padding: const EdgeInsets.only(top: 1), child: icon),
+                    const SizedBox(width: 8),
+                    Expanded(child: label),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Align(alignment: AlignmentDirectional.centerEnd, child: button),
+              ],
+            );
+          },
         ),
-      ],
+      ),
     );
   }
 }

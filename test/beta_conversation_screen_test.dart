@@ -573,7 +573,7 @@ void main() {
           .widget<AppSheetPage>(find.byType(AppSheetPage))
           .title;
       expect(
-        find.text('The host has accepted the settings; application is pending'),
+        find.text('The computer has accepted the settings; application is pending'),
         findsNothing,
       );
       expect(find.text('Next model').hitTestable(), findsOneWidget);
@@ -601,7 +601,7 @@ void main() {
         firstDialogTitle,
       );
       expect(
-        find.text('The host has accepted the settings; application is pending'),
+        find.text('The computer has accepted the settings; application is pending'),
         findsNothing,
       );
       expect(client.actions, isEmpty);

@@ -18,6 +18,7 @@ import '../ui/web_page_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/compaction_boundary.dart';
 import '../ui/file_rows.dart';
 import '../ui/form_fields.dart';
 import '../ui/group.dart';
@@ -51,6 +52,7 @@ import 'photo_picking.dart';
 import 'policy_labels.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
+import 'worker_report_card.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
 import '../inbox/inbox_review.dart' show resultLabel;
@@ -2751,7 +2753,18 @@ class MessageCard extends StatelessWidget {
       showMessageDetails(context, item, controller: controller);
   @override
   Widget build(BuildContext context) {
+    if (item.isCompactionBoundary) {
+      return CompactionBoundaryDivider(item: item);
+    }
     final user = item.kind == 'user-message';
+    final workerReports = item.workerReports;
+    if (user && workerReports != null && workerReports.parts.isNotEmpty) {
+      return WorkerReportCard(
+        item: item,
+        report: workerReports,
+        controller: controller,
+      );
+    }
     final colors = Theme.of(context).colorScheme;
     final conversation = controller;
     if (item.questionnaire case final questionnaire?) {

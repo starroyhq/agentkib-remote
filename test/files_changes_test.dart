@@ -292,7 +292,7 @@ void main() {
     expect(find.text('2 unchanged lines'), findsOneWidget);
     expect(tester.widget<InkWell>(gap).onTap, isNull);
     expect(
-      find.textContaining('Content was truncated by the host'),
+      find.textContaining('Content was truncated by the computer'),
       findsNothing,
     );
   });
@@ -312,7 +312,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('diff-file:0')));
     await tester.pumpAndSettle();
-    final truncated = find.textContaining('Content was truncated by the host');
+    final truncated = find.textContaining('Content was truncated by the computer');
     expect(truncated, findsNothing);
     await tester.tap(find.byKey(const ValueKey('diff-context:1')));
     await tester.pumpAndSettle();
