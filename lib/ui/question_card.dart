@@ -29,6 +29,8 @@ class QuestionCard extends StatefulWidget {
     this.statusLabel,
     this.enabled = true,
     this.supported = true,
+    this.viewable,
+    this.terminalOwned = false,
     this.onSubmit,
     this.onCustomAnswer,
     this.explanation,
@@ -56,9 +58,17 @@ class QuestionCard extends StatefulWidget {
   /// computer has not granted sending; options and submit are disabled.
   final bool enabled;
 
-  /// False when the app cannot render this request; the card then explains
-  /// that instead of offering options.
+  /// False when the app cannot answer this request directly; unless [viewable]
+  /// is true (e.g. an observed terminal question), the card hides options.
   final bool supported;
+
+  /// Whether the question prompt, options, and pagination can be viewed even
+  /// when [supported] is false. Defaults to [supported].
+  final bool? viewable;
+
+  /// Independent state indicating the session is currently owned by a terminal
+  /// process; does not couple answerability to terminal ownership.
+  final bool terminalOwned;
 
   /// Receives the chosen option labels by question ID.
   final ValueChanged<Map<String, List<String>>>? onSubmit;
@@ -76,6 +86,7 @@ class QuestionCard extends StatefulWidget {
 
 class _QuestionCardState extends State<QuestionCard> {
   final selected = <String, Set<String>>{};
+  int _pageIndex = 0;
 
   @override
   void didUpdateWidget(QuestionCard oldWidget) {
@@ -83,8 +94,15 @@ class _QuestionCardState extends State<QuestionCard> {
     if (!sameJson(oldWidget.request.json, widget.request.json) ||
         widget.state == RequestCardState.expired) {
       selected.clear();
+      _pageIndex = 0;
+    } else if (_pageIndex >= widget.request.questions.length) {
+      _pageIndex = widget.request.questions.isEmpty
+          ? 0
+          : widget.request.questions.length - 1;
     }
   }
+
+  bool get _viewable => widget.viewable ?? widget.supported;
 
   bool get _interactive =>
       widget.enabled &&
@@ -115,10 +133,34 @@ class _QuestionCardState extends State<QuestionCard> {
         !widget.supported && widget.state == RequestCardState.pending
         ? RequestCardState.readOnly
         : widget.state;
-    final custom =
-        widget.onCustomAnswer != null &&
-        widget.request.questions.any((q) => q.allowCustom);
+    final questions = widget.request.questions;
+    final multiPage = _viewable && questions.length > 1;
+    final page = questions.isEmpty
+        ? 0
+        : _pageIndex.clamp(0, questions.length - 1);
+    final activeQuestion = questions.isEmpty ? null : questions[page];
+    final lastPage = !multiPage || page >= questions.length - 1;
+    // Observed terminal questions report allowCustom=false even though Claude
+    // Code offers a free-text option; render it dimmed alongside options.
+    final showCustomRow =
+        _viewable &&
+        activeQuestion != null &&
+        ((activeQuestion.allowCustom &&
+                (widget.onCustomAnswer != null || !_interactive)) ||
+            (widget.terminalOwned && !widget.supported));
+    final showActionRow =
+        _viewable &&
+        activeQuestion != null &&
+        displayState != RequestCardState.checking;
     return Card(
+      shape: widget.terminalOwned
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              side: BorderSide(
+                color: colors.waiting.main.withValues(alpha: 0.45),
+              ),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -161,32 +203,64 @@ class _QuestionCardState extends State<QuestionCard> {
                   onCheck: widget.onCheck,
                 ),
               ),
-            for (final question in widget.request.questions) ...[
+            if (activeQuestion != null) ...[
               const SizedBox(height: 10),
-              _QuestionPromptText(
-                header: question.header,
-                question: question.question,
-              ),
-              if (question.isSecret)
+              if (multiPage || activeQuestion.isSecret)
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: StatusTag(
-                      AppStatus.idle,
-                      label: s.secretAnswer,
-                      mark: false,
-                    ),
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (multiPage)
+                        Container(
+                          key: const ValueKey('question-page-indicator'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: colors.surface2,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Text(
+                            '${page + 1}/${questions.length}',
+                            style: AppText.meta.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      if (activeQuestion.isSecret)
+                        StatusTag(
+                          AppStatus.idle,
+                          label: s.secretAnswer,
+                          mark: false,
+                        ),
+                    ],
                   ),
                 ),
-              if (widget.supported && question.options.isNotEmpty) ...[
+              _QuestionPromptText(
+                header: activeQuestion.header,
+                question: activeQuestion.question,
+              ),
+              if (_viewable && activeQuestion.options.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 _Options(
-                  question: question,
-                  selected: selected[question.id] ?? const {},
+                  question: activeQuestion,
+                  selected: selected[activeQuestion.id] ?? const {},
+                  dimmed: !_interactive,
                   onToggle: _interactive
-                      ? (label) => _toggle(question, label)
+                      ? (label) => _toggle(activeQuestion, label)
                       : null,
+                ),
+              ],
+              if (showCustomRow) ...[
+                const SizedBox(height: 10),
+                _CustomAnswerRow(
+                  label: s.customAnswer,
+                  onTap: _interactive ? widget.onCustomAnswer : null,
                 ),
               ],
             ],
@@ -198,37 +272,48 @@ class _QuestionCardState extends State<QuestionCard> {
                   child: Text(s.details),
                 ),
               ),
-            if (widget.supported &&
-                displayState != RequestCardState.checking) ...[
-              const SizedBox(height: 10),
-              // Side by side when they fit; otherwise stacked at the end.
-              OverflowBar(
-                alignment: MainAxisAlignment.spaceBetween,
-                overflowSpacing: 8,
-                overflowAlignment: OverflowBarAlignment.end,
+            if (showActionRow) ...[
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  if (custom)
-                    TextButton.icon(
-                      onPressed: _interactive ? widget.onCustomAnswer : null,
-                      style: TextButton.styleFrom(
-                        foregroundColor: colors.textSecondary,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                  if (multiPage) ...[
+                    _PageDots(count: questions.length, active: page),
+                    const Spacer(),
+                  ] else
+                    const Spacer(),
+                  if (multiPage && page > 0) ...[
+                    OutlinedButton(
+                      key: const ValueKey('question-prev-page'),
+                      onPressed: () => setState(() => _pageIndex = page - 1),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
                       ),
-                      icon: const Icon(
-                        Icons.edit_outlined,
-                        size: AppIconSize.tiny,
-                      ),
-                      label: Text(s.customAnswer),
+                      child: Text(s.questionPrev),
                     ),
-                  FilledButton(
-                    onPressed: _answerable
-                        ? () => widget.onSubmit!({
-                            for (final q in widget.request.questions)
-                              q.id: [...?selected[q.id]],
-                          })
-                        : null,
-                    child: Text(s.submit),
-                  ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (multiPage && !lastPage)
+                    OutlinedButton(
+                      key: const ValueKey('question-next-page'),
+                      onPressed: () => setState(() => _pageIndex = page + 1),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      child: Text(s.questionNext),
+                    )
+                  else
+                    FilledButton(
+                      key: const ValueKey('question-submit'),
+                      onPressed: _answerable
+                          ? () => widget.onSubmit!({
+                              for (final q in widget.request.questions)
+                                q.id: [...?selected[q.id]],
+                            })
+                          : null,
+                      child: Text(s.submit),
+                    ),
                 ],
               ),
             ],
@@ -568,38 +653,129 @@ class _Options extends StatelessWidget {
     required this.question,
     required this.selected,
     required this.onToggle,
+    this.dimmed = false,
   });
   final UserQuestion question;
   final Set<String> selected;
   final ValueChanged<String>? onToggle;
+  final bool dimmed;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final twoColumns =
-          constraints.maxWidth >= 300 &&
-          MediaQuery.textScalerOf(context).scale(15) <= 15 * 1.3;
-      final width = twoColumns
-          ? (constraints.maxWidth - 8) / 2
-          : constraints.maxWidth;
-      return Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final option in question.options)
-            SizedBox(
-              width: width,
-              child: ChoiceOption(
-                label: option.label,
-                description: option.description,
-                selected: selected.contains(option.label),
-                multiSelect: question.multiSelect,
-                fill: AppColors.of(context).surface2,
-                onTap: onToggle == null ? null : () => onToggle!(option.label),
+  Widget build(BuildContext context) {
+    final content = LayoutBuilder(
+      builder: (context, constraints) {
+        final twoColumns =
+            constraints.maxWidth >= 480 &&
+            MediaQuery.textScalerOf(context).scale(15) <= 15 * 1.3;
+        final width = twoColumns
+            ? (constraints.maxWidth - 8) / 2
+            : constraints.maxWidth;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final option in question.options)
+              SizedBox(
+                width: width,
+                child: ChoiceOption(
+                  label: option.label,
+                  description: option.description,
+                  selected: selected.contains(option.label),
+                  multiSelect: question.multiSelect,
+                  fill: AppColors.of(context).surface2,
+                  onTap: onToggle == null
+                      ? null
+                      : () => onToggle!(option.label),
+                ),
               ),
+          ],
+        );
+      },
+    );
+    return dimmed ? Opacity(opacity: 0.55, child: content) : content;
+  }
+}
+
+/// Full-width free-text trigger row matching desktop's dimmed "or type your
+/// own" row when locked, or tappable to open the custom answer sheet.
+class _CustomAnswerRow extends StatelessWidget {
+  const _CustomAnswerRow({required this.label, this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final enabled = onTap != null;
+    final row = Material(
+      key: const ValueKey('question-custom-row'),
+      color: enabled ? colors.surface : colors.surface2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        side: BorderSide(
+          color: colors.separator.withValues(alpha: enabled ? 0.9 : 0.6),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.edit_outlined,
+                  size: AppIconSize.tiny,
+                  color: colors.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: AppText.rowSubtitle.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
             ),
+          ),
+        ),
+      ),
+    );
+    return enabled ? row : Opacity(opacity: 0.5, child: row);
+  }
+}
+
+class _PageDots extends StatelessWidget {
+  const _PageDots({required this.count, required this.active});
+  final int count;
+  final int active;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final accent = Theme.of(context).colorScheme.primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < count; i++) ...[
+          if (i > 0) const SizedBox(width: 5),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: i == active ? 18 : 6,
+            height: 6,
+            decoration: ShapeDecoration(
+              color: i == active
+                  ? accent
+                  : colors.textTertiary.withValues(alpha: 0.45),
+              shape: const StadiumBorder(),
+            ),
+          ),
         ],
-      );
-    },
-  );
+      ],
+    );
+  }
 }

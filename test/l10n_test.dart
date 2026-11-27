@@ -87,8 +87,8 @@ void main() {
     expect(en.sessionCount(3), '3 conversations');
     expect(en.filesCount(1), '1 file');
     expect(en.filesCount(2), '2 files');
-    expect(en.inboxOverflow(1), startsWith('1 more conversation is'));
-    expect(en.inboxOverflow(4), startsWith('4 more conversations are'));
+    expect(en.inboxOverflow(1), '1 more waiting');
+    expect(en.inboxOverflow(4), '4 more waiting');
     final zh = lookupAppLocalizations(const Locale('zh'));
     expect(zh.sessionCount(1), '1 个会话');
     expect(zh.filesCount(2), '2 个文件');

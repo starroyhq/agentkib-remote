@@ -164,27 +164,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       FilledButton(onPressed: null, child: Text(s.projectAgentDesignate));
 
   List<Widget> _setUp(BuildContext context, ProjectAgentStatus status) {
-    final s = context.strings, colors = AppColors.of(context);
+    final s = context.strings;
     if (!status.capable) return [];
     if (!_mayLead) return [_disabledDesignate(s)];
     final form = _form;
     if (form == null) {
       return [
-        AppGroup(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                s.projectAgentHint,
-                style: AppText.rowSubtitle.copyWith(
-                  height: 1.4,
-                  color: colors.textSecondary,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
         FilledButton(
           onPressed: () => setState(() => _form = _Form()),
           child: Text('${s.projectAgentDesignate}…'),
@@ -336,16 +321,6 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                       color: pauseAlert
                           ? colors.waiting.text
                           : colors.textSecondary,
-                    ),
-                  ),
-                ],
-                if (!lead.recovering && lead.workers.isEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    s.projectAgentNone,
-                    style: AppText.rowSubtitle.copyWith(
-                      height: 1.4,
-                      color: colors.textSecondary,
                     ),
                   ),
                 ],

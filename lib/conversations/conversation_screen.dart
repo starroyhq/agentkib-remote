@@ -2347,7 +2347,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               value: 'steer',
               label: s.steer,
               icon: Icons.subdirectory_arrow_right,
-              subtitle: s.steerHint,
               enabled: ready('steer'),
             ),
           if (features.containsKey('queue-add'))
@@ -2356,9 +2355,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               value: 'queue-add',
               label: s.queueAdd,
               icon: Icons.playlist_add,
-              subtitle: queued == null || queued == 0
-                  ? s.queueHint
-                  : s.queueHintCount(queued),
+              trailing: queued == null || queued == 0 ? null : '$queued',
               enabled: ready('queue-add'),
             ),
         ],

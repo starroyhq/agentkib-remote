@@ -13,7 +13,7 @@ import 'support/ui_harness.dart';
 List<(String, String?)> _emptyStates(AppLocalizations s) => [
   (s.noSessionsTitle, null),
   (s.noTitleMatches, s.noTitleMatchesHint),
-  (s.allClear, s.allClearHint),
+  (s.allClear, null),
   (s.cameraUnavailableTitle, s.cameraUnavailableHint),
   (s.revokedComputerTitle, null),
 ];

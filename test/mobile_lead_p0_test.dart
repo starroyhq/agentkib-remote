@@ -299,8 +299,8 @@ void main() {
         expect(button, findsOneWidget);
         expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
         expect(
-          find.text('This device does not have permission to take over sessions.'),
-          findsOneWidget,
+          find.byKey(const ValueKey('card-terminal-handover-reason')),
+          findsNothing,
         );
         expect(find.textContaining('computer'), findsNothing);
 
@@ -334,8 +334,8 @@ void main() {
         expect(disabledBtn, findsOneWidget);
         expect(tester.widget<OutlinedButton>(disabledBtn).onPressed, isNull);
         expect(
-          find.text('This session is not eligible for remote takeover.'),
-          findsOneWidget,
+          find.byKey(const ValueKey('card-terminal-handover-reason')),
+          findsNothing,
         );
       },
     );

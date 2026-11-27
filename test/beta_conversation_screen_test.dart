@@ -628,7 +628,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(_menuRowEnabled(tester, 'composer-steer'), isFalse);
       expect(_menuRowEnabled(tester, 'composer-queue-add'), isTrue);
-      expect(find.text('Sent when this turn ends'), findsOneWidget);
+      expect(find.text('Sent when this turn ends'), findsNothing);
+      expect(find.text('Add to queue'), findsOneWidget);
       // With a draft the button sends; the menu still stops the run.
       expect(_menuRowEnabled(tester, 'composer-stop-turn'), isTrue);
       expect(client.actions, isEmpty);

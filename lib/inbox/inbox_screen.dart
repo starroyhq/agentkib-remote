@@ -213,7 +213,6 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                 key: const ValueKey('inbox-all-clear'),
                 icon: Icons.check_circle_outline,
                 title: s.allClear,
-                message: s.allClearHint,
               ),
           ],
         ],
@@ -288,7 +287,6 @@ class _InboxSummary extends StatelessWidget {
         key: const ValueKey('inbox-all-clear'),
         icon: Icons.check_circle_outline,
         title: s.allClear,
-        message: s.allClearHint,
       ),
     );
   }

@@ -281,13 +281,6 @@ class _QuickReplyEditorState extends ConsumerState<_QuickReplyEditor> {
         ),
       ],
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Text(
-            s.quickRepliesHint,
-            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-          ),
-        ),
         Material(
           color: colors.surface,
           shape: RoundedRectangleBorder(
@@ -325,28 +318,6 @@ class _QuickReplyEditorState extends ConsumerState<_QuickReplyEditor> {
                 ],
               ),
               addRow,
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 14, 4, 4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.info_outline,
-                size: AppIconSize.tiny,
-                color: colors.textTertiary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  s.quickRepliesNote,
-                  style: AppText.meta.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-              ),
             ],
           ),
         ),

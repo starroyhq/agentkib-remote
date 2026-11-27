@@ -531,7 +531,7 @@ void main() {
         find.byKey(const ValueKey('create-remove-first.png')),
         findsOneWidget,
       );
-      expect(find.text('Large photos were compressed'), findsOneWidget);
+      expect(compressed, findsNothing);
       await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
       await tester.pumpAndSettle();
       expect(

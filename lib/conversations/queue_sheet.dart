@@ -301,7 +301,7 @@ class _QueueSheetState extends State<_QueueSheet> {
               fieldKey: const ValueKey('queue-draft'),
               controller: _draft,
               semanticLabel: s.addQueue,
-              hint: s.queueHint,
+              hint: s.addQueue,
               enabled: canAdd && !_adding,
               autocorrect: true,
               clearable: false,

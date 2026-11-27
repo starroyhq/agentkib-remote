@@ -3,6 +3,7 @@ import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
@@ -608,9 +609,10 @@ void main() {
         ),
       );
       await settle(tester);
+      expect(find.text('50 / 100 (50%)'), findsOneWidget);
       expect(
         find.text('Disconnected. These values are from an earlier report'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('Latest report'), findsNothing);
       client.state = LiveState.fromJson({
@@ -620,11 +622,12 @@ void main() {
       });
       client.ready();
       await settle(tester);
-      expect(find.text('Compacting'), findsWidgets);
+      expect(find.text('Organizing context…'), findsWidgets);
       client.state = LiveState.fromJson({...idleLive(3).json, 'usage': report});
       client.ready();
       await settle(tester);
-      expect(find.text('Previous report'), findsWidgets);
+      expect(find.text('Previous report'), findsNothing);
+      expect(find.text('50 / 100 (50%)'), findsOneWidget);
       client.state = LiveState.fromJson({
         ...idleLive(4).json,
         'usage': {...report, 'reportId': 4, 'usedTokens': 20},
@@ -632,7 +635,7 @@ void main() {
       client.ready();
       await settle(tester);
       expect(find.text('20 / 100 (20%)'), findsOneWidget);
-      expect(find.text('Latest report'), findsOneWidget);
+      expect(find.text('Latest report'), findsNothing);
       client.state = LiveState.fromJson({...idleLive(5).json, 'usage': report});
       client.ready();
       await settle(tester);
@@ -1149,7 +1152,7 @@ void main() {
   );
 
   testWidgets(
-    'observed terminal question renders read-only HistoryQuestionCard without dead buttons and deduplicates with history',
+    'observed terminal question renders disabled paginated QuestionCard with dimmed options and deduplicates with history',
     (tester) async {
       transcript([
         {
@@ -1208,14 +1211,16 @@ void main() {
       );
       // Pending history item is hidden while live dock holds it.
       expect(find.byKey(const ValueKey('history-question:ask-term')), findsNothing);
-      expect(
-        find.byKey(const ValueKey('observed-question:ask-term:turn-term')),
-        findsOneWidget,
-      );
-      expect(find.text('Question waiting'), findsOneWidget);
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('In terminal'), findsOneWidget);
       expect(find.text('Merge main first?'), findsOneWidget);
-      expect(find.text('Submit'), findsNothing);
-      expect(find.text('Custom answer'), findsNothing);
+      expect(find.text('Yes'), findsOneWidget);
+      expect(find.byKey(const ValueKey('question-custom-row')), findsOneWidget);
+      // Submit is visible but disabled, and Details is hidden on terminal cards.
+      expect(
+        tester.widget<FilledButton>(find.byKey(const ValueKey('question-submit'))).onPressed,
+        isNull,
+      );
       expect(find.text('Details'), findsNothing);
       // Once history records the answer, the read-only observed dock card disappears
       // and the answered HistoryQuestionCard renders in the transcript.
