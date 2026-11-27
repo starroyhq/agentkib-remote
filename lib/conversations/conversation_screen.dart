@@ -2146,7 +2146,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       onChanged: (_) => setState(() {}),
       onAdd: controller.client.supportsControl ? _add : null,
       permission: _permissionLabel(context),
-      onPermission: !readOnly && controls.allowed('settings')
+      permissionRisky: _permissionRisky(),
+      permissionDimmed:
+          running ||
+          (!(isTerminalClaudeSession(controller) && !running) &&
+              (readOnly || !controls.allowed('settings'))),
+      onPermission:
+          !readOnly &&
+              !isTerminalClaudeSession(controller) &&
+              controls.allowed('settings')
           ? () => controls.openSettings(context, preserveEditorFocus: true)
           : null,
       model: controller.capabilities?.features.containsKey('settings') == true
@@ -2673,6 +2681,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     unawaited(_setPlan(true));
   }
 
+  String? _claudePermissionMode() {
+    if (controller.session.agent != 'claude-code') return null;
+    final settings = controller.effectiveSettings;
+    final live = controller.live;
+    final settingsMode =
+        settings?.selected?.permissionMode ?? settings?.current.permissionMode;
+    if (isTerminalClaudeSession(controller)) {
+      return live?.permission?.mode ?? settingsMode;
+    }
+    return settingsMode ??
+        (live?.permission?.previous == true ? null : live?.permission?.mode);
+  }
+
+  bool _permissionRisky() =>
+      controller.session.agent == 'claude-code' &&
+      isClaudeRiskyPermissionMode(_claudePermissionMode());
+
   String? _permissionLabel(BuildContext context) {
     final settings = controller.effectiveSettings;
     final locale = Localizations.localeOf(context);
@@ -2685,6 +2710,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               .firstOrNull
               ?.name ??
           policy;
+    }
+    if (controller.session.agent == 'claude-code') {
+      final mode = _claudePermissionMode();
+      if (mode == null || mode.isEmpty) return null;
+      if (mode == 'auto') return claudePermissionLabel('auto', locale);
+      return composerPermissionShortLabel(mode, locale) ??
+          claudePermissionLabel(mode, locale) ??
+          settings?.options.permissionModes
+              .where((item) => item.id == mode)
+              .firstOrNull
+              ?.name ??
+          mode;
     }
     final mode =
         settings?.selected?.permissionMode ?? settings?.current.permissionMode;

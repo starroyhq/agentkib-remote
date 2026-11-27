@@ -1011,6 +1011,9 @@ class LiveState extends WireModel {
   }
 
   SessionSettings? get settings => object('settings', SessionSettings.fromJson);
+  LivePermission? get permission => json['permission'] is Map
+      ? LivePermission.fromJson(jsonObject(json['permission']))
+      : null;
   ContextUsage? get usage => object('usage', ContextUsage.fromJson);
   SessionGoal? get goal => object('goal', SessionGoal.fromJson);
 
@@ -1175,11 +1178,22 @@ class SessionCapabilities extends WireModel {
   }
 }
 
+/// Observed permission mode reported by the host on [LiveState.permission].
+class LivePermission extends WireModel {
+  LivePermission.fromJson(super.value);
+  String? get mode => optionalString('mode');
+  bool get previous => flag('previous');
+  bool get possiblyAuto => flag('possiblyAuto');
+}
+
 class NamedOption extends WireModel {
   NamedOption.fromJson(super.value);
   String get id => string('id');
   String get name => string('name', id);
   String? get description => optionalString('description');
+
+  /// Host-reported availability for this option; defaults to true when absent.
+  bool get available => json['available'] != false;
 }
 
 class ModelOption extends NamedOption {
@@ -1397,6 +1411,7 @@ class SessionResource extends NamedOption {
   SessionResource.fromJson(super.value) : super.fromJson();
   String get kind => string('kind');
   String? get navigationId => optionalString('navigationId');
+  @override
   bool get available => flag('available');
   String? get reason => optionalString('reason');
 }

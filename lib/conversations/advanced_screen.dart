@@ -475,6 +475,7 @@ class AdvancedSettingsDraft {
   }
   final SessionSettings settings;
   final bool claude;
+  static const claudePermissions = ['default', 'plan', 'acceptEdits', 'auto'];
   // Devin's settings are a model and one of its own permission modes.
   final bool devin;
   static const devinPermissions = [
@@ -509,6 +510,15 @@ class AdvancedSettingsDraft {
     }
   }
 
+  bool _claudePermissionSelectable(String id) {
+    if (!claudePermissions.contains(id)) return false;
+    final reported = settings.options.permissionModes
+        .where((v) => v.id == id)
+        .firstOrNull;
+    if (id == 'auto') return reported != null && reported.available;
+    return reported == null || reported.available;
+  }
+
   JsonMap parameters() => {
     if (edited.contains('model') && writable('model') && model.isNotEmpty)
       'model': model,
@@ -539,7 +549,7 @@ class AdvancedSettingsDraft {
       'serviceTierId': tier,
     if (edited.contains('permissionMode') &&
         writable('permissionMode') &&
-        (claude && {'default', 'plan', 'acceptEdits'}.contains(permission) ||
+        (claude && _claudePermissionSelectable(permission) ||
             devin && devinPermissions.contains(permission) ||
             antigravity && antigravityPermissions.contains(permission)))
       'permissionMode': permission,
@@ -755,11 +765,21 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     List<NamedOption> options,
     ValueChanged<String> change, {
     bool allowDefault = false,
+    String Function(String id)? name,
+    Set<String> disabledChoices = const {},
+    Set<String> riskyChoices = const {},
   }) => AppPickerRow<String>(
     key: ValueKey('$field:${draft.settings.revision}:$value'),
     label: label,
     value: value,
-    choices: _choices(options, value, allowDefault: allowDefault),
+    choices: _choices(
+      options,
+      value,
+      allowDefault: allowDefault,
+      name: name,
+    ),
+    disabledChoices: disabledChoices,
+    riskyChoices: riskyChoices,
     onChanged: _editable && draft.writable(field)
         ? (value) => setState(() {
             draft.edited.add(field);
@@ -985,20 +1005,42 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       (v) => draft.permission = v,
                     )
                   else if (draft.claude)
-                    _select(
-                      'permissionMode',
-                      s.permission,
-                      draft.permission,
-                      options.permissionModes
-                          .where(
-                            (v) => {
-                              'default',
-                              'plan',
-                              'acceptEdits',
-                            }.contains(v.id),
-                          )
-                          .toList(),
-                      (v) => draft.permission = v,
+                    Builder(
+                      builder: (context) {
+                        final locale = Localizations.localeOf(context);
+                        final claudeModes = options.permissionModes
+                            .where(
+                              (v) => AdvancedSettingsDraft.claudePermissions
+                                  .contains(v.id),
+                            )
+                            .toList();
+                        final disabledChoices = {
+                          for (final v in claudeModes)
+                            if (!v.available) v.id,
+                        };
+                        final riskyChoices = {
+                          for (final v in claudeModes)
+                            if (isClaudeRiskyPermissionMode(v.id)) v.id,
+                          if (isClaudeRiskyPermissionMode(draft.permission))
+                            draft.permission,
+                        };
+                        return _select(
+                          'permissionMode',
+                          s.permission,
+                          draft.permission,
+                          claudeModes,
+                          (v) => draft.permission = v,
+                          name: (id) =>
+                              claudePermissionLabel(id, locale) ??
+                              claudeModes
+                                  .where((item) => item.id == id)
+                                  .firstOrNull
+                                  ?.name ??
+                              id,
+                          disabledChoices: disabledChoices,
+                          riskyChoices: riskyChoices,
+                        );
+                      },
                     )
                   else ...[
                     _select(
