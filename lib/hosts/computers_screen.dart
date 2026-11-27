@@ -182,7 +182,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       !snapshot.hasData) {
                     return const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator.adaptive()),
+                      child: DelayedSpinner(),
                     );
                   }
                   final items = account.hasDeviceDirectory
@@ -460,7 +460,6 @@ class _AddressSheetState extends State<_AddressSheet> {
                   child: Text(
                     s.lanWarning,
                     style: AppText.rowSubtitle.copyWith(
-                      height: 1.4,
                       color: colors.textSecondary,
                     ),
                   ),

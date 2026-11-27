@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import '../ui/common.dart';
 
 import '../core/strings.dart';
 import '../ui/chrome.dart';
@@ -184,7 +185,7 @@ class _ThumbnailState extends State<_Thumbnail> {
                     : const Center(
                         child: SizedBox.square(
                           dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: DelayedSpinner(centered: false),
                         ),
                       ),
               ),

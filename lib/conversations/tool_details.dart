@@ -543,7 +543,7 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
           const SizedBox(width: 8),
           Text(
             duration,
-            style: appMono.copyWith(fontSize: 12, color: colors.textTertiary),
+            style: appMono.copyWith(fontSize: 12, color: colors.textSecondary),
           ),
         ],
         if (_expandable) ...[
@@ -557,7 +557,7 @@ class _ToolDetailRowState extends State<ToolDetailRow> {
           const SizedBox(width: 8),
           Text(
             s.detailTrimmed,
-            style: AppText.meta.copyWith(color: colors.textTertiary),
+            style: AppText.meta.copyWith(color: colors.textSecondary),
           ),
         ],
       ],

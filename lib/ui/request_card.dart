@@ -163,7 +163,6 @@ class TerminalHandoverBar extends StatelessWidget {
       reason,
       key: const ValueKey('card-terminal-handover-reason'),
       style: AppText.meta.copyWith(
-        height: 1.4,
         color: colors.waiting.text,
       ),
     );

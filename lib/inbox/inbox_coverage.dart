@@ -76,7 +76,7 @@ class InboxCoverage extends StatelessWidget {
               if (current)
                 LiquidGlassAction(
                   id: 'coverage-refresh',
-                  label: s.refresh,
+                  label: s.retry,
                   onPressed: host.busy
                       ? null
                       : () => Navigator.pop(context, true),

@@ -80,8 +80,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     required bool otherArchive,
   }) {
     final s = context.strings;
-    // One way on: show everything when a filter hides the conversations,
-    // otherwise refresh. Creating stays in the header.
+    // Show everything when a filter hides the conversations. Healthy empty
+    // catalogs have no manual refresh button (U49); pull-to-refresh remains.
     return EmptyState(
       icon: Icons.chat_bubble_outline,
       title: hasConversations ? null : s.noSessionsTitle,
@@ -102,14 +102,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 }
               }),
             )
-          : LiquidGlassButton(
-              key: const ValueKey('catalog-empty-refresh'),
-              id: 'catalog-empty-refresh',
-              icon: Icons.refresh,
-              sfSymbol: 'arrow.clockwise',
-              label: s.refresh,
-              onPressed: host.busy ? null : () => _refreshCatalog(host),
-            ),
+          : null,
     );
   }
 
@@ -175,7 +168,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           ),
           Expanded(
             child: host.restoringSelection || host.busy
-                ? const Center(child: CircularProgressIndicator())
+                ? const DelayedSpinner()
                 : host.current != null
                 ? ListView(
                     padding: const EdgeInsets.symmetric(

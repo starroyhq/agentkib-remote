@@ -235,7 +235,9 @@ _PartPresentation _presentPart(AppLocalizations s, WorkerReportPart part) {
       ].join(' ');
       return (
         status: part.requiresUser ? AppStatus.failed : AppStatus.waiting,
-        badge: part.requiresUser ? s.workerReportBadgeOfflineUser : s.offline,
+        badge: part.requiresUser
+            ? s.workerReportBadgeOfflineUser
+            : s.workerReportBadgeOfflineTemporary,
         detail: detail.isEmpty ? null : detail,
         hint: part.requiresUser ? s.workerReportOfflineUserHint : null,
       );
@@ -264,7 +266,9 @@ _PartPresentation _presentPart(AppLocalizations s, WorkerReportPart part) {
           : null;
       return (
         status: AppStatus.waiting,
-        badge: s.workerReportBadgeUsageLimit,
+        badge: part.requiresUser
+            ? s.workerReportBadgeUsageLimitUser
+            : s.workerReportBadgeUsageLimit,
         detail: detail,
         hint: hint,
       );
@@ -427,6 +431,7 @@ class _SingleWorkerReportCard extends StatelessWidget {
                 alignment: AlignmentDirectional.centerEnd,
                 child: _OpenWorkerAction(
                   requiresUser: part.requiresUser,
+                  verify: info.status == AppStatus.verify,
                   tone: tone,
                   onTap: () => onOpenSession(targetSession!),
                 ),
@@ -436,7 +441,7 @@ class _SingleWorkerReportCard extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 s.workerReportOmittedDetails,
-                style: AppText.meta.copyWith(color: colors.textTertiary),
+                style: AppText.meta.copyWith(color: colors.textSecondary),
               ),
             ],
           ],
@@ -485,10 +490,10 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
       ..sort(_compareTime);
     final normal = [for (final p in all) if (!p.requiresUser) p]
       ..sort(_compareTime);
-    final completedCount = all
+    final completedCount = normal
         .where((p) => p.kind == 'turn-ended' && p.outcome == 'completed')
         .length;
-    final failedCount = all
+    final failedCount = normal
         .where(
           (p) =>
               (p.kind == 'turn-ended' && p.outcome == 'failed') ||
@@ -496,6 +501,7 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
               (p.kind == 'restart-result' && p.outcome == 'not-dispatched'),
         )
         .length;
+    final otherCount = normal.length - completedCount - failedCount;
     final hiddenCount = _showAllNormal ||
             normal.length <= kWorkerReportBatchVisibleNormal
         ? 0
@@ -536,8 +542,9 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
               ],
             ),
             if (urgent.isNotEmpty ||
+                failedCount > 0 ||
                 completedCount > 0 ||
-                failedCount > 0) ...[
+                otherCount > 0) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
@@ -548,16 +555,22 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
                       AppStatus.waiting,
                       label: s.workerReportNeedsActionCount(urgent.length),
                     ),
+                  if (failedCount > 0)
+                    StatusTag(
+                      AppStatus.failed,
+                      label: s.workerReportFailedCount(failedCount),
+                      mark: false,
+                    ),
                   if (completedCount > 0)
                     StatusTag(
                       AppStatus.completed,
                       label: s.workerReportCompletedCount(completedCount),
                       mark: false,
                     ),
-                  if (failedCount > 0)
+                  if (otherCount > 0)
                     StatusTag(
-                      AppStatus.failed,
-                      label: s.workerReportFailedCount(failedCount),
+                      AppStatus.idle,
+                      label: s.workerReportOtherCount(otherCount),
                       mark: false,
                     ),
                 ],
@@ -621,7 +634,7 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
               const SizedBox(height: 6),
               Text(
                 s.workerReportOmittedDetails,
-                style: AppText.meta.copyWith(color: colors.textTertiary),
+                style: AppText.meta.copyWith(color: colors.textSecondary),
               ),
             ],
           ],
@@ -650,10 +663,14 @@ class _UrgentBatchPart extends StatelessWidget {
     final colors = AppColors.of(context);
     final info = _presentPart(s, part);
     final tone = colors.status(info.status.tone);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return DecoratedBox(
       key: ValueKey('worker-report-urgent:${part.workerSessionId}:${part.kind}'),
       decoration: BoxDecoration(
-        color: tone.soft.withValues(alpha: 0.45),
+        // Dark waiting.soft is already a 16% translucent tint; lifting its alpha
+        // to 0.45 makes it an opaque muddy yellow. Keep the soft token directly
+        // in dark mode and soften the opaque light-mode swatch.
+        color: dark ? tone.soft : tone.soft.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(color: tone.main.withValues(alpha: 0.3)),
       ),
@@ -756,7 +773,7 @@ class _CompactBatchRow extends StatelessWidget {
                             Text(
                               duration,
                               style: AppText.meta.copyWith(
-                                color: colors.textTertiary,
+                                color: colors.textSecondary,
                               ),
                             ),
                           ],
@@ -808,6 +825,7 @@ class _CompactBatchRow extends StatelessWidget {
                     alignment: AlignmentDirectional.centerEnd,
                     child: _OpenWorkerAction(
                       requiresUser: part.requiresUser,
+                      verify: info.status == AppStatus.verify,
                       tone: colors.status(info.status.tone),
                       onTap: () => onOpenSession(targetSession!),
                     ),
@@ -862,7 +880,7 @@ class _PartHeaderRow extends StatelessWidget {
                     meta,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.meta.copyWith(color: colors.textTertiary),
+                    style: AppText.meta.copyWith(color: colors.textSecondary),
                   ),
               ],
             ),
@@ -919,7 +937,6 @@ class _PartDetailBody extends StatelessWidget {
           Text(
             presentation.detail!,
             style: AppText.rowSubtitle.copyWith(
-              height: 1.45,
               color: colors.textPrimary,
             ),
           ),
@@ -937,7 +954,6 @@ class _PartDetailBody extends StatelessWidget {
           Text(
             presentation.hint!,
             style: AppText.meta.copyWith(
-              height: 1.4,
               color: colors.textSecondary,
             ),
           ),
@@ -991,7 +1007,6 @@ class _WaitingItemRow extends StatelessWidget {
                         )
                       : AppText.rowSubtitle.copyWith(
                           fontWeight: FontWeight.w500,
-                          height: 1.4,
                           color: colors.textPrimary,
                         ),
                 ),
@@ -1087,7 +1102,7 @@ class _WorkerReplyBodyState extends State<_WorkerReplyBody> {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               s.workerReportReplyTruncated,
-              style: AppText.meta.copyWith(color: colors.textTertiary),
+              style: AppText.meta.copyWith(color: colors.textSecondary),
             ),
           ),
       ],
@@ -1098,11 +1113,13 @@ class _WorkerReplyBodyState extends State<_WorkerReplyBody> {
 class _OpenWorkerAction extends StatelessWidget {
   const _OpenWorkerAction({
     required this.requiresUser,
+    this.verify = false,
     required this.tone,
     required this.onTap,
   });
 
   final bool requiresUser;
+  final bool verify;
   final StatusColors tone;
   final VoidCallback onTap;
 
@@ -1110,22 +1127,27 @@ class _OpenWorkerAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     final colors = AppColors.of(context);
+    final label = requiresUser
+        ? s.workerReportHandleNow
+        : verify
+        ? s.workerReportVerifyNow
+        : s.workerReportOpenSession;
     return TextButton(
       key: ValueKey(
         requiresUser ? 'worker-report-handle' : 'worker-report-open',
       ),
       onPressed: onTap,
       style: TextButton.styleFrom(
-        foregroundColor: requiresUser ? tone.text : colors.textSecondary,
+        foregroundColor: requiresUser || verify
+            ? tone.text
+            : colors.textSecondary,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         minimumSize: const Size(48, 38),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            requiresUser ? s.workerReportHandleNow : s.workerReportOpenSession,
-          ),
+          Text(label),
           const SizedBox(width: 4),
           const Icon(Icons.arrow_forward, size: 15),
         ],

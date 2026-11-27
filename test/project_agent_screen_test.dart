@@ -163,10 +163,8 @@ void main() {
               ).captured.single
               as Map<String, Object?>;
       expect(scope, {
-        'workspaceIds': ['w1'],
-        'policies': ['workspace-write-on-request'],
-        'maxLanes': 4,
         'maxAutoTurns': 25,
+        'stallMinutes': 10,
         'approvals': ['command'],
         'answers': false,
       });
@@ -257,10 +255,8 @@ void main() {
               ).captured.single
               as Map<String, Object?>;
       expect(scope, {
-        'workspaceIds': ['w1'],
-        'policies': ['workspace-write-on-request'],
-        'maxLanes': 4,
         'maxAutoTurns': 25,
+        'stallMinutes': 10,
         'approvals': ['command'],
         'answers': false,
       });

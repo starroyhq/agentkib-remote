@@ -2189,7 +2189,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 commandRefusalText(s, noticeReason),
                 key: const ValueKey('composer-command-notice'),
                 style: AppText.meta.copyWith(
-                  color: AppColors.of(context).textTertiary,
+                  color: AppColors.of(context).waiting.text,
                 ),
               ),
             ),
@@ -2604,9 +2604,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   String? _permissionLabel(BuildContext context) {
     final settings = controller.effectiveSettings;
+    final locale = Localizations.localeOf(context);
     final policy = settings?.selected?.policyId ?? settings?.current.policyId;
     if (policy != null && policy.isNotEmpty) {
-      return policyLabel(policy, Localizations.localeOf(context))?.name ??
+      return composerPermissionShortLabel(policy, locale) ??
+          policyLabel(policy, locale)?.name ??
           settings?.options.policies
               .where((item) => item.id == policy)
               .firstOrNull
@@ -2618,10 +2620,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     if (mode == null || mode.isEmpty) return null;
     final s = context.strings;
     return switch (controller.session.agent) {
-      'antigravity' => s.antigravityPermissionName(mode),
-      'devin' => s.devinPermissionName(mode),
+      'antigravity' =>
+        composerPermissionShortLabel(mode, locale) ??
+            s.antigravityPermissionName(mode),
+      'devin' =>
+        composerPermissionShortLabel(mode, locale) ??
+            s.devinPermissionName(mode),
       _ =>
-        settings?.options.permissionModes
+        composerPermissionShortLabel(mode, locale) ??
+            settings?.options.permissionModes
                 .where((item) => item.id == mode)
                 .firstOrNull
                 ?.name ??
@@ -3275,7 +3282,7 @@ class _ResourcePickerState extends State<ResourcePicker> {
                   }
                   final value = snapshot.data;
                   if (value == null) {
-                    return const Center(child: CircularProgressIndicator());
+                    return const DelayedSpinner();
                   }
                   final root = workspace ?? s.resources;
                   final parentName = _path.length > 1

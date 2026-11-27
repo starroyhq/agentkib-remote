@@ -614,7 +614,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       c.host.rememberSessionSettings(next);
       if (draft.edited.isEmpty) {
         setState(
-          () => draft = AdvancedSettingsDraft(next, claude: draft.claude),
+          () => draft = AdvancedSettingsDraft(
+            next,
+            claude: draft.claude,
+            devin: draft.devin,
+            antigravity: draft.antigravity,
+          ),
         );
       }
     } catch (_) {
@@ -658,7 +663,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       );
       if (mounted && c.valid) {
         setState(
-          () => draft = AdvancedSettingsDraft(settings, claude: draft.claude),
+          () => draft = AdvancedSettingsDraft(
+            settings,
+            claude: draft.claude,
+            devin: draft.devin,
+            antigravity: draft.antigravity,
+          ),
         );
       }
     } catch (e) {
@@ -1019,16 +1029,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       'serviceTier',
                       s.serviceTier,
                       draft.tier,
-                      options.serviceTiers
-                          .where(
-                            (v) =>
-                                draft.modelOption?.serviceTierIds.isNotEmpty !=
-                                    true ||
-                                draft.modelOption!.serviceTierIds.contains(
-                                  v.id,
-                                ),
-                          )
-                          .toList(),
+                      [
+                        for (final v in options.serviceTiers)
+                          if (draft.modelOption?.serviceTierIds.isNotEmpty !=
+                                  true ||
+                              draft.modelOption!.serviceTierIds.contains(v.id))
+                            NamedOption.fromJson({
+                              ...v.json,
+                              'name': s.speedLabel(v.id, fallback: v.name),
+                            }),
+                      ],
                       (v) => draft.tier = v,
                       allowDefault: true,
                     ),

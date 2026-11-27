@@ -246,7 +246,7 @@ class _DoneCard extends StatelessWidget {
       InboxOutcome.allowed => s.doneAllowed,
       InboxOutcome.denied => s.doneDenied,
       InboxOutcome.answered => s.doneAnswered,
-      InboxOutcome.decided => s.accepted,
+      InboxOutcome.decided => s.completed,
     };
     final scope = switch (done.scope) {
       'session' => s.scopeSession,
@@ -303,7 +303,7 @@ class _DoneCard extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 s.leavingSoon,
-                style: AppText.meta.copyWith(color: colors.textTertiary),
+                style: AppText.meta.copyWith(color: colors.textSecondary),
               ),
             ],
           ),
@@ -345,7 +345,7 @@ class _FailedCard extends StatelessWidget {
             ),
             OutlinedButton(
               onPressed: controller.valid ? controller.initialize : null,
-              child: Text(s.refresh),
+              child: Text(s.retry),
             ),
           ],
         ),

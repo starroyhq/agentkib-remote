@@ -569,7 +569,7 @@ void main() {
       expect(find.text(o.noSessionsTitle), findsOneWidget);
       expect(
         find.byKey(const ValueKey('catalog-empty-refresh')),
-        findsOneWidget,
+        findsNothing,
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },

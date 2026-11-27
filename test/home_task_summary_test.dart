@@ -211,7 +211,7 @@ void main() {
         ],
       }),
     );
-    final receipt = find.text('Allowed · Received by the computer');
+    final receipt = find.text('Allowed');
     final allow = find.text('Allow once');
     expect(_badge('1'), findsOneWidget);
     await tester.tap(allow);

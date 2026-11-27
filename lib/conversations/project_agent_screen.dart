@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
+import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
@@ -163,20 +164,29 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       FilledButton(onPressed: null, child: Text(s.projectAgentDesignate));
 
   List<Widget> _setUp(BuildContext context, ProjectAgentStatus status) {
-    final s = context.strings;
+    final s = context.strings, colors = AppColors.of(context);
     if (!status.capable) return [];
     if (!_mayLead) return [_disabledDesignate(s)];
-    final hint = Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Text(s.projectAgentHint),
-    );
     final form = _form;
     if (form == null) {
       return [
-        hint,
+        AppGroup(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                s.projectAgentHint,
+                style: AppText.rowSubtitle.copyWith(
+                  height: 1.4,
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
         FilledButton(
-          onPressed: () =>
-              setState(() => _form = _Form({c.session.workspaceId})),
+          onPressed: () => setState(() => _form = _Form()),
           child: Text('${s.projectAgentDesignate}…'),
         ),
       ];
@@ -185,36 +195,11 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }
 
   /// Setting one up, or changing the settings of the one there is: what it
-  /// may use and decide.
+  /// may decide, automatic turn cap, and model inactivity threshold.
   List<Widget> _formView(_Form form) {
     final s = context.strings;
-    final workspaces = c.host.catalog?.workspaces ?? const <WorkspaceSummary>[];
     final approve = _device?.approve == true;
     return [
-      AppGroup(
-        header: s.projectAgentWorkspaces,
-        children: [
-          for (final workspace in workspaces)
-            SettingsRow.toggle(
-              label: workspace.name,
-              selected: form.workspaces.contains(workspace.id),
-              onChanged: (on) => setState(
-                () => on
-                    ? form.workspaces.add(workspace.id)
-                    : form.workspaces.remove(workspace.id),
-              ),
-            ),
-        ],
-      ),
-      AppGroup(
-        children: [
-          SettingsRow.toggle(
-            label: s.projectAgentAutoReview,
-            selected: form.autoReview,
-            onChanged: (on) => setState(() => form.autoReview = on),
-          ),
-        ],
-      ),
       AppGroup(
         header: s.projectAgentDecides,
         footer: s.projectAgentDecidesNote,
@@ -238,25 +223,30 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           ),
         ],
       ),
+      const SizedBox(height: 16),
       AppGroup(
         children: [
           _Stepper(
-            label: s.projectAgentMaxWorkers,
-            value: form.maxLanes,
-            max: 8,
-            onChanged: (value) => setState(() => form.maxLanes = value),
-          ),
-          _Stepper(
+            key: const ValueKey('project-agent-max-auto-turns'),
             label: s.projectAgentMaxAutoTurns,
             value: form.maxAutoTurns,
+            min: 1,
             max: 100,
             onChanged: (value) => setState(() => form.maxAutoTurns = value),
+          ),
+          _Stepper(
+            key: const ValueKey('project-agent-stall-minutes'),
+            label: s.projectAgentStallMinutes,
+            value: form.stallMinutes,
+            min: _Form.minStallMinutes,
+            max: _Form.maxStallMinutes,
+            onChanged: (value) => setState(() => form.stallMinutes = value),
           ),
         ],
       ),
       const SizedBox(height: 16),
       FilledButton(
-        onPressed: _busy || form.workspaces.isEmpty
+        onPressed: _busy
             ? null
             : () async {
                 final operation = form.update ? 'update' : 'designate';
@@ -266,6 +256,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               },
         child: Text(form.update ? s.save : s.projectAgentDesignate),
       ),
+      const SizedBox(height: 10),
       TextButton(
         onPressed: () => setState(() => _form = null),
         child: Text(s.cancel),
@@ -274,7 +265,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }
 
   List<Widget> _lead(BuildContext context, ProjectAgent lead) {
-    final s = context.strings;
+    final s = context.strings, colors = AppColors.of(context);
     final decided = [
       if (lead.scope.approvals.contains('file-change'))
         s.projectAgentApproveFiles,
@@ -287,42 +278,90 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       'restart-confirmation-required' => s.projectAgentPausedRestart,
       'authorization-changed' => s.projectAgentPausedAuthorization,
       'auto-turn-limit' => s.projectAgentPausedLimit,
+      'usage-limit' => s.projectAgentPausedUsageLimit,
       'report-undelivered' => s.projectAgentPausedUndelivered,
       _ => s.projectAgentPausedUser,
     };
+    final pauseAlert =
+        lead.paused &&
+        !lead.recovering &&
+        lead.reason != null &&
+        lead.reason != 'user-paused';
     // Resuming answers for all the Project Agent then does, as setting it up;
     // so does changing its settings.
     final mayResume =
         _mayLead && (lead.scope.approvals.isEmpty || _device!.approve);
     final mayPause = _full && _device!.send;
     final mayRelease = _full && _device!.manage;
+    final showToggle = !lead.recovering && (lead.paused ? mayResume : mayPause);
     return [
-      Text(
-        [
-          s.projectAgentWorkers(lead.workers.length),
-          if (lead.pendingReports > 0)
-            s.projectAgentPendingReports(lead.pendingReports),
-        ].join(' · '),
-      ),
-      if (decided.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            s.projectAgentDecided(
-              decided.join(
-                Localizations.localeOf(context).languageCode == 'en'
-                    ? ', '
-                    : '、',
-              ),
+      AppGroup(
+        key: const ValueKey('project-agent-summary'),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  [
+                    s.projectAgentWorkers(lead.workers.length),
+                    if (lead.pendingReports > 0)
+                      s.projectAgentPendingReports(lead.pendingReports),
+                  ].join(' · '),
+                  style: AppText.rowTitle.copyWith(color: colors.textPrimary),
+                ),
+                if (decided.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    s.projectAgentDecided(
+                      decided.join(
+                        Localizations.localeOf(context).languageCode == 'en'
+                            ? ', '
+                            : '、',
+                      ),
+                    ),
+                    style: AppText.rowSubtitle.copyWith(
+                      height: 1.4,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+                if (lead.paused) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    paused,
+                    style: AppText.rowSubtitle.copyWith(
+                      height: 1.4,
+                      color: pauseAlert
+                          ? colors.waiting.text
+                          : colors.textSecondary,
+                    ),
+                  ),
+                ],
+                if (!lead.recovering && lead.workers.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    s.projectAgentNone,
+                    style: AppText.rowSubtitle.copyWith(
+                      height: 1.4,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-        ),
-      if (lead.paused)
-        Padding(padding: const EdgeInsets.only(top: 8), child: Text(paused)),
-      const SizedBox(height: 16),
-      if (!lead.recovering && lead.workers.isEmpty)
-        Text(s.projectAgentNone)
-      else if (lead.workers.isNotEmpty)
+          if (!mayResume)
+            SettingsRow(
+              label: s.projectAgentStallMinutes,
+              value: '${lead.scope.stallMinutes ?? _Form.defaultStallMinutes}',
+              chevron: false,
+            ),
+        ],
+      ),
+      if (lead.workers.isNotEmpty) ...[
+        const SizedBox(height: 16),
         AppGroup(
           children: [
             for (final worker in lead.workers)
@@ -337,14 +376,16 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               ),
           ],
         ),
-      const SizedBox(height: 16),
-      if (!lead.recovering && (lead.paused ? mayResume : mayPause))
+      ],
+      if (showToggle || mayResume) const SizedBox(height: 16),
+      if (showToggle)
         OutlinedButton(
           onPressed: _busy
               ? null
               : () => _run(lead.paused ? 'resume' : 'pause'),
           child: Text(lead.paused ? s.projectAgentResume : s.projectAgentPause),
         ),
+      if (showToggle && mayResume) const SizedBox(height: 10),
       if (mayResume)
         OutlinedButton(
           key: const ValueKey('project-agent-edit'),
@@ -353,23 +394,33 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               : () => setState(() => _form = _Form.of(lead.scope)),
           child: Text(s.projectAgentEdit),
         ),
-      if (mayRelease)
-        TextButton(
-          onPressed: _busy
-              ? null
-              : () async {
-                  if (await confirmAction(
-                    context,
-                    s.projectAgentRelease,
-                    s.projectAgentReleaseConfirm,
-                    destructive: true,
-                    confirmLabel: s.projectAgentRelease,
-                  )) {
-                    await _run('release');
-                  }
-                },
-          child: Text(s.projectAgentRelease),
+      if (mayRelease) ...[
+        const SizedBox(height: AppSpace.section),
+        AppGroup(
+          children: [
+            SettingsRow(
+              key: const ValueKey('project-agent-release'),
+              icon: Icons.link_off,
+              label: s.projectAgentRelease,
+              destructive: true,
+              chevron: false,
+              onTap: _busy
+                  ? null
+                  : () async {
+                      if (await confirmAction(
+                        context,
+                        s.projectAgentRelease,
+                        s.projectAgentReleaseConfirm,
+                        destructive: true,
+                        confirmLabel: s.projectAgentRelease,
+                      )) {
+                        await _run('release');
+                      }
+                    },
+            ),
+          ],
         ),
+      ],
     ];
   }
 
@@ -471,51 +522,52 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   };
 }
 
-/// The setup form: what a new Project Agent may use and decide, or what the
-/// one there is may ([update]).
+/// The setup form: what a new Project Agent may decide, automatic turn limit,
+/// and model inactivity threshold, or what the existing one may ([update]).
 class _Form {
-  _Form(this.workspaces) : update = false;
+  static const int defaultStallMinutes = 10;
+  static const int minStallMinutes = 3;
+  static const int maxStallMinutes = 120;
+
+  _Form() : update = false;
 
   /// A Project Agent's settings as they are, to change.
-  _Form.of(ProjectAgentScope scope)
-    : workspaces = scope.workspaceIds.toSet(),
-      update = true {
-    autoReview = scope.policies.contains('workspace-write-auto-review');
+  _Form.of(ProjectAgentScope scope) : update = true {
     files = scope.approvals.contains('file-change');
     commands = scope.approvals.contains('command');
     answers = scope.answers;
-    maxLanes = scope.maxLanes;
-    maxAutoTurns = scope.maxAutoTurns;
+    maxAutoTurns = scope.maxAutoTurns.clamp(1, 100);
+    stallMinutes = (scope.stallMinutes ?? defaultStallMinutes).clamp(
+      minStallMinutes,
+      maxStallMinutes,
+    );
   }
 
-  final Set<String> workspaces;
   final bool update;
-  bool autoReview = false, files = false, commands = false, answers = false;
-  int maxLanes = 4, maxAutoTurns = 25;
+  bool files = false, commands = false, answers = false;
+  int maxAutoTurns = 25;
+  int stallMinutes = defaultStallMinutes;
 
   Map<String, Object?> scope() => {
-    'workspaceIds': workspaces.toList(),
-    'policies': [
-      'workspace-write-on-request',
-      if (autoReview) 'workspace-write-auto-review',
-    ],
-    'maxLanes': maxLanes,
     'maxAutoTurns': maxAutoTurns,
+    'stallMinutes': stallMinutes.clamp(minStallMinutes, maxStallMinutes),
     'approvals': [if (files) 'file-change', if (commands) 'command'],
     'answers': answers,
   };
 }
 
-/// A whole number from 1 to [max], one step at a time.
+/// A whole number from [min] to [max], one step at a time.
 class _Stepper extends StatelessWidget {
   const _Stepper({
+    super.key,
     required this.label,
     required this.value,
+    this.min = 1,
     required this.max,
     required this.onChanged,
   });
   final String label;
-  final int value, max;
+  final int value, min, max;
   final ValueChanged<int> onChanged;
 
   @override
@@ -526,7 +578,7 @@ class _Stepper extends StatelessWidget {
       children: [
         IconButton(
           tooltip: '−',
-          onPressed: value > 1 ? () => onChanged(value - 1) : null,
+          onPressed: value > min ? () => onChanged(value - 1) : null,
           icon: const Icon(Icons.remove),
         ),
         Text('$value'),

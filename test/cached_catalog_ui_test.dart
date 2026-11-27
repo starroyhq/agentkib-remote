@@ -285,6 +285,9 @@ void main() {
       expect(find.byKey(const ValueKey('computer-retry')), findsNothing);
       expect(find.text('All caught up'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      // DelayedSpinner waits 300ms before showing the adaptive spinner.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
       router.go('/sessions');

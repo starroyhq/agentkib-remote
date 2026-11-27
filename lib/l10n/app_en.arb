@@ -20,7 +20,7 @@
   "jumpLatest": "Latest message",
   "operationUnavailable": "This operation is currently unavailable",
   "permissionDeniedError": "Permission was not granted by the computer",
-  "staleRevision": "The conversation changed. Refresh before continuing",
+  "staleRevision": "The conversation changed. Try again",
   "hostChanged": "Computer disconnected or changed. Return to the conversation list",
   "computers": "Computers",
   "sessions": "Conversations",
@@ -129,6 +129,7 @@
     "description": "The `/plan` entry in the composer's command menu."
   },
   "refresh": "Refresh",
+  "retry": "Retry",
   "save": "Save",
   "copy": "Copy",
   "copied": "Copied",
@@ -158,8 +159,8 @@
   "failed": "Failed",
   "pending": "Pending",
   "unknown": "Unknown",
-  "uncertain": "The outcome is unknown. Refresh and verify before making another change",
-  "requestFailed": "The request could not be completed. Try refreshing",
+  "uncertain": "The outcome is unknown. Check the latest status before making another change",
+  "requestFailed": "The request could not be completed. Check the status and try again",
   "conversationRequestFailed": "The request could not be completed",
   "conversationCheckingResult": "Checking the result automatically. It will not be sent again automatically.",
   "secureStorageUnavailable": "Secure storage is unavailable. Unlock your device and try again; saved credentials may not have been cleared",
@@ -232,7 +233,7 @@
   "@reasonClaudeModelUnsupported": {
     "description": "Why the computer will not take this now: reason `claude-model-unsupported`."
   },
-  "reasonClaudeOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Claude Code. It remains view only. Refresh to retry",
+  "reasonClaudeOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Claude Code. It remains view only. Try again later",
   "@reasonClaudeOwnerCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `claude-owner-check-unavailable`."
   },
@@ -264,7 +265,7 @@
   "@reasonCodexOwnerChanged": {
     "description": "Why the computer will not take this now: reason `codex-owner-changed`."
   },
-  "reasonCodexOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Codex. It remains view only. Refresh to retry",
+  "reasonCodexOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Codex. It remains view only. Try again later",
   "@reasonCodexOwnerCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `codex-owner-check-unavailable`."
   },
@@ -308,7 +309,7 @@
   "@reasonControlDisabled": {
     "description": "Why the computer will not take this now: reason `control-disabled`."
   },
-  "reasonControlOutcomeUnconfirmed": "The previous outcome is unconfirmed. Refresh to check the saved request; do not resubmit. It will not be sent again automatically",
+  "reasonControlOutcomeUnconfirmed": "The previous outcome is unconfirmed. Check the saved request's status; do not resubmit. It will not be sent again automatically",
   "@reasonControlOutcomeUnconfirmed": {
     "description": "Why the computer will not take this now: reason `control-outcome-unconfirmed`."
   },
@@ -340,7 +341,7 @@
   "@reasonNativeOperationNotIntegrated": {
     "description": "Why the computer will not take this now: reason `native-operation-not-integrated`."
   },
-  "reasonNativeSessionUnconfirmed": "This conversation's identity could not be confirmed. Refresh its state and retry",
+  "reasonNativeSessionUnconfirmed": "This conversation's identity could not be confirmed. Wait a moment and try again",
   "@reasonNativeSessionUnconfirmed": {
     "description": "Why the computer will not take this now: reason `native-session-unconfirmed`."
   },
@@ -348,7 +349,7 @@
   "@reasonNoActiveTurn": {
     "description": "Why the computer will not take this now: reason `no-active-turn`."
   },
-  "reasonRecoveryRequired": "This conversation cannot continue yet. Refresh its state and retry",
+  "reasonRecoveryRequired": "This conversation cannot continue yet. Wait a moment and try again",
   "@reasonRecoveryRequired": {
     "description": "Why the computer will not take this now: reason `recovery-required`."
   },
@@ -397,7 +398,7 @@
   "@reasonSessionNotArchived": {
     "description": "Why the computer will not take this now: reason `session-not-archived`."
   },
-  "reasonSessionReleased": "The background process ended. Refresh the conversation state and retry",
+  "reasonSessionReleased": "The background process ended. Wait for the conversation to reconnect and try again",
   "@reasonSessionReleased": {
     "description": "Why the computer will not take this now: reason `session-released`."
   },
@@ -405,7 +406,7 @@
   "@reasonSessionRequiresRunningTurn": {
     "description": "Why the computer will not take this now: reason `session-requires-running-turn`."
   },
-  "reasonSessionStateUnavailable": "Conversation state is unavailable. Refresh and retry",
+  "reasonSessionStateUnavailable": "Conversation state is unavailable. Try again later",
   "@reasonSessionStateUnavailable": {
     "description": "Why the computer will not take this now: reason `session-state-unavailable`."
   },
@@ -616,9 +617,9 @@
   "inboxLoadFailed": "Could not load this conversation",
   "questionKind": "Question",
   "allowOnce": "Allow once",
-  "doneAllowed": "Allowed · Received by the computer",
-  "doneDenied": "Denied · Received by the computer",
-  "doneAnswered": "Answered · Received by the computer",
+  "doneAllowed": "Allowed",
+  "doneDenied": "Denied",
+  "doneAnswered": "Answered",
   "leavingSoon": "Leaving soon",
   "grantScope": "Scope",
   "scopeOnce": "This time",
@@ -722,7 +723,7 @@
   "settingsWhileRunning": "Settings can be changed when the conversation is idle",
   "settingsWhileRunningModel": "The model and reasoning effort can be changed when the conversation is idle",
   "settingsPending": "The computer has accepted the settings; application is pending",
-  "settingsUnknown": "The applied settings are not confirmed. Refresh to verify",
+  "settingsUnknown": "The applied settings are not confirmed. Check the latest settings before changing again",
   "restoreDefaults": "Restore computer defaults",
   "mode": "Collaboration mode",
   "policy": "Execution policy",
@@ -851,7 +852,9 @@
   "composerAwaitingAnswer": "Waiting for your answer",
   "composerRunning": "Agent is working. You can prepare your next message",
   "conversationWorking": "Working…",
-  "@conversationWorking": {"description": "Short transcript-tail status shown only while the host reports active work."},
+  "@conversationWorking": {
+    "description": "Short transcript-tail status shown only while the host reports active work."
+  },
   "unavailable": "The computer cannot accept a message right now",
   "ready": "",
   "composerModel": "Model settings",
@@ -869,10 +872,10 @@
   "commitId": "Full commit SHA",
   "parent": "Parent folder",
   "more": "Load more",
-  "previewExpired": "Preview expired. Refresh to reopen",
-  "previewReadUnknown": "The file could not be verified. Refresh to check again",
+  "previewExpired": "Preview expired. Retry to reopen",
+  "previewReadUnknown": "The file could not be verified. Retry to check again",
   "previewFailed": "The file could not be previewed",
-  "fileChanged": "File changed. Return and reload the list",
+  "fileChanged": "File changed. Go back to view the latest list",
   "previewLimited": "The app can't show this file. Open, save or share it instead",
   "saveFile": "Save file",
   "shareFile": "Share file",
@@ -1098,7 +1101,7 @@
     }
   },
   "view": "View",
-  "diffReadOnly": "Read-only · From {computer}, refreshed {time}",
+  "diffReadOnly": "From {computer} · {time}",
   "@diffReadOnly": {
     "placeholders": {
       "computer": {
@@ -1809,9 +1812,30 @@
   "officialAccountHint": "Use the same account as this computer. Its eight-digit pairing code and approval are still required.",
   "accountMismatch": "Sign in with the account that owns this computer.",
   "accountServiceUpdate": "This account service does not support secure sign-in.",
-  "@relayUsageReset": {"placeholders": {"date": {"type": "String"}}},
-  "@relayUsageAmounts": {"placeholders": {"used": {"type": "String"}, "limit": {"type": "String"}}},
-  "@relayUsageRemaining": {"placeholders": {"amount": {"type": "String"}}},
+  "@relayUsageReset": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "@relayUsageAmounts": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "@relayUsageRemaining": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
   "loginVerificationHint": "Your password is verified. Enter the code from your authenticator to finish signing in",
   "loginVerificationExpired": "Verification expired. Enter your username and password again",
   "totpRejected": "The verification code is incorrect or was already used. Enter a new code",
@@ -1825,7 +1849,7 @@
   "@projectAgentMenu": {
     "description": "Conversation menu row that opens the Project Agent page."
   },
-  "projectAgentHint": "Lets this conversation open workers (Codex or DeepSeek Harness conversations) in the workspaces you allow and give them tasks; their results come back here as reports. By default you answer the workers' approvals and questions.",
+  "projectAgentHint": "This session can give tasks to the workers you assign and receive their reports.",
   "@projectAgentHint": {
     "description": "What making a conversation a Project Agent does."
   },
@@ -1866,6 +1890,7 @@
     "description": "Limit of workers a Project Agent may open."
   },
   "projectAgentMaxAutoTurns": "Most automatic turns in a row",
+  "projectAgentStallMinutes": "Model inactivity threshold (minutes)",
   "@projectAgentMaxAutoTurns": {
     "description": "Limit of turns a Project Agent may be started without the user."
   },
@@ -1887,7 +1912,7 @@
       }
     }
   },
-  "projectAgentNone": "No workers yet. Ask this conversation to open one.",
+  "projectAgentNone": "Assign workers from the desktop session directory.",
   "@projectAgentNone": {
     "description": "A Project Agent without workers."
   },
@@ -1929,6 +1954,7 @@
     "description": "Paused over a device's access."
   },
   "projectAgentPausedLimit": "Delegation paused at the limit of automatic turns. Send this conversation a message to go on.",
+  "projectAgentPausedUsageLimit": "The Project Agent hit its usage limit. Reports go on once it resets, or when you send a message in this session.",
   "@projectAgentPausedLimit": {
     "description": "Paused at the turn limit."
   },
@@ -2129,7 +2155,7 @@
       }
     }
   },
-  "workerReportNeedsActionCount": "{count} need action",
+  "workerReportNeedsActionCount": "{count} needs you",
   "@workerReportNeedsActionCount": {
     "placeholders": {
       "count": {
@@ -2146,6 +2172,14 @@
     }
   },
   "workerReportFailedCount": "{count} failed",
+  "workerReportOtherCount": "{count} other",
+  "@workerReportOtherCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@workerReportFailedCount": {
     "placeholders": {
       "count": {
@@ -2153,8 +2187,9 @@
       }
     }
   },
-  "workerReportOpenSession": "Open",
+  "workerReportOpenSession": "View session",
   "workerReportHandleNow": "Handle",
+  "workerReportVerifyNow": "Verify",
   "workerReportExpandReply": "Show full reply",
   "workerReportCollapseReply": "Show less",
   "workerReportShowMoreBatch": "Show {count} more reports",
@@ -2166,14 +2201,14 @@
     }
   },
   "workerReportHideMoreBatch": "Show fewer reports",
-  "workerReportOmittedDetails": "Some details were omitted. Open a Worker to view its full conversation.",
+  "workerReportOmittedDetails": "Details were omitted from some long reports. The full record is in each Worker session.",
   "workerReportReplyTruncated": "Reply truncated",
   "workerReportBadgeEnded": "Ended",
   "workerReportBadgeCancelled": "Cancelled",
-  "workerReportBadgeNeedsApproval": "Needs approval",
-  "workerReportBadgeApprovalDelegable": "Approval · delegable",
-  "workerReportBadgeNeedsAnswer": "Needs answer",
-  "workerReportBadgeQuestionDelegable": "Question · delegable",
+  "workerReportBadgeNeedsApproval": "Waiting for approval",
+  "workerReportBadgeApprovalDelegable": "Approval · Delegable",
+  "workerReportBadgeNeedsAnswer": "Waiting for answer",
+  "workerReportBadgeQuestionDelegable": "Question · Delegable",
   "workerReportDelegableHint": "Project Agent or you can decide.",
   "workerReportBadgeStalled": "May be stalled",
   "workerReportStalledDetail": "No progress observed for {duration}.",
@@ -2184,7 +2219,7 @@
       }
     }
   },
-  "workerReportBadgeLongCommand": "Long command",
+  "workerReportBadgeLongCommand": "Long-running command",
   "workerReportLongCommandDetail": "A command has been running for at least {duration}.",
   "@workerReportLongCommandDetail": {
     "placeholders": {
@@ -2193,7 +2228,7 @@
       }
     }
   },
-  "workerReportBadgeRestartUserOnly": "Manual restart needed",
+  "workerReportBadgeRestartUserOnly": "Reconnect or restart",
   "workerReportRestartUserOnlyDetail": "Requires your action to reconnect or restart this session.",
   "workerReportBadgeRestartRateLimit": "Restart limit reached",
   "workerReportRestartRateLimitDetail": "Reached the restart limit in the past hour. Manual action needed.",
@@ -2205,15 +2240,16 @@
       }
     }
   },
-  "workerReportBadgeRestartAccepted": "Restart accepted",
-  "workerReportRestartAcceptedDetail": "Restart accepted. Check the Worker before sending new work.",
+  "workerReportBadgeRestartAccepted": "Restart started",
+  "workerReportRestartAcceptedDetail": "Restart started. Check the Worker before sending new work.",
   "workerReportBadgeRestartRefused": "Restart refused",
   "workerReportRestartRefusedDetail": "Restart request was refused.",
-  "workerReportBadgeRestartUnknown": "Restart unconfirmed",
+  "workerReportBadgeRestartUnknown": "Verify restart",
   "workerReportRestartUnknownDetail": "Could not confirm whether restart succeeded. Verify before retrying.",
-  "workerReportBadgeControlUnconfirmed": "Control unconfirmed",
+  "workerReportBadgeControlUnconfirmed": "Verify control",
   "workerReportControlUnconfirmedDetail": "Has an unconfirmed control outcome. Verify this session first.",
-  "workerReportBadgeOfflineUser": "Offline · action needed",
+  "workerReportBadgeOfflineUser": "Offline · Action needed",
+  "workerReportBadgeOfflineTemporary": "Temporarily offline",
   "workerReportOfflineDetail": "Offline for {duration}.",
   "@workerReportOfflineDetail": {
     "placeholders": {
@@ -2225,7 +2261,8 @@
   "workerReportOfflineUserHint": "Reconnect or restore access to continue.",
   "workerReportBadgeRecovered": "Reconnected",
   "workerReportRecoveredDetail": "Connection recovered.",
-  "workerReportBadgeUsageLimit": "Usage limit",
+  "workerReportBadgeUsageLimit": "Usage limit reached",
+  "workerReportBadgeUsageLimitUser": "Usage limit · Action needed",
   "workerReportUsageLimitAutoContinue": "Will continue automatically at {time}.",
   "@workerReportUsageLimitAutoContinue": {
     "placeholders": {
@@ -2244,9 +2281,9 @@
   },
   "workerReportUsageLimitNeedsUser": "Reset time is unknown. Manual action needed.",
   "workerReportUsageLimitUnscheduled": "No automatic continuation time is currently available.",
-  "workerReportBadgeInterruptedContinued": "Resumed",
-  "workerReportBadgeInterruptedStopped": "Interrupted",
-  "workerReportBadgeInterruptedUnknown": "Resume unconfirmed",
+  "workerReportBadgeInterruptedContinued": "Continued after interruption",
+  "workerReportBadgeInterruptedStopped": "Stopped after interruption",
+  "workerReportBadgeInterruptedUnknown": "Verify continuation",
   "workerReportInterruptedByQuit": "Interrupted when AgentKib quit.",
   "workerReportInterruptedByUpgrade": "Interrupted by an AgentKib upgrade.",
   "workerReportInterruptedContinuedSuffix": "Continuation started in the same session.",
@@ -2257,7 +2294,7 @@
   "workerReportDeferredInterveningDetail": "Waiting message was delivered after other external turns ran.",
   "workerReportBadgeDeferredRefused": "Queued message refused",
   "workerReportDeferredRefusedDetail": "Waiting message could not be delivered.",
-  "workerReportBadgeUserIntervention": "Direct user action",
+  "workerReportBadgeUserIntervention": "You intervened directly",
   "workerReportUserInterventionSend": "You sent a message directly to this Worker.",
   "workerReportUserInterventionStop": "You stopped this Worker’s turn directly."
 }

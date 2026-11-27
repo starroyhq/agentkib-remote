@@ -106,7 +106,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('From Synthetic computer, refreshed'),
+      find.textContaining('From Synthetic computer · '),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
@@ -149,7 +149,7 @@ void main() {
     await _mount(tester, diff: (_, _) async => result);
     expect(find.text('This workspace is not a Git repository'), findsOneWidget);
     result = GitDiff.fromJson({'patch': ''});
-    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.fling(find.byType(ListView).first, const Offset(0, 300), 1000);
     await tester.pumpAndSettle();
     expect(find.text('No changes'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -83,15 +83,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
     animation: model,
     builder: (context, _) {
       final s = context.strings;
-      final actions = [
-        LiquidGlassAction(
-          id: 'files-refresh',
-          onPressed: model.busy || !model.current ? null : model.load,
-          label: s.refresh,
-          icon: Icons.refresh,
-          sfSymbol: 'arrow.clockwise',
-        ),
-      ];
+      const actions = <LiquidGlassAction>[];
       return Scaffold(
         appBar:
             InspectorHeaderScope.maybeBuild(
@@ -359,13 +351,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
           label: s.switchWorkspace,
           icon: Icons.drive_file_move_outline,
           sfSymbol: 'folder',
-        ),
-        LiquidGlassAction(
-          id: 'files-refresh',
-          onPressed: model.busy || !model.current ? null : _load,
-          label: s.refresh,
-          icon: Icons.refresh,
-          sfSymbol: 'arrow.clockwise',
         ),
       ];
       return Scaffold(
