@@ -381,20 +381,30 @@ class SessionSummary extends WireModel {
   SessionOrchestration? get orchestration =>
       object('orchestration', SessionOrchestration.fromJson);
 
-  /// The host's Provider declaration for project delegation.
+  /// The host's Provider capability declaration for project delegation.
+  ///
+  /// `projectAgent.lead` means this kind of session is eligible to become a
+  /// Project Agent — NOT that it currently is one. Check [orchestration]
+  /// (`orchestration?.isLead` / `orchestration?.role`) for the session's
+  /// current role.
   SessionProjectAgentCapabilities? get projectAgent =>
       object('projectAgent', SessionProjectAgentCapabilities.fromJson);
 }
 
+/// Host capability declaration for a session's agent type: whether sessions of
+/// this kind can act as a Project Agent ([lead]) or as a Worker ([worker]).
+/// This is a static capability check, distinct from [SessionOrchestration.role]
+/// which reflects the session's current delegation role.
 class SessionProjectAgentCapabilities extends WireModel {
   SessionProjectAgentCapabilities.fromJson(super.value);
   bool get lead => flag('lead');
   bool get worker => flag('worker');
 }
 
-/// A conversation's part in delegation: a Project Agent (a Claude Code
-/// conversation that directs Codex workers) or one of its Workers. For
-/// display; what may be done follows the computer's answers.
+/// A conversation's current role in delegation: a Project Agent (`role == 'lead'`)
+/// or one of its Workers (`role == 'worker'`). Distinct from
+/// [SessionSummary.projectAgent], which declares capability rather than active
+/// role. For display; what may be done follows the computer's answers.
 class SessionOrchestration extends WireModel {
   SessionOrchestration.fromJson(super.value);
   String get role => string('role');
@@ -441,6 +451,10 @@ class ProjectAgentScope extends WireModel {
   List<String> get policies => strings('policies');
   int get maxLanes => optionalInt('maxLanes') ?? 4;
   int get maxAutoTurns => optionalInt('maxAutoTurns') ?? 25;
+
+  /// Model inactivity threshold in minutes. Hosts with supervision default it
+  /// to 10; older hosts omit it.
+  int? get stallMinutes => optionalInt('stallMinutes');
 
   /// `file-change` and `command`: approvals it may decide.
   List<String> get approvals => strings('approvals');

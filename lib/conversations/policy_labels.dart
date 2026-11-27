@@ -100,6 +100,90 @@ const _policies = <String, Map<CopyLocale, PolicyLabel>>{
   },
 };
 
+/// Short permission / policy names for the compact composer capsule so narrow
+/// phones (390pt) do not truncate both permission and model capsules at once.
+const _composerShortPermissions = <String, Map<CopyLocale, String>>{
+  // Claude Code / Antigravity / Devin modes
+  'default': {
+    CopyLocale.zhHans: '默认',
+    CopyLocale.zhHant: '預設',
+    CopyLocale.ja: '標準',
+    CopyLocale.en: 'Default',
+  },
+  'acceptEdits': {
+    CopyLocale.zhHans: '自动编辑',
+    CopyLocale.zhHant: '自動編輯',
+    CopyLocale.ja: '自動編集',
+    CopyLocale.en: 'Auto edit',
+  },
+  'accept-edits': {
+    CopyLocale.zhHans: '自动编辑',
+    CopyLocale.zhHant: '自動編輯',
+    CopyLocale.ja: '自動編集',
+    CopyLocale.en: 'Auto edit',
+  },
+  'plan': {
+    CopyLocale.zhHans: '计划',
+    CopyLocale.zhHant: '計畫',
+    CopyLocale.ja: 'プラン',
+    CopyLocale.en: 'Plan',
+  },
+  'dontAsk': {
+    CopyLocale.zhHans: '不询问',
+    CopyLocale.zhHant: '不詢問',
+    CopyLocale.ja: '確認なし',
+    CopyLocale.en: "Don't ask",
+  },
+  'bypassPermissions': {
+    CopyLocale.zhHans: '跳过检查',
+    CopyLocale.zhHant: '略過檢查',
+    CopyLocale.ja: '確認省略',
+    CopyLocale.en: 'Bypass',
+  },
+  // Codex & DeepSeek Harness policies
+  'workspace-write-on-request': {
+    CopyLocale.zhHans: '请求批准',
+    CopyLocale.zhHant: '要求核准',
+    CopyLocale.ja: '承認要求',
+    CopyLocale.en: 'Ask',
+  },
+  'workspace-write-auto-review': {
+    CopyLocale.zhHans: '帮我批准',
+    CopyLocale.zhHant: '代我核准',
+    CopyLocale.ja: '自動審査',
+    CopyLocale.en: 'Auto',
+  },
+  'full-access-on-request': {
+    CopyLocale.zhHans: '完全访问',
+    CopyLocale.zhHant: '完整存取',
+    CopyLocale.ja: 'フル',
+    CopyLocale.en: 'Full',
+  },
+  'read-only': {
+    CopyLocale.zhHans: '只读',
+    CopyLocale.zhHant: '唯讀',
+    CopyLocale.ja: '閲覧のみ',
+    CopyLocale.en: 'Read only',
+  },
+  'workspace-write': {
+    CopyLocale.zhHans: '工作区写',
+    CopyLocale.zhHant: '工作區寫',
+    CopyLocale.ja: '書込み可',
+    CopyLocale.en: 'Write',
+  },
+  'danger-full-access': {
+    CopyLocale.zhHans: '完全权限',
+    CopyLocale.zhHant: '完整權限',
+    CopyLocale.ja: 'フル権限',
+    CopyLocale.en: 'Full',
+  },
+};
+
+/// Compact permission label for the composer capsule, or null if [id] has no
+/// dedicated short label.
+String? composerPermissionShortLabel(String id, Locale locale) =>
+    _composerShortPermissions[id]?[copyLocale(locale)];
+
 /// The localized label of a policy id, or null for an id the app does not know.
 PolicyLabel? policyLabel(String id, Locale locale) =>
     _policies[id]?[copyLocale(locale)];

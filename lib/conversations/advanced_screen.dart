@@ -1029,16 +1029,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       'serviceTier',
                       s.serviceTier,
                       draft.tier,
-                      options.serviceTiers
-                          .where(
-                            (v) =>
-                                draft.modelOption?.serviceTierIds.isNotEmpty !=
-                                    true ||
-                                draft.modelOption!.serviceTierIds.contains(
-                                  v.id,
-                                ),
-                          )
-                          .toList(),
+                      [
+                        for (final v in options.serviceTiers)
+                          if (draft.modelOption?.serviceTierIds.isNotEmpty !=
+                                  true ||
+                              draft.modelOption!.serviceTierIds.contains(v.id))
+                            NamedOption.fromJson({
+                              ...v.json,
+                              'name': s.speedLabel(v.id, fallback: v.name),
+                            }),
+                      ],
                       (v) => draft.tier = v,
                       allowDefault: true,
                     ),
