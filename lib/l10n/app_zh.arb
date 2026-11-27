@@ -1124,5 +1124,7 @@
   "workerReportDeferredRefusedDetail": "等待中的消息未能发出。",
   "workerReportBadgeUserIntervention": "你已直接介入",
   "workerReportUserInterventionSend": "你直接向该 Worker 发送了消息。",
-  "workerReportUserInterventionStop": "你直接停止了该 Worker 的当前轮次。"
+  "workerReportUserInterventionStop": "你直接停止了该 Worker 的当前轮次。",
+  "questionPrev": "上一题",
+  "questionNext": "下一步"
 }

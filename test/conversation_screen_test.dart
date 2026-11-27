@@ -3,6 +3,7 @@ import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
@@ -1149,7 +1150,7 @@ void main() {
   );
 
   testWidgets(
-    'observed terminal question renders read-only HistoryQuestionCard without dead buttons and deduplicates with history',
+    'observed terminal question renders disabled paginated QuestionCard with dimmed options and deduplicates with history',
     (tester) async {
       transcript([
         {
@@ -1208,14 +1209,16 @@ void main() {
       );
       // Pending history item is hidden while live dock holds it.
       expect(find.byKey(const ValueKey('history-question:ask-term')), findsNothing);
-      expect(
-        find.byKey(const ValueKey('observed-question:ask-term:turn-term')),
-        findsOneWidget,
-      );
-      expect(find.text('Question waiting'), findsOneWidget);
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('In terminal'), findsOneWidget);
       expect(find.text('Merge main first?'), findsOneWidget);
-      expect(find.text('Submit'), findsNothing);
-      expect(find.text('Custom answer'), findsNothing);
+      expect(find.text('Yes'), findsOneWidget);
+      expect(find.byKey(const ValueKey('question-custom-row')), findsOneWidget);
+      // Submit is visible but disabled, and Details is hidden on terminal cards.
+      expect(
+        tester.widget<FilledButton>(find.byKey(const ValueKey('question-submit'))).onPressed,
+        isNull,
+      );
       expect(find.text('Details'), findsNothing);
       // Once history records the answer, the read-only observed dock card disappears
       // and the answered HistoryQuestionCard renders in the transcript.
