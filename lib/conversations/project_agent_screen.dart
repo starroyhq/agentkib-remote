@@ -11,12 +11,15 @@ import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
+import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
+import 'project_agent_reasons.dart';
+import 'worker_role_editor.dart';
 
-/// A conversation as a Project Agent: its workers, stopping one's turn or
-/// letting one go, and changing its settings, pausing, resuming or ending it;
-/// or setting it up. The computer decides what this device may do; the page
+/// A conversation as a Project Agent: its workers, roles, stopping one's turn
+/// or letting one go, and changing its settings, pausing, resuming or ending
+/// it; or setting it up. The computer decides what this device may do; the page
 /// offers only that (AgentKib's docs/agents/project-agent.md).
 class ProjectAgentScreen extends StatefulWidget {
   const ProjectAgentScreen({super.key, required this.controller});
@@ -27,13 +30,22 @@ class ProjectAgentScreen extends StatefulWidget {
 }
 
 class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
+  static const _readBackoffDelays = [
+    Duration(milliseconds: 400),
+    Duration(milliseconds: 800),
+  ];
+
   ProjectAgentStatus? _status;
   Object? _error;
+  ProjectAgentFailure? _failure;
   bool _busy = false;
   bool _showLoading = false;
   _Form? _form;
+  String? _editingRoleWorkerId;
   Timer? _timer;
   Timer? _loadingTimer;
+  Timer? _retryTimer;
+  int _readToken = 0;
 
   ConversationController get c => widget.controller;
 
@@ -48,33 +60,72 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         setState(() => _showLoading = true);
       }
     });
-    unawaited(_read());
+    unawaited(_read(allowBackoff: true));
     // Workers change by themselves; the page is open only for a while.
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _read());
+    _timer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_read()),
+    );
   }
 
   @override
   void dispose() {
+    _readToken++;
     _loadingTimer?.cancel();
+    _retryTimer?.cancel();
     _timer?.cancel();
     super.dispose();
   }
 
-  Future<void> _read() async {
+  Future<void> _read({bool allowBackoff = false, int attempt = 0}) async {
+    final token = attempt == 0 ? ++_readToken : _readToken;
+    if (attempt == 0) _retryTimer?.cancel();
     try {
       final status = await c.client.projectAgent(c.session.id);
-      if (mounted) {
-        _loadingTimer?.cancel();
-        setState(() {
-          _status = status;
-          _error = null;
-          _showLoading = false;
-        });
-      }
+      if (!mounted || token != _readToken) return;
+      _loadingTimer?.cancel();
+      _retryTimer?.cancel();
+      setState(() {
+        _status = status;
+        _error = null;
+        _showLoading = false;
+        if (_editingRoleWorkerId != null &&
+            !(status.lead?.workers.any(
+                  (w) => w.sessionId == _editingRoleWorkerId,
+                ) ??
+                false)) {
+          _editingRoleWorkerId = null;
+        }
+      });
     } catch (error) {
+      if (!mounted || token != _readToken) return;
       // Asking a computer from before Project Agents again changes nothing.
-      if (_olderComputer(error)) _timer?.cancel();
-      if (mounted && _status == null) {
+      if (_olderComputer(error)) {
+        _timer?.cancel();
+        _retryTimer?.cancel();
+        if (_status == null) {
+          _loadingTimer?.cancel();
+          setState(() {
+            _error = error;
+            _showLoading = false;
+          });
+        }
+        return;
+      }
+      final parsed = extractProjectAgentFailure(error, const Locale('en'));
+      if (allowBackoff &&
+          _status == null &&
+          parsed.retry == ProjectAgentRetryPolicy.afterBackoff &&
+          attempt < _readBackoffDelays.length) {
+        _retryTimer?.cancel();
+        _retryTimer = Timer(_readBackoffDelays[attempt], () {
+          if (mounted && token == _readToken) {
+            unawaited(_read(allowBackoff: true, attempt: attempt + 1));
+          }
+        });
+        return;
+      }
+      if (_status == null) {
         _loadingTimer?.cancel();
         setState(() {
           _error = error;
@@ -92,29 +143,51 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       error.statusCode == 404 &&
       error.code == 'not_found';
 
-  /// Runs one change; a refusal stays on the page with the computer's reason.
-  /// [worker] is the session of the worker a change is about.
+  /// Runs one write mutation without automatic replay. A refusal stays on screen
+  /// with its short reason phrase; an unknown control outcome reconciles via a
+  /// read-only refresh (`GET`).
   Future<bool> _run(
     String operation, {
     Map<String, Object?>? scope,
     String? worker,
+    WorkerRoleInput? role,
+    bool clearRole = false,
   }) async {
-    setState(() => _busy = true);
-    final status = await perform(
-      context,
-      () => c.client.manageProjectAgent(
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      final status = await c.client.manageProjectAgent(
         c.session.id,
         operation,
         scope: scope,
         worker: worker,
-      ),
-    );
-    if (!mounted) return false;
-    setState(() {
-      _busy = false;
-      if (status != null) _status = status;
-    });
-    return status != null;
+        role: role,
+        clearRole: clearRole,
+      );
+      if (!mounted) return false;
+      setState(() {
+        _busy = false;
+        _status = status;
+        _failure = null;
+      });
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+      final parsed = extractProjectAgentFailure(
+        error,
+        Localizations.localeOf(context),
+      );
+      setState(() {
+        _busy = false;
+        _failure = parsed;
+      });
+      if (parsed.outcomeUnknown) {
+        unawaited(_read());
+      }
+      return false;
+    }
   }
 
   DeviceAccess? get _device => c.host.access?.device;
@@ -125,12 +198,68 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   bool get _mayLead =>
       _full && _device!.send && _device!.manage && _device!.advancedControl;
 
+  bool _mayEditLead(ProjectAgent lead) =>
+      _mayLead && (lead.scope.approvals.isEmpty || _device!.approve);
+
+  Widget? _recoveryButton(
+    BuildContext context,
+    ProjectAgentFailure failure, {
+    ProjectAgent? lead,
+  }) {
+    final s = context.strings;
+    return switch (failure.recovery) {
+      ProjectAgentRecoveryKind.refresh ||
+      ProjectAgentRecoveryKind.reconcile => TextButton(
+        key: const ValueKey('project-agent-recovery-refresh'),
+        onPressed: _busy
+            ? null
+            : () {
+                setState(() => _failure = null);
+                unawaited(_read());
+              },
+        child: Text(s.projectAgentRefresh),
+      ),
+      ProjectAgentRecoveryKind.retry => TextButton(
+        key: const ValueKey('project-agent-recovery-refresh'),
+        onPressed: _busy
+            ? null
+            : () {
+                setState(() => _failure = null);
+                unawaited(_read());
+              },
+        child: Text(s.projectAgentRefresh),
+      ),
+      ProjectAgentRecoveryKind.resumeDelegation
+          when lead != null && lead.paused && _mayEditLead(lead) =>
+        TextButton(
+          key: const ValueKey('project-agent-recovery-resume'),
+          onPressed: _busy ? null : () => unawaited(_run('resume')),
+          child: Text(s.projectAgentResume),
+        ),
+      ProjectAgentRecoveryKind.resumeDelegation ||
+      ProjectAgentRecoveryKind.none => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
     final status = _status;
+    final lead = status?.lead;
+    ProjectAgentWorker? editingRoleWorker;
+    if (lead != null && _editingRoleWorkerId != null) {
+      for (final worker in lead.workers) {
+        if (worker.sessionId == _editingRoleWorkerId) {
+          editingRoleWorker = worker;
+          break;
+        }
+      }
+    }
+    final title = editingRoleWorker != null
+        ? s.projectAgentRoleEditTitle(editingRoleWorker.name)
+        : s.projectAgent;
     return Scaffold(
-      appBar: appNavigationBar(context, title: s.projectAgent),
+      appBar: appNavigationBar(context, title: title),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpace.gutter,
@@ -150,13 +279,74 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             else
               const SizedBox.shrink()
           else if (status == null)
-            ErrorNotice(_error!, retry: _read)
-          else if (status.lead case final lead?)
-            ...(_form == null ? _lead(context, lead) : _formView(_form!))
+            _readFailureView(context, _error!)
+          else if (lead != null)
+            ...(editingRoleWorker != null
+                ? [
+                    WorkerRoleEditor(
+                      workerSessionId: editingRoleWorker.sessionId,
+                      workerName: editingRoleWorker.name,
+                      initialRole: editingRoleWorker.role,
+                      busy: _busy,
+                      editable: _mayEditLead(lead),
+                      failure: _failure,
+                      recoveryAction: _failure == null
+                          ? null
+                          : _recoveryButton(context, _failure!, lead: lead),
+                      onSave: (role) async {
+                        final saved = await _run(
+                          'worker-role',
+                          worker: editingRoleWorker!.sessionId,
+                          role: role,
+                        );
+                        if (saved && mounted) {
+                          setState(() => _editingRoleWorkerId = null);
+                        }
+                      },
+                      onClear: () async {
+                        final cleared = await _run(
+                          'worker-role',
+                          worker: editingRoleWorker!.sessionId,
+                          clearRole: true,
+                        );
+                        if (cleared && mounted) {
+                          setState(() => _editingRoleWorkerId = null);
+                        }
+                      },
+                      onCancel: () => setState(() {
+                        _editingRoleWorkerId = null;
+                        _failure = null;
+                      }),
+                    ),
+                  ]
+                : _form != null
+                ? _formView(_form!, lead: lead)
+                : _lead(context, status, lead))
           else
             ..._setUp(context, status),
         ],
       ),
+    );
+  }
+
+  Widget _readFailureView(BuildContext context, Object error) {
+    final failure = extractProjectAgentFailure(
+      error,
+      Localizations.localeOf(context),
+    );
+    final canRetry =
+        failure.recovery == ProjectAgentRecoveryKind.retry ||
+        failure.recovery == ProjectAgentRecoveryKind.refresh ||
+        failure.recovery == ProjectAgentRecoveryKind.reconcile;
+    return ErrorNotice(
+      error,
+      message: failure.phrase,
+      retry: canRetry
+          ? () {
+              setState(() => _error = null);
+              unawaited(_read(allowBackoff: true));
+            }
+          : null,
     );
   }
 
@@ -165,15 +355,40 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
 
   List<Widget> _setUp(BuildContext context, ProjectAgentStatus status) {
     final s = context.strings;
-    if (!status.capable) return [];
-    if (!_mayLead) return [_disabledDesignate(s)];
+    final eligibility = status.eligibility;
+    if (!status.capable && eligibility == null) return [];
+    final canDesignate = _mayLead && status.leadAvailable;
     final form = _form;
     if (form == null) {
       return [
-        FilledButton(
-          onPressed: () => setState(() => _form = _Form()),
-          child: Text('${s.projectAgentDesignate}…'),
-        ),
+        if (eligibility != null) ...[
+          AppGroup(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: _LeadStatusBadges(eligibility: eligibility),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (_failure case final failure?) ...[
+          ProjectAgentFailureBanner(
+            failure: failure,
+            recoveryAction: _recoveryButton(context, failure),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (!canDesignate)
+          _disabledDesignate(s)
+        else
+          FilledButton(
+            onPressed: () => setState(() {
+              _failure = null;
+              _form = _Form();
+            }),
+            child: Text('${s.projectAgentDesignate}…'),
+          ),
       ];
     }
     return _formView(form);
@@ -181,7 +396,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
 
   /// Setting one up, or changing the settings of the one there is: what it
   /// may decide, automatic turn cap, and model inactivity threshold.
-  List<Widget> _formView(_Form form) {
+  List<Widget> _formView(_Form form, {ProjectAgent? lead}) {
     final s = context.strings;
     final approve = _device?.approve == true;
     return [
@@ -229,6 +444,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           ),
         ],
       ),
+      if (_failure case final failure?) ...[
+        const SizedBox(height: 14),
+        ProjectAgentFailureBanner(
+          failure: failure,
+          recoveryAction: _recoveryButton(context, failure, lead: lead),
+        ),
+      ],
       const SizedBox(height: 16),
       FilledButton(
         onPressed: _busy
@@ -243,13 +465,22 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       ),
       const SizedBox(height: 10),
       TextButton(
-        onPressed: () => setState(() => _form = null),
+        onPressed: _busy
+            ? null
+            : () => setState(() {
+                _form = null;
+                _failure = null;
+              }),
         child: Text(s.cancel),
       ),
     ];
   }
 
-  List<Widget> _lead(BuildContext context, ProjectAgent lead) {
+  List<Widget> _lead(
+    BuildContext context,
+    ProjectAgentStatus status,
+    ProjectAgent lead,
+  ) {
     final s = context.strings, colors = AppColors.of(context);
     final decided = [
       if (lead.scope.approvals.contains('file-change'))
@@ -273,12 +504,20 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         lead.reason != null &&
         lead.reason != 'user-paused';
     // Resuming answers for all the Project Agent then does, as setting it up;
-    // so does changing its settings.
-    final mayResume =
-        _mayLead && (lead.scope.approvals.isEmpty || _device!.approve);
+    // so does changing its settings and Worker roles.
+    final mayResume = _mayEditLead(lead);
     final mayPause = _full && _device!.send;
     final mayRelease = _full && _device!.manage;
     final showToggle = !lead.recovering && (lead.paused ? mayResume : mayPause);
+    final supportsRoleEditing =
+        lead.roleChanges != null || lead.workers.any((w) => w.role != null);
+    final workerNames = {
+      for (final worker in lead.workers) worker.sessionId: worker.name,
+    };
+    final roleChanges = lead.roleChanges == null
+        ? const <WorkerRoleChange>[]
+        : lead.roleChanges!.reversed.toList();
+
     return [
       AppGroup(
         key: const ValueKey('project-agent-summary'),
@@ -296,6 +535,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                   ].join(' · '),
                   style: AppText.rowTitle.copyWith(color: colors.textPrimary),
                 ),
+                if (status.eligibility case final eligibility?) ...[
+                  const SizedBox(height: 8),
+                  _LeadStatusBadges(eligibility: eligibility),
+                ],
                 if (decided.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -348,8 +591,28 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 // worker go is as ending the Project Agent is.
                 mayStop: mayPause,
                 mayRemove: mayRelease,
+                supportsRoleEditing: supportsRoleEditing,
+                mayEditRole: mayResume,
               ),
           ],
+        ),
+      ],
+      if (roleChanges.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        AppGroup(
+          key: const ValueKey('project-agent-role-changes'),
+          header: s.projectAgentRoleChangesTitle,
+          children: [
+            for (final change in roleChanges)
+              _roleChangeRow(context, s, change, workerNames),
+          ],
+        ),
+      ],
+      if (_failure case final failure?) ...[
+        const SizedBox(height: 14),
+        ProjectAgentFailureBanner(
+          failure: failure,
+          recoveryAction: _recoveryButton(context, failure, lead: lead),
         ),
       ],
       if (showToggle || mayResume) const SizedBox(height: 16),
@@ -357,7 +620,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         OutlinedButton(
           onPressed: _busy
               ? null
-              : () => _run(lead.paused ? 'resume' : 'pause'),
+              : () => unawaited(_run(lead.paused ? 'resume' : 'pause')),
           child: Text(lead.paused ? s.projectAgentResume : s.projectAgentPause),
         ),
       if (showToggle && mayResume) const SizedBox(height: 10),
@@ -366,7 +629,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           key: const ValueKey('project-agent-edit'),
           onPressed: _busy
               ? null
-              : () => setState(() => _form = _Form.of(lead.scope)),
+              : () => setState(() {
+                  _failure = null;
+                  _form = _Form.of(lead.scope);
+                }),
           child: Text(s.projectAgentEdit),
         ),
       if (mayRelease) ...[
@@ -405,26 +671,272 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     ProjectAgentWorker worker, {
     required bool mayStop,
     required bool mayRemove,
+    required bool supportsRoleEditing,
+    required bool mayEditRole,
   }) {
+    final colors = AppColors.of(context);
+    final locale = Localizations.localeOf(context);
     final modelSummary = s.workerModelSummary(worker.settings);
     final title = worker.title;
     final lastReportAt = worker.lastReportAt;
     final meta = [
       if (title != null && title.isNotEmpty) title,
-      if (lastReportAt != null) displayTime(context, lastReportAt.toIso8601String()),
+      if (lastReportAt != null)
+        displayTime(context, lastReportAt.toIso8601String()),
     ].join(' · ');
     final metaLine = meta.isEmpty ? null : meta;
-    return SettingsRow(
-      label: worker.name,
-      value: _workerStatus(s, worker.status),
-      subtitle: modelSummary ?? metaLine,
-      detail: modelSummary != null ? metaLine : null,
-      chevron: true,
-      trailing: _workerActions(worker, mayStop: mayStop, mayRemove: mayRemove),
-      // In place of this conversation and its page: one
-      // conversation is on screen at a time and owns the stream.
-      onTap: () => context.pushReplacement(
-        '/conversation/${Uri.encodeComponent(worker.sessionId)}',
+    final roleLabel = worker.role?.label.trim();
+    final executionBadge = switch (worker.eligibility?.executionSide) {
+      'terminal' => s.projectAgentExecutionTerminal,
+      'external' => s.projectAgentExecutionExternal,
+      _ => null,
+    };
+    final unavailablePhrase =
+        worker.eligibility != null && !worker.eligibility!.availability.available
+        ? projectAgentReasonPhrase(
+            locale,
+            worker.eligibility!.availability.reason,
+          )
+        : null;
+    final hasBadges =
+        (roleLabel != null && roleLabel.isNotEmpty) ||
+        executionBadge != null ||
+        unavailablePhrase != null;
+    final trailingActions = _workerActions(
+      worker,
+      mayStop: mayStop,
+      mayRemove: mayRemove,
+    );
+    final statusTone = switch (worker.status) {
+      'running' || 'starting' => StatusTone.running,
+      'awaiting-approval' || 'waiting-input' => StatusTone.waiting,
+      _ => StatusTone.neutral,
+    };
+
+    return Column(
+      key: ValueKey('worker-row-${worker.sessionId}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: () => context.pushReplacement(
+            '/conversation/${Uri.encodeComponent(worker.sessionId)}',
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                12,
+                14,
+                supportsRoleEditing ? 6 : 12,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            StatusMark(statusTone, size: 7, spinning: false),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                worker.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.rowTitle.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              _workerStatus(s, worker.status),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.rowSubtitle.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (hasBadges) ...[
+                          const SizedBox(height: 6),
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 15,
+                            ),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                if (roleLabel != null && roleLabel.isNotEmpty)
+                                  _BadgePill(
+                                    key: ValueKey(
+                                      'worker-role-badge-${worker.sessionId}',
+                                    ),
+                                    label: roleLabel,
+                                    background: colors.running.soft,
+                                    border: colors.running.main.withValues(
+                                      alpha: 0.25,
+                                    ),
+                                    foreground: colors.running.text,
+                                  ),
+                                if (executionBadge != null)
+                                  _BadgePill(
+                                    key: ValueKey(
+                                      'worker-execution-${worker.sessionId}',
+                                    ),
+                                    label: executionBadge,
+                                    background: colors.surface2,
+                                    border: colors.separator,
+                                    foreground: colors.textSecondary,
+                                  ),
+                                if (unavailablePhrase != null)
+                                  _BadgePill(
+                                    key: ValueKey(
+                                      'worker-unavailable-${worker.sessionId}',
+                                    ),
+                                    label: unavailablePhrase,
+                                    background: colors.waiting.soft,
+                                    border: colors.waiting.main.withValues(
+                                      alpha: 0.3,
+                                    ),
+                                    foreground: colors.waiting.text,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (metaLine != null) ...[
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 15,
+                            ),
+                            child: Text(
+                              metaLine,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.meta.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (modelSummary != null) ...[
+                          const SizedBox(height: 2),
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 15,
+                            ),
+                            child: Text(
+                              modelSummary,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.meta.copyWith(
+                                color: colors.textTertiary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailingActions != null) ...[
+                    const SizedBox(width: 4),
+                    trailingActions,
+                  ],
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right,
+                    size: AppIconSize.tiny,
+                    color: colors.textTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (supportsRoleEditing)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(29, 0, 14, 10),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton(
+                key: ValueKey('worker-role-edit-${worker.sessionId}'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _busy || !mayEditRole
+                    ? null
+                    : () => setState(() {
+                        _failure = null;
+                        _editingRoleWorkerId = worker.sessionId;
+                      }),
+                child: Text(s.projectAgentRoleEdit),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _roleChangeRow(
+    BuildContext context,
+    AppLocalizations s,
+    WorkerRoleChange change,
+    Map<String, String> workerNames,
+  ) {
+    final colors = AppColors.of(context);
+    final rawActor = change.updatedBy == 'project-agent'
+        ? s.projectAgentRoleActorProjectAgent
+        : s.projectAgentRoleActorUser;
+    final locale = Localizations.localeOf(context);
+    final actor =
+        locale.languageCode == 'zh' &&
+            RegExp(r'[A-Za-z0-9]$').hasMatch(rawActor)
+        ? '$rawActor '
+        : rawActor;
+    final workerName =
+        workerNames[change.workerSessionId] ?? change.workerSessionId;
+    final summary = change.roleLabel != null
+        ? s.projectAgentRoleChangedSet(actor, workerName, change.roleLabel!)
+        : s.projectAgentRoleChangedCleared(actor, workerName);
+    final time = displayTime(
+      context,
+      change.updatedAt?.toIso8601String() ?? change.updatedAtRaw,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Expanded(
+            child: Text(
+              summary,
+              style: AppText.rowSubtitle.copyWith(color: colors.textPrimary),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            time,
+            style: AppText.meta.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: colors.textSecondary,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -436,8 +948,15 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     required bool mayStop,
     required bool mayRemove,
   }) {
-    final stop = mayStop && worker.stopEnabled;
-    if (!stop && !mayRemove) return null;
+    final stopAction = worker.eligibility?.hasAction('stop') == true
+        ? worker.eligibility!.actions['stop']
+        : null;
+    final showStop =
+        mayStop &&
+        (worker.stopEnabledFlag == true ||
+            (worker.stopEnabledFlag == null && stopAction != null));
+    final stopAllowed = stopAction == null || stopAction == true;
+    if (!showStop && !mayRemove) return null;
     final s = context.strings;
     return Builder(
       builder: (anchor) => IconButton(
@@ -453,12 +972,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                   semanticLabel: worker.name,
                   sections: [
                     [
-                      if (stop)
+                      if (showStop)
                         PopoverMenuItem(
                           id: 'worker-stop',
                           value: 'stop',
                           label: s.projectAgentStopWorker,
                           icon: Icons.stop_circle_outlined,
+                          enabled: stopAllowed,
                         ),
                       if (mayRemove)
                         PopoverMenuItem(
@@ -497,6 +1017,98 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     'unavailable' => s.projectAgentWorkerUnavailable,
     _ => '—',
   };
+}
+
+class _LeadStatusBadges extends StatelessWidget {
+  const _LeadStatusBadges({required this.eligibility});
+
+  final ProjectAgentLeadEligibility eligibility;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final locale = Localizations.localeOf(context);
+    final availabilityPhrase = !eligibility.availability.available
+        ? projectAgentReasonPhrase(locale, eligibility.availability.reason)
+        : null;
+    final (toolsLabel, toolsBg, toolsBorder, toolsFg) =
+        switch (eligibility.toolsReady) {
+          true => (
+            s.projectAgentToolsReady,
+            colors.completed.soft,
+            colors.completed.main.withValues(alpha: 0.3),
+            colors.completed.text,
+          ),
+          false => (
+            s.projectAgentToolsNotReady,
+            colors.waiting.soft,
+            colors.waiting.main.withValues(alpha: 0.3),
+            colors.waiting.text,
+          ),
+          null => (
+            s.projectAgentToolsUnknown,
+            colors.verify.soft,
+            colors.verify.main.withValues(alpha: 0.3),
+            colors.verify.text,
+          ),
+        };
+    return Wrap(
+      key: const ValueKey('project-agent-lead-badges'),
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (availabilityPhrase != null)
+          _BadgePill(
+            key: const ValueKey('project-agent-lead-availability'),
+            label: availabilityPhrase,
+            background: colors.waiting.soft,
+            border: colors.waiting.main.withValues(alpha: 0.3),
+            foreground: colors.waiting.text,
+          ),
+        _BadgePill(
+          key: const ValueKey('project-agent-lead-tools-ready'),
+          label: toolsLabel,
+          background: toolsBg,
+          border: toolsBorder,
+          foreground: toolsFg,
+        ),
+      ],
+    );
+  }
+}
+
+class _BadgePill extends StatelessWidget {
+  const _BadgePill({
+    super.key,
+    required this.label,
+    required this.background,
+    required this.border,
+    required this.foreground,
+  });
+
+  final String label;
+  final Color background;
+  final Color border;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+      border: Border.all(color: border),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppText.tag.copyWith(color: foreground),
+      ),
+    ),
+  );
 }
 
 /// The setup form: what a new Project Agent may decide, automatic turn limit,

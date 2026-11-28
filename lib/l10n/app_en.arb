@@ -2249,5 +2249,54 @@
   "questionNoteTooLong": "Each note must fit within 8192 UTF-8 bytes. Shorten your note.",
   "@questionNoteTooLong": {
     "description": "Shown when a question preview note exceeds the 8192 UTF-8 byte host limit."
-  }
+  },
+  "projectAgentToolsReady": "Tools ready",
+  "projectAgentToolsNotReady": "Tools not ready",
+  "projectAgentToolsUnknown": "Tools unconfirmed",
+  "projectAgentExecutionTerminal": "Terminal",
+  "projectAgentExecutionExternal": "External",
+  "projectAgentRoleEdit": "Role",
+  "projectAgentRoleEditTitle": "{workerName} · Role",
+  "@projectAgentRoleEditTitle": {
+    "placeholders": {
+      "workerName": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAgentRolePresetsLabel": "Presets",
+  "projectAgentRoleLabelField": "Label",
+  "projectAgentRoleLabelPlaceholder": "e.g. Frontend Engineer",
+  "projectAgentRoleDescriptionField": "Description",
+  "projectAgentRoleDescriptionPlaceholder": "Describe this Worker's responsibilities and boundaries",
+  "projectAgentRoleClear": "Clear role",
+  "projectAgentRoleChangesTitle": "Role activity",
+  "projectAgentRoleActorUser": "You",
+  "projectAgentRoleActorProjectAgent": "Project Agent",
+  "projectAgentRoleChangedSet": "{actor} set {worker}'s role to “{label}”",
+  "@projectAgentRoleChangedSet": {
+    "placeholders": {
+      "actor": {
+        "type": "String"
+      },
+      "worker": {
+        "type": "String"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAgentRoleChangedCleared": "{actor} cleared {worker}'s role",
+  "@projectAgentRoleChangedCleared": {
+    "placeholders": {
+      "actor": {
+        "type": "String"
+      },
+      "worker": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAgentRefresh": "Refresh"
 }

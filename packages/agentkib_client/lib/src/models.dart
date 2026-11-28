@@ -498,6 +498,92 @@ class WorkerModelSettings extends WireModel {
   String? get reason => optionalString('reason');
 }
 
+/// Availability of a Project Agent lead or Worker reported by the host.
+class ProjectAgentRoleAvailability extends WireModel {
+  ProjectAgentRoleAvailability.fromJson(super.value);
+  bool get available => flag('available');
+  String? get reason => optionalString('reason');
+}
+
+/// Lead eligibility reported on `GET /managed/project-agent`.
+class ProjectAgentLeadEligibility extends WireModel {
+  ProjectAgentLeadEligibility.fromJson(super.value);
+
+  /// `agentkib`, `terminal`, `external`, or null.
+  String? get executionSide => optionalString('executionSide');
+
+  ProjectAgentRoleAvailability get availability =>
+      object('availability', ProjectAgentRoleAvailability.fromJson) ??
+      ProjectAgentRoleAvailability.fromJson(const {});
+
+  /// Current runner's tool registration. `null` means unconfirmed — never ready.
+  bool? get toolsReady =>
+      json['toolsReady'] is bool ? json['toolsReady'] as bool : null;
+}
+
+/// Worker eligibility reported per Worker on `GET /managed/project-agent`.
+class ProjectAgentWorkerEligibility extends WireModel {
+  ProjectAgentWorkerEligibility.fromJson(super.value);
+
+  /// `agentkib`, `terminal`, `external`, or null.
+  String? get executionSide => optionalString('executionSide');
+
+  /// Declared Worker actions (`send`, `queue`, `steer`, `stop`, `restart`) and
+  /// whether each can currently run (`true`, `false`, or `null` = unconfirmed).
+  Map<String, bool?> get actions {
+    final raw = json['actions'];
+    if (raw is! Map) return const {};
+    return Map<String, bool?>.unmodifiable({
+      for (final entry in raw.entries)
+        if (entry.key is String)
+          entry.key as String: entry.value is bool ? entry.value as bool : null,
+    });
+  }
+
+  bool hasAction(String name) {
+    final raw = json['actions'];
+    return raw is Map && raw.containsKey(name);
+  }
+
+  ProjectAgentRoleAvailability get availability =>
+      object('availability', ProjectAgentRoleAvailability.fromJson) ??
+      ProjectAgentRoleAvailability.fromJson(const {});
+}
+
+/// A Worker's persisted role label and responsibility description.
+class WorkerRole extends WireModel {
+  WorkerRole.fromJson(super.value);
+  String get label => string('label');
+  String get description => string('description');
+
+  /// `user` or `project-agent`.
+  String get updatedBy => string('updatedBy');
+  DateTime? get updatedAt => dateValue(json['updatedAt']);
+  String get updatedAtRaw => string('updatedAt');
+}
+
+/// Payload for setting a Worker's role via `POST /managed/project-agent`.
+class WorkerRoleInput {
+  const WorkerRoleInput({required this.label, required this.description});
+  final String label;
+  final String description;
+  JsonMap toJson() => {'label': label, 'description': description};
+}
+
+/// One recorded Worker role edit (oldest first in [ProjectAgent.roleChanges]).
+class WorkerRoleChange extends WireModel {
+  WorkerRoleChange.fromJson(super.value);
+  String get workerSessionId => string('workerSessionId');
+
+  /// Saved label, or null when the role was cleared.
+  String? get roleLabel => optionalString('roleLabel');
+
+  /// `user` or `project-agent`.
+  String get updatedBy => string('updatedBy');
+  DateTime? get updatedAt => dateValue(json['updatedAt']);
+  String get updatedAtRaw => string('updatedAt');
+}
+
 class ProjectAgentWorker extends WireModel {
   ProjectAgentWorker.fromJson(super.value);
   String get name => string('name');
@@ -506,9 +592,27 @@ class ProjectAgentWorker extends WireModel {
 
   /// Whether a turn runs that this phone can stop from the Project Agent
   /// page. Computers before it do not say: it is then not offered.
-  bool get stopEnabled => flag('stopEnabled');
+  bool get stopEnabled {
+    final stopAction = eligibility?.hasAction('stop') == true
+        ? eligibility!.actions['stop']
+        : null;
+    if (stopAction != null) return stopAction;
+    return flag('stopEnabled');
+  }
+
+  /// Distinguishes an absent `stopEnabled` field (`null`) from explicit `false`.
+  bool? get stopEnabledFlag =>
+      json['stopEnabled'] is bool ? json['stopEnabled'] as bool : null;
+
   String? get title => optionalString('title');
   DateTime? get lastReportAt => dateValue(json['lastReportAt']);
+
+  /// The Worker's configured role, when set.
+  WorkerRole? get role => object('role', WorkerRole.fromJson);
+
+  /// Host-reported execution side, action availability, and blocking reason.
+  ProjectAgentWorkerEligibility? get eligibility =>
+      object('eligibility', ProjectAgentWorkerEligibility.fromJson);
 
   /// The host's current Worker model settings, when available.
   WorkerModelSettings? get settings =>
@@ -525,6 +629,13 @@ class ProjectAgent extends WireModel {
       object('scope', ProjectAgentScope.fromJson) ??
       ProjectAgentScope.fromJson(const {});
   int get pendingReports => optionalInt('pendingReports') ?? 0;
+
+  /// Worker role edits, oldest first. `null` on hosts without role editing.
+  List<WorkerRoleChange>? get roleChanges =>
+      json.containsKey('roleChanges') && json['roleChanges'] != null
+      ? list('roleChanges', (v) => WorkerRoleChange.fromJson(jsonObject(v)))
+      : null;
+
   List<ProjectAgentWorker> get workers =>
       list('workers', (v) => ProjectAgentWorker.fromJson(jsonObject(v)));
 }
@@ -536,6 +647,14 @@ class ProjectAgentStatus extends WireModel {
   ProjectAgentStatus.fromJson(super.value);
   ProjectAgent? get lead => object('lead', ProjectAgent.fromJson);
   bool get capable => json['capable'] != false;
+
+  /// Structured lead eligibility (`executionSide`, `availability`, `toolsReady`).
+  ProjectAgentLeadEligibility? get eligibility =>
+      object('eligibility', ProjectAgentLeadEligibility.fromJson);
+
+  /// Prefers [eligibility.availability.available], falling back to [capable] on
+  /// older hosts.
+  bool get leadAvailable => eligibility?.availability.available ?? capable;
 }
 
 /// The catalog's view of a conversation's execution: its status, such as
@@ -648,6 +767,7 @@ class WorkerReportPart extends WireModel {
   String get workerSessionId => string('workerSessionId');
   String get workerName => string('workerName');
   String get agent => string('agent');
+  String? get workerRoleLabel => optionalString('workerRoleLabel');
   DateTime? get occurredAt => dateValue(json['occurredAt']);
   String get occurredAtRaw => string('occurredAt');
   bool get requiresUser => flag('requiresUser');

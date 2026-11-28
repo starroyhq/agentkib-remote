@@ -36,6 +36,7 @@
       "status": "approved",
       "protocolVersion": 2,
       "readStateVersion": 1,
+      "readStateMarkVersion": 1,
       "pendingInteractions": {
         "version": 1
       },
@@ -72,14 +73,60 @@
       "experimentalEnabled": true
     }
   },
+  "readStateUpdates": {
+    "acknowledge": {
+      "sessionId": "example-session",
+      "expectedVersion": "example-version",
+      "seenResultId": "example-result"
+    },
+    "markRead": {
+      "sessionId": "example-session",
+      "expectedVersion": "example-version",
+      "seenResultId": "example-result",
+      "mark": "read"
+    },
+    "markUnread": {
+      "sessionId": "example-session",
+      "expectedVersion": "example-empty-version",
+      "seenResultId": null,
+      "mark": "unread"
+    }
+  },
   "errorRetryExamples": {
     "controlPreflightRejected": "unclassified",
     "platformUnsupported": "never",
     "claudeTerminalExitRefused": "after-refresh",
     "claudeTerminalForegroundUnconfirmed": "after-refresh",
+    "claudeTerminalHandoverModelUnconfirmed": "after-refresh",
+    "claudeTerminalHandoverPermissionUnconfirmed": "after-user-action",
+    "claudeOwnerBusy": "after-user-action",
+    "codexOwnerBusy": "after-user-action",
     "sessionCompacting": "after-backoff",
+    "catalogReadTimeout": "after-backoff",
+    "historyReadTimeout": "after-backoff",
+    "historyRequestCancelled": "never",
+    "runtimeReadTimeout": "after-backoff",
+    "runtimeUnavailable": "after-backoff",
     "claudeTerminalHandoverWorkspaceUnavailable": "after-user-action",
-    "claudeTerminalReportUnconfirmed": "reconcile-only"
+    "claudeTerminalReportUnconfirmed": "reconcile-only",
+    "controlOutcomeUnconfirmed": "reconcile-only",
+    "outcomeUnknown": "reconcile-only",
+    "interactionNoLongerPending": "after-refresh",
+    "interactionNotActionable": "after-user-action",
+    "interactionStateChanged": "after-refresh",
+    "invalidAnswers": "after-user-action",
+    "queueItemUnavailableDetail": "after-refresh",
+    "queueLimit": "after-backoff",
+    "staleQueueOrder": "after-refresh",
+    "stopUnavailable": "after-user-action",
+    "turnChanged": "after-refresh",
+    "turnEnded": "never",
+    "invalidAttachmentType": "after-user-action",
+    "attachmentInUse": "after-backoff",
+    "attachmentRequestSettled": "reconcile-only",
+    "imageChanged": "after-refresh",
+    "artifactPathDenied": "never",
+    "artifactTicketLimit": "after-backoff"
   },
   "errors": {
     "accessChanged": {
@@ -140,6 +187,25 @@
     "antigravitySummaryRecord": {},
     "antigravitySummarySource": {},
     "antigravityTrajectoryRecord": {},
+    "antigravityAcpDisabled": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "antigravity-acp-disabled"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "antigravity-acp-disabled"
+          }
+        }
+      }
+    },
     "antigravityCliUnavailable": {
       "http": {
         "status": 409,
@@ -1324,6 +1390,25 @@
         }
       }
     },
+    "delegationPaused": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "delegation-paused"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "delegation-paused"
+          }
+        }
+      }
+    },
     "deviceLimit": {
       "http": {
         "status": 429,
@@ -1333,6 +1418,25 @@
       }
     },
     "deadlineExceeded": {},
+    "devinAuthProbeFailed": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "devin-auth-probe-failed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "devin-auth-probe-failed"
+          }
+        }
+      }
+    },
     "devinCliUnavailable": {
       "http": {
         "status": 409,
@@ -1689,6 +1793,44 @@
         }
       }
     },
+    "dshSessionAmbiguous": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "dsh-session-ambiguous"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "dsh-session-ambiguous"
+          }
+        }
+      }
+    },
+    "dshSessionControllerUnavailable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "dsh-session-controller-unavailable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "dsh-session-controller-unavailable"
+          }
+        }
+      }
+    },
     "dshSessionInUse": {
       "http": {
         "status": 409,
@@ -1902,6 +2044,15 @@
           "data": {
             "detail": "history-references-too-large"
           }
+        }
+      }
+    },
+    "historyReadTimeout": {
+      "http": {
+        "status": 408,
+        "body": {
+          "error": "history_request_cancelled",
+          "reason": "history_read_timeout"
         }
       }
     },
@@ -2177,6 +2328,16 @@
       }
     },
     "interactionDecisionUnavailable": {
+      "additionalHttp": {
+        "approvalPreflight": {
+          "status": 409,
+          "body": {
+            "error": "approval_unavailable",
+            "reason": "interaction_decision_unavailable",
+            "controlOutcome": "not-dispatched"
+          }
+        }
+      },
       "http": {
         "status": 409,
         "body": {
@@ -2189,6 +2350,69 @@
         "status": 409,
         "body": {
           "error": "interaction_expired"
+        }
+      }
+    },
+    "interactionNoLongerPending": {
+      "additionalHttp": {
+        "approvalPreflight": {
+          "status": 409,
+          "body": {
+            "error": "approval_unavailable",
+            "reason": "interaction-no-longer-pending",
+            "controlOutcome": "not-dispatched"
+          }
+        },
+        "questionPreflight": {
+          "status": 409,
+          "body": {
+            "error": "question_unavailable",
+            "reason": "interaction-no-longer-pending",
+            "controlOutcome": "not-dispatched"
+          }
+        }
+      },
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "interaction_expired",
+          "reason": "interaction-no-longer-pending"
+        }
+      }
+    },
+    "interactionNotActionable": {
+      "additionalHttp": {
+        "approvalPreflight": {
+          "status": 409,
+          "body": {
+            "error": "approval_unavailable",
+            "reason": "interaction-not-actionable",
+            "controlOutcome": "not-dispatched"
+          }
+        },
+        "questionPreflight": {
+          "status": 409,
+          "body": {
+            "error": "question_unavailable",
+            "reason": "interaction-not-actionable",
+            "controlOutcome": "not-dispatched"
+          }
+        }
+      },
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "interaction_expired",
+          "reason": "interaction-not-actionable"
+        }
+      }
+    },
+    "interactionStateChanged": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "interaction_expired",
+          "reason": "interaction-state-changed"
         }
       }
     },
@@ -2506,6 +2730,25 @@
         }
       }
     },
+    "invalidLeadRequest": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "invalid-lead-request"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "invalid-lead-request"
+          }
+        }
+      }
+    },
     "invalidLeadTurnLimit": {
       "http": {
         "status": 409,
@@ -2772,6 +3015,25 @@
         }
       }
     },
+    "leadClaudeTerminalDisconnected": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "lead-claude-terminal-disconnected"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "lead-claude-terminal-disconnected"
+          }
+        }
+      }
+    },
     "leadExists": {
       "http": {
         "status": 409,
@@ -2791,6 +3053,25 @@
         }
       }
     },
+    "leadNotControllable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "lead-not-controllable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "lead-not-controllable"
+          }
+        }
+      }
+    },
     "leadRequiresManagedClaude": {
       "http": {
         "status": 409,
@@ -2806,6 +3087,25 @@
           "message": "AgentKib command failed",
           "data": {
             "detail": "lead-requires-managed-claude"
+          }
+        }
+      }
+    },
+    "leadToolsUnavailable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "lead-tools-unavailable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "lead-tools-unavailable"
           }
         }
       }
@@ -3188,6 +3488,25 @@
       }
     },
     "operationUnavailable": {},
+    "orchestrationUnavailable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "orchestration-unavailable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "orchestration-unavailable"
+          }
+        }
+      }
+    },
     "outcomeGracePeriod": {
       "http": {
         "status": 409,
@@ -3377,6 +3696,93 @@
         }
       }
     },
+    "queueItemUnavailableDetail": {
+      "additionalHttp": {
+        "receiptReplay": {
+          "status": 409,
+          "body": {
+            "error": "control_preflight_rejected",
+            "reason": "queue-item-unavailable",
+            "controlOutcome": "not-dispatched"
+          }
+        }
+      },
+      "http": {
+        "status": 500,
+        "body": {
+          "error": "request_failed",
+          "reason": "queue-item-unavailable"
+        }
+      },
+      "httpStatusOverrides": {
+        "receiptReplay": 409
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "queue-item-unavailable"
+        }
+      }
+    },
+    "queueLimit": {
+      "additionalHttp": {
+        "receiptReplay": {
+          "status": 409,
+          "body": {
+            "error": "control_preflight_rejected",
+            "reason": "queue-limit",
+            "controlOutcome": "not-dispatched"
+          }
+        }
+      },
+      "http": {
+        "status": 500,
+        "body": {
+          "error": "request_failed",
+          "reason": "queue-limit"
+        }
+      },
+      "httpStatusOverrides": {
+        "receiptReplay": 409
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "queue-limit"
+        }
+      }
+    },
+    "staleQueueOrder": {
+      "additionalHttp": {
+        "receiptReplay": {
+          "status": 409,
+          "body": {
+            "error": "control_preflight_rejected",
+            "reason": "stale-queue-order",
+            "controlOutcome": "not-dispatched"
+          }
+        }
+      },
+      "http": {
+        "status": 500,
+        "body": {
+          "error": "request_failed",
+          "reason": "stale-queue-order"
+        }
+      },
+      "httpStatusOverrides": {
+        "receiptReplay": 409
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "stale-queue-order"
+        }
+      }
+    },
     "queueRequiresRunningTurn": {
       "http": {
         "status": 409,
@@ -3560,6 +3966,23 @@
         "error": {
           "code": -32000,
           "message": "AgentKib command failed"
+        }
+      }
+    },
+    "runtimeReadTimeout": {
+      "http": {
+        "status": 504,
+        "body": {
+          "error": "outcome_unknown",
+          "reason": "runtime_read_timeout"
+        }
+      }
+    },
+    "runtimeUnavailable": {
+      "http": {
+        "status": 500,
+        "body": {
+          "error": "runtime_unavailable"
         }
       }
     },
@@ -3754,6 +4177,25 @@
         "error": "session-index-stale"
       }
     },
+    "sessionIsAProjectAgent": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "session-is-a-project-agent"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "session-is-a-project-agent"
+          }
+        }
+      }
+    },
     "sessionIsAWorker": {
       "http": {
         "status": 409,
@@ -3852,6 +4294,25 @@
         "status": 403,
         "body": {
           "error": "session_workspace_mismatch"
+        }
+      }
+    },
+    "sessionWorkspaceUnavailable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "session-workspace-unavailable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "session-workspace-unavailable"
+          }
         }
       }
     },
@@ -4027,6 +4488,33 @@
         "status": 401,
         "body": {
           "error": "unpaired"
+        }
+      }
+    },
+    "stopUnavailable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "turn_unavailable",
+          "reason": "stop-unavailable"
+        }
+      }
+    },
+    "turnChanged": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "turn_unavailable",
+          "reason": "turn-changed"
+        }
+      }
+    },
+    "turnEnded": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "turn_unavailable",
+          "reason": "turn-ended"
         }
       }
     },
@@ -4242,6 +4730,101 @@
         "error": "web_state_save_failed"
       }
     },
+    "workerAgentUnsupported": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-agent-unsupported"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-agent-unsupported"
+          }
+        }
+      }
+    },
+    "workerAssignmentChanged": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-assignment-changed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-assignment-changed"
+          }
+        }
+      }
+    },
+    "workerLimitReached": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-limit-reached"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-limit-reached"
+          }
+        }
+      }
+    },
+    "workerNotAssigned": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-not-assigned"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-not-assigned"
+          }
+        }
+      }
+    },
+    "workerNotControllable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-not-controllable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-not-controllable"
+          }
+        }
+      }
+    },
     "workerNotRunning": {
       "http": {
         "status": 409,
@@ -4254,6 +4837,63 @@
         "id": "example",
         "result": {
           "reason": "worker-not-running"
+        }
+      }
+    },
+    "workerOutsideProject": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-outside-project"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-outside-project"
+          }
+        }
+      }
+    },
+    "workerProbeFailed": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-probe-failed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-probe-failed"
+          }
+        }
+      }
+    },
+    "workerTerminalDisconnected": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-terminal-disconnected"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "worker-terminal-disconnected"
+          }
         }
       }
     },
