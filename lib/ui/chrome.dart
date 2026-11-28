@@ -14,6 +14,11 @@ class AppLargeTitle extends StatelessWidget {
   const AppLargeTitle(
     this.title, {
     super.key,
+    this.subtitle,
+    this.subtitleMeta,
+    this.subtitleMetaKey,
+    this.subtitleKey,
+    this.onSubtitleTap,
     this.actions = const [],
     this.showSidebar = true,
     this.padding = const EdgeInsets.fromLTRB(
@@ -24,6 +29,11 @@ class AppLargeTitle extends StatelessWidget {
     ),
   });
   final String title;
+  final String? subtitle;
+  final String? subtitleMeta;
+  final Key? subtitleMetaKey;
+  final Key? subtitleKey;
+  final VoidCallback? onSubtitleTap;
   final List<LiquidGlassAction> actions;
   final bool showSidebar;
   final EdgeInsetsGeometry padding;
@@ -33,35 +43,107 @@ class AppLargeTitle extends StatelessWidget {
     final sidebar = showSidebar ? _sidebarHeaderAction(context) : null;
     final rail = DuoRailScope.maybeOf(context);
     final mergeIntoRail = showSidebar && rail != null && rail.active;
-    final header = Padding(
-      padding: padding,
-      child: ConstrainedBox(
-        // The glass capsule is 48 high; reserve the same height without actions
-        // so the title does not jump between tabs.
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Row(
-          children: [
-            if (sidebar != null) ...[
-              LiquidGlassButtonGroup(actions: [sidebar]),
-              const SizedBox(width: 8),
-            ],
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.headlineMedium?.merge(AppText.largeTitle),
-                ),
+    final theme = Theme.of(context);
+    final sub = subtitle;
+    final meta = subtitleMeta;
+    final hasSub = sub != null && sub.isNotEmpty;
+    final hasMeta = meta != null && meta.isNotEmpty;
+    Widget? subtitleWidget;
+    if (hasSub || hasMeta) {
+      final metaStyle = AppText.meta.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      );
+      final combinedLabel = [if (hasSub) sub, if (hasMeta) meta].join(' · ');
+      final row = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (hasSub)
+            Flexible(
+              child: Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: metaStyle,
               ),
             ),
-            if (!mergeIntoRail && actions.isNotEmpty)
-              LiquidGlassButtonGroup(actions: actions),
+          if (hasSub && hasMeta) Text(' · ', style: metaStyle),
+          if (hasMeta)
+            Flexible(
+              child: Text(
+                meta,
+                key: subtitleMetaKey,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: metaStyle,
+              ),
+            ),
+          if (onSubtitleTap != null) ...[
+            const SizedBox(width: 2),
+            Icon(
+              Icons.keyboard_arrow_down,
+              size: 16,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ],
-        ),
+        ],
+      );
+      subtitleWidget = onSubtitleTap == null
+          ? Padding(
+              key: subtitleKey,
+              padding: const EdgeInsets.only(top: 2),
+              child: row,
+            )
+          : Semantics(
+              button: true,
+              label: combinedLabel,
+              child: InkWell(
+                key: subtitleKey,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                onTap: onSubtitleTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: row,
+                ),
+              ),
+            );
+    }
+    final header = Padding(
+      padding: padding,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            // The glass capsule is 48 high; reserve the same height without actions
+            // so the title does not jump between tabs.
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Row(
+              children: [
+                if (sidebar != null) ...[
+                  LiquidGlassButtonGroup(actions: [sidebar]),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      key: const ValueKey('large-title-heading'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineMedium?.merge(
+                        AppText.largeTitle,
+                      ),
+                    ),
+                  ),
+                ),
+                if (!mergeIntoRail && actions.isNotEmpty)
+                  LiquidGlassButtonGroup(actions: actions),
+              ],
+            ),
+          ),
+          ?subtitleWidget,
+        ],
       ),
     );
     if (!mergeIntoRail) return header;
@@ -161,13 +243,14 @@ class AppPageHeader extends StatelessWidget {
     final textAlign = mergeIntoRail ? TextAlign.start : TextAlign.center;
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Flexible(
           child: Semantics(
             header: true,
             child: Text(
               title,
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: textAlign,
               style: theme.textTheme.titleMedium?.copyWith(

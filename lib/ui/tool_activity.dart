@@ -1,5 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../conversations/tool_details.dart';
 import '../core/strings.dart';
@@ -112,14 +113,9 @@ class ToolActivityGroup extends StatelessWidget {
                       child: Row(
                         children: [
                           running
-                              ? const SizedBox.square(
-                                  dimension: AppIconSize.small,
-                                  child: Padding(
-                                    padding: EdgeInsets.all(2),
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
+                              ? LiquidGlassActivityIndicator(
+                                  size: AppIconSize.small,
+                                  color: colors.textSecondary,
                                 )
                               : Icon(
                                   Icons.terminal,

@@ -184,11 +184,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     final profile = account.profile;
     final content = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         AppSpace.gutter,
         0,
         AppSpace.gutter,
-        120,
+        math.max(140.0, MediaQuery.paddingOf(context).bottom + 104.0),
       ),
       children: [
         AppLargeTitle(
@@ -196,7 +196,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           padding: const EdgeInsets.only(top: 12, bottom: 8),
         ),
         if (account.busy || account.restoring)
-          const LinearProgressIndicator(minHeight: 2),
+          const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
         if (account.error != null && !account.needsReauthentication)
           ErrorNotice(
             account.error!,
@@ -441,7 +441,6 @@ class SettingsScreen extends ConsumerWidget {
               SettingsRow.toggle(
                 icon: Icons.blur_off,
                 label: s.opaque,
-                subtitle: s.opaqueHint,
                 selected: preferences.reduceTransparency,
                 onChanged: (value) => preferences.update(opaque: value),
               ),
@@ -527,23 +526,11 @@ class _ProfileHeader extends StatelessWidget {
               ExcludeSemantics(child: avatar),
               const SizedBox(width: 14),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      account.restoring ? s.accountRestoring : s.notSignedIn,
-                      style: AppText.sectionTitle.copyWith(
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      s.loginHint,
-                      style: AppText.rowSubtitle.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  account.restoring ? s.accountRestoring : s.notSignedIn,
+                  style: AppText.sectionTitle.copyWith(
+                    color: colors.textPrimary,
+                  ),
                 ),
               ),
             ],
@@ -771,9 +758,6 @@ class _ComputersSection extends StatelessWidget {
                       ? s.online
                       : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
-                  hint: !device.revoked && !device.online
-                      ? s.offlineComputerHint
-                      : null,
                   trailing: device.revoked || onRevoke == null
                       ? null
                       : Builder(
@@ -979,7 +963,7 @@ class SecurityScreen extends ConsumerWidget {
         !identity.valid) {
       return;
     }
-    await perform(context, () => action(account), showSuccess: true);
+    await perform(context, () => action(account));
   }
 
   Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
@@ -1122,7 +1106,8 @@ class SecurityScreen extends ConsumerWidget {
             40,
           ),
           children: [
-            if (account.busy) const LinearProgressIndicator(minHeight: 2),
+            if (account.busy)
+              const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
             if (account.uncertain)
               ErrorNotice(
                 'outcome_unconfirmed',
@@ -1590,7 +1575,6 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
   ) {
     final s = context.strings, colors = AppColors.of(context);
     return AppGroup(
-      footer: s.sessionsFooter,
       separatorIndent: LoginSessionRow.textInset,
       children: [
         for (final item in items)

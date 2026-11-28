@@ -50,6 +50,7 @@ import 'interaction_screen.dart';
 import 'message_images.dart';
 import 'photo_picking.dart';
 import 'policy_labels.dart';
+import 'queue_dock.dart';
 import 'sent_attachments.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
@@ -1533,6 +1534,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                           .ignore()
                                     : null,
                               ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: _floatingControlGutter,
+                              ),
+                              child: QueueDock(controls: controls),
+                            ),
                             AnimatedPadding(
                               duration: reduceMotionOf(context)
                                   ? Duration.zero

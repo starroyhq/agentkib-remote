@@ -242,10 +242,9 @@ class MediaControls extends StatelessWidget {
       padding: const EdgeInsetsDirectional.fromSTEB(6, 6, 6, 6),
       child: Row(
         children: [
-          LiquidGlassButton.icon(
+          _MediaCircleButton(
             key: const ValueKey('media-play'),
             icon: playing ? Icons.pause : Icons.play_arrow,
-            sfSymbol: playing ? 'pause.fill' : 'play.fill',
             semanticLabel: playing ? pauseLabel : playLabel,
             prominent: true,
             onPressed: onPlay,
@@ -264,14 +263,60 @@ class MediaControls extends StatelessWidget {
           ),
           ExcludeSemantics(child: Text(clock(duration), style: time)),
           const SizedBox(width: 10),
-          LiquidGlassButton.icon(
+          _MediaCircleButton(
             key: const ValueKey('media-mute'),
             icon: muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-            sfSymbol: muted ? 'speaker.slash' : 'speaker.wave.2',
             semanticLabel: muted ? unmuteLabel : muteLabel,
+            prominent: false,
             onPressed: onMute,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Flat inline circular control inside [MediaControls]'s single glass capsule,
+/// avoiding nested glass-on-glass layers.
+class _MediaCircleButton extends StatelessWidget {
+  const _MediaCircleButton({
+    super.key,
+    required this.icon,
+    required this.semanticLabel,
+    required this.prominent,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String semanticLabel;
+  final bool prominent;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: semanticLabel,
+        child: Material(
+          color: prominent ? colors.prominent : colors.surface2,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: SizedBox.square(
+              dimension: 40,
+              child: Icon(
+                icon,
+                size: 20,
+                color: prominent ? colors.onProminent : colors.textPrimary,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

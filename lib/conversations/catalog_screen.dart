@@ -1,20 +1,22 @@
+import 'dart:math' as math;
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../core/providers.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
-import '../hosts/connection_route_label.dart';
 import '../inbox/inbox_controller.dart';
 import '../ui/adaptive_layout.dart';
-import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/fold_transition.dart';
+import '../ui/popover_menu.dart';
 import '../ui/session_row.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
@@ -47,6 +49,25 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   String agent = '', archive = 'active';
   bool creating = false;
+  int _rowErrorGeneration = -1;
+  final Map<String, ({String message, VoidCallback? onRetry})> _rowErrors = {};
+
+  void _setRowError(
+    String sessionId,
+    int generation,
+    String? message, {
+    VoidCallback? onRetry,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      _rowErrorGeneration = generation;
+      if (message == null) {
+        _rowErrors.remove(sessionId);
+      } else {
+        _rowErrors[sessionId] = (message: message, onRetry: onRetry);
+      }
+    });
+  }
 
   bool _canUseComputer(HostRepository host) =>
       host.client != null &&
@@ -100,12 +121,86 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 
-  Widget _header(HostRepository host, {LiquidGlassAction? foldAll}) {
+  Future<void> _switchComputer(HostRepository host) async {
+    final choice = await showComputerSwitcher(
+      context,
+      host: host,
+      account: ref.read(accountProvider),
+    );
+    if (choice != null && mounted) handleComputerChoice(choice);
+  }
+
+  Future<void> _pickAgent(List<String> agents) async {
     final s = context.strings;
+    final chosen = await showPopoverMenu<String>(
+      context,
+      anchorContext: context,
+      semanticLabel: s.filterConversations,
+      sections: [
+        [
+          for (final name in ['', ...agents])
+            PopoverMenuItem<String>(
+              value: name,
+              label: name.isEmpty ? s.allAgents : agentName(name),
+              selected: agent == name,
+            ),
+        ],
+      ],
+    );
+    if (chosen != null && mounted) setState(() => agent = chosen);
+  }
+
+  Widget _header(
+    HostRepository host, {
+    required bool live,
+    List<String> agents = const [],
+    LiquidGlassAction? foldAll,
+  }) {
+    final s = context.strings;
+    final current = host.current;
+    final hasComputers = current != null || host.saved.isNotEmpty;
+    final computerLabel = current != null
+        ? context.computerName(current)
+        : (hasComputers ? s.noComputer : null);
+    final showCached =
+        (host.catalogIsStale || host.catalogIsCached) &&
+        host.catalogFetchedAt != null;
+    final String? statusWord = showCached
+        ? s.cachedCatalogUpdated(
+            displayTime(context, host.catalogFetchedAt!.toIso8601String()),
+          )
+        : live &&
+              host.access?.approved == true &&
+              host.client?.connection.isLan == false
+        ? switch (host.displayedRouteState) {
+            ConnectionRouteState.lan => s.routeLan,
+            ConnectionRouteState.public => s.routePublic,
+            ConnectionRouteState.recovering => s.routeRecovering,
+          }
+        : null;
+    final agentFilter = agents.isEmpty
+        ? null
+        : LiquidGlassAction(
+            id: 'catalog-agent',
+            icon: agent.isEmpty ? Icons.filter_list : Icons.filter_alt,
+            sfSymbol: agent.isEmpty
+                ? 'line.3.horizontal.decrease'
+                : 'line.3.horizontal.decrease.circle.fill',
+            label: agent.isEmpty ? s.allAgents : agentName(agent),
+            onPressed: () => _pickAgent(agents),
+          );
     return AppLargeTitle(
       archive == 'archived' ? s.archived : s.sessions,
+      subtitle: computerLabel,
+      subtitleMeta: statusWord,
+      subtitleMetaKey: showCached ? const ValueKey('catalog-cached') : null,
+      subtitleKey: hasComputers
+          ? const ValueKey('catalog-computer-subtitle')
+          : null,
+      onSubtitleTap: hasComputers ? () => _switchComputer(host) : null,
       showSidebar: widget.sidebarPath == null,
       actions: [
+        ?agentFilter,
         ?foldAll,
         if (host.current != null)
           LiquidGlassAction(
@@ -152,15 +247,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(host),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
-            child: CurrentComputerSwitcher(
-              host: host,
-              account: ref.watch(accountProvider),
-              onChoice: handleComputerChoice,
-            ),
-          ),
+          _header(host, live: false),
           Expanded(
             child: host.restoringSelection || host.busy
                 ? const DelayedSpinner()
@@ -266,12 +353,17 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(child: _header(host, foldAll: foldAll)),
+          SliverToBoxAdapter(
+            child: _header(host, live: live, agents: agents, foldAll: foldAll),
+          ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
               children: [
-                if (creating) const LinearProgressIndicator(),
+                if (creating)
+                  const DelayedSpinner(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                  ),
                 if (live && host.pending.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -280,38 +372,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       onVerify: () => perform(context, host.reconcile),
                     ),
                   ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: CurrentComputerSwitcher(
-                    host: host,
-                    account: ref.watch(accountProvider),
-                    onChoice: handleComputerChoice,
-                  ),
-                ),
-                // 缓存目录在新读到的目录替换它之前，照旧注明更新时间。
-                if ((host.catalogIsStale || host.catalogIsCached) &&
-                    host.catalogFetchedAt != null)
-                  Text(
-                    s.cachedCatalogUpdated(
-                      displayTime(
-                        context,
-                        host.catalogFetchedAt!.toIso8601String(),
-                      ),
-                    ),
-                    key: const ValueKey('catalog-cached'),
-                    style: AppText.meta.copyWith(
-                      color: AppColors.of(context).textSecondary,
-                    ),
-                  )
-                else if (live)
-                  ConnectionRouteLabel(host: host),
-                const SizedBox(height: 12),
                 _CatalogFilters(
                   archive: archive,
                   onArchive: (value) => setState(() => archive = value),
-                  agent: agent,
-                  onAgent: (value) => setState(() => agent = value),
-                  agents: agents,
                 ),
               ],
             ),
@@ -418,7 +481,22 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                               item.updatedAt?.toIso8601String(),
                             ),
                           ].join(' · '),
-                          trailing: SessionRowMenu(session: item, host: host),
+                          errorText: _rowErrorGeneration == host.generation
+                              ? _rowErrors[item.id]?.message
+                              : null,
+                          onRetry: _rowErrorGeneration == host.generation
+                              ? _rowErrors[item.id]?.onRetry
+                              : null,
+                          trailing: SessionRowMenu(
+                            session: item,
+                            host: host,
+                            onStatusError: (message, {onRetry}) => _setRowError(
+                              item.id,
+                              host.generation,
+                              message,
+                              onRetry: onRetry,
+                            ),
+                          ),
                           onTap: item.readable ? () => _open(item) : null,
                         ),
                     ],
@@ -427,32 +505,32 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ),
             ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: math.max(
+                140.0,
+                MediaQuery.paddingOf(context).bottom + 104.0,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// Workspace folding stays on the header; the active and archived scopes
-/// remain at the top of the directory alongside the Agent filter.
+/// Workspace folding and the Agent filter live in the top header; the
+/// active/archived scope switcher stays cleanly below it.
 class _CatalogFilters extends StatelessWidget {
-  const _CatalogFilters({
-    required this.archive,
-    required this.onArchive,
-    required this.agent,
-    required this.onAgent,
-    required this.agents,
-  });
+  const _CatalogFilters({required this.archive, required this.onArchive});
 
-  final String archive, agent;
-  final ValueChanged<String> onArchive, onAgent;
-  final List<String> agents;
+  final String archive;
+  final ValueChanged<String> onArchive;
 
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
-    final scopes = LiquidGlassSegmentedControl<String>(
+    return LiquidGlassSegmentedControl<String>(
       key: const ValueKey('catalog-archive'),
       segments: [
         LiquidGlassSegment(value: 'active', label: s.active),
@@ -460,51 +538,6 @@ class _CatalogFilters extends StatelessWidget {
       ],
       selected: archive,
       onChanged: onArchive,
-    );
-    if (agents.isEmpty) return scopes;
-    final filter = LiquidGlassMenuButton<String>(
-      key: const ValueKey('catalog-agent'),
-      id: 'catalog-agent',
-      label: agent.isEmpty ? s.allAgents : agentName(agent),
-      icon: Icons.filter_list,
-      sfSymbol: 'line.3.horizontal.decrease',
-      semanticLabel: s.filterConversations,
-      menuIndicator: true,
-      onSelected: onAgent,
-      items: [
-        for (final name in ['', ...agents])
-          LiquidGlassMenuItem<String>(
-            value: name,
-            label: name.isEmpty ? s.allAgents : agentName(name),
-            selected: agent == name,
-          ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final roomy =
-            constraints.maxWidth >= 330 &&
-            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-        return roomy
-            ? Row(
-                children: [
-                  Expanded(child: scopes),
-                  const SizedBox(width: 8),
-                  filter,
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  scopes,
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: filter,
-                  ),
-                ],
-              );
-      },
     );
   }
 }

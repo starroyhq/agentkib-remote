@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/core/strings.dart';
@@ -8,7 +9,6 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/popover_menu.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -269,7 +269,7 @@ void main() {
       expect(find.byKey(const ValueKey('composer-send')), findsNothing);
       expect(
         tester
-            .widget<LiquidGlassButton>(
+            .widget<ComposerCircleButton>(
               find.byKey(const ValueKey('composer-stop')),
             )
             .onPressed,
@@ -311,7 +311,7 @@ void main() {
       await tester.pump();
       expect(
         tester
-            .widget<LiquidGlassButton>(
+            .widget<ComposerCircleButton>(
               find.byKey(const ValueKey('composer-send')),
             )
             .onPressed,
@@ -466,7 +466,7 @@ void main() {
     },
   );
 
-  testWidgets('More keeps settings and queue alongside remote handover', (
+  testWidgets('More keeps settings and details without queue alongside remote handover', (
     tester,
   ) async {
     await open(
@@ -480,9 +480,10 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('conversation-controls')));
     await tester.pumpAndSettle();
-    for (final id in ['menu-settings', 'menu-queue', 'menu-controls']) {
+    for (final id in ['menu-settings', 'menu-controls']) {
       expect(find.byKey(ValueKey(id)), findsOneWidget);
     }
+    expect(find.byKey(const ValueKey('menu-queue')), findsNothing);
     expect(find.byKey(const ValueKey('menu-manage')), findsNothing);
     final handover = find.byKey(const ValueKey('menu-terminal-handover'));
     await tester.ensureVisible(handover);
@@ -637,7 +638,7 @@ void main() {
     );
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
-    expect(find.text('Not granted'), findsOneWidget);
+    expect(find.text('Not granted'), findsNothing);
     await tester.tap(find.text('Fork'));
     await tester.pumpAndSettle();
     expect(find.text('Fork'), findsOneWidget);

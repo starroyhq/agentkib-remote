@@ -1,4 +1,5 @@
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
@@ -107,7 +108,7 @@ void main() {
     await tester.enterText(field, draft);
     await tester.pump();
     final send = find.byKey(const ValueKey('composer-send'));
-    expect(tester.widget<LiquidGlassButton>(send).onPressed, isNotNull);
+    expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
 
     await tester.tap(send);
     await tester.pumpAndSettle();
@@ -163,10 +164,11 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     expect(
       tester
-          .widget<LiquidGlassButton>(
+          .widget<ComposerCircleButton>(
             find.byWidgetPredicate(
               (widget) =>
-                  widget is LiquidGlassButton && widget.semanticLabel == 'Send',
+                  widget is ComposerCircleButton &&
+                  widget.semanticLabel == 'Send',
             ),
           )
           .onPressed,
@@ -441,7 +443,7 @@ void main() {
     );
     expect(
       tester
-          .widget<LiquidGlassButton>(
+          .widget<ComposerCircleButton>(
             find.byKey(const ValueKey('composer-send')),
           )
           .onPressed,
@@ -821,7 +823,6 @@ void main() {
       await tester.pumpAndSettle();
       for (final label in [
         'Conversation settings',
-        'Queue',
         'Rename',
         'Archive',
         'Fork conversation',
@@ -829,6 +830,7 @@ void main() {
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
       }
+      expect(find.byKey(const ValueKey('menu-queue')), findsNothing);
       await tester.ensureVisible(find.byKey(const ValueKey('menu-controls')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('menu-controls')));
@@ -1425,16 +1427,16 @@ void main() {
 
   SessionSummary titled(String title) =>
       SessionSummary.fromJson({...testSession().json, 'title': title});
-  testWidgets('a title longer than one line wraps instead of being cut', (
+  testWidgets('a title longer than one line ellipsizes on a single line', (
     tester,
   ) async {
-    // The test font draws every character 16 wide, so this needs two lines in
-    // the room the header's actions leave but never three.
     const title = 'Fix login bug now';
     await chat(tester, size: const Size(393, 852), session: titled(title));
     final text = find.text(title);
-    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, false);
-    expect(tester.getSize(text).height, greaterThan(40));
+    expect(tester.widget<Text>(text).maxLines, 1);
+    expect(tester.widget<Text>(text).overflow, TextOverflow.ellipsis);
+    expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, true);
+    expect(tester.getSize(text).height, lessThan(32));
     expect(tester.takeException(), isNull);
   });
   testWidgets('a very long title stops at two lines', (tester) async {

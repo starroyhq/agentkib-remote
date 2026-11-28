@@ -33,7 +33,7 @@ class PushAlertsRow extends ConsumerWidget {
           ? s.pushUnavailable
           : denied && preferences.pushAlerts
           ? s.pushAlertsDenied
-          : s.pushAlertsHint,
+          : null,
       selected: preferences.pushAlerts && !denied,
       onChanged: (value) async {
         await preferences.update(pushAlerts: value);
@@ -67,7 +67,7 @@ class PushLiveActivityRow extends ConsumerWidget {
           ? s.pushLiveActivityUnsupported
           : off
           ? s.pushLiveActivityOff
-          : s.pushLiveActivityHint,
+          : null,
       selected: preferences.pushLiveActivity && !unsupported && !off,
       onChanged: unsupported
           ? null

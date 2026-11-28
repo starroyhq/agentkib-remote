@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/new_conversation_screen.dart';
 import 'package:agentkib_remote/core/preferences.dart';
@@ -11,7 +12,6 @@ import 'package:agentkib_remote/main.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -160,9 +160,12 @@ class _CreateClient extends FakeHostClient {
   }
 }
 
-bool _sendEnabled(WidgetTester tester) => tester
-    .widget<LiquidGlassButton>(find.byKey(const ValueKey('composer-send')))
-    .onPressed !=
+bool _sendEnabled(WidgetTester tester) =>
+    tester
+        .widget<ComposerCircleButton>(
+          find.byKey(const ValueKey('composer-send')),
+        )
+        .onPressed !=
     null;
 
 Future<void> _tapSend(WidgetTester tester) async {

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -114,11 +116,11 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           AppSpace.gutter,
           0,
           AppSpace.gutter,
-          120,
+          math.max(140.0, MediaQuery.paddingOf(context).bottom + 104.0),
         ),
         children: [
           AppLargeTitle(
@@ -152,11 +154,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
               ),
             ],
           ),
-          if (host.busy || host.restoringSelection || creating)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: LinearProgressIndicator(),
-            ),
+          if (host.restoringSelection ||
+              creating ||
+              (host.busy &&
+                  (!connected ||
+                      summary != null ||
+                      inbox.hasItems ||
+                      !inbox.loading)))
+            const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 12)),
           if (host.error != null && connected)
             ErrorNotice(
               host.error!,
@@ -318,7 +323,7 @@ class _Welcome extends StatelessWidget {
       ),
     );
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.only(top: 16, bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

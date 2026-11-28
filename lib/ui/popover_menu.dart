@@ -108,31 +108,6 @@ class _PopoverMenu<T> extends StatelessWidget {
                   child: Divider(height: 1, color: colors.separator),
                 ),
               for (final item in section) _PopoverMenuRow<T>(item: item),
-              for (final reason in {
-                for (final item in section)
-                  if (!item.enabled && item.reason != null) item.reason!,
-              })
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.lock_outline,
-                        size: AppIconSize.tiny,
-                        color: colors.textTertiary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          reason,
-                          style: AppText.meta.copyWith(
-                            color: colors.textTertiary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
             ],
           ],
         ),
@@ -161,7 +136,7 @@ class _PopoverMenuRow<T> extends StatelessWidget {
       selected: item.selected,
       excludeSemantics: true,
       label: [item.label, ?item.trailing].join(', '),
-      hint: item.enabled ? item.subtitle : item.reason ?? item.subtitle,
+      hint: item.enabled ? item.subtitle : null,
       onTap: item.enabled ? () => Navigator.pop(context, item.value) : null,
       child: InkWell(
         key: item.id == null ? null : ValueKey<String>(item.id!),

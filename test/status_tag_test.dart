@@ -88,17 +88,17 @@ void main() {
     tester,
   ) async {
     await pumpComponent(tester, const StatusTag(AppStatus.running));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(StatusMarkRing), findsOneWidget);
     expect(tester.hasRunningAnimations, isTrue);
     await pumpComponent(
       tester,
       const StatusTag(AppStatus.running),
       disableAnimations: true,
     );
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(StatusMarkRing), findsOneWidget);
     expect(tester.hasRunningAnimations, isFalse);
     await pumpComponent(tester, const StatusTag(AppStatus.completed));
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(StatusMarkRing), findsNothing);
     expect(tester.hasRunningAnimations, isFalse);
   });
 

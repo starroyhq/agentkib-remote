@@ -225,7 +225,10 @@ void main() {
     await _mount(tester, host, page: '/inbox', settle: false);
     expect(find.byKey(const ValueKey('onboarding-scan')), findsNothing);
     expect(find.text('All caught up'), findsNothing);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(DelayedSpinner), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
   });
 
   testWidgets('explicit authorization failure hides cached conversations', (
@@ -237,7 +240,10 @@ void main() {
     await _mount(tester, host);
     expect(find.text('Cached conversation'), findsNothing);
     expect(find.byKey(const ValueKey('pair-open')), findsOneWidget);
-    expect(find.byKey(const ValueKey('computer-switcher')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('catalog-computer-subtitle')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -284,17 +290,17 @@ void main() {
       expect(find.text('Connecting to Studio'), findsNothing);
       expect(find.byKey(const ValueKey('computer-retry')), findsNothing);
       expect(find.text('All caught up'), findsNothing);
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
       // DelayedSpinner waits 300ms before showing the adaptive spinner.
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
 
       router.go('/sessions');
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(InboxScreen), findsNothing);
-      expect(find.text('· Online'), findsOneWidget);
+      expect(find.text('Studio'), findsOneWidget);
       expect(find.text('Cached conversation'), findsOneWidget);
       expect(find.byKey(const ValueKey('catalog-cached')), findsOneWidget);
       // 缓存行的等待标记要等新读到的目录。

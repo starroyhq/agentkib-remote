@@ -166,10 +166,10 @@ class _WebPageScreenState extends State<WebPageScreen> {
       ),
       body: Column(
         children: [
-          if (!failed && progress < 100)
-            LinearProgressIndicator(
-              minHeight: 2,
-              value: progress == 0 ? null : progress / 100,
+          if (!failed && progress > 0 && progress < 100)
+            LiquidGlassProgressView(
+              progress: (progress / 100).clamp(0.0, 1.0),
+              height: 3,
             ),
           Expanded(
             child: failed

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
@@ -265,8 +266,8 @@ ConversationController _controller(WidgetTester tester) =>
     ).read(conversationStateProvider).acquire(testSession());
 TextField _composer(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField));
-LiquidGlassButton _send(WidgetTester tester) => tester
-    .widget<LiquidGlassButton>(find.byKey(const ValueKey('composer-send')));
+ComposerCircleButton _send(WidgetTester tester) => tester
+    .widget<ComposerCircleButton>(find.byKey(const ValueKey('composer-send')));
 bool _menuRowEnabled(WidgetTester tester, String id) =>
     tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap != null;
 ScrollPosition _position(WidgetTester tester) =>
@@ -327,7 +328,7 @@ void main() {
       expect(find.byKey(const ValueKey('composer-send')), findsNothing);
       expect(
         tester
-            .widget<LiquidGlassButton>(
+            .widget<ComposerCircleButton>(
               find.byKey(const ValueKey('composer-stop')),
             )
             .onPressed,

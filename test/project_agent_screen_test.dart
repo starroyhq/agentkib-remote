@@ -146,12 +146,7 @@ void main() {
         ),
       );
       await tester.pump();
-      final make = find.widgetWithText(FilledButton, 'Make Project Agent');
-      await tester.scrollUntilVisible(
-        make,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      final make = find.text('Make Project Agent');
       await tester.tap(make);
       await tester.pump();
       await tester.pump();
@@ -239,12 +234,7 @@ void main() {
       );
       await tester.tap(edit);
       await tester.pumpAndSettle();
-      final save = find.widgetWithText(FilledButton, 'Save');
-      await tester.scrollUntilVisible(
-        save,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      final save = find.text('Save');
       await tester.tap(save);
       await tester.pumpAndSettle();
       final scope =
@@ -338,8 +328,11 @@ void main() {
         (_) async => throw const ApiException('not_found', statusCode: 404),
       );
       await pump(tester);
-      final designate = find.widgetWithText(FilledButton, 'Make Project Agent');
-      expect(tester.widget<FilledButton>(designate).onPressed, isNull);
+      final designate = find.widgetWithText(
+        LiquidGlassButton,
+        'Make Project Agent',
+      );
+      expect(tester.widget<LiquidGlassButton>(designate).onPressed, isNull);
       expect(find.byType(ErrorNotice), findsNothing);
       await tester.pump(const Duration(seconds: 12));
       verify(() => client.projectAgent('s')).called(1);
@@ -354,8 +347,11 @@ void main() {
         () => client.connection,
       ).thenReturn(HostConnection.lan(Uri.parse('http://192.168.1.20:8787')));
       await pump(tester);
-      final designate = find.widgetWithText(FilledButton, 'Make Project Agent');
-      expect(tester.widget<FilledButton>(designate).onPressed, isNull);
+      final designate = find.widgetWithText(
+        LiquidGlassButton,
+        'Make Project Agent',
+      );
+      expect(tester.widget<LiquidGlassButton>(designate).onPressed, isNull);
       verifyNever(() => client.projectAgent(any()));
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -761,8 +757,11 @@ void main() {
       expect(find.text('未连接'), findsOneWidget);
       expect(find.text('工具待确认'), findsOneWidget);
       expect(find.text('工具已就绪'), findsNothing);
-      final designate = find.widgetWithText(FilledButton, '设为项目 Agent');
-      expect(tester.widget<FilledButton>(designate).onPressed, isNull);
+      final designate = find.widgetWithText(
+        LiquidGlassButton,
+        '设为项目 Agent',
+      );
+      expect(tester.widget<LiquidGlassButton>(designate).onPressed, isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

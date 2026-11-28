@@ -30,6 +30,8 @@ class SessionRow extends StatelessWidget {
     this.delegationLabel,
     this.delegationLead = false,
     this.selected = false,
+    this.errorText,
+    this.onRetry,
   });
   final String title;
 
@@ -79,6 +81,12 @@ class SessionRow extends StatelessWidget {
   /// Whether [delegation] marks a Project Agent rather than a Worker.
   final bool delegationLead;
   final bool selected;
+
+  /// Short in-place failure text for an action on this row, cleared on recovery.
+  final String? errorText;
+
+  /// Optional retry action paired with [errorText] when the failure is safe to retry.
+  final VoidCallback? onRetry;
 
   /// Separator indent of an `AppGroup` of these rows: the text's start.
   static const double textInset = 16 + 32 + 12;
@@ -214,13 +222,57 @@ class SessionRow extends StatelessWidget {
       ),
     );
     final content = selected ? Ink(color: colors.separator, child: row) : row;
-    if (trailing == null) return content;
-    // The menu keeps its own hit area and semantics, apart from the row's
-    // tap, so opening it never opens the conversation.
-    return Row(
+    if (trailing == null && errorText == null) return content;
+    final top = trailing == null
+        ? content
+        : Row(
+            children: [
+              Expanded(child: content),
+              trailing!,
+            ],
+          );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: content),
-        trailing!,
+        top,
+        if (errorText != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(textInset, 0, 12, 10),
+            child: Semantics(
+              liveRegion: true,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: AppIconSize.tiny,
+                    color: colors.failed.main,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      errorText!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.meta.copyWith(color: colors.failed.text),
+                    ),
+                  ),
+                  if (onRetry != null) ...[
+                    const SizedBox(width: 6),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(44, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: onRetry,
+                      child: Text(context.strings.retry),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

@@ -327,23 +327,18 @@ class _ChatComposerState extends State<ChatComposer> {
                 child: Row(
                   children: [
                     if (composer.onAdd != null)
-                      // A one-action group rather than an icon button: the native
-                      // group names the button by its action ID for UI tests;
-                      // glass 0.5.0 icon buttons use their symbol name instead.
                       Builder(
-                        builder: (anchor) => LiquidGlassButtonGroup(
+                        builder: (anchor) => KeyedSubtree(
                           key: const ValueKey('composer-actions'),
-                          actions: [
-                            LiquidGlassAction(
-                              id: 'composer-attach',
-                              label: s.attach,
-                              icon: Icons.add,
-                              sfSymbol: 'plus',
-                              onPressed: composer.enabled
-                                  ? () => composer.onAdd!(anchor)
-                                  : null,
-                            ),
-                          ],
+                          child: ComposerCircleButton(
+                            key: const ValueKey('composer-attach'),
+                            semanticLabel: s.attach,
+                            icon: Icons.add,
+                            prominent: false,
+                            onPressed: composer.enabled
+                                ? () => composer.onAdd!(anchor)
+                                : null,
+                          ),
                         ),
                       ),
                     if (composer.planOn) ...[
@@ -436,12 +431,11 @@ class _ChatComposerState extends State<ChatComposer> {
                     if (composer.showStop)
                       Tooltip(
                         message: s.stop,
-                        child: LiquidGlassButton(
+                        child: ComposerCircleButton(
                           key: const ValueKey('composer-stop'),
-                          id: 'composer-stop',
                           semanticLabel: s.stop,
-                          sfSymbol: 'stop.fill',
                           icon: Icons.stop,
+                          prominent: true,
                           loading: _showBusy,
                           onPressed: composer.busy ? null : composer.onStop,
                         ),
@@ -454,14 +448,12 @@ class _ChatComposerState extends State<ChatComposer> {
                           triggerMode: composer.onSendLongPress == null
                               ? null
                               : TooltipTriggerMode.manual,
-                          child: LiquidGlassButton(
+                          child: ComposerCircleButton(
                             key: const ValueKey('composer-send'),
-                            id: 'composer-send',
                             semanticLabel: s.send,
-                            sfSymbol: 'arrow.up',
+                            icon: Icons.arrow_upward,
                             prominent: composer.onSend != null || composer.busy,
                             loading: _showBusy,
-                            icon: Icons.arrow_upward,
                             onPressed: composer.busy || composer.onSend == null
                                 ? null
                                 : () => composer.onSend!(anchor),
@@ -508,6 +500,76 @@ class _ChatComposerState extends State<ChatComposer> {
                 radius: AppRadius.xl,
                 padding: EdgeInsets.all(_expanded ? 8 : 4),
                 child: editor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Flat/solid inline circular control inside [ChatComposer]'s single glass
+/// capsule, eliminating nested glass-on-glass layers.
+class ComposerCircleButton extends StatelessWidget {
+  const ComposerCircleButton({
+    super.key,
+    required this.semanticLabel,
+    required this.icon,
+    required this.prominent,
+    this.loading = false,
+    this.onPressed,
+    this.onLongPress,
+  });
+
+  final String semanticLabel;
+  final IconData icon;
+  final bool prominent;
+  final bool loading;
+  final VoidCallback? onPressed;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final accent = LiquidGlassTheme.of(context).colors.accent ?? colors.prominent;
+    final onAccent = accent == colors.prominent
+        ? colors.onProminent
+        : scheme.onPrimary;
+    final enabled = onPressed != null || onLongPress != null;
+    final fill = prominent
+        ? (enabled || loading ? accent : colors.surface2)
+        : colors.surface2;
+    final fg = prominent
+        ? (enabled || loading ? onAccent : colors.textTertiary)
+        : (enabled ? colors.textPrimary : colors.textTertiary);
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: SizedBox.square(
+        dimension: 48,
+        child: Center(
+          child: Material(
+            color: fill,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              onLongPress: onLongPress,
+              child: SizedBox.square(
+                dimension: 38,
+                child: Center(
+                  child: loading
+                      ? LiquidGlassActivityIndicator(
+                          size: 18,
+                          style: LiquidGlassActivityIndicatorStyle.medium,
+                          color: fg,
+                        )
+                      : Icon(icon, size: 20, color: fg),
+                ),
               ),
             ),
           ),

@@ -6,11 +6,9 @@ import 'advanced_screen.dart';
 import 'conversation_controls.dart';
 import 'conversation_status.dart';
 import 'project_agent_screen.dart';
-import 'queue_sheet.dart';
 
 enum _MenuAction {
   settings,
-  queue,
   rename,
   archive,
   fork,
@@ -32,7 +30,6 @@ Future<void> showConversationMenu(
   bool ready(String action) => !readOnly && controls.allowed(action);
   final archived = controls.session.archived;
   final archive = archived ? 'unarchive' : 'archive';
-  final pending = controls.queue == null ? null : controls.pendingQueue.length;
   final open = c.valid && !c.loading && !readOnly;
   final choice = await showPopoverMenu<_MenuAction>(
     context,
@@ -46,14 +43,6 @@ Future<void> showConversationMenu(
           label: s.sessionSettings,
           icon: Icons.tune,
           enabled: open && controls.settingsReadable,
-        ),
-        PopoverMenuItem(
-          id: 'menu-queue',
-          value: _MenuAction.queue,
-          label: s.queue,
-          icon: Icons.format_list_numbered,
-          trailing: pending == null || pending == 0 ? null : '$pending',
-          enabled: open && controls.queueReadable,
         ),
       ],
       [
@@ -116,8 +105,6 @@ Future<void> showConversationMenu(
   switch (choice) {
     case _MenuAction.settings:
       await controls.openSettings(context);
-    case _MenuAction.queue:
-      await showQueueSheet(context, controls);
     case _MenuAction.rename:
       await controls.rename(context);
     case _MenuAction.archive:

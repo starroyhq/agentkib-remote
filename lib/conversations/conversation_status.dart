@@ -149,7 +149,12 @@ Future<void> showContextUsage(
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            LinearProgressIndicator(value: percent / 100),
+            LiquidGlassProgressView(
+              progress: (percent / 100).clamp(0.0, 1.0),
+              height: 6,
+              semanticLabel: s.contextUsage,
+              semanticValue: '${percent.round()}%',
+            ),
           ] else if (state != 'compacting')
             const Text('—', textAlign: TextAlign.center),
         ],

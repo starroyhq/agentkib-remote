@@ -562,7 +562,7 @@ class _AccountAuthenticationScreenState
               _verifying
                   ? s.loginVerificationHint
                   : switch (_mode) {
-                      _AuthMode.signIn => s.loginHint,
+                      _AuthMode.signIn => null,
                       _AuthMode.reset => s.resetHint,
                       _AuthMode.signUp => null,
                     },
@@ -657,10 +657,6 @@ class _AccountAuthenticationScreenState
           ),
         ),
         const SizedBox(width: 6),
-        Text(
-          s.noSignInNeeded,
-          style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-        ),
         TextButton(
           key: const ValueKey('auth-scan'),
           style: TextButton.styleFrom(

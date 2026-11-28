@@ -779,13 +779,24 @@ void main() {
     );
     final newest = find.descendant(
       of: recent,
-      matching: find.text('stream_recovery_failed'),
+      matching: find.text('Offline'),
     );
     final older = find.descendant(
       of: recent,
-      matching: find.text('stream_idle_timeout'),
+      matching: find.text('Request timed out'),
     );
     expect(tester.getTopLeft(newest).dy, lessThan(tester.getTopLeft(older).dy));
+    expect(
+      find.descendant(
+        of: recent,
+        matching: find.text('stream_recovery_failed'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: recent, matching: find.text('stream_idle_timeout')),
+      findsNothing,
+    );
     expect(
       find.descendant(of: recent, matching: find.text('08:42:09')),
       findsNWidgets(2),
@@ -832,11 +843,15 @@ void main() {
     final recent = find.byKey(const Key('diagnostics-connection-errors'));
     expect(recent, findsOneWidget);
     expect(
+      find.descendant(of: recent, matching: find.text('Offline')),
+      findsOneWidget,
+    );
+    expect(
       find.descendant(
         of: recent,
         matching: find.text('stream_connection_failed'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.descendant(of: recent, matching: find.text('route_changed')),
@@ -944,18 +959,41 @@ void main() {
     },
   );
 
+  testWidgets('export completion shows no SnackBar', (tester) async {
+    final log = AppDiagnostics()
+      ..recordLifecycle(DiagnosticLifecycleState.resumed);
+    addTearDown(log.dispose);
+    await pumpDiagnostics(
+      tester,
+      log,
+      share: (_, _) async => DiagnosticShareOutcome.completed,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('export-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byKey(const Key('diagnostics-export-error')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
-    'export error records only category and displays localized failure',
+    'export error records only category and displays localized in-place failure with retry',
     (tester) async {
       final log = AppDiagnostics();
       addTearDown(log.dispose);
+      var shouldFail = true;
       await pumpDiagnostics(
         tester,
         log,
-        share: (_, _) async => throw PlatformException(
-          code: 'secret-token',
-          message: '/Users/private',
-        ),
+        share: (_, _) async {
+          if (shouldFail) {
+            throw PlatformException(
+              code: 'secret-token',
+              message: '/Users/private',
+            );
+          }
+          return DiagnosticShareOutcome.completed;
+        },
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('export-diagnostics')));
@@ -963,7 +1001,14 @@ void main() {
       expect(events(log).single['category'], 'platform');
       expect(events(log).single['source'], 'export');
       expect(log.exportJson(), isNot(contains('secret-token')));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(const Key('diagnostics-export-error')), findsOneWidget);
       expect(find.text('Unable to open sharing. Try again'), findsOneWidget);
+      shouldFail = false;
+      await tester.tap(find.byKey(const Key('diagnostics-export-retry')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(const Key('diagnostics-export-error')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );

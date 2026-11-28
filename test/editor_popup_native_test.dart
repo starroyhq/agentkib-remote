@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/sheet_actions.dart';
+
 // Exercise the published package's native widgets without requiring UIKit on
 // the test host. Popup copyWith must still resolve its own Flutter material.
 class _NativeTheme extends LiquidGlassThemeData {
@@ -167,17 +169,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  void expectFlutterPopups(WidgetTester tester, LiquidGlassMode mode) {
+  void expectPopupMode(WidgetTester tester, LiquidGlassMode mode) {
     expect(popup, findsWidgets);
     for (final element in popup.evaluate()) {
       expect(LiquidGlassTheme.modeOf(element), mode);
-      expect(
-        find.descendant(
-          of: find.byWidget(element.widget),
-          matching: find.byType(UiKitView, skipOffstage: false),
-        ),
-        findsNothing,
-      );
     }
   }
 
@@ -251,22 +246,14 @@ void main() {
             expect(find.text('Synthetic message'), findsOneWidget);
           }
 
-          // Invoke the actual native action callback: its UIKit gesture is
-          // outside widget-test emulation, while its real popup is exercised.
-          tester
-              .widget<LiquidGlassButtonGroup>(
-                find.byKey(const ValueKey('composer-actions')),
-              )
-              .actions
-              .single
-              .onPressed!();
+          await tester.tap(find.byKey(const ValueKey('composer-actions')));
           await tester.pumpAndSettle();
           expectEditing();
           expectSourceNativeVisibility(false);
           expectSourceMaterial();
-          expectFlutterPopups(
+          expectPopupMode(
             tester,
-            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.fallback,
+            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.native,
           );
           expect(calls, contains('suppressGlassEffects'));
           await tester.tap(find.text('Synthetic file'));
@@ -280,23 +267,27 @@ void main() {
           await tester.pumpAndSettle();
           expectEditing();
           expectSourceMaterial();
-          expectFlutterPopups(
+          expectPopupMode(
             tester,
-            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.fallback,
+            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.native,
           );
           await tester.tap(find.byType(AppPickerRow<String>));
           await tester.pumpAndSettle();
           expect(popup, findsNWidgets(2));
-          expectFlutterPopups(
+          expectPopupMode(
             tester,
-            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.fallback,
+            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.native,
           );
           expectEditing();
           await tester.tap(find.text('Second model').hitTestable());
           await tester.pumpAndSettle();
           expect(find.text('Second model'), findsOneWidget);
           expectEditing();
-          await tester.tap(find.byKey(const ValueKey('close-models')));
+          if (opaque) {
+            await tester.tap(find.byKey(const ValueKey('close-models')));
+          } else {
+            sheetAction(tester, 'close-models').onPressed!();
+          }
           await tester.pumpAndSettle();
           expect(popup, findsNothing);
           expectEditing();

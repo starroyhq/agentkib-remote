@@ -12,7 +12,6 @@ import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -513,7 +512,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<LiquidGlassButton>(
+              .widget<ComposerCircleButton>(
                 find.byKey(const ValueKey('composer-send')),
               )
               .onPressed,
@@ -549,7 +548,7 @@ void main() {
         expect(controller.canSubmitDraft('send'), isFalse);
         expect(
           tester
-              .widget<LiquidGlassButton>(
+              .widget<ComposerCircleButton>(
                 find.byKey(const ValueKey('composer-send')),
               )
               .onPressed,
@@ -568,7 +567,7 @@ void main() {
         expect(controller.canSubmitDraft('send'), isTrue);
         expect(
           tester
-              .widget<LiquidGlassButton>(
+              .widget<ComposerCircleButton>(
                 find.byKey(const ValueKey('composer-send')),
               )
               .onPressed,
@@ -593,7 +592,7 @@ void main() {
         expect(controller.canSubmitDraft('send'), isFalse);
         expect(
           tester
-              .widget<LiquidGlassButton>(
+              .widget<ComposerCircleButton>(
                 find.byKey(const ValueKey('composer-send')),
               )
               .onPressed,
@@ -607,7 +606,7 @@ void main() {
         expect(controller.canSubmitDraft('send'), isTrue);
         expect(
           tester
-              .widget<LiquidGlassButton>(
+              .widget<ComposerCircleButton>(
                 find.byKey(const ValueKey('composer-send')),
               )
               .onPressed,

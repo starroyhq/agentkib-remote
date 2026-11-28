@@ -98,23 +98,9 @@ Future<T?> showEditorPopup<T>(
         ),
       );
       return themes.wrap(
-        Builder(
-          builder: (context) {
-            final glass = localGlass ?? LiquidGlassTheme.of(context);
-            // This route keeps the text input active on the covered page.
-            // A new UIKit glass surface above it can clip the editor's Flutter
-            // layer. Keep accessories in Flutter's compositor, including their
-            // nested controls, while preserving glass and accessibility settings.
-            return LiquidGlassTheme(
-              data: glass.copyWith(
-                mode: glass.mode == LiquidGlassMode.opaque
-                    ? LiquidGlassMode.opaque
-                    : LiquidGlassMode.fallback,
-              ),
-              child: popup,
-            );
-          },
-        ),
+        localGlass == null
+            ? popup
+            : LiquidGlassTheme(data: localGlass, child: popup),
       );
     },
   );

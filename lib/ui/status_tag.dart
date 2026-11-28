@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
@@ -71,18 +73,60 @@ class StatusMark extends StatelessWidget {
       dimension: ring,
       child: _Turning(
         still: reduceMotionOf(context),
-        // A three-quarter ring keeps one shape while it turns, unlike the
-        // indeterminate indicator, whose arc shrinks to a dot.
-        child: CircularProgressIndicator(
-          value: .75,
-          strokeWidth: ring / 6,
-          color: color,
-          backgroundColor: Colors.transparent,
-          strokeCap: StrokeCap.round,
-        ),
+        // A three-quarter ring keeps one shape while it turns, drawn directly
+        // without a Material progress indicator.
+        child: StatusMarkRing(color: color, strokeWidth: ring / 6),
       ),
     );
   }
+}
+
+/// Three-quarter circular arc used by [StatusMark] for in-progress states.
+class StatusMarkRing extends StatelessWidget {
+  const StatusMarkRing({
+    super.key,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _StatusMarkRingPainter(color: color, strokeWidth: strokeWidth),
+  );
+}
+
+class _StatusMarkRingPainter extends CustomPainter {
+  const _StatusMarkRingPainter({
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      rect.deflate(strokeWidth / 2),
+      -math.pi / 2,
+      math.pi * 1.5,
+      false,
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_StatusMarkRingPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
 }
 
 /// Turns [child] once a second unless [still].

@@ -604,7 +604,7 @@ void main() {
         expect(find.text('Draft kept'), findsNothing);
         expect(
           find.text(
-            'Checking delivery automatically. It will not be sent again automatically.',
+            'Checking delivery automatically. It will not be sent again automatically',
           ),
           findsOneWidget,
         );
@@ -618,7 +618,7 @@ void main() {
 
         expect(
           find.text(
-            'Could not confirm delivery. It will not be sent again automatically.',
+            'Could not confirm delivery. It will not be sent again automatically',
           ),
           findsOneWidget,
         );

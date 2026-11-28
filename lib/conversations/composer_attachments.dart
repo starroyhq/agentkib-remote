@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
@@ -994,21 +995,69 @@ class _DelayedUploadOverlayState extends State<_DelayedUploadOverlay> {
         child: Container(
           width: 30,
           height: 30,
-          padding: const EdgeInsets.all(6),
+          padding: const EdgeInsets.all(5),
           decoration: BoxDecoration(
             color: colors.surface,
             shape: BoxShape.circle,
             border: Border.all(color: colors.separator),
           ),
-          child: CircularProgressIndicator(
-            strokeWidth: 2.2,
-            value: value != null && value > 0 && value < 1 ? value : null,
-            color: colors.textPrimary,
-          ),
+          child: value != null && value > 0 && value < 1
+              ? CustomPaint(
+                  painter: _UploadRingPainter(
+                    progress: value,
+                    color: colors.textPrimary,
+                    trackColor: colors.separator,
+                  ),
+                )
+              : LiquidGlassActivityIndicator(
+                  size: 18,
+                  color: colors.textPrimary,
+                ),
         ),
       ),
     );
   }
+}
+
+class _UploadRingPainter extends CustomPainter {
+  const _UploadRingPainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
+
+  final double progress;
+  final Color color;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = 2.2;
+    final rect = (Offset.zero & size).deflate(strokeWidth / 2);
+    final track = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final active = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+    canvas.drawOval(rect, track);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      math.pi * 2 * progress.clamp(0.0, 1.0),
+      false,
+      active,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_UploadRingPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.color != color ||
+      oldDelegate.trackColor != trackColor;
 }
 
 class MiddleTruncatedFilename extends StatelessWidget {

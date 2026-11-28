@@ -232,8 +232,6 @@ class _PairFormState extends State<_PairForm> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             hintText: s.deviceName,
-            helperText: s.deviceNameHint,
-            helperMaxLines: 3,
             errorText: name.text.trim().isEmpty ? s.nameRequired : null,
             errorMaxLines: 3,
             counterText: '',

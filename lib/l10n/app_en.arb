@@ -10,7 +10,7 @@
   "scopePersistentHint": "This saves a persistent permission on the computer",
   "accepted": "Accepted by computer",
   "pendingRequests": "Operations awaiting verification",
-  "pendingHint": "Check receipts before sending another operation. Do not repeat an operation whose outcome is unknown",
+  "pendingHint": "Pending verification",
   "unsupported": "This computer does not support this operation",
   "handoffHint": "Confirm that the desktop conversation is ready to transfer control. Other clients must stop sending new turns",
   "uploading": "Uploading…",
@@ -158,7 +158,7 @@
   "uncertain": "The outcome is unknown. Check the latest status before making another change",
   "requestFailed": "The request could not be completed. Check the status and try again",
   "conversationRequestFailed": "The request could not be completed",
-  "conversationCheckingResult": "Checking the result automatically. It will not be sent again automatically.",
+  "conversationCheckingResult": "Checking result; will not be sent again automatically",
   "secureStorageUnavailable": "Secure storage is unavailable. Unlock your device and try again; saved credentials may not have been cleared",
   "networkUnknown": "Connection interrupted. The operation may have reached the computer; verify its result",
   "responseUnknown": "The response could not be verified. Check the current state",
@@ -181,11 +181,11 @@
   "dshCommandFullAccess": "This command needs full access, so the message was not sent",
   "dshCommandUnavailable": "DeepSeek Harness no longer has this command, so the message was not sent",
   "dshCommandFailed": "DeepSeek Harness did not complete this; the conversation shows why",
-  "dshStartFailed": "DeepSeek Harness could not start",
+  "dshStartFailed": "DeepSeek Harness unavailable",
   "@dshStartFailed": {
     "description": "AgentKib tried to start DeepSeek Harness in the background for this request and it did not become ready."
   },
-  "dshVersionUnsupported": "AgentKib cannot start this DeepSeek Harness version",
+  "dshVersionUnsupported": "Unsupported DeepSeek Harness version",
   "@dshVersionUnsupported": {
     "description": "The DeepSeek Harness installed on the computer is a version AgentKib cannot start in the background."
   },
@@ -197,11 +197,11 @@
   "@dshExited": {
     "description": "The DeepSeek Harness AgentKib started in the background quit while starting or running."
   },
-  "dshSessionInUse": "This session is in use by DeepSeek Harness",
+  "dshSessionInUse": "Session in use",
   "@dshSessionInUse": {
     "description": "Another DeepSeek Harness (for example DeepSeek Harness Desktop without the AgentKib plugin) has this conversation open."
   },
-  "reasonClaudeAuthFailed": "Claude Code is signed out or its API key was rejected",
+  "reasonClaudeAuthFailed": "Claude Code authentication failed",
   "@reasonClaudeAuthFailed": {
     "description": "Why the computer will not take this now: reason `claude-auth-failed`."
   },
@@ -253,7 +253,7 @@
   "@reasonCodexConnectionFailed": {
     "description": "Why the computer will not take this now: reason `codex-connection-failed`."
   },
-  "reasonCodexContextOutsideWorkspace": "The session folder is outside the registered workspace",
+  "reasonCodexContextOutsideWorkspace": "Path outside workspace",
   "@reasonCodexContextOutsideWorkspace": {
     "description": "Why the computer will not take this now: reason `codex-context-outside-workspace`."
   },
@@ -301,7 +301,7 @@
   "@reasonCollaborationModesUnavailable": {
     "description": "Why the computer will not take this now: reason `collaboration-modes-unavailable`."
   },
-  "reasonControlDisabled": "Execution control is not enabled in AgentKib on your computer",
+  "reasonControlDisabled": "Execution control is off",
   "@reasonControlDisabled": {
     "description": "Why the computer will not take this now: reason `control-disabled`."
   },
@@ -367,17 +367,17 @@
   "antigravityPermissionAuto": "Auto",
   "antigravityPermissionPlan": "Plan",
   "reasonDevinLoginRequired": "Devin CLI is signed out",
-  "reasonDevinWorkspaceUntrusted": "Devin has not trusted this workspace",
+  "reasonDevinWorkspaceUntrusted": "Workspace not authorized",
   "reasonDevinCliUnavailable": "Devin CLI was not found",
   "reasonDevinCliUpdateRequired": "This Devin CLI version does not support ACP",
-  "reasonAntigravityCliUnavailable": "Antigravity CLI was not found",
+  "reasonAntigravityCliUnavailable": "Antigravity CLI unavailable",
   "reasonAntigravityLoginRequired": "Antigravity CLI is signed out",
   "reasonAntigravityUsageLimited": "Antigravity reached a usage or rate limit. The turn did not finish",
   "reasonAntigravityRunFailed": "Antigravity could not finish this turn",
   "reasonDevinRunFailed": "Devin could not finish this turn",
   "reasonDevinSessionNotFound": "Devin finished the turn, but the session it saved was not found",
   "reasonDevinRunStopped": "Devin's turn was ended outside AgentKib",
-  "reasonSessionOpenElsewhere": "Another client has this session open",
+  "reasonSessionOpenElsewhere": "In use elsewhere",
   "reasonAttachmentsUnsupported": "Devin takes only text from here, without images or files",
   "@reasonSessionBusy": {
     "description": "Why the computer will not take this now: reason `session-busy`."
@@ -426,7 +426,7 @@
   "@reasonOpenInOriginalClient": {
     "description": "Why the computer will not take this now: reason `open-in-original-client`."
   },
-  "reasonUnverifiedInstallation": "The agent installation or version could not be verified",
+  "reasonUnverifiedInstallation": "Unverified installation",
   "@reasonUnverifiedInstallation": {
     "description": "Why the computer will not take this now: reason `unverified-installation`."
   },
@@ -451,7 +451,7 @@
   "deviceName": "Device name",
   "pairCode": "Eight-digit pairing code",
   "pair": "Pair",
-  "pairHint": "Enter the code shown by AgentKib on your computer",
+  "pairHint": "Enter the 8-digit pairing code",
   "online": "Online",
   "offline": "Offline",
   "revoked": "Revoked",
@@ -498,7 +498,7 @@
   "steer": "Insert into current turn",
   "model": "Model",
   "effort": "Reasoning effort",
-  "createPermissionChanged": "The selected permission could not be applied. Choose it again before starting.",
+  "createPermissionChanged": "Selected permission not applied, choose again",
   "permission": "Permissions",
   "inherit": "Use computer default",
   "pause": "Pause",
@@ -577,7 +577,7 @@
   "inbox": "Inbox",
   "allClear": "All caught up",
   "welcomeTitle": "Connect your computer",
-  "welcomeHint": "Once connected, you can handle the approvals and questions of agents on your computer right here",
+  "welcomeHint": "Handle agent approvals and questions anywhere",
   "scanConnect": "Scan to connect",
   "enterAddress": "Enter address",
   "haveAccount": "Have an account?",
@@ -757,17 +757,17 @@
   "renameComputer": "Rename computer",
   "computerName": "Computer name",
   "invalidComputerName": "Enter a name of 1 to 64 characters",
-  "addressHint": "Use the HTTPS address shown on the computer, or its local HTTP address with a port on the same Wi-Fi",
+  "addressHint": "HTTPS or local network HTTP address",
   "invalidAddress": "Enter a valid computer address without credentials, query parameters, or extra paths",
-  "codeHint": "Enter the eight-digit pairing code shown on the computer",
-  "nameRequired": "Enter a name so you can identify this phone on the computer",
-  "scanHint": "Scan the QR code shown in AgentKib remote access on your computer",
+  "codeHint": "Enter the 8-digit pairing code",
+  "nameRequired": "Enter a device name",
+  "scanHint": "Scan the Remote access QR code",
   "invalidQr": "This is not an AgentKib computer address. Scan its remote-access QR code or enter the address manually",
   "noFilterResults": "No matching conversations",
   "clearSearch": "Clear search",
   "showAll": "Show all conversations",
-  "historyStart": "Search message text, code, or tool output from indexed conversations",
-  "noHistoryResults": "No matching history. Try different words, clear filters, or check the index coverage above",
+  "historyStart": "Enter a keyword",
+  "noHistoryResults": "No matching history",
   "clearFilters": "Clear filters and search again",
   "web": "Web browser",
   "desktop": "Desktop app",
@@ -1071,7 +1071,7 @@
     }
   },
   "view": "View",
-  "diffReadOnly": "From {computer} · {time}",
+  "diffReadOnly": "{computer} · {time}",
   "@diffReadOnly": {
     "placeholders": {
       "computer": {
@@ -1178,7 +1178,7 @@
       }
     }
   },
-  "scanTitle": "Scan the QR code in AgentKib’s Remote access on the computer",
+  "scanTitle": "Scan the Remote access QR code",
   "scanAuto": "It’s read as soon as it’s in the frame",
   "flashlight": "Flashlight",
   "needsPairing": "Needs pairing",
@@ -1395,13 +1395,13 @@
   "cmdClaudeGoal": "Claude Code's /goal keeps working without AgentKib knowing. This message was not sent. Use AgentKib's persistent goal instead.",
   "cmdClaudeRename": "/rename changes only the name in Claude Code, not the one in AgentKib. This message was not sent. Rename the session in AgentKib instead.",
   "cmdClaudeSettings": "/model and /effort with an argument change only the running process, which AgentKib cannot keep. This message was not sent. Change the model or reasoning effort in Next-turn settings.",
-  "cmdClaudeOwnerOnly": "This device cannot run this command. The message was not sent.",
+  "cmdClaudeOwnerOnly": "Command unavailable on this device",
   "cmdClaudeEffortUnsupported": "Next-turn reasoning effort can be only low, medium, high, xhigh, or max, and only a level the selected model supports. Next-turn settings were not changed; choose a level in Next-turn settings.",
-  "cmdCodexAgentkib": "This action is currently unavailable. The message was not sent.",
+  "cmdCodexAgentkib": "Action currently unavailable",
   "cmdCodexArguments": "In AgentKib this command takes no argument. This message was not sent. Send it without the argument.",
   "cmdCodexNew": "/new and /clear move the Codex terminal to a new conversation. For an empty context, start a new session in AgentKib; this one is kept. This message was not sent.",
   "cmdCodexReview": "/review takes one branch, tag or commit, such as /review main, or nothing to review the uncommitted changes. This message was not sent.",
-  "cmdCodexTerminal": "This command is unavailable here. The message was not sent.",
+  "cmdCodexTerminal": "Command unavailable on this device",
   "reviewUncommitted": "Review the uncommitted changes (staged, unstaged and untracked files) without changing anything. Use `git status` and `git diff` (including `git diff --staged`) to see them, read untracked files directly, and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
   "reviewBase": "Review the changes on the current branch against `{base}` without changing anything. Find where the branch diverged with `git merge-base HEAD {base}`, then inspect `git diff <merge base>`, which includes uncommitted changes (read untracked files directly), and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
   "@reviewBase": {
@@ -1445,7 +1445,7 @@
   "previewTruncated": "Preview truncated",
   "outputTruncated": "Output truncated; showing the end",
   "detailTrimmed": "Some content is too long to show",
-  "noDetail": "This record has no details to show.",
+  "noDetail": "No details",
   "addedLines": "{n, plural, =1{1 line added} other{{n} lines added}}",
   "@addedLines": {
     "placeholders": {
@@ -1497,8 +1497,8 @@
   "deleteConfirm": "Delete permanently",
   "deleteCodexDetail": "The session is deleted in Codex, so Codex Desktop and the terminal no longer show it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
   "deleteClaudeDetail": "The session's transcript is deleted from Claude Code, so claude --resume no longer lists it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
-  "deleteOwnerBusy": "Codex is using this session. It was not deleted.",
-  "deleteClaudeOwnerBusy": "Claude Code is using this session. It was not deleted.",
+  "deleteOwnerBusy": "Session in use, not deleted",
+  "deleteClaudeOwnerBusy": "Session in use, not deleted",
   "worktreeRunningIn": "Running in git worktree {name}",
   "@worktreeRunningIn": {
     "placeholders": {
@@ -1565,7 +1565,7 @@
   "pushLiveActivityHint": "On the Lock Screen and in the Dynamic Island while sessions run",
   "pushLiveActivityOff": "Turned off in iOS Settings",
   "pushLiveActivityUnsupported": "Requires iOS 17.2 or later",
-  "queuedByDefault": "Queued for when this turn ends. Hold send to insert into the current turn instead",
+  "queuedByDefault": "Added to queue",
   "steeredByDefault": "Inserted into the current turn. Hold send to queue instead",
   "computerNameHint": "Use 1–64 characters. This name is shared across your account; duplicates receive a number automatically.",
   "computerRenamed": "Computer renamed to {name}",
@@ -1594,7 +1594,7 @@
       }
     }
   },
-  "quitToContinue": "Quit {agent} completely to continue here",
+  "quitToContinue": "{agent} is currently using this session",
   "@quitToContinue": {
     "placeholders": {
       "agent": {
@@ -1730,16 +1730,16 @@
   "reviewEnded": "Ended",
   "relayUsageTitle": "Monthly relay data",
   "relayUsageHint": "Shared by all your computers. Both relay directions count; local network connections do not. GB uses decimal bytes.",
-  "relayUsageUnavailable": "Usage could not be refreshed. The remaining allowance is unconfirmed.",
+  "relayUsageUnavailable": "Usage unavailable",
   "relayUsageExhausted": "This month’s relay allowance is used up. Local network access and tasks on the computer can continue.",
-  "relayUsageWarning": "Your monthly relay allowance is running low.",
+  "relayUsageWarning": "Monthly relay allowance almost used",
   "relayUsageReset": "Resets {date}",
   "relayUsageAmounts": "{used} used of {limit}",
   "relayUsageRemaining": "{amount} remaining",
   "officialAccountRequired": "Sign in to use the official relay",
   "officialAccountHint": "Use the same account as this computer. Its eight-digit pairing code and approval are still required.",
-  "accountMismatch": "Sign in with the account that owns this computer.",
-  "accountServiceUpdate": "This account service does not support secure sign-in.",
+  "accountMismatch": "Account mismatch",
+  "accountServiceUpdate": "Account service requires update",
   "@relayUsageReset": {
     "placeholders": {
       "date": {
@@ -1861,28 +1861,28 @@
       }
     }
   },
-  "projectAgentPausedUser": "Delegation is paused.",
+  "projectAgentPausedUser": "Delegation paused",
   "@projectAgentPausedUser": {
     "description": "Paused by the user."
   },
-  "projectAgentPausedRestart": "Delegation paused when AgentKib restarted. Resume it, or send this conversation a message, to go on.",
+  "projectAgentPausedRestart": "Paused after restart",
   "@projectAgentPausedRestart": {
     "description": "Paused by a restart."
   },
-  "projectAgentPausedAuthorization": "Delegation paused: the device that set it up has changed access.",
+  "projectAgentPausedAuthorization": "Paused after access change",
   "@projectAgentPausedAuthorization": {
     "description": "Paused over a device's access."
   },
-  "projectAgentPausedLimit": "Delegation paused at the limit of automatic turns. Send this conversation a message to go on.",
-  "projectAgentPausedUsageLimit": "The Project Agent hit its usage limit. Reports go on once it resets, or when you send a message in this session.",
+  "projectAgentPausedLimit": "Automatic turn limit reached",
+  "projectAgentPausedUsageLimit": "Usage limit reached",
   "@projectAgentPausedLimit": {
     "description": "Paused at the turn limit."
   },
-  "projectAgentPausedUndelivered": "Delegation paused: a report could not be delivered.",
+  "projectAgentPausedUndelivered": "Paused: report undelivered",
   "@projectAgentPausedUndelivered": {
     "description": "Paused over an undelivered report."
   },
-  "projectAgentFailed": "Couldn't do that. Try again.",
+  "projectAgentFailed": "Action failed",
   "@projectAgentFailed": {
     "description": "A Project Agent request failed."
   },
@@ -2062,8 +2062,8 @@
       }
     }
   },
-  "uncertainSendChecking": "Checking delivery automatically. It will not be sent again automatically.",
-  "uncertainSendUnresolved": "Could not confirm delivery. It will not be sent again automatically.",
+  "uncertainSendChecking": "Checking delivery automatically. It will not be sent again automatically",
+  "uncertainSendUnresolved": "Could not confirm delivery. It will not be sent again automatically",
   "unlockInputAfterCheck": "Checked, unlock input",
   "compactionBoundaryLabel": "Context compacted",
   "compactionTriggerAuto": "auto",
@@ -2143,7 +2143,7 @@
   "workerReportBadgeQuestionDelegable": "Question · Delegable",
   "workerReportDelegableHint": "Project Agent or you can decide.",
   "workerReportBadgeStalled": "May be stalled",
-  "workerReportStalledDetail": "No progress observed for {duration}.",
+  "workerReportStalledDetail": "No progress observed for {duration}",
   "@workerReportStalledDetail": {
     "placeholders": {
       "duration": {
@@ -2152,7 +2152,7 @@
     }
   },
   "workerReportBadgeLongCommand": "Long-running command",
-  "workerReportLongCommandDetail": "A command has been running for at least {duration}.",
+  "workerReportLongCommandDetail": "A command has been running for at least {duration}",
   "@workerReportLongCommandDetail": {
     "placeholders": {
       "duration": {
@@ -2175,14 +2175,14 @@
   "workerReportBadgeRestartAccepted": "Restart started",
   "workerReportRestartAcceptedDetail": "Restart started. Check the Worker before sending new work.",
   "workerReportBadgeRestartRefused": "Restart refused",
-  "workerReportRestartRefusedDetail": "Restart request was refused.",
+  "workerReportRestartRefusedDetail": "Restart request was refused",
   "workerReportBadgeRestartUnknown": "Verify restart",
   "workerReportRestartUnknownDetail": "Could not confirm whether restart succeeded. Verify before retrying.",
   "workerReportBadgeControlUnconfirmed": "Verify control",
   "workerReportControlUnconfirmedDetail": "Has an unconfirmed control outcome. Verify this session first.",
   "workerReportBadgeOfflineUser": "Offline · Action needed",
   "workerReportBadgeOfflineTemporary": "Temporarily offline",
-  "workerReportOfflineDetail": "Offline for {duration}.",
+  "workerReportOfflineDetail": "Offline for {duration}",
   "@workerReportOfflineDetail": {
     "placeholders": {
       "duration": {
@@ -2192,10 +2192,10 @@
   },
   "workerReportOfflineUserHint": "Reconnect or restore access to continue.",
   "workerReportBadgeRecovered": "Reconnected",
-  "workerReportRecoveredDetail": "Connection recovered.",
+  "workerReportRecoveredDetail": "Connection recovered",
   "workerReportBadgeUsageLimit": "Usage limit reached",
   "workerReportBadgeUsageLimitUser": "Usage limit · Action needed",
-  "workerReportUsageLimitAutoContinue": "Will continue automatically at {time}.",
+  "workerReportUsageLimitAutoContinue": "Will continue automatically at {time}",
   "@workerReportUsageLimitAutoContinue": {
     "placeholders": {
       "time": {
@@ -2203,7 +2203,7 @@
       }
     }
   },
-  "workerReportUsageLimitReset": "Resets at {time}.",
+  "workerReportUsageLimitReset": "Resets at {time}",
   "@workerReportUsageLimitReset": {
     "placeholders": {
       "time": {
@@ -2212,23 +2212,23 @@
     }
   },
   "workerReportUsageLimitNeedsUser": "Reset time is unknown. Manual action needed.",
-  "workerReportUsageLimitUnscheduled": "No automatic continuation time is currently available.",
+  "workerReportUsageLimitUnscheduled": "No automatic continuation time is currently available",
   "workerReportBadgeInterruptedContinued": "Continued after interruption",
   "workerReportBadgeInterruptedStopped": "Stopped after interruption",
   "workerReportBadgeInterruptedUnknown": "Verify continuation",
-  "workerReportInterruptedByQuit": "Interrupted when AgentKib quit.",
-  "workerReportInterruptedByUpgrade": "Interrupted by an AgentKib upgrade.",
-  "workerReportInterruptedContinuedSuffix": "Continuation started in the same session.",
-  "workerReportInterruptedNotContinuedSuffix": "Did not continue automatically.",
+  "workerReportInterruptedByQuit": "Interrupted when AgentKib quit",
+  "workerReportInterruptedByUpgrade": "Interrupted by an AgentKib upgrade",
+  "workerReportInterruptedContinuedSuffix": "Continuation started in the same session",
+  "workerReportInterruptedNotContinuedSuffix": "Did not continue automatically",
   "workerReportInterruptedUnknownSuffix": "Could not confirm whether a continuation started.",
   "workerReportBadgeDeferredSent": "Queued message sent",
-  "workerReportDeferredSentDetail": "Waiting message was delivered.",
+  "workerReportDeferredSentDetail": "Waiting message was delivered",
   "workerReportDeferredInterveningDetail": "Waiting message was delivered after other external turns ran.",
   "workerReportBadgeDeferredRefused": "Queued message refused",
-  "workerReportDeferredRefusedDetail": "Waiting message could not be delivered.",
+  "workerReportDeferredRefusedDetail": "Waiting message could not be delivered",
   "workerReportBadgeUserIntervention": "You intervened directly",
-  "workerReportUserInterventionSend": "You sent a message directly to this Worker.",
-  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly.",
+  "workerReportUserInterventionSend": "You sent a message directly to this Worker",
+  "workerReportUserInterventionStop": "You stopped this Worker’s turn directly",
   "questionPrev": "Back",
   "@questionPrev": {
     "description": "Moves to the previous question in a multi-question card."
@@ -2300,5 +2300,24 @@
   },
   "projectAgentRefresh": "Refresh",
   "sentAttachments": "Sent attachments",
-  "newSessionHint": "Describe the task to start a session in the chosen workspace…"
+  "newSessionHint": "Describe the task to start a session in the chosen workspace…",
+  "queueDockTitle": "Queued · {count}",
+  "@queueDockTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "queueDockPaused": "Queue paused",
+  "queueDockPausedCount": "Queue paused · {count}",
+  "@queueDockPausedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "queueDockExpand": "Expand queue",
+  "queueDockCollapse": "Collapse queue"
 }

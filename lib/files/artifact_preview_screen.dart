@@ -396,14 +396,29 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
             ? fileAccessState(context, model)
             : Column(
                 children: [
-                  if (model.busy) const LinearProgressIndicator(minHeight: 2),
-                  if (model.exporting)
-                    LinearProgressIndicator(
-                      minHeight: 2,
-                      value: model.totalBytes == null || model.totalBytes == 0
-                          ? null
-                          : model.loadedBytes / model.totalBytes!,
+                  if (model.busy)
+                    const DelayedSpinner(
+                      padding: EdgeInsets.symmetric(vertical: 8),
                     ),
+                  if (model.exporting)
+                    model.totalBytes == null || model.totalBytes == 0
+                        ? const DelayedSpinner(
+                            padding: EdgeInsets.symmetric(vertical: 6),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpace.gutter,
+                              vertical: 4,
+                            ),
+                            child: LiquidGlassProgressView(
+                              progress:
+                                  (model.loadedBytes / model.totalBytes!).clamp(
+                                    0.0,
+                                    1.0,
+                                  ),
+                              height: 4,
+                            ),
+                          ),
                   Expanded(
                     child:
                         state ??
