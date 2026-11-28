@@ -1104,6 +1104,7 @@
   "projectAgentRoleChangedCleared": "{actor}清除了 {worker} 的職責",
   "projectAgentRefresh": "重新整理",
   "sentAttachments": "已傳送的附件",
+  "newSessionHint": "描述要做的事，在所選工作區新增對話…",
   "queueDockTitle": "排隊中 · {count}",
   "queueDockPaused": "佇列已暫停",
   "queueDockPausedCount": "佇列已暫停 · {count}",

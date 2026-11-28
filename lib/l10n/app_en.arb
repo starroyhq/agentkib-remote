@@ -2300,6 +2300,7 @@
   },
   "projectAgentRefresh": "Refresh",
   "sentAttachments": "Sent attachments",
+  "newSessionHint": "Describe the task to start a session in the chosen workspace…",
   "queueDockTitle": "Queued · {count}",
   "@queueDockTitle": {
     "placeholders": {

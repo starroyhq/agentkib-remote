@@ -80,18 +80,23 @@ class ChatComposer extends StatefulWidget {
     required this.enabled,
     required this.attachments,
     required this.onChanged,
+    this.fieldKey,
     this.onAdd,
     this.model,
+    this.modelDimmed = false,
     this.onModel,
+    this.onModelAnchor,
     this.permission,
     this.permissionRisky = false,
     this.permissionDimmed = false,
     this.onPermission,
+    this.onPermissionAnchor,
     this.onStop,
     this.showStop = false,
     this.onSend,
     this.onSendLongPress,
     this.busy = false,
+    this.alwaysExpanded = false,
     this.onExpandedChanged,
     this.planOn = false,
     this.onPlanOff,
@@ -99,6 +104,7 @@ class ChatComposer extends StatefulWidget {
 
   final TextEditingController text;
   final String hint;
+  final Key? fieldKey;
 
   /// Whether the field takes input. A disabled field keeps its draft.
   final bool enabled;
@@ -110,11 +116,14 @@ class ChatComposer extends StatefulWidget {
 
   /// The model and effort of the conversation, null when it has none.
   final String? model;
+  final bool modelDimmed;
   final VoidCallback? onModel;
+  final ValueChanged<BuildContext>? onModelAnchor;
   final String? permission;
   final bool permissionRisky;
   final bool permissionDimmed;
   final VoidCallback? onPermission;
+  final ValueChanged<BuildContext>? onPermissionAnchor;
   final VoidCallback? onStop;
 
   /// Shows stop in the place of send: the agent is running and there is
@@ -132,6 +141,10 @@ class ChatComposer extends StatefulWidget {
   /// A send or stop is under way: the button cannot be pressed until it ends,
   /// and shows progress in place after [busyIndicatorDelay].
   final bool busy;
+
+  /// Keeps the toolbar row visible even before the field has focus or text
+  /// (used by the empty new-session page).
+  final bool alwaysExpanded;
 
   /// Delay before showing the in-place spinner on the send/stop button, so
   /// fast requests stay visually quiet (NEON-2 / NEON-3 P0-3).
@@ -162,6 +175,7 @@ class _ChatComposerState extends State<ChatComposer> {
   bool _showBusy = false;
 
   bool get _needsExpansion =>
+      widget.alwaysExpanded ||
       _focus.hasFocus ||
       widget.text.text.isNotEmpty ||
       widget.attachments.isNotEmpty ||
@@ -273,6 +287,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           end: 56,
                         ),
                   child: TextField(
+                    key: composer.fieldKey,
                     controller: composer.text,
                     focusNode: _focus,
                     style: Theme.of(context).textTheme.bodyLarge?.copyWith(
@@ -348,28 +363,41 @@ class _ChatComposerState extends State<ChatComposer> {
                               final model = composer.model;
                               final permissionChip = permission == null
                                   ? null
-                                  : _ModelCapsule(
-                                      label: permission,
-                                      controlKey: const ValueKey(
-                                        'composer-permission',
+                                  : Builder(
+                                      builder: (anchor) => _ModelCapsule(
+                                        label: permission,
+                                        controlKey: const ValueKey(
+                                          'composer-permission',
+                                        ),
+                                        icon: Icons.shield_outlined,
+                                        risky: composer.permissionRisky,
+                                        dimmed: composer.permissionDimmed,
+                                        onPressed: !composer.enabled
+                                            ? null
+                                            : composer.onPermissionAnchor !=
+                                                  null
+                                            ? () => composer
+                                                  .onPermissionAnchor!(anchor)
+                                            : composer.onPermission,
                                       ),
-                                      icon: Icons.shield_outlined,
-                                      risky: composer.permissionRisky,
-                                      dimmed: composer.permissionDimmed,
-                                      onPressed: composer.enabled
-                                          ? composer.onPermission
-                                          : null,
                                     );
                               final modelChip = model == null
                                   ? null
-                                  : _ModelCapsule(
-                                      label: model,
-                                      controlKey: const ValueKey(
-                                        'composer-model',
+                                  : Builder(
+                                      builder: (anchor) => _ModelCapsule(
+                                        label: model,
+                                        controlKey: const ValueKey(
+                                          'composer-model',
+                                        ),
+                                        dimmed: composer.modelDimmed,
+                                        onPressed: !composer.enabled
+                                            ? null
+                                            : composer.onModelAnchor != null
+                                            ? () => composer.onModelAnchor!(
+                                                anchor,
+                                              )
+                                            : composer.onModel,
                                       ),
-                                      onPressed: composer.enabled
-                                          ? composer.onModel
-                                          : null,
                                     );
                               if (permissionChip != null && modelChip != null) {
                                 final limit = BoxConstraints(

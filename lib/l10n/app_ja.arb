@@ -1104,6 +1104,7 @@
   "projectAgentRoleChangedCleared": "{actor}が {worker} の役割をクリア",
   "projectAgentRefresh": "更新",
   "sentAttachments": "送信済みの添付ファイル",
+  "newSessionHint": "作業内容を入力して、選択したワークスペースでセッションを開始…",
   "queueDockTitle": "キュー中 · {count}",
   "queueDockPaused": "キュー一時停止中",
   "queueDockPausedCount": "キュー一時停止中 · {count}",
