@@ -1103,5 +1103,10 @@
   "projectAgentRoleChangedSet": "{actor}将 {worker} 的职责设为「{label}」",
   "projectAgentRoleChangedCleared": "{actor}清除了 {worker} 的职责",
   "projectAgentRefresh": "刷新",
-  "sentAttachments": "已发送的附件"
+  "sentAttachments": "已发送的附件",
+  "queueDockTitle": "排队中 · {count}",
+  "queueDockPaused": "队列已暂停",
+  "queueDockPausedCount": "队列已暂停 · {count}",
+  "queueDockExpand": "展开队列",
+  "queueDockCollapse": "收起队列"
 }

@@ -821,7 +821,6 @@ void main() {
       await tester.pumpAndSettle();
       for (final label in [
         'Conversation settings',
-        'Queue',
         'Rename',
         'Archive',
         'Fork conversation',
@@ -829,6 +828,7 @@ void main() {
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
       }
+      expect(find.byKey(const ValueKey('menu-queue')), findsNothing);
       await tester.ensureVisible(find.byKey(const ValueKey('menu-controls')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('menu-controls')));

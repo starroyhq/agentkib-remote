@@ -466,7 +466,7 @@ void main() {
     },
   );
 
-  testWidgets('More keeps settings and queue alongside remote handover', (
+  testWidgets('More keeps settings and details without queue alongside remote handover', (
     tester,
   ) async {
     await open(
@@ -480,9 +480,10 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('conversation-controls')));
     await tester.pumpAndSettle();
-    for (final id in ['menu-settings', 'menu-queue', 'menu-controls']) {
+    for (final id in ['menu-settings', 'menu-controls']) {
       expect(find.byKey(ValueKey(id)), findsOneWidget);
     }
+    expect(find.byKey(const ValueKey('menu-queue')), findsNothing);
     expect(find.byKey(const ValueKey('menu-manage')), findsNothing);
     final handover = find.byKey(const ValueKey('menu-terminal-handover'));
     await tester.ensureVisible(handover);

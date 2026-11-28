@@ -227,7 +227,7 @@ class ConversationControls extends ChangeNotifier {
     if (c.queueChanges != _queueChanges) {
       _queueChanges = c.queueChanges;
       queueRevision = null;
-      if (queue != null && queueReadable) unawaited(load(capabilities: false));
+      if (queueReadable) unawaited(load(capabilities: false));
     }
     notifyListeners();
   }
