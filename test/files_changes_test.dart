@@ -106,7 +106,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('From Synthetic computer · '),
+      find.textContaining('Synthetic computer · '),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);

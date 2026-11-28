@@ -403,7 +403,6 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     return [
       AppGroup(
         header: s.projectAgentDecides,
-        footer: s.projectAgentDecidesNote,
         children: [
           SettingsRow.toggle(
             label: s.projectAgentApproveFiles,

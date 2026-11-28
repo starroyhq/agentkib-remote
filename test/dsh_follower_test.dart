@@ -173,7 +173,7 @@ void main() {
       }),
     );
     expect(
-      find.text('AgentKib cannot start this DeepSeek Harness version'),
+      find.text('Unsupported DeepSeek Harness version'),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);

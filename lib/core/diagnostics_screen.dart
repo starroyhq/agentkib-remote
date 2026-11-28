@@ -201,33 +201,6 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
               24,
             ),
             children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(AppRadius.lg),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.shield_outlined,
-                      size: AppIconSize.small,
-                      color: colors.textSecondary,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        s.diagnosticHint,
-                        style: AppText.rowSubtitle.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
               Builder(
                 builder: (buttonContext) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -373,6 +346,23 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         event['category'] != DiagnosticErrorCategory.storage.name;
   }
 
+  String _connectionErrorLabel(String code, AppLocalizations s) => switch (code) {
+    'request_timeout' ||
+    'timeout' ||
+    'stream_idle_timeout' => s.diagnosticRequestTimeout,
+    'rate_limited' || 'rateLimited' => s.diagnosticRateLimited,
+    'stream_unavailable' ||
+    'stream_connection_failed' ||
+    'stream_recovery_failed' ||
+    'connection_closed' ||
+    'disconnected' ||
+    'network' ||
+    'network_unknown' => s.offline,
+    'unauthorized' || 'revoked' || 'access_ended' => s.revoked,
+    'permission_denied' => s.permissionDeniedError,
+    _ => s.failed,
+  };
+
   Widget _connectionError(Map<String, dynamic> event) {
     final s = context.strings;
     final lines = [
@@ -391,7 +381,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     ];
     return SettingsRow(
       icon: Icons.link_off,
-      label: event['code'] as String,
+      label: _connectionErrorLabel(event['code'] as String, s),
       subtitle: lines.isEmpty ? null : lines.join(' · '),
     );
   }
