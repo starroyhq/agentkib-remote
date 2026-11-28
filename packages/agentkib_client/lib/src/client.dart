@@ -3418,6 +3418,96 @@ class AgentKibClient {
         ),
       );
 
+  /// Lists candidate sessions in the lead's execution project for Worker
+  /// assignment (`GET /managed/project-agent?operation=lead-assignment-options`).
+  Future<ProjectAgentAssignmentOptions> projectAgentAssignmentOptions(
+    String sessionId,
+  ) async {
+    if (connection.isLan) throw ApiException(_errors['operationUnavailable']!);
+    final data = await _object(
+      _routes['managedProjectAgent']!,
+      query: {
+        'operation':
+            AgentKibRemoteContract
+                .remoteProjectAgentAssignmentContract['optionsOperation']!,
+        'sessionId': sessionId,
+      },
+      mutation: false,
+    );
+    try {
+      return ProjectAgentAssignmentOptions.fromJson(data);
+    } on FormatException {
+      throw const ApiException('invalid_response');
+    }
+  }
+
+  /// Assigns [workers] to a Project Agent lead (`POST /managed/project-agent?operation=lead-assign-workers`).
+  ///
+  /// Only a response explicitly carrying `controlOutcome: "accepted"` succeeds.
+  /// Any missing/unrecognized outcome or transport failure surfaces as
+  /// `controlOutcome: "unknown"` and is never automatically retried.
+  Future<ProjectAgentAssignWorkersResult> assignProjectAgentWorkers(
+    String sessionId,
+    List<String> workers,
+  ) async {
+    if (connection.isLan) {
+      throw ApiException(
+        _errors['operationUnavailable']!,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
+    if (workers.isEmpty ||
+        workers.length > projectAgentMaxWorkers ||
+        workers.any((id) => id.isEmpty) ||
+        workers.toSet().length != workers.length) {
+      throw ApiException(
+        _errors['invalidInput']!,
+        statusCode: 400,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
+    const contract =
+        AgentKibRemoteContract.remoteProjectAgentAssignmentContract;
+    final assignOperation = contract['assignOperation']!;
+    final assignSuccessOutcome = contract['assignSuccessOutcome']!;
+    try {
+      final data = await _object(
+        _routes['managedProjectAgent']!,
+        query: {'operation': assignOperation},
+        body: {
+          'operation': assignOperation,
+          'sessionId': sessionId,
+          'workers': workers,
+        },
+        mutation: true,
+      );
+      final result = ProjectAgentAssignWorkersResult.fromJson(data);
+      if (result.controlOutcome == assignSuccessOutcome) {
+        return result;
+      }
+      throw ApiException(
+        _errors['outcomeUnknown']!,
+        statusCode: 502,
+        controlOutcome: _outcomes['unknown'],
+      );
+    } on ApiException catch (error) {
+      if (error.controlOutcome != null) rethrow;
+      throw ApiException(
+        error.code,
+        statusCode: error.statusCode,
+        controlOutcome: _outcomes['unknown'],
+        requestId: error.requestId,
+        reason: error.reason,
+      );
+    } on FormatException {
+      throw ApiException(
+        _errors['outcomeUnknown']!,
+        statusCode: 502,
+        controlOutcome: _outcomes['unknown'],
+      );
+    }
+  }
+
   /// Sets a Project Agent up (`designate`, with [scope]), changes its
   /// settings (`update`, with [scope]), pauses, resumes or ends it, stops one
   /// worker's turn or lets it go (`stop-worker`, `remove-worker`, with

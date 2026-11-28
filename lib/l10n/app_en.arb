@@ -2301,6 +2301,20 @@
     }
   },
   "projectAgentRefresh": "Refresh",
+  "projectAgentAssignWorkers": "Assign Workers",
+  "projectAgentAssignConfirm": "Assign",
+  "projectAgentAssignRemaining": "{count, plural, =1{1 Worker slot remaining} other{{count} Worker slots remaining}}",
+  "@projectAgentAssignRemaining": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentAssignEmpty": "No other sessions in this project",
+  "projectAgentWorkerAssigned": "Assigned",
+  "projectAgentAssignOutcomeUnknown": "Pending verification",
+  "projectAgentAssignReconcile": "Verify",
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
   "queueDockTitle": "Queued · {count}",
