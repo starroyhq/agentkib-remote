@@ -1103,5 +1103,6 @@
   "projectAgentRoleChangedSet": "{actor}將 {worker} 的職責設為「{label}」",
   "projectAgentRoleChangedCleared": "{actor}清除了 {worker} 的職責",
   "projectAgentRefresh": "重新整理",
-  "sentAttachments": "已傳送的附件"
+  "sentAttachments": "已傳送的附件",
+  "newSessionHint": "描述要做的事，在所選工作區新增對話…"
 }

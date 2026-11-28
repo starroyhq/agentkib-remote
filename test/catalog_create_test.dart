@@ -1,32 +1,34 @@
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/new_conversation_screen.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
-import 'package:agentkib_remote/ui/pickers.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 import 'support/images.dart';
 import 'support/primary_navigation.dart';
 import 'support/real_io.dart';
-import 'support/sheet_actions.dart';
 
 class _CreateClient extends FakeHostClient {
-  _CreateClient(super.connection) {
+  _CreateClient(super.connection, {bool fullAccess = true}) {
     identity = Access.fromJson({
       ...approvedAccess().json,
       'device': {
         ...approvedAccess().device!.json,
         'manage': true,
-        'accessMode': 'full',
+        'accessMode': fullAccess ? 'full' : 'standard',
       },
     });
   }
@@ -34,13 +36,20 @@ class _CreateClient extends FakeHostClient {
   final creates = <Map<String, Object?>>[];
   bool created = false;
   String createdAgent = 'codex';
+  List<Map<String, Object?>> workspaces = [
+    {'id': 'workspace-test', 'name': 'Synthetic'},
+  ];
 
-  /// What the computer says about starting a DeepSeek Harness conversation.
   Map<String, Object?> dshOptions = {'available': true};
   Map<String, Object?> scopedDshOptions = {};
   Map<String, Object?> codexOptions = {};
+  Map<String, Object?> claudeOptions = {};
+  Map<String, Object?> devinOptions = {};
+  Map<String, Object?> antigravityOptions = {};
   final optionReads = <(String, String?)>[];
   bool confirmPolicy = true;
+  Object? createFailure;
+  bool returnUnconfirmedPolicy = false;
 
   LiveState _live(String id) =>
       LiveState.fromJson({...idleLive().json, 'sessionId': id});
@@ -48,7 +57,6 @@ class _CreateClient extends FakeHostClient {
   @override
   Future<LiveState> live(String sessionId) async => _live(sessionId);
 
-  /// The new conversation's stream becomes ready.
   void readyFor(String id) => updates.add(
     ConversationUpdate(
       state: ConversationState(sessionId: id, live: _live(id), ready: true),
@@ -63,15 +71,13 @@ class _CreateClient extends FakeHostClient {
       if (created)
         {
           'id': 'new-session',
-          'workspace_id': 'workspace-test',
+          'workspace_id': workspaces.first['id'],
           'agent': createdAgent,
           'title': 'New conversation',
           'availability': 'readable',
         },
     ],
-    'workspaces': [
-      {'id': 'workspace-test', 'name': 'Synthetic'},
-    ],
+    'workspaces': workspaces,
   });
 
   @override
@@ -82,20 +88,25 @@ class _CreateClient extends FakeHostClient {
     optionReads.add((agent, workspaceId));
     return ManagedOptions.fromJson({
       'available': true,
-      'workspaces': [
-        {'id': 'workspace-test', 'name': 'Synthetic'},
-      ],
-      // A new DeepSeek Harness session takes no model or permission here.
+      'workspaces': workspaces,
       if (agent == 'deepseek-harness') ...dshOptions,
       if (agent == 'deepseek-harness' && workspaceId != null)
         ...scopedDshOptions,
       if (agent == 'codex') ...codexOptions,
+      if (agent == 'claude-code') ...claudeOptions,
+      if (agent == 'devin') ...devinOptions,
+      if (agent == 'antigravity') ...antigravityOptions,
       if (agent != 'deepseek-harness')
         'models': [
           {
             'id': 'model-a',
             'name': 'Model A',
             'efforts': ['low', 'high'],
+          },
+          {
+            'id': 'model-b',
+            'name': 'Model B',
+            'efforts': ['medium'],
           },
         ],
     });
@@ -121,11 +132,15 @@ class _CreateClient extends FakeHostClient {
       'agent': agent,
       'workspaceId': workspaceId,
       'model': model,
+      'effort': ?effort,
       'agentPreset': agentPreset,
       'policyId': ?policyId,
       'permissionMode': ?permissionMode,
       'prompt': ?prompt,
     });
+    if (createFailure case final failure?) {
+      throw failure;
+    }
     if (agent == 'deepseek-harness' && policyId != null && !confirmPolicy) {
       scopedDshOptions = {
         ...scopedDshOptions,
@@ -140,36 +155,79 @@ class _CreateClient extends FakeHostClient {
     return ControlResult.fromJson({
       'accepted': true,
       'sessionId': 'new-session',
-      'policyId': ?policyId,
+      if (!returnUnconfirmedPolicy && policyId != null) 'policyId': policyId,
     });
   }
 }
 
-/// Opens the new-conversation sheet of a synthetic computer named Studio.
-Future<_CreateClient> _openCreateSheet(
-  WidgetTester tester, {
-  void Function(_CreateClient)? setup,
+bool _sendEnabled(WidgetTester tester) => tester
+    .widget<LiquidGlassButton>(find.byKey(const ValueKey('composer-send')))
+    .onPressed !=
+    null;
+
+Future<void> _tapSend(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('composer-send')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pickAgent(
+  WidgetTester tester,
+  String label, {
+  String? presetLabel,
 }) async {
-  late _CreateClient client;
+  await tester.tap(find.byKey(const ValueKey('create-agent')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
+  if (presetLabel != null) {
+    await tester.tap(find.text(presetLabel).last);
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<({
+  _CreateClient client,
+  HostRepository host,
+  Preferences preferences,
+  Map<String, _CreateClient> clientsByOrigin,
+})>
+_openNewSession(
+  WidgetTester tester, {
+  void Function(_CreateClient client, String origin)? setup,
+  bool fullAccess = true,
+  List<(String address, String name)> extraComputers = const [],
+  Preferences? preferences,
+  String? initialAgent,
+  String? initialWorkspace,
+}) async {
+  SharedPreferences.setMockInitialValues({});
   final secrets = MemorySecrets();
+  final clients = <String, _CreateClient>{};
   final host = HostRepository(
     secrets,
     clientFactory: (connection, _, _) {
-      client = _CreateClient(connection);
-      setup?.call(client);
+      final origin = connection.origin.origin;
+      final client = _CreateClient(connection, fullAccess: fullAccess);
+      setup?.call(client, origin);
+      clients[origin] = client;
       return client;
     },
   );
-  await host.connect('https://synthetic.example.test', name: 'Studio');
-  final preferences = Preferences()
-    ..locale = const Locale('en')
-    ..reduceTransparency = true
-    ..reduceMotion = true;
+  for (final (address, name) in extraComputers) {
+    await host.connect(address, name: name);
+  }
+  await host.connect('https://studio.example.test', name: 'Studio');
+  final prefs =
+      preferences ??
+      (Preferences()
+        ..locale = const Locale('en')
+        ..reduceTransparency = true
+        ..reduceMotion = true);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         secretStoreProvider.overrideWithValue(secrets),
-        preferencesProvider.overrideWith((_) => preferences),
+        preferencesProvider.overrideWith((_) => prefs),
         hostProvider.overrideWith((_) => host),
       ],
       child: const AgentKibApp(),
@@ -178,27 +236,143 @@ Future<_CreateClient> _openCreateSheet(
   await tester.pumpAndSettle();
   await tester.tap(primaryNavigationIcon(Icons.chat_bubble_outline));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('catalog-create')));
-  await tester.pumpAndSettle();
-  return client;
+  if (initialAgent != null || initialWorkspace != null) {
+    final catalogCtx = tester.element(find.byType(CatalogScreen));
+    createConversation(
+      catalogCtx,
+      host,
+      agent: initialAgent,
+      workspaceId: initialWorkspace,
+    );
+    await tester.pumpAndSettle();
+  } else {
+    await tester.tap(find.byKey(const ValueKey('catalog-create')));
+    await tester.pumpAndSettle();
+  }
+  return (
+    client: clients['https://studio.example.test']!,
+    host: host,
+    preferences: prefs,
+    clientsByOrigin: clients,
+  );
 }
 
 void main() {
+  test('3-tier default priority resolves context -> remembered -> first', () {
+    final workspaces = [
+      WorkspaceSummary.fromJson({'id': 'ws-a', 'name': 'Alpha'}),
+      WorkspaceSummary.fromJson({'id': 'ws-b', 'name': 'Beta'}),
+      WorkspaceSummary.fromJson({'id': 'ws-c', 'name': 'Gamma'}),
+    ];
+    expect(
+      resolveNewSessionAgent(
+        contextAgent: 'claude-code',
+        rememberedAgent: 'devin',
+      ),
+      'claude-code',
+    );
+    expect(
+      resolveNewSessionAgent(contextAgent: null, rememberedAgent: 'devin'),
+      'devin',
+    );
+    expect(resolveNewSessionAgent(), 'codex');
+
+    expect(
+      resolveNewSessionWorkspace(
+        workspaces,
+        contextWorkspace: 'ws-c',
+        rememberedWorkspace: 'ws-b',
+      ),
+      'ws-c',
+    );
+    expect(
+      resolveNewSessionWorkspace(
+        workspaces,
+        contextWorkspace: 'missing',
+        rememberedWorkspace: 'ws-b',
+      ),
+      'ws-b',
+    );
+    expect(
+      resolveNewSessionWorkspace(
+        workspaces,
+        contextWorkspace: 'missing',
+        rememberedWorkspace: 'also-missing',
+      ),
+      'ws-a',
+    );
+    expect(
+      resolveNewSessionWorkspace(
+        workspaces,
+        explicitWorkspace: 'ws-b',
+        contextWorkspace: 'ws-c',
+        rememberedWorkspace: 'ws-a',
+      ),
+      'ws-b',
+    );
+  });
+
+  test('per-computer remembered selections persist independently', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await SharedPreferences.getInstance();
+    final prefs = Preferences(loadStore: () async => store);
+    await prefs.initialize();
+    await prefs.rememberNewSession(
+      address: 'https://studio.example.test/path',
+      agent: 'claude-code',
+      workspaceId: 'ws-studio',
+      permission: 'acceptEdits',
+      model: 'claude-sonnet',
+      effort: 'high',
+    );
+    await prefs.rememberNewSession(
+      address: 'https://mini.example.test',
+      agent: 'deepseek-harness',
+      workspaceId: 'ws-mini',
+      permission: 'workspace-write',
+      preset: 'ptc',
+    );
+
+    final reloaded = Preferences(loadStore: () async => store);
+    await reloaded.initialize();
+    final studio = reloaded.newSessionDefaultsFor('https://studio.example.test');
+    final mini = reloaded.newSessionDefaultsFor('https://mini.example.test');
+    expect(studio?.agent, 'claude-code');
+    expect(studio?.workspaceId, 'ws-studio');
+    expect(studio?.forAgent('claude-code')?.permission, 'acceptEdits');
+    expect(studio?.forAgent('claude-code')?.model, 'claude-sonnet');
+    expect(studio?.forAgent('claude-code')?.effort, 'high');
+    expect(mini?.agent, 'deepseek-harness');
+    expect(mini?.workspaceId, 'ws-mini');
+    expect(mini?.forAgent('deepseek-harness')?.preset, 'ptc');
+    expect(mini?.forAgent('deepseek-harness')?.permission, 'workspace-write');
+  });
+
   testWidgets(
-    'a new conversation is created first, then opened with its message',
+    'tapping + opens full-screen empty new-session page; send creates and opens conversation',
     (tester) async {
-      final client = await _openCreateSheet(tester);
-      // The only workspace is chosen; the computer is the current one.
+      final env = await _openNewSession(tester);
+      // Full screen, not a sheet; no Start button; no Advanced settings;
+      // single computer hides the computer capsule.
+      expect(find.byType(NewConversationScreen), findsOneWidget);
+      expect(find.byType(AppSheetPage), findsNothing);
+      expect(find.text('Start'), findsNothing);
+      expect(find.text('Advanced settings'), findsNothing);
+      expect(find.byKey(const ValueKey('create-computer')), findsNothing);
+      expect(find.byKey(const ValueKey('create-workspace')), findsOneWidget);
+      expect(find.byKey(const ValueKey('create-agent')), findsOneWidget);
       expect(find.text('Synthetic'), findsWidgets);
-      expect(find.text('Studio'), findsWidgets);
+      expect(_sendEnabled(tester), isFalse);
+
       await tester.enterText(
         find.byKey(const ValueKey('create-message')),
         'Add the widget tests',
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Start'));
-      await tester.pumpAndSettle();
-      expect(client.creates, [
+      expect(_sendEnabled(tester), isTrue);
+      await _tapSend(tester);
+
+      expect(env.client.creates, [
         {
           'operation': 'create',
           'agent': 'codex',
@@ -212,69 +386,248 @@ void main() {
       );
       expect(screen.session.id, 'new-session');
       expect(screen.firstMessage, 'Add the widget tests');
-      expect(client.sends, 0);
-      client.readyFor('new-session');
+      expect(env.client.sends, 0);
+      env.client.readyFor('new-session');
       await tester.pumpAndSettle();
-      expect(client.sends, 1);
+      expect(env.client.sends, 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
-  testWidgets('the five Agent names fit on a narrow sheet', (tester) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await _openCreateSheet(tester);
-    final agents = tester.widget<Wrap>(
-      find.byKey(const ValueKey('create-agent')),
-    );
-    expect(
-      agents.children.cast<LiquidGlassButton>().map((button) => button.label),
-      ['Codex', 'Claude Code', 'DeepSeek Harness', 'Devin', 'Antigravity'],
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    '3-tier defaults apply in UI and remember last selection per computer',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await SharedPreferences.getInstance();
+      final prefs = Preferences(loadStore: () async => store)
+        ..locale = const Locale('en')
+        ..reduceTransparency = true
+        ..reduceMotion = true;
+      await prefs.initialize();
+      await prefs.rememberNewSession(
+        address: 'https://studio.example.test',
+        agent: 'claude-code',
+        workspaceId: 'ws-2',
+        permission: 'acceptEdits',
+        model: 'model-a',
+        effort: 'high',
+      );
+      final env = await _openNewSession(
+        tester,
+        preferences: prefs,
+        setup: (client, _) {
+          client.workspaces = [
+            {'id': 'ws-1', 'name': 'First WS'},
+            {'id': 'ws-2', 'name': 'Remembered WS'},
+            {'id': 'ws-3', 'name': 'Context WS'},
+          ];
+          client.claudeOptions = {
+            'permissionModes': [
+              {'id': 'default', 'name': 'Manual'},
+              {'id': 'acceptEdits', 'name': 'Accept edits'},
+            ],
+          };
+        },
+      );
+      // Tier 2 (remembered) restored when no explicit context was supplied.
+      expect(find.text('Remembered WS'), findsOneWidget);
+      expect(find.text('Claude Code'), findsOneWidget);
+      expect(find.text('Model A · High'), findsOneWidget);
 
-  testWidgets('Codex creates with the exact policy advertised by the host', (
-    tester,
-  ) async {
-    final client = await _openCreateSheet(
-      tester,
-      setup: (client) {
-        client.codexOptions = {
-          'provider': {
-            'create': {
-              'mode': 'empty',
-              'catalogScope': 'host',
-              'permissionPicker': true,
-            },
-          },
-          'policies': [
-            {'id': 'workspace-write-on-request', 'name': 'Ask'},
-            {'id': 'workspace-write-auto-review', 'name': 'Review'},
-          ],
-        };
-      },
-    );
-    final permission = find.byKey(const ValueKey('create-permission'));
-    tester.widget<AppPickerRow<String>>(permission).onChanged!(
-      'workspace-write-auto-review',
-    );
-    await tester.pumpAndSettle();
-    await tapSheetAction(tester, 'create-submit');
-    await tester.pumpAndSettle();
-    expect(client.creates.single['policyId'], 'workspace-write-auto-review');
-    expect(client.creates.single.containsKey('permissionMode'), isFalse);
-  });
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Run remembered settings',
+      );
+      await tester.pumpAndSettle();
+      await _tapSend(tester);
+      expect(env.client.creates.single, {
+        'operation': 'create',
+        'agent': 'claude-code',
+        'workspaceId': 'ws-2',
+        'model': 'model-a',
+        'effort': 'high',
+        'agentPreset': null,
+        'permissionMode': 'acceptEdits',
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // Tier 1 (context) overrides Tier 2 (remembered).
+      final prefs2 = Preferences(loadStore: () async => store)
+        ..locale = const Locale('en')
+        ..reduceTransparency = true
+        ..reduceMotion = true;
+      await prefs2.initialize();
+      final env2 = await _openNewSession(
+        tester,
+        preferences: prefs2,
+        initialAgent: 'codex',
+        initialWorkspace: 'ws-3',
+        setup: (client, _) {
+          client.workspaces = [
+            {'id': 'ws-1', 'name': 'First WS'},
+            {'id': 'ws-2', 'name': 'Remembered WS'},
+            {'id': 'ws-3', 'name': 'Context WS'},
+          ];
+        },
+      );
+      expect(find.text('Context WS'), findsOneWidget);
+      expect(find.text('Codex'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Use context',
+      );
+      await tester.pumpAndSettle();
+      await _tapSend(tester);
+      expect(env2.client.creates.single['agent'], 'codex');
+      expect(env2.client.creates.single['workspaceId'], 'ws-3');
+      expect(
+        prefs2.newSessionDefaultsFor('https://studio.example.test')?.agent,
+        'codex',
+      );
+      expect(
+        prefs2
+            .newSessionDefaultsFor('https://studio.example.test')
+            ?.workspaceId,
+        'ws-3',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
-    'a rejected workspace policy refreshes choices and keeps the draft',
+    'multiple computers show computer capsule first and switching preserves draft',
     (tester) async {
-      final client = await _openCreateSheet(
+      final env = await _openNewSession(
         tester,
-        setup: (client) {
+        extraComputers: [('https://mini.example.test', 'Mac Mini')],
+        setup: (client, origin) {
+          client.workspaces = origin.contains('mini')
+              ? [
+                  {'id': 'ws-mini', 'name': 'Mini Repo'},
+                ]
+              : [
+                  {'id': 'ws-studio', 'name': 'Studio Repo'},
+                ];
+        },
+      );
+      final computerCapsule = find.byKey(const ValueKey('create-computer'));
+      final workspaceCapsule = find.byKey(const ValueKey('create-workspace'));
+      expect(computerCapsule, findsOneWidget);
+      expect(
+        tester.getTopLeft(computerCapsule).dx,
+        lessThan(tester.getTopLeft(workspaceCapsule).dx),
+      );
+      expect(find.text('Studio Repo'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Keep draft across computer switch',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(computerCapsule);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mac Mini').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mini Repo'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('create-message')))
+            .controller!
+            .text,
+        'Keep draft across computer switch',
+      );
+      await _tapSend(tester);
+      expect(env.clientsByOrigin['https://mini.example.test']!.creates, [
+        {
+          'operation': 'create',
+          'agent': 'codex',
+          'workspaceId': 'ws-mini',
+          'model': null,
+          'agentPreset': null,
+        },
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'toolbar permission & model/effort pickers work and dim full-access-only options (U16)',
+    (tester) async {
+      final env = await _openNewSession(
+        tester,
+        fullAccess: false,
+        setup: (client, _) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'permissionPicker': true,
+                'modelPicker': true,
+              },
+            },
+            'policies': [
+              {'id': 'workspace-write-on-request', 'name': 'Ask'},
+              {'id': 'workspace-write-auto-review', 'name': 'Review'},
+              {'id': 'full-access-on-request', 'name': 'Full access'},
+            ],
+          };
+        },
+      );
+      // Open toolbar permission picker: full-access options appear dimmed & disabled.
+      await tester.tap(find.byKey(const ValueKey('composer-permission')));
+      await tester.pumpAndSettle();
+      final autoReviewItem = find.byKey(
+        const ValueKey('create-permission:workspace-write-auto-review'),
+      );
+      expect(autoReviewItem, findsOneWidget);
+      expect(tester.widget<InkWell>(autoReviewItem).onTap, isNull);
+      final askItem = find.byKey(
+        const ValueKey('create-permission:workspace-write-on-request'),
+      );
+      expect(tester.widget<InkWell>(askItem).onTap, isNotNull);
+      await tester.tap(askItem);
+      await tester.pumpAndSettle();
+
+      // Open toolbar model & effort picker (no Advanced settings layer).
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-model:model-a')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-effort:high')));
+      await tester.pumpAndSettle();
+      expect(find.text('Model A · High'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Test toolbar controls',
+      );
+      await tester.pumpAndSettle();
+      await _tapSend(tester);
+      expect(env.client.creates.single, {
+        'operation': 'create',
+        'agent': 'codex',
+        'workspaceId': 'workspace-test',
+        'model': 'model-a',
+        'effort': 'high',
+        'agentPreset': null,
+        'policyId': 'workspace-write-on-request',
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'rejected workspace policy stays on page, refreshes choices, keeps draft & retries',
+    (tester) async {
+      final env = await _openNewSession(
+        tester,
+        setup: (client, _) {
           client.dshOptions = {
             'provider': {
               'create': {
@@ -292,131 +645,153 @@ void main() {
           client.confirmPolicy = false;
         },
       );
-      await tester.tap(find.text('DeepSeek Harness'));
-      await tester.pumpAndSettle();
+      await _pickAgent(tester, 'DeepSeek Harness');
       expect(
-        client.optionReads,
+        env.client.optionReads,
         contains(('deepseek-harness', 'workspace-test')),
       );
-      final permission = find.byKey(const ValueKey('create-permission'));
-      tester.widget<AppPickerRow<String>>(permission).onChanged!('read-only');
-      final message = find.byKey(const ValueKey('create-message'));
-      await tester.enterText(message, 'Keep this message');
+      await tester.tap(find.byKey(const ValueKey('composer-permission')));
       await tester.pumpAndSettle();
-      await tapSheetAction(tester, 'create-submit');
+      await tester.tap(find.byKey(const ValueKey('create-permission:read-only')));
       await tester.pumpAndSettle();
-      expect(client.creates, hasLength(1));
-      expect(find.byType(ConversationScreen), findsNothing);
-      final fields = find
-          .ancestor(of: permission, matching: find.byType(Scrollable))
-          .first;
-      await tester.scrollUntilVisible(message, 110, scrollable: fields);
-      expect(
-        tester.widget<TextField>(message).controller!.text,
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
         'Keep this message',
       );
-      expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
-      final picker = tester.widget<AppPickerRow<String>>(permission);
-      expect(picker.choices.keys, ['', 'workspace-write']);
-      picker.onChanged!('workspace-write');
-      client.confirmPolicy = true;
       await tester.pumpAndSettle();
-      await tapSheetAction(tester, 'create-submit');
+      await _tapSend(tester);
+
+      // Failed: stays on NewConversationScreen, preserves draft, shows short error line.
+      expect(env.client.creates, hasLength(1));
+      expect(find.byType(ConversationScreen), findsNothing);
+      expect(find.byType(NewConversationScreen), findsOneWidget);
+      expect(find.byKey(const ValueKey('create-error')), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('create-message')))
+            .controller!
+            .text,
+        'Keep this message',
+      );
+      // Old policy is gone after cache eviction, so Send stays disabled until re-selected.
+      expect(_sendEnabled(tester), isFalse);
+
+      await tester.tap(find.byKey(const ValueKey('composer-permission')));
       await tester.pumpAndSettle();
-      expect(client.creates.last['policyId'], 'workspace-write');
+      expect(
+        find.byKey(const ValueKey('create-permission:read-only')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('create-permission:workspace-write')),
+      );
+      env.client.confirmPolicy = true;
+      await tester.pumpAndSettle();
+      await _tapSend(tester);
+      expect(env.client.creates.last['policyId'], 'workspace-write');
       expect(
         tester
             .widget<ConversationScreen>(find.byType(ConversationScreen))
             .firstMessage,
         'Keep this message',
       );
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
   testWidgets(
-    'a new Devin conversation starts with its first message, sent once',
+    'unknown create outcome locks send without auto-replay and keeps draft',
     (tester) async {
-      final client = await _openCreateSheet(tester);
-      await tester.tap(find.text('Devin'));
-      await tester.pumpAndSettle();
+      final env = await _openNewSession(tester);
+      env.client.createFailure = const ApiException(
+        'outcome_unconfirmed',
+        controlOutcome: 'unknown',
+      );
       await tester.enterText(
         find.byKey(const ValueKey('create-message')),
-        'Fix the build',
+        'Do not duplicate',
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Start'));
-      await tester.pumpAndSettle();
-      expect(client.creates, [
-        {
-          'operation': 'create',
-          'agent': 'devin',
-          'workspaceId': 'workspace-test',
-          'model': null,
-          'agentPreset': null,
-          'prompt': 'Fix the build',
-        },
-      ]);
-      final screen = tester.widget<ConversationScreen>(
-        find.byType(ConversationScreen),
+      await _tapSend(tester);
+
+      expect(env.client.creates, hasLength(1));
+      expect(find.byKey(const ValueKey('create-verify')), findsOneWidget);
+      expect(_sendEnabled(tester), isFalse);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('create-message')))
+            .controller!
+            .text,
+        'Do not duplicate',
       );
-      expect(screen.session.agent, 'devin');
-      // The message went with the create; it is not sent again.
-      expect(screen.firstMessage, anyOf(isNull, isEmpty));
-      client.readyFor('new-session');
-      await tester.pumpAndSettle();
-      expect(client.sends, 0);
-      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
   testWidgets(
-    'DeepSeek Harness creation stays disabled while the host cannot select a runtime',
+    'prompt-at-create agents (Devin & Antigravity) send prompt with create once',
     (tester) async {
-      final client = await _openCreateSheet(tester);
-      client.dshOptions = {
-        'available': false,
-        'reason': 'dsh-create-ambiguous',
-      };
-      await tester.tap(find.text('DeepSeek Harness'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Start the conversation in'), findsNothing);
-      // Nothing to choose beyond the workspace.
-      expect(find.byKey(const ValueKey('create-advanced')), findsNothing);
-      expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      client.dshOptions = {'available': true};
-      await tester.tap(find.byKey(const ValueKey('catalog-create')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('DeepSeek Harness'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Start'));
-      await tester.pumpAndSettle();
-      expect(client.creates, [
-        {
-          'operation': 'create',
-          'agent': 'deepseek-harness',
-          'workspaceId': 'workspace-test',
-          'model': null,
-          'agentPreset': null,
-        },
-      ]);
-      final screen = tester.widget<ConversationScreen>(
-        find.byType(ConversationScreen),
-      );
-      expect(screen.session.id, 'new-session');
-      expect(screen.session.agent, 'deepseek-harness');
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
+      for (final (agentId, agentLabel) in [
+        ('devin', 'Devin'),
+        ('antigravity', 'Antigravity'),
+      ]) {
+        final env = await _openNewSession(
+          tester,
+          setup: (client, _) {
+            client.devinOptions = {
+              'provider': {
+                'create': {'mode': 'prompt', 'attachments': true},
+              },
+            };
+            client.antigravityOptions = {
+              'provider': {
+                'create': {'mode': 'prompt', 'attachments': true},
+              },
+            };
+          },
+        );
+        await _pickAgent(tester, agentLabel);
+        expect(_sendEnabled(tester), isFalse);
+        // Image attachment button hidden for prompt-at-create agents.
+        expect(find.byKey(const ValueKey('composer-actions')), findsNothing);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('create-message')),
+          'Fix the build',
+        );
+        await tester.pumpAndSettle();
+        expect(_sendEnabled(tester), isTrue);
+        await _tapSend(tester);
+
+        expect(env.client.creates, [
+          {
+            'operation': 'create',
+            'agent': agentId,
+            'workspaceId': 'workspace-test',
+            'model': null,
+            'agentPreset': null,
+            'prompt': 'Fix the build',
+          },
+        ]);
+        final screen = tester.widget<ConversationScreen>(
+          find.byType(ConversationScreen),
+        );
+        expect(screen.session.agent, agentId);
+        expect(screen.firstMessage, anyOf(isNull, isEmpty));
+        env.client.readyFor('new-session');
+        await tester.pumpAndSettle();
+        expect(env.client.sends, 0);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     },
   );
 
   testWidgets(
-    'a DeepSeek Harness conversation starts with the Agent preset chosen for it',
+    'DeepSeek Harness presets merge into Agent menu without a separate row',
     (tester) async {
-      final client = await _openCreateSheet(tester);
-      client.dshOptions = {
+      final env = await _openNewSession(tester);
+      env.client.dshOptions = {
         'available': true,
         'agentPresets': [
           {'id': 'standard', 'isDefault': true},
@@ -425,149 +800,139 @@ void main() {
           {'id': 'mine', 'name': 'My preset', 'isDefault': false},
         ],
       };
-      await tester.tap(find.text('DeepSeek Harness'));
+      await _pickAgent(tester, 'DeepSeek Harness');
+      // No standalone preset row exists.
+      expect(find.byKey(const ValueKey('create-agent-preset')), findsNothing);
+      // Open Agent menu -> DeepSeek Harness branch shows non-broken presets.
+      await tester.tap(find.byKey(const ValueKey('create-agent')));
       await tester.pumpAndSettle();
-      AppPickerRow<String> row() =>
-          tester.widget(find.byKey(const ValueKey('create-agent-preset')));
-      // DSH's own names for the presets it ships; one it could not load is
-      // not offered.
-      expect(row().value, 'standard');
-      expect(row().choices, {
-        'standard': 'Standard mode',
-        'ptc': 'PTC mode',
-        'mine': 'My preset',
-      });
-      row().onChanged!('ptc');
+      await tester.tap(find.text('DeepSeek Harness').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Start'));
+      expect(find.text('Standard mode'), findsWidgets);
+      expect(find.text('PTC mode'), findsOneWidget);
+      expect(find.text('My preset'), findsOneWidget);
+      expect(find.text('minimal'), findsNothing);
+      await tester.tap(find.text('PTC mode'));
       await tester.pumpAndSettle();
-      expect(client.creates.single['agentPreset'], 'ptc');
-      expect(tester.takeException(), isNull);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Start with PTC',
+      );
+      await tester.pumpAndSettle();
+      await _tapSend(tester);
+      expect(env.client.creates.single['agentPreset'], 'ptc');
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
-  testWidgets(
-    'a failed DeepSeek Harness start keeps the create action disabled',
-    (tester) async {
-      final client = await _openCreateSheet(tester);
-      client.dshOptions = {'available': false, 'reason': 'dsh-start-failed'};
-      await tester.tap(find.text('DeepSeek Harness'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('open DeepSeek Harness'), findsNothing);
-      expect(find.text('dsh-start-failed'), findsNothing);
-      expect(sheetActionEnabled(tester, 'create-submit'), isFalse);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
-  testWidgets(
-    'images chosen for a new conversation show in the sheet and can be removed; '
-    'the sheet says when large ones were compressed',
-    (tester) async {
-      final folder = Directory.systemTemp.createTempSync('create-images');
-      addTearDown(() => folder.deleteSync(recursive: true));
-      // The picker scaled the first down to the limit; the second was small.
-      final paths = [
-        (File(
-          '${folder.path}/first.png',
-        )..writeAsBytesSync(png(2048, 1536))).path,
-        (File(
-          '${folder.path}/second.png',
-        )..writeAsBytesSync(png(800, 600))).path,
-      ];
-      final calls = <MethodCall>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('plugins.flutter.io/image_picker'),
-        (call) async {
-          calls.add(call);
-          return call.method == 'pickMultiImage' ? paths : null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          const MethodChannel('plugins.flutter.io/image_picker'),
-          null,
-        ),
-      );
-      await _openCreateSheet(
-        tester,
-        setup: (client) {
-          client.codexOptions = {
-            'provider': {
-              'create': {
-                'mode': 'empty',
-                'catalogScope': 'host',
-                'attachments': true,
-              },
-            },
-          };
-        },
-      );
-      final add = find.byKey(const ValueKey('create-add-images'));
-      await tester.ensureVisible(add);
-      await tester.pumpAndSettle();
-      await tester.tap(add);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('create-photo')));
-      final compressed = find.byKey(const ValueKey('create-images-compressed'));
-      await settleRealIo(
-        tester,
-        () => find
-            .byKey(const ValueKey('create-remove-second.png'))
-            .evaluate()
-            .isNotEmpty,
-      );
-      expect(
-        calls.single.arguments,
-        allOf(
-          containsPair('maxWidth', 2048.0),
-          containsPair('imageQuality', 85),
-          containsPair('limit', 10),
-        ),
-      );
-      expect(
-        find.byKey(const ValueKey('create-remove-first.png')),
-        findsOneWidget,
-      );
-      expect(compressed, findsNothing);
-      await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('create-remove-first.png')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('create-remove-second.png')),
-        findsOneWidget,
-      );
-      // Only the small one is left.
-      expect(compressed, findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
-  testWidgets('the default Agent preset is left to DeepSeek Harness', (
+  testWidgets('default DeepSeek Harness preset leaves agentPreset null', (
     tester,
   ) async {
-    final client = await _openCreateSheet(tester);
-    client.dshOptions = {
+    final env = await _openNewSession(tester);
+    env.client.dshOptions = {
       'available': true,
       'agentPresets': [
         {'id': 'standard', 'isDefault': true},
         {'id': 'ptc', 'isDefault': false},
       ],
     };
-    // Another agent offers no preset.
-    expect(find.byKey(const ValueKey('create-agent-preset')), findsNothing);
-    await tester.tap(find.text('DeepSeek Harness'));
+    await _pickAgent(tester, 'DeepSeek Harness');
+    await tester.enterText(
+      find.byKey(const ValueKey('create-message')),
+      'Start default DSH',
+    );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('create-agent-preset')), findsOneWidget);
-    await tester.tap(find.text('Start'));
+    await _tapSend(tester);
+    expect(env.client.creates.single['agentPreset'], isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'unavailable DeepSeek Harness keeps send disabled without raw reason prose',
+    (tester) async {
+      final env = await _openNewSession(tester);
+      env.client.dshOptions = {
+        'available': false,
+        'reason': 'dsh-start-failed',
+      };
+      await _pickAgent(tester, 'DeepSeek Harness');
+      await tester.enterText(
+        find.byKey(const ValueKey('create-message')),
+        'Try anyway',
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('open DeepSeek Harness'), findsNothing);
+      expect(find.text('dsh-start-failed'), findsNothing);
+      expect(_sendEnabled(tester), isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('images attach via composer + button and can be removed', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('create-images');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final paths = [
+      (File('${folder.path}/first.png')..writeAsBytesSync(png(2048, 1536))).path,
+      (File('${folder.path}/second.png')..writeAsBytesSync(png(800, 600))).path,
+    ];
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/image_picker'),
+      (call) async {
+        calls.add(call);
+        return call.method == 'pickMultiImage' ? paths : null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/image_picker'),
+        null,
+      ),
+    );
+    await _openNewSession(
+      tester,
+      setup: (client, _) {
+        client.codexOptions = {
+          'provider': {
+            'create': {
+              'mode': 'empty',
+              'catalogScope': 'host',
+              'attachments': true,
+            },
+          },
+        };
+      },
+    );
+    await tester.tap(find.byKey(const ValueKey('composer-actions')));
     await tester.pumpAndSettle();
-    expect(client.creates.single['agentPreset'], isNull);
+    await tester.tap(find.byKey(const ValueKey('create-photo')));
+    await settleRealIo(
+      tester,
+      () => find
+          .byKey(const ValueKey('create-remove-second.png'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(
+      calls.single.arguments,
+      allOf(
+        containsPair('maxWidth', 2048.0),
+        containsPair('imageQuality', 85),
+        containsPair('limit', 10),
+      ),
+    );
+    expect(_sendEnabled(tester), isTrue);
+    await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('create-remove-first.png')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('create-remove-second.png')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
