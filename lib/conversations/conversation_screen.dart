@@ -27,7 +27,6 @@ import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
 import '../ui/popover_menu.dart';
 import '../ui/question_card.dart';
-import '../ui/quick_reply.dart';
 import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
@@ -43,7 +42,6 @@ import 'slash_command_menu.dart';
 import 'tool_details.dart';
 import 'conversation_status.dart';
 import 'request_prompts.dart';
-import 'quick_replies.dart';
 import 'conversation_state_store.dart';
 import 'file_references.dart';
 import 'turn_summary.dart';
@@ -1476,7 +1474,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
-  bool get _idleForQuickReplies {
+  bool get _canFillFix {
     final live = controller.live;
     return live != null &&
         live.status == 'idle' &&
@@ -1484,32 +1482,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         live.activity != 'compacting' &&
         !live.cancelling &&
         live.approvals.isEmpty &&
-        live.questions.isEmpty;
+        live.questions.isEmpty &&
+        controller.composerAvailability == ComposerAvailability.ready;
   }
-
-  bool get _canFill =>
-      _idleForQuickReplies &&
-      controller.composerAvailability == ComposerAvailability.ready;
-
-  bool get _showQuickReplies =>
-      _canFill ||
-      _idleForQuickReplies &&
-          controller.connected &&
-          const {
-            ComposerAvailability.readOnlyProtocol,
-            ComposerAvailability.readOnlyHost,
-            ComposerAvailability.readOnlyPermission,
-          }.contains(controller.composerAvailability);
 
   /// Adds [text] to the draft without sending it. Text already typed stays;
   /// the addition goes on a new line after it.
-  void _fill(String text) {
-    if (!_canFill) return;
+  void _fillFix(String text) {
+    if (!_canFillFix) return;
     final next = appendToDraft(composer.text, text);
     if (!validMessage(next)) {
       showAppToast(
         context,
-        context.strings.quickReplyTooLong,
+        context.strings.draftTooLong,
         icon: Icons.error_outline,
         success: false,
       );
@@ -1587,8 +1572,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 controller: controller,
               )
             : null,
-        onFix: _canFill
-            ? () => _fill(switch (kind) {
+        onFix: _canFillFix
+            ? () => _fillFix(switch (kind) {
                 ToolKind.command =>
                   namedCommand == null || namedCommand.isEmpty
                       ? s.fixCommandPrompt
@@ -2218,9 +2203,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _commandNoticeReason != null && _commandNoticeDraft == draft
         ? _commandNoticeReason
         : null;
-    final showReplies = _showQuickReplies && !menuOpen;
-    // A live update may hide shortcuts while the keyboard is open. Keep the
-    // editor mounted to preserve its focus and selection.
+    // Keep the editor mounted across live updates to preserve focus and
+    // selection.
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2249,19 +2233,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ),
           const SizedBox(height: 8),
         ],
-        if (showReplies)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 5),
-            child: QuickReplyBar(
-              replies: ref.watch(quickRepliesProvider).items(s),
-              onSelected: _canFill ? _fill : null,
-              onEdit: _canFill
-                  ? () {
-                      if (_canFill) showQuickReplyEditor(context);
-                    }
-                  : null,
-            ),
-          ),
         composerWidget,
         if (noticeReason != null)
           Padding(
