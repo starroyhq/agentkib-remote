@@ -2210,6 +2210,7 @@ class AgentKibClient {
       final data = value is Map ? jsonObject(value) : const <String, Object?>{};
       final candidate = data['code'] ?? data['error'];
       final outcome = data['controlOutcome'];
+      final reason = data['reason'];
       if (response.statusCode == 401 && _access?.approved == true) {
         if (candidate == _errors['accountLoginRequired']!) {
           _requireAccountLogin();
@@ -2230,6 +2231,7 @@ class AgentKibClient {
             ? 'unknown'
             : null,
         requestId: requestId,
+        reason: reason is String && reason.isNotEmpty ? reason : null,
       );
     }
     await _receiveCookies(response, uri);
@@ -3390,27 +3392,37 @@ class AgentKibClient {
       );
 
   /// Sets a Project Agent up (`designate`, with [scope]), changes its
-  /// settings (`update`, with [scope]), pauses, resumes or ends it, or stops
-  /// one worker's turn or lets it go (`stop-worker`, `remove-worker`, with
-  /// [worker], its session), in this phone's name. The computer checks this
-  /// device's access for each.
+  /// settings (`update`, with [scope]), pauses, resumes or ends it, stops one
+  /// worker's turn or lets it go (`stop-worker`, `remove-worker`, with
+  /// [worker], its session), or updates/clears a worker's role (`worker-role`,
+  /// with [worker] and [role] or [clearRole]), in this phone's name. The
+  /// computer checks this device's access for each.
   Future<ProjectAgentStatus> manageProjectAgent(
     String sessionId,
     String operation, {
     Map<String, Object?>? scope,
     String? worker,
+    WorkerRoleInput? role,
+    bool clearRole = false,
   }) async {
     if (connection.isLan) throw ApiException(_errors['operationUnavailable']!);
+    final editingRole =
+        operation ==
+        AgentKibRemoteContract.remoteWorkerRoleContract['operation'];
+    final body = <String, Object?>{
+      'sessionId': sessionId,
+      'operation': operation,
+      'scope': ?scope,
+      'worker': ?worker,
+    };
+    if (editingRole) {
+      body['role'] = clearRole ? null : role?.toJson();
+    }
     return ProjectAgentStatus.fromJson(
       await _object(
         _routes['managedProjectAgent']!,
-        body: {
-          'sessionId': sessionId,
-          'operation': operation,
-          'scope': ?scope,
-          'worker': ?worker,
-        },
-        mutation: false,
+        body: body,
+        mutation: true,
       ),
     );
   }

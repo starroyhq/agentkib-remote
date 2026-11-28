@@ -388,6 +388,133 @@ void main() {
         expect(find.text('Worker B · UI Polish'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'displays workerRoleLabel badge on single and merged batch report cards and omits it when absent',
+      (tester) async {
+        final singleItem = ConversationItem.fromJson({
+          'id': 'rep-role-single',
+          'kind': 'user-message',
+          'timestamp': '2026-11-28T09:00:00Z',
+          'content': '[AgentKib report]',
+          'attachment_count': 0,
+          'truncated': false,
+          'worker_reports': {
+            'reportId': 'r-role-single',
+            'parts': [
+              {
+                'kind': 'turn-ended',
+                'workerSessionId': 'worker-role-1',
+                'workerName': 'Worker QA',
+                'workerRoleLabel': '测试工程师',
+                'agent': 'codex',
+                'occurredAt': '2026-11-28T09:00:00Z',
+                'requiresUser': false,
+                'outcome': 'completed',
+                'reply': 'All acceptance checks passed.',
+              },
+            ],
+          },
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            theme: buildAppTheme(Brightness.light),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MessageCard(item: singleItem, paneWidth: 358),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('worker-report-role:worker-role-1')),
+          findsOneWidget,
+        );
+        expect(find.text('测试工程师'), findsOneWidget);
+
+        // Merged batch: urgent with role, normal with role, normal without role.
+        final batchItem = ConversationItem.fromJson({
+          'id': 'rep-role-batch',
+          'kind': 'user-message',
+          'timestamp': '2026-11-28T09:10:00Z',
+          'content': '[AgentKib report]',
+          'attachment_count': 0,
+          'truncated': false,
+          'worker_reports': {
+            'reportId': 'r-role-batch',
+            'parts': [
+              {
+                'kind': 'waiting-approval',
+                'workerSessionId': 'worker-urgent-role',
+                'workerName': 'Worker Release',
+                'workerRoleLabel': '发布工程师',
+                'agent': 'claude-code',
+                'occurredAt': '2026-11-28T09:08:00Z',
+                'requiresUser': true,
+                'waitingItems': [
+                  {'kind': 'command', 'summary': 'git tag v1.2.0'},
+                ],
+              },
+              {
+                'kind': 'turn-ended',
+                'workerSessionId': 'worker-normal-role',
+                'workerName': 'Worker Backend',
+                'workerRoleLabel': '后端工程师',
+                'agent': 'codex',
+                'occurredAt': '2026-11-28T09:09:00Z',
+                'requiresUser': false,
+                'outcome': 'completed',
+                'reply': 'API schema synced.',
+              },
+              {
+                'kind': 'turn-ended',
+                'workerSessionId': 'worker-no-role',
+                'workerName': 'Worker Plain',
+                'agent': 'codex',
+                'occurredAt': '2026-11-28T09:10:00Z',
+                'requiresUser': false,
+                'outcome': 'completed',
+                'reply': 'Cleanup finished.',
+              },
+            ],
+          },
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            theme: buildAppTheme(Brightness.light),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MessageCard(item: batchItem, paneWidth: 358),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('worker-report-role:worker-urgent-role')),
+          findsOneWidget,
+        );
+        expect(find.text('发布工程师'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('worker-report-role:worker-normal-role')),
+          findsOneWidget,
+        );
+        expect(find.text('后端工程师'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('worker-report-role:worker-no-role')),
+          findsNothing,
+        );
+      },
+    );
   });
 
   group('Context compaction boundary (P0-6)', () {

@@ -752,14 +752,29 @@ class _CompactBatchRow extends StatelessWidget {
                           AgentMark(agent: part.agent, size: 16),
                           const SizedBox(width: 6),
                           Expanded(
-                            child: Text(
-                              part.workerName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppText.rowTitle.copyWith(
-                                fontSize: 14,
-                                color: colors.textPrimary,
-                              ),
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    part.workerName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppText.rowTitle.copyWith(
+                                      fontSize: 14,
+                                      color: colors.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                if (part.workerRoleLabel?.trim() case final role?
+                                    when role.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  _WorkerRoleChip(
+                                    label: role,
+                                    workerSessionId: part.workerSessionId,
+                                    compact: true,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -869,11 +884,26 @@ class _PartHeaderRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  part.workerName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.rowTitle.copyWith(color: colors.textPrimary),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      part.workerName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.rowTitle.copyWith(
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    if (part.workerRoleLabel?.trim() case final role?
+                        when role.isNotEmpty)
+                      _WorkerRoleChip(
+                        label: role,
+                        workerSessionId: part.workerSessionId,
+                      ),
+                  ],
                 ),
                 if (meta.isNotEmpty)
                   Text(
@@ -1106,6 +1136,51 @@ class _WorkerReplyBodyState extends State<_WorkerReplyBody> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _WorkerRoleChip extends StatelessWidget {
+  const _WorkerRoleChip({
+    required this.label,
+    required this.workerSessionId,
+    this.compact = false,
+  });
+
+  final String label;
+  final String workerSessionId;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: compact ? 110 : 160),
+      child: DecoratedBox(
+        key: ValueKey('worker-report-role:$workerSessionId'),
+        decoration: BoxDecoration(
+          color: colors.running.soft,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          border: Border.all(
+            color: colors.running.main.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 5 : 6,
+            vertical: compact ? 1 : 2,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.tag.copyWith(
+              fontSize: compact ? 10.5 : 11,
+              color: colors.running.text,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

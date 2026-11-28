@@ -232,4 +232,212 @@ void main() {
 
     expect(workers[3].settings, isNull);
   });
+
+  test(
+    'parses lead/worker eligibility, worker roles, roleChanges, and worker-role mutations',
+    () async {
+      final sent = <(String, JsonMap?)>[];
+      final h = Harness(
+        handler: (request) async {
+          sent.add((
+            request.method,
+            request.method == 'POST' ? requestBody(request) : null,
+          ));
+          return response({
+            'capable': true,
+            'eligibility': {
+              'availability': {'available': true},
+              'toolsReady': null,
+            },
+            'lead': {
+              'sessionId': 'lead-1',
+              'paused': false,
+              'reason': null,
+              'scope': {
+                'workspaceIds': ['w1'],
+                'policies': <String>[],
+                'maxLanes': 4,
+                'maxAutoTurns': 25,
+                'approvals': <String>[],
+                'answers': false,
+              },
+              'pendingReports': 0,
+              'roleChanges': [
+                {
+                  'workerSessionId': 'w-1',
+                  'roleLabel': '后端工程师',
+                  'updatedAt': '2026-11-28T08:00:00.000Z',
+                  'updatedBy': 'user',
+                },
+                {
+                  'workerSessionId': 'w-1',
+                  'roleLabel': null,
+                  'updatedAt': '2026-11-28T08:05:00.000Z',
+                  'updatedBy': 'project-agent',
+                },
+              ],
+              'workers': [
+                {
+                  'name': 'api',
+                  'sessionId': 'w-1',
+                  'status': 'running',
+                  'stopEnabled': true,
+                  'title': 'Refactor auth',
+                  'role': {
+                    'label': '后端工程师',
+                    'description': '负责后台服务、协议和测试；不修改界面。',
+                    'updatedAt': '2026-11-28T08:00:00.000Z',
+                    'updatedBy': 'user',
+                  },
+                  'eligibility': {
+                    'executionSide': 'terminal',
+                    'availability': {
+                      'available': false,
+                      'reason': 'worker-terminal-disconnected',
+                    },
+                    'actions': {'stop': false},
+                  },
+                },
+              ],
+            },
+          });
+        },
+      );
+      addTearDown(h.client.closeAndWait);
+      await h.client.connect();
+
+      final status = await h.client.projectAgent('lead-1');
+      expect(status.eligibility?.availability.available, isTrue);
+      expect(status.eligibility?.toolsReady, isNull);
+      expect(status.leadAvailable, isTrue);
+
+      final lead = status.lead!;
+      expect(lead.roleChanges, hasLength(2));
+      expect(lead.roleChanges![0].roleLabel, '后端工程师');
+      expect(lead.roleChanges![0].updatedBy, 'user');
+      expect(lead.roleChanges![1].roleLabel, isNull);
+      expect(lead.roleChanges![1].updatedBy, 'project-agent');
+
+      final worker = lead.workers.single;
+      expect(worker.role?.label, '后端工程师');
+      expect(worker.role?.description, '负责后台服务、协议和测试；不修改界面。');
+      expect(worker.eligibility?.executionSide, 'terminal');
+      expect(worker.eligibility?.availability.available, isFalse);
+      expect(
+        worker.eligibility?.availability.reason,
+        'worker-terminal-disconnected',
+      );
+      expect(worker.eligibility?.hasAction('stop'), isTrue);
+      expect(worker.eligibility?.actions['stop'], isFalse);
+      expect(worker.stopEnabled, isFalse);
+
+      await h.client.manageProjectAgent(
+        'lead-1',
+        'worker-role',
+        worker: 'w-1',
+        role: const WorkerRoleInput(
+          label: '前端工程师',
+          description: '负责界面和交互的实现；不修改后台接口和协议。',
+        ),
+      );
+      expect(sent.last.$2, {
+        'sessionId': 'lead-1',
+        'operation': 'worker-role',
+        'worker': 'w-1',
+        'role': {
+          'label': '前端工程师',
+          'description': '负责界面和交互的实现；不修改后台接口和协议。',
+        },
+      });
+
+      await h.client.manageProjectAgent(
+        'lead-1',
+        'worker-role',
+        worker: 'w-1',
+        clearRole: true,
+      );
+      expect(sent.last.$2!.containsKey('role'), isTrue);
+      expect(sent.last.$2, {
+        'sessionId': 'lead-1',
+        'operation': 'worker-role',
+        'worker': 'w-1',
+        'role': null,
+      });
+
+      await h.client.manageProjectAgent('lead-1', 'pause');
+      expect(sent.last.$2!.containsKey('role'), isFalse);
+    },
+  );
+
+  test(
+    'decodes HTTP error reason into ApiException and marks dropped project-agent write as unknown outcome',
+    () async {
+      var mode = 'reason';
+      final h = Harness(
+        handler: (request) async {
+          if (request.url.path.endsWith('/managed/project-agent') &&
+              request.method == 'POST') {
+            if (mode == 'reason') {
+              return response(
+                {
+                  'error': 'project_agent_failed',
+                  'reason': 'antigravity-acp-disabled',
+                  'message': 'Disabled',
+                },
+                status: 409,
+              );
+            }
+            throw Exception('socket closed mid-flight');
+          }
+          return response({'capable': true, 'lead': null});
+        },
+      );
+      addTearDown(h.client.closeAndWait);
+      await h.client.connect();
+
+      await expectLater(
+        () => h.client.manageProjectAgent('lead-1', 'pause'),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.code, 'code', 'project_agent_failed')
+              .having((e) => e.reason, 'reason', 'antigravity-acp-disabled')
+              .having((e) => e.statusCode, 'statusCode', 409),
+        ),
+      );
+
+      mode = 'drop';
+      await expectLater(
+        () => h.client.manageProjectAgent('lead-1', 'pause'),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', isNull)
+              .having((e) => e.reason, 'reason', isNull)
+              .having((e) => e.outcomeUnknown, 'outcomeUnknown', isTrue),
+        ),
+      );
+    },
+  );
+
+  test('parses optional workerRoleLabel on WorkerReportPart', () {
+    final withRole = WorkerReportPart.fromJson({
+      'kind': 'turn-ended',
+      'workerSessionId': 'w-1',
+      'workerName': 'Worker A',
+      'workerRoleLabel': 'Validation',
+      'agent': 'codex',
+      'requiresUser': false,
+      'outcome': 'completed',
+    });
+    expect(withRole.workerRoleLabel, 'Validation');
+
+    final withoutRole = WorkerReportPart.fromJson({
+      'kind': 'turn-ended',
+      'workerSessionId': 'w-2',
+      'workerName': 'Worker B',
+      'agent': 'codex',
+      'requiresUser': false,
+      'outcome': 'completed',
+    });
+    expect(withoutRole.workerRoleLabel, isNull);
+  });
 }

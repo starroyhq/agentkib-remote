@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/delegation.dart';
+import 'package:agentkib_remote/conversations/project_agent_reasons.dart';
 import 'package:agentkib_remote/conversations/project_agent_screen.dart';
+import 'package:agentkib_remote/conversations/worker_role_presets.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_delegation.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
@@ -728,4 +730,456 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'distinguishes lead availability from tri-state toolsReady (null -> 工具待确认) and blocks unavailable designate',
+    (tester) async {
+      when(() => client.projectAgent('s')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'eligibility': {
+            'availability': {
+              'available': false,
+              'reason': 'lead-claude-terminal-disconnected',
+            },
+            'toolsReady': null,
+          },
+          'lead': null,
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProjectAgentScreen(controller: controller),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('未连接'), findsOneWidget);
+      expect(find.text('工具待确认'), findsOneWidget);
+      expect(find.text('工具已就绪'), findsNothing);
+      final designate = find.widgetWithText(FilledButton, '设为项目 Agent');
+      expect(tester.widget<FilledButton>(designate).onPressed, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'separates worker role badge from task title, renders unavailable short status word without tooltip/prose, honors actions.stop, and edits/clears roles with 5 presets and roleChanges',
+    (tester) async {
+      var currentStatus = ProjectAgentStatus.fromJson({
+        'capable': true,
+        'eligibility': {
+          'availability': {'available': true},
+          'toolsReady': null,
+        },
+        'lead': {
+          ..._lead,
+          'roleChanges': [
+            {
+              'workerSessionId': 'codex-1',
+              'roleLabel': '软件架构师',
+              'updatedAt': '2026-11-28T07:00:00.000Z',
+              'updatedBy': 'project-agent',
+            },
+          ],
+          'workers': [
+            {
+              'name': 'api',
+              'sessionId': 'codex-1',
+              'status': 'running',
+              'stopEnabled': true,
+              'title': '重构认证接口',
+              'role': {
+                'label': '后端工程师',
+                'description': '负责后台服务、协议和测试；不修改界面。',
+                'updatedAt': '2026-11-28T07:30:00.000Z',
+                'updatedBy': 'user',
+              },
+              'eligibility': {
+                'executionSide': 'terminal',
+                'availability': {
+                  'available': false,
+                  'reason': 'worker-terminal-disconnected',
+                },
+                'actions': {'stop': false},
+              },
+            },
+            {
+              'name': 'devin-w',
+              'sessionId': 'devin-2',
+              'status': 'idle',
+              'title': '检查构建产物',
+              'eligibility': {
+                'executionSide': 'external',
+                'availability': {
+                  'available': false,
+                  'reason': 'devin-login-required',
+                },
+                'actions': <String, Object?>{},
+              },
+            },
+          ],
+        },
+      });
+
+      when(() => client.projectAgent('s')).thenAnswer((_) async => currentStatus);
+      when(
+        () => client.manageProjectAgent(
+          's',
+          'worker-role',
+          worker: any(named: 'worker'),
+          role: any(named: 'role'),
+          clearRole: any(named: 'clearRole'),
+        ),
+      ).thenAnswer((invocation) async {
+        final clearRole = invocation.namedArguments[#clearRole] as bool;
+        final roleInput = invocation.namedArguments[#role] as WorkerRoleInput?;
+        currentStatus = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'eligibility': {
+            'availability': {'available': true},
+            'toolsReady': true,
+          },
+          'lead': {
+            ..._lead,
+            'roleChanges': [
+              {
+                'workerSessionId': 'codex-1',
+                'roleLabel': '软件架构师',
+                'updatedAt': '2026-11-28T07:00:00.000Z',
+                'updatedBy': 'project-agent',
+              },
+              {
+                'workerSessionId': 'codex-1',
+                'roleLabel': clearRole ? null : roleInput?.label,
+                'updatedAt': '2026-11-28T08:00:00.000Z',
+                'updatedBy': 'user',
+              },
+            ],
+            'workers': [
+              {
+                'name': 'api',
+                'sessionId': 'codex-1',
+                'status': 'running',
+                'stopEnabled': true,
+                'title': '重构认证接口',
+                if (!clearRole && roleInput != null)
+                  'role': {
+                    'label': roleInput.label,
+                    'description': roleInput.description,
+                    'updatedAt': '2026-11-28T08:00:00.000Z',
+                    'updatedBy': 'user',
+                  },
+              },
+            ],
+          },
+        });
+        return currentStatus;
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProjectAgentScreen(controller: controller),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      // Lead toolsReady null -> 工具待确认.
+      expect(find.text('工具待确认'), findsOneWidget);
+      // Role badge separate from current task title.
+      expect(
+        find.byKey(const ValueKey('worker-role-badge-codex-1')),
+        findsOneWidget,
+      );
+      expect(find.text('后端工程师'), findsOneWidget);
+      expect(find.text('重构认证接口'), findsOneWidget);
+      // Execution side + short unavailable words with zero Tooltip prose.
+      expect(find.text('终端'), findsOneWidget);
+      expect(find.text('外部'), findsOneWidget);
+      final unavailBadge = find.byKey(
+        const ValueKey('worker-unavailable-codex-1'),
+      );
+      expect(unavailBadge, findsOneWidget);
+      expect(find.text('未连接'), findsOneWidget);
+      expect(find.text('未登录'), findsOneWidget);
+      expect(
+        find.ancestor(of: unavailBadge, matching: find.byType(Tooltip)),
+        findsNothing,
+      );
+      // roleChanges initial entry from project-agent.
+      expect(
+        find.text('项目 Agent 将 api 的职责设为「软件架构师」'),
+        findsOneWidget,
+      );
+
+      // eligibility.actions['stop'] == false disables Stop item in menu.
+      await tester.tap(find.byKey(const ValueKey('worker-actions-codex-1')));
+      await tester.pumpAndSettle();
+      final stopItem = find.byKey(const ValueKey('worker-stop'));
+      expect(stopItem, findsOneWidget);
+      expect(tester.widget<InkWell>(stopItem).onTap, isNull);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // Open role editor for codex-1.
+      await tester.tap(find.byKey(const ValueKey('worker-role-edit-codex-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('api · 职责'), findsOneWidget);
+      // Verify all 5 formal job-title presets exist.
+      for (final (id, label) in [
+        ('architect', '软件架构师'),
+        ('frontend', '前端工程师'),
+        ('backend', '后端工程师'),
+        ('qa', '测试工程师'),
+        ('release', '发布工程师'),
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('worker-role-preset-$id')),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+      }
+      // Single-line sanitization and >48 length disables Save.
+      await tester.enterText(
+        find.byKey(const ValueKey('worker-role-label-input')),
+        'A\n${'B' * 50}',
+      );
+      await tester.pump();
+      expect(
+        tester.widget<FilledButton>(find.byKey(const ValueKey('worker-role-save'))).onPressed,
+        isNull,
+      );
+      // Tap preset "前端工程师" and save.
+      await tester.tap(find.byKey(const ValueKey('worker-role-preset-frontend')));
+      await tester.pump();
+      expect(
+        tester.widget<FilledButton>(find.byKey(const ValueKey('worker-role-save'))).onPressed,
+        isNotNull,
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('worker-role-save')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const ValueKey('worker-role-save')));
+      await tester.pumpAndSettle();
+
+      final savedRole =
+          verify(
+                () => client.manageProjectAgent(
+                  's',
+                  'worker-role',
+                  worker: 'codex-1',
+                  role: captureAny(named: 'role'),
+                  clearRole: false,
+                ),
+              ).captured.single
+              as WorkerRoleInput;
+      expect(savedRole.label, '前端工程师');
+      expect(find.text('前端工程师'), findsOneWidget);
+      expect(find.text('你将 api 的职责设为「前端工程师」'), findsOneWidget);
+
+      // Re-open editor and clear role.
+      await tester.tap(find.byKey(const ValueKey('worker-role-edit-codex-1')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('worker-role-clear')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const ValueKey('worker-role-clear')));
+      await tester.pumpAndSettle();
+      verify(
+        () => client.manageProjectAgent(
+          's',
+          'worker-role',
+          worker: 'codex-1',
+          role: null,
+          clearRole: true,
+        ),
+      ).called(1);
+      expect(find.text('你清除了 api 的职责'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('worker-role-badge-codex-1')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'greys out worker role button without prose when paired device lacks settings-edit permission (U16)',
+    (tester) async {
+      // Paired device lacks approve while lead delegates command approval -> cannot edit settings/roles.
+      device = {
+        'id': 'phone',
+        'name': 'Phone',
+        'accessMode': 'full',
+        'send': true,
+        'approve': false,
+        'manage': true,
+        'advancedControl': true,
+      };
+      when(() => client.projectAgent('s')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            ..._lead,
+            'roleChanges': <Object?>[],
+            'workers': [
+              {
+                'name': 'api',
+                'sessionId': 'codex-1',
+                'status': 'idle',
+                'role': {
+                  'label': '后端工程师',
+                  'description': '负责后台服务、协议和测试；不修改界面。',
+                  'updatedAt': '2026-11-28T07:30:00.000Z',
+                  'updatedBy': 'user',
+                },
+              },
+            ],
+          },
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProjectAgentScreen(controller: controller),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final roleBtn = find.byKey(const ValueKey('worker-role-edit-codex-1'));
+      expect(roleBtn, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(roleBtn).onPressed, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'retries transient read failures with backoff, never replays writes, reconciles unknown outcomes, and obeys U35',
+    (tester) async {
+      var reads = 0;
+      when(() => client.projectAgent('s')).thenAnswer((_) async {
+        reads++;
+        if (reads == 1) {
+          throw const ApiException('request_timeout', statusCode: 504);
+        }
+        return ProjectAgentStatus.fromJson({'capable': true, 'lead': _lead});
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProjectAgentScreen(controller: controller),
+        ),
+      );
+      await tester.pump();
+      expect(reads, 1);
+      // Automatic backoff retry after 400 ms succeeds.
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
+      expect(reads, 2);
+      expect(find.text('1 个 Worker'), findsOneWidget);
+
+      // Known write refusal reason (even when client conservatively sets controlOutcome: 'unknown')
+      // shows its exact short phrase instead of collapsing to unknown outcome.
+      when(() => client.manageProjectAgent('s', 'pause')).thenAnswer(
+        (_) async => throw const ApiException(
+          'project_agent_failed',
+          reason: 'antigravity-acp-disabled',
+          statusCode: 409,
+          controlOutcome: 'unknown',
+        ),
+      );
+      await tester.tap(find.text('暂停委派'));
+      await tester.pumpAndSettle();
+      expect(find.text('已停用'), findsOneWidget);
+      verify(() => client.manageProjectAgent('s', 'pause')).called(1);
+
+      // Unknown write reason -> 操作未完成, no replay, no desktop-only U35 text.
+      when(() => client.manageProjectAgent('s', 'pause')).thenAnswer(
+        (_) async => throw const ApiException(
+          'project_agent_failed',
+          reason: 'totally-unmapped-reason',
+          statusCode: 500,
+          controlOutcome: 'unknown',
+        ),
+      );
+      await tester.tap(find.text('暂停委派'));
+      await tester.pumpAndSettle();
+      expect(find.text('操作未完成'), findsOneWidget);
+      expect(find.textContaining('电脑'), findsNothing);
+      expect(find.text('连接终端'), findsNothing);
+      expect(find.text('集成设置'), findsNothing);
+      expect(find.text('工作区设置'), findsNothing);
+      verify(() => client.manageProjectAgent('s', 'pause')).called(1);
+
+      // Unknown control outcome -> 结果待核对, never replays write, triggers read-only GET reconcile.
+      final readsBeforeUnknown = reads;
+      when(() => client.manageProjectAgent('s', 'pause')).thenAnswer(
+        (_) async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+        ),
+      );
+      await tester.tap(find.text('暂停委派'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('结果待核对'), findsOneWidget);
+      expect(reads, greaterThan(readsBeforeUnknown));
+      verify(() => client.manageProjectAgent('s', 'pause')).called(1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('worker role presets and reason phrases cover all 4 locales cleanly', () {
+    for (final locale in [
+      const Locale('zh'),
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      const Locale('ja'),
+      const Locale('en'),
+    ]) {
+      final presets = workerRolePresets(locale);
+      expect(presets, hasLength(5));
+      for (final preset in presets) {
+        expect(
+          validateWorkerRoleDraft(preset.label, preset.description),
+          isNotNull,
+        );
+      }
+      expect(
+        projectAgentReasonPhrase(locale, 'unknown-brand-new-code'),
+        isNotEmpty,
+      );
+      expect(
+        projectAgentReasonPhrase(locale, 'antigravity-acp-disabled'),
+        isNot(projectAgentReasonPhrase(locale, 'unknown-brand-new-code')),
+      );
+    }
+    expect(
+      projectAgentReasonPhrase(const Locale('zh'), 'unknown-brand-new-code'),
+      '操作未完成',
+    );
+    expect(
+      projectAgentReasonPhrase(const Locale('en'), 'unknown-brand-new-code'),
+      'Action did not complete',
+    );
+  });
 }
