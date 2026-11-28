@@ -897,7 +897,6 @@
   "reviewFailed": "失敗",
   "reviewCancelled": "キャンセル",
   "reviewEnded": "終了",
-  "reviewViewResult": "結果を見る",
   "relayUsageTitle": "今月の中継データ量",
   "relayUsageHint": "すべてのコンピュータで共有します。中継の送受信を数え、LAN直接接続は含めません。GBは10進バイトです。",
   "relayUsageUnavailable": "使用量を更新できません。残量は未確認です。",

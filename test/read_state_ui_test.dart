@@ -161,7 +161,7 @@ void main() {
     },
   );
   testWidgets(
-    'manual unread without a terminal result uses a visible unread-conversation marker',
+    'manual unread without a terminal result acknowledges at bottom without a marker or view-result button',
     (tester) async {
       client.reading = readingState(empty: true);
       client.page = ConversationEventPage.fromJson({
@@ -178,6 +178,8 @@ void main() {
       client.onAcknowledge = (_, _) async =>
           client.reading = readingState(status: 'read', empty: true);
       await chat(tester, target: client.reading);
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      expect(find.byKey(const ValueKey('reading-result-marker')), findsNothing);
       expect(client.readingPosts, 1);
       expect(client.eventReads, greaterThanOrEqualTo(2));
     },
@@ -301,12 +303,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Fresh verified result'), findsOneWidget);
       expect(client.readingPosts, 1);
-      expect(client.readingGets, greaterThanOrEqualTo(3));
+      expect(client.readingGets, greaterThanOrEqualTo(2));
     },
   );
   for (final outcome in ['failed', 'cancelled', 'ended']) {
     testWidgets(
-      '$outcome with only a user prompt ACKs a visible terminal marker',
+      '$outcome with only a user prompt ACKs at bottom without a terminal marker',
       (tester) async {
         client.reading = ConversationReadState.fromJson({
           ...readingState(outcome: outcome).json,
@@ -334,13 +336,18 @@ void main() {
               'firstUnread': null,
             });
         await chat(tester, target: client.reading);
+        expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('reading-result-marker')),
+          findsNothing,
+        );
         expect(client.readingPosts, 1);
         expect(client.eventReads, greaterThanOrEqualTo(2));
       },
     );
   }
   testWidgets(
-    'unknown ACK plus ordinary input cannot replay; explicit view retries after fresh proof',
+    'unknown ACK plus ordinary input cannot replay; re-entry retries after fresh proof with no view-result button',
     (tester) async {
       client.onAcknowledge = (_, _) async {
         client.reading = readingState(version: 'readback-new-version');
@@ -351,6 +358,8 @@ void main() {
       };
       await chat(tester);
       expect(client.readingPosts, 1);
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      expect(find.byKey(const ValueKey('reading-result-marker')), findsNothing);
       final input = find.byType(EditableText).first;
       await tester.enterText(input, 'A draft only');
       await tester.pumpAndSettle();
@@ -371,12 +380,152 @@ void main() {
       client.ready();
       await tester.pumpAndSettle();
       expect(client.readingPosts, 1);
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      // Leaving and re-entering the conversation retries after fresh proof.
       client.onAcknowledge = null;
-      await tester.tap(find.byKey(const ValueKey('reading-view-result')));
-      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await chat(tester);
       expect(client.readingPosts, 2);
       expect(client.reading.status, 'read');
       expect(client.sends, 0);
+    },
+  );
+  testWidgets(
+    'scrolling away from bottom never multiplies readState GETs and jump-to-bottom acknowledges once',
+    (tester) async {
+      client.page = ConversationEventPage.fromJson({
+        'events': [
+          for (var index = 0; index < 45; index++)
+            {
+              'id': 'old-$index',
+              'kind': 'agent-message',
+              'content':
+                  'Older synthetic message $index\nSecond line\nThird line',
+              'turn_id': 'older',
+            },
+          {
+            'id': 'reply',
+            'kind': 'agent-message',
+            'content': 'Synthetic result',
+            'turn_id': 'turn',
+            'turn_meta': {'outcome': 'completed'},
+          },
+        ],
+        'next_cursor': null,
+      });
+      final controller = container
+          .read(conversationStateProvider)
+          .acquire(client.session);
+      await controller.initialize();
+      controller.readingPosition
+        ..followLatest = false
+        ..itemId = 'old-0'
+        ..scrollOffset = 0;
+      await chat(tester);
+      expect(client.readingPosts, 0);
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      final getsBeforeScroll = client.readingGets;
+      final list = find.byType(ListView).first;
+      for (var i = 0; i < 10; i++) {
+        await tester.drag(list, const Offset(0, -40));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(client.readingGets, getsBeforeScroll);
+      expect(client.readingPosts, 0);
+      expect(
+        find.byKey(const ValueKey('conversation-jump-latest')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('conversation-jump-latest')));
+      await tester.pumpAndSettle();
+      expect(client.readingPosts, 1);
+      expect(client.reading.status, 'read');
+    },
+  );
+  testWidgets(
+    'transient 429, canAcknowledge false, and empty version retry with backoff and succeed once',
+    (tester) async {
+      var readStep = 0;
+      var ackAttempts = 0;
+      client.onRead = () async {
+        readStep++;
+        if (readStep == 1) return readingState(canAcknowledge: false);
+        if (readStep == 2) return readingState(version: null);
+        return client.reading;
+      };
+      client.onAcknowledge = (expectedVersion, seenResultId) async {
+        ackAttempts++;
+        if (ackAttempts == 1) {
+          throw const ApiException('rate_limited', statusCode: 429);
+        }
+        return client.reading = readingState(
+          status: 'read',
+          version: 'read:$expectedVersion',
+        );
+      };
+      await chat(tester);
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      expect(client.readingPosts, 0);
+      // Step 1 (canAcknowledge: false) -> retry after 400ms -> Step 2 (null version)
+      // -> retry after 800ms -> Step 3 (valid) -> 1st POST hits 429 -> retry after 1600ms -> succeeds!
+      for (final delay in const [
+        Duration(milliseconds: 500),
+        Duration(milliseconds: 900),
+        Duration(milliseconds: 1700),
+        Duration(milliseconds: 3300),
+      ]) {
+        await tester.pump(delay);
+        await tester.pumpAndSettle();
+      }
+      expect(ackAttempts, 2);
+      expect(client.readingPosts, 2);
+      expect(client.reading.status, 'read');
+      // After success, staying at bottom never submits again.
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(client.readingPosts, 2);
+    },
+  );
+  testWidgets(
+    'being at bottom acknowledges an earlier completed result without scrolling back up',
+    (tester) async {
+      client.reading = ConversationReadState.fromJson({
+        ...readingState(result: 'r-old', version: 'v-old').json,
+        'latestResult': {
+          'id': 'r-old',
+          'turnId': 'turn-old',
+          'itemId': 'old-reply',
+          'outcome': 'completed',
+          'completedAt': '2026-11-03T10:00:00Z',
+        },
+      });
+      client.page = ConversationEventPage.fromJson({
+        'events': [
+          {
+            'id': 'old-reply',
+            'kind': 'agent-message',
+            'content': 'Earlier completed reply above viewport',
+            'turn_id': 'turn-old',
+            'timestamp': '2026-11-03T10:00:00Z',
+            'turn_meta': {'outcome': 'completed'},
+          },
+          for (var i = 0; i < 35; i++)
+            {
+              'id': 'later-$i',
+              'kind': 'user-message',
+              'content': 'Follow-up message $i\nLine 2\nLine 3',
+              'turn_id': 'turn-later-$i',
+              'timestamp': '2026-11-03T10:05:00Z',
+            },
+        ],
+        'next_cursor': null,
+      });
+      await tester.runAsync(host.refresh);
+      await chat(tester);
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      expect(client.readingPosts, 1);
+      expect(client.reading.status, 'read');
     },
   );
   testWidgets(
