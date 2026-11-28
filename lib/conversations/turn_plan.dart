@@ -123,9 +123,10 @@ class _PlanChecklist extends StatelessWidget {
         else ...[
           Text(completed, style: AppText.rowTitle),
           const SizedBox(height: 10),
-          LinearProgressIndicator(
-            value: plan.completed / plan.steps.length,
-            semanticsLabel: completed,
+          LiquidGlassProgressView(
+            progress: (plan.completed / plan.steps.length).clamp(0.0, 1.0),
+            height: 6,
+            semanticLabel: completed,
             color: colors.running.main,
           ),
         ],

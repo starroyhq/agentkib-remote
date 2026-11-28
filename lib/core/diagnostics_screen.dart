@@ -49,6 +49,7 @@ class DiagnosticsScreen extends ConsumerStatefulWidget {
 class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   static const _visibleEventLimit = 5;
   bool _exporting = false;
+  bool _exportFailed = false;
 
   Future<void> _export(AppDiagnostics log, BuildContext buttonContext) async {
     if (_exporting) return;
@@ -57,7 +58,10 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     if (renderBox == null || !renderBox.hasSize) return;
     final origin = renderBox.localToGlobal(Offset.zero) & renderBox.size;
     bool current() => mounted && generation == log.generation;
-    setState(() => _exporting = true);
+    setState(() {
+      _exporting = true;
+      _exportFailed = false;
+    });
     try {
       await log.initialize();
       if (!current()) return;
@@ -81,30 +85,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         hostRateDiagnostics: hostRates,
         hostRateStatus: hostRateStatus,
       );
-      final outcome =
-          await (widget.share?.call(document, origin) ??
-              _share(document, origin, current));
-      if (!mounted ||
-          generation != log.generation ||
-          outcome == DiagnosticShareOutcome.cancelled) {
-        return;
-      }
-      final s = context.strings;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome == DiagnosticShareOutcome.completed
-                ? s.diagnosticExportDone
-                : s.diagnosticExportOpened,
-          ),
-        ),
-      );
+      await (widget.share?.call(document, origin) ??
+          _share(document, origin, current));
     } catch (error) {
       if (!mounted || generation != log.generation) return;
       log.recordError(error, source: DiagnosticErrorSource.export);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.strings.diagnosticExportFailed)),
-      );
+      setState(() => _exportFailed = true);
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -183,7 +169,14 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   label: s.clearDiagnostics,
                   icon: Icons.delete_sweep_outlined,
                   sfSymbol: 'eraser',
-                  onPressed: _exporting || log.length == 0 ? null : log.clear,
+                  onPressed: _exporting || log.length == 0
+                      ? null
+                      : () {
+                          if (_exportFailed) {
+                            setState(() => _exportFailed = false);
+                          }
+                          log.clear();
+                        },
                 ),
               ),
             ],
@@ -236,16 +229,54 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
               ),
               const SizedBox(height: 20),
               Builder(
-                builder: (buttonContext) => LiquidGlassButton(
-                  key: const Key('export-diagnostics'),
-                  prominent: true,
-                  label: s.exportDiagnostics,
-                  icon: Icons.ios_share,
-                  sfSymbol: 'square.and.arrow.up',
-                  loading: _exporting,
-                  onPressed: _exporting
-                      ? null
-                      : () => _export(log, buttonContext),
+                builder: (buttonContext) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    LiquidGlassButton(
+                      key: const Key('export-diagnostics'),
+                      prominent: true,
+                      label: s.exportDiagnostics,
+                      icon: Icons.ios_share,
+                      sfSymbol: 'square.and.arrow.up',
+                      loading: _exporting,
+                      onPressed: _exporting
+                          ? null
+                          : () => _export(log, buttonContext),
+                    ),
+                    if (_exportFailed) ...[
+                      const SizedBox(height: 10),
+                      Semantics(
+                        key: const Key('diagnostics-export-error'),
+                        liveRegion: true,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.error_outline,
+                              size: AppIconSize.small,
+                              color: colors.failed.main,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                s.diagnosticExportFailed,
+                                style: AppText.rowSubtitle.copyWith(
+                                  color: colors.failed.text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              key: const Key('diagnostics-export-retry'),
+                              onPressed: _exporting
+                                  ? null
+                                  : () => _export(log, buttonContext),
+                              child: Text(s.retry),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(height: AppSpace.section),

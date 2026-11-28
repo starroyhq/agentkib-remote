@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
 import '../ui/common.dart';
+import '../ui/duo_layout.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
 
@@ -87,6 +89,7 @@ class ConversationControls extends ChangeNotifier {
   Object? error, inspection;
   bool? managedReconciled;
   bool loading = false;
+  bool staleAction = false;
   int _epoch = 0;
   int _queueChanges;
   bool _disposed = false;
@@ -246,6 +249,7 @@ class ConversationControls extends ChangeNotifier {
     final current = ++_epoch;
     loading = true;
     error = null;
+    staleAction = false;
     _notify();
     try {
       if (capabilities) await c.refreshCapabilities();
@@ -304,6 +308,9 @@ class ConversationControls extends ChangeNotifier {
           parameters: parameters,
         );
       }),
+      errorMessage: (e) => e is ApiException && e.outcomeUnknown
+          ? null
+          : context.strings.errorText(e),
     );
     if (!context.mounted || _disposed || !c.valid || result == null) {
       return null;
@@ -350,10 +357,15 @@ class ConversationControls extends ChangeNotifier {
     await run(context, action, parameters: parameters, revision: queueRevision);
   }
 
+  void clearStaleAction() {
+    if (!staleAction) return;
+    staleAction = false;
+    _notify();
+  }
+
   void _showStaleQueue(BuildContext context) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
+    staleAction = true;
+    _notify();
   }
 
   /// Asks for text, then sends [action] if the conversation did not change
@@ -387,7 +399,23 @@ class ConversationControls extends ChangeNotifier {
     if (!allowed(action, revision: readRevision) ||
         action == 'steer' && c.live?.turnId != readTurn ||
         item != null && (!identical(readQueue, queue) || !queueFresh)) {
-      _showStaleQueue(context);
+      if (item != null) {
+        _showStaleQueue(context);
+      } else {
+        await showPaneAwareAlert<void>(
+          context: context,
+          title: Text(label),
+          content: Text(context.strings.staleDraft),
+          semanticLabel: context.strings.staleDraft,
+          actions: [
+            LiquidGlassAlertAction<void>(
+              value: null,
+              label: context.strings.close,
+              cancel: true,
+            ),
+          ],
+        );
+      }
       return;
     }
     await run(

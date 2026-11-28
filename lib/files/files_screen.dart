@@ -106,7 +106,10 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
                     24,
                   ),
                   children: [
-                    if (model.busy) const LinearProgressIndicator(minHeight: 2),
+                    if (model.busy)
+                      const DelayedSpinner(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                      ),
                     if (model.error case final error?)
                       _fileReadError(
                         context,
@@ -399,7 +402,10 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                     },
                   ),
                 ),
-                if (model.busy) const LinearProgressIndicator(minHeight: 2),
+                if (model.busy)
+                  const DelayedSpinner(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                  ),
                 Expanded(
                   child: tab == 'changes'
                       ? _changes(context)

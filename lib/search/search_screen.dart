@@ -353,7 +353,9 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                   ),
                 ),
               if (_fullText && model != null && model.busy)
-                const LinearProgressIndicator(minHeight: 2),
+                const DelayedSpinner(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                ),
               Expanded(child: _results(context)),
             ],
             _SearchDock(

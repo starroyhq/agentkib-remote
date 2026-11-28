@@ -8,6 +8,7 @@ import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -107,20 +108,21 @@ void main() {
     expect(AppText.meta.height, 1.4);
   });
 
-  testWidgets('P1-3 DelayedSpinner stays hidden before 300ms and shows adaptive indicator at 300ms', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: DelayedSpinner())),
-    );
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+  testWidgets(
+    'P1-3 DelayedSpinner stays hidden before 300ms and shows LiquidGlassActivityIndicator at 300ms',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: DelayedSpinner())),
+      );
+      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 60));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-  });
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+    },
+  );
 
   testWidgets('P0-2 urgent batch report card preserves translucent dark waiting tint and readable textSecondary metadata', (
     tester,

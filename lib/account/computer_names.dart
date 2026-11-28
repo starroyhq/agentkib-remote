@@ -59,6 +59,8 @@ Future<bool> renameAccountDevice(
   final renamed = await perform(
     context,
     () => repository.renameDevice(device.id, name),
+    errorMessage: (e) =>
+        e is AccountException && e.uncertain ? null : s.errorText(e),
   );
   if (renamed == null || !scope.valid) return false;
   if (context.mounted) {

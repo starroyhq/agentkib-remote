@@ -242,8 +242,40 @@ void main() {
       tester.widget<SessionRow>(find.byType(SessionRow)).pinnedLabel,
       isNull,
     );
+    expect(find.byType(SnackBar), findsNothing);
     expect(find.text(en.uncertain), findsOneWidget);
+    expect(find.text(en.retry), findsNothing);
   });
+
+  testWidgets(
+    'a retryable pin failure shows an in-place row error with retry and no SnackBar',
+    (tester) async {
+      final host = await _mount(
+        tester,
+        session: {..._session(), 'pinned': false, 'pinningAvailable': true},
+        features: {},
+        organize: true,
+        pinOutcome: const ApiException('network_failed'),
+      );
+      final client = host.client! as _MenuClient;
+      await _openMenu(tester);
+      await tester.tap(find.byKey(const ValueKey('session-menu-pin')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text(en.retry), findsOneWidget);
+      expect(client.pinCalls, [('S1', true)]);
+
+      client.pinOutcome = null;
+      await tester.tap(find.text(en.retry));
+      await tester.pumpAndSettle();
+      expect(client.pinCalls, [('S1', true), ('S1', true)]);
+      expect(find.text(en.retry), findsNothing);
+      expect(
+        tester.widget<SessionRow>(find.byType(SessionRow)).pinnedLabel,
+        en.pinnedSession,
+      );
+    },
+  );
 
   testWidgets('a blocked delete stays visible and disabled', (tester) async {
     await _mount(
@@ -347,6 +379,8 @@ void main() {
     expect(client.manageCalls, 1);
     expect(host.isSessionExcluded('S1'), isFalse);
     expect(find.byKey(const ValueKey('session:S1')), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     expect(find.text(en.uncertain), findsOneWidget);
+    expect(find.text(en.retry), findsNothing);
   });
 }

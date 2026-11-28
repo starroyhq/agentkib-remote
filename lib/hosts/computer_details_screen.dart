@@ -41,7 +41,8 @@ class ComputerDetailsScreen extends ConsumerWidget {
               detail: current == null ? null : context.computerName(current),
               actions: (_) => const [],
             ),
-            if (host.busy) const LinearProgressIndicator(minHeight: 2),
+            if (host.busy)
+              const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
             Expanded(
               child: current == null
                   ? EmptyState(icon: Icons.computer, message: s.noComputer)

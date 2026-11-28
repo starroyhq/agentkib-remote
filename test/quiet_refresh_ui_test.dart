@@ -172,14 +172,8 @@ Future<({HostRepository host, _RefreshClient client})> _connected(
 
 void _expectQuiet(WidgetTester tester) {
   expect(find.byType(LinearProgressIndicator), findsNothing);
-  // Reduced-motion running badges use a fixed ring; only an indeterminate
-  // progress indicator would mean the page switched back to loading.
-  expect(
-    find.byWidgetPredicate(
-      (widget) => widget is CircularProgressIndicator && widget.value == null,
-    ),
-    findsNothing,
-  );
+  expect(find.byType(CircularProgressIndicator), findsNothing);
+  expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
   expect(find.byType(ErrorNotice), findsNothing);
   expect(find.byType(SnackBar), findsNothing);
   expect(find.byKey(const ValueKey('computer-retry')), findsNothing);
@@ -390,7 +384,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(host.busy, isTrue);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
     expect(find.text('Approve the build'), findsOneWidget);
 
     gate.complete(approvedAccess());
@@ -412,7 +408,11 @@ void main() {
       name: 'Studio',
     );
     await _mount(tester, host, settle: false);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    // U44: quiet under 300ms, native LiquidGlassActivityIndicator at 300ms.
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
     expect(find.text('Approve the build'), findsNothing);
     expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
 

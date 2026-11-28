@@ -249,7 +249,7 @@ class _PolicyControlsState extends State<_PolicyControls>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_busy || widget.loadingAccess)
-          const LinearProgressIndicator(minHeight: 2),
+          const DelayedSpinner(padding: EdgeInsets.only(bottom: 10)),
         if (_failure case final failure?)
           ErrorNotice(failure, retry: _busy ? null : () => _load()),
         AppGroup(

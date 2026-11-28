@@ -106,10 +106,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
           ),
           children: [
             if (host.busy)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: LinearProgressIndicator(),
-              ),
+              const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 12)),
             if (host.error != null)
               ErrorNotice(
                 host.error!,

@@ -196,7 +196,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           padding: const EdgeInsets.only(top: 12, bottom: 8),
         ),
         if (account.busy || account.restoring)
-          const LinearProgressIndicator(minHeight: 2),
+          const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
         if (account.error != null && !account.needsReauthentication)
           ErrorNotice(
             account.error!,
@@ -979,7 +979,7 @@ class SecurityScreen extends ConsumerWidget {
         !identity.valid) {
       return;
     }
-    await perform(context, () => action(account), showSuccess: true);
+    await perform(context, () => action(account));
   }
 
   Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
@@ -1122,7 +1122,8 @@ class SecurityScreen extends ConsumerWidget {
             40,
           ),
           children: [
-            if (account.busy) const LinearProgressIndicator(minHeight: 2),
+            if (account.busy)
+              const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
             if (account.uncertain)
               ErrorNotice(
                 'outcome_unconfirmed',
