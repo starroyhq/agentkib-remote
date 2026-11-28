@@ -1,6 +1,17 @@
 import 'message_text.dart';
 import 'models.dart';
 
+/// Legacy tool preview wire IDs stay distinct from native Claude tool history.
+const claudeFollowerToolPrefix = 'claude-follower-tool:';
+
+/// Returns the native tool-call ID from a Claude follower preview wire ID,
+/// or null if [id] does not use [claudeFollowerToolPrefix].
+String? nativeIdOfClaudeFollowerTool(String id) {
+  if (!id.startsWith(claudeFollowerToolPrefix)) return null;
+  final nativeId = id.substring(claudeFollowerToolPrefix.length);
+  return nativeId.isEmpty ? null : nativeId;
+}
+
 /// 工具状态里视为失败的取值（忽略大小写与首尾空白）。
 const _failedStatuses = {'failed', 'failure', 'error', 'errored'};
 

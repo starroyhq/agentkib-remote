@@ -694,6 +694,7 @@
   "commandFailed": "コマンドが失敗しました",
   "fileChangeFailed": "ファイルの変更に失敗しました",
   "toolFailed": "ツールの呼び出しに失敗しました",
+  "turnProcess": "処理過程",
   "exitCode": "終了コード {code}",
   "outputLastLines": "出力の最後の {n} 行",
   "viewFullLog": "ログ全体を表示",

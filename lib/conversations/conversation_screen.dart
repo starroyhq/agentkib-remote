@@ -342,8 +342,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       }
       return true;
     }
-    final activeTurnId =
-        controller.live?.status != 'idle' ? controller.live?.turnId : null;
+    final activeTurnId = controller.live?.status != 'idle'
+        ? (controller.live?.transcriptTurnId ?? controller.live?.turnId)
+        : null;
     if (activeTurnId != null && activeTurnId == result.turnId) return false;
     final items = _readingProofEvents;
     if (result.itemId != null) {
@@ -1811,18 +1812,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       // 状态、额度或输入框变化不必重新计算未变化的会话分组。
       final blocks = <_TranscriptBlock>[];
       for (final turn in conversationTurns(visible)) {
-        final rows = <List<ConversationItem>>[];
-        for (final item in turn) {
-          if (isToolItem(item) &&
-              rows.isNotEmpty &&
-              isToolItem(rows.last.first)) {
-            rows.last.add(item);
-          } else {
-            rows.add([item]);
-          }
-        }
-        for (final row in rows) {
-          blocks.add(_TranscriptBlock.row(row));
+        for (final row in groupTurnRows(turn)) {
+          blocks.add(
+            row.isProcess
+                ? _TranscriptBlock.process(row.items, anchor: row.anchor)
+                : _TranscriptBlock.row(row.items),
+          );
         }
         if (turnFileChanges(turn).isNotEmpty) {
           blocks.add(_TranscriptBlock.files(turn));
@@ -1914,12 +1909,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   child: TurnFileChanges(items: block.items),
                 );
               }
-              final row = block.items, first = row.first;
-              final key = _messageKeys.putIfAbsent(first.id, GlobalKey.new);
-              if (row.length == 1) {
+              final row = block.items, anchor = block.anchor ?? row.first;
+              final key = _messageKeys.putIfAbsent(anchor.id, GlobalKey.new);
+              if (!block.process && row.length == 1) {
                 return MessageCard(
                   key: key,
-                  item: first,
+                  item: row.first,
                   controller: controller,
                   paneWidth: messagePaneWidth,
                 );
@@ -1927,11 +1922,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               return ToolActivityGroup(
                 key: key,
                 items: row,
-                expanded: _expandedTools.contains(first.id),
+                expanded: _expandedTools.contains(anchor.id),
                 onExpandedChanged: (value) => setState(
                   () => value
-                      ? _expandedTools.add(first.id)
-                      : _expandedTools.remove(first.id),
+                      ? _expandedTools.add(anchor.id)
+                      : _expandedTools.remove(anchor.id),
                 ),
                 onOpen: (item) =>
                     showMessageDetails(context, item, controller: controller),
@@ -2841,11 +2836,22 @@ String attachmentMime(String name) =>
 /// 一条转录条目：要么是一组渲染为消息卡片或折叠工具组的条目，
 /// 要么是某一轮的文件汇总。
 class _TranscriptBlock {
-  _TranscriptBlock.row(this.items) : files = false;
-  _TranscriptBlock.files(this.items) : files = true;
+  _TranscriptBlock.row(this.items)
+    : files = false,
+      process = false,
+      anchor = null;
+  _TranscriptBlock.process(this.items, {this.anchor})
+    : files = false,
+      process = true;
+  _TranscriptBlock.files(this.items)
+    : files = true,
+      process = false,
+      anchor = null;
 
   final List<ConversationItem> items;
   final bool files;
+  final bool process;
+  final ConversationItem? anchor;
 }
 
 class SafeMarkdown extends StatelessWidget {

@@ -298,15 +298,21 @@ class ConversationController extends ChangeNotifier {
   List<ResolvedHistoryReference> resolvedReferences = [];
   List<String> resourceIds = [];
   String streamText = '';
-  String get visibleStreamText =>
-      live?.status != 'idle' &&
-          !(live?.turnId != null &&
-              items.any(
-                (item) =>
-                    item.kind == 'agent-message' && item.turnId == live!.turnId,
-              ))
-      ? streamText
-      : '';
+  String get visibleStreamText {
+    if (live == null || live!.status == 'idle' || streamText.isEmpty) {
+      return '';
+    }
+    final transcriptTurnId = live!.transcriptTurnId;
+    if (transcriptTurnId != null && transcriptTurnId.isNotEmpty) {
+      return terminalStreamRemainder(streamText, items, transcriptTurnId);
+    }
+    final nativeReply =
+        live!.turnId != null &&
+        items.any(
+          (item) => item.kind == 'agent-message' && item.turnId == live!.turnId,
+        );
+    return nativeReply ? '' : streamText;
+  }
   String? get nextCursor => history.nextCursor;
   Object? error;
   ApiException? relaySendFailure;

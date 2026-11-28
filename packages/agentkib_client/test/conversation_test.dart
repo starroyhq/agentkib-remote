@@ -476,4 +476,292 @@ void main() {
       expect(finished.map((v) => v.id), ['user', 'final']);
     },
   );
+
+  for (final first in ['live', 'history']) {
+    test(
+      'keeps native tool order and completed state when $first arrives first',
+      () {
+        final history = ConversationHistory();
+        var state = ConversationState(sessionId: 's1');
+        bool apply(SessionStreamEvent event) {
+          state = reduceSessionEvent(state, event);
+          return history.applyStream(
+            ConversationUpdate(
+              state: state,
+              event: HostEvent(type: 'session-event', data: event.json),
+            ),
+          );
+        }
+
+        final nativeTool = ConversationItem.fromJson({
+          'id': 'native-tool',
+          'kind': 'tool-summary',
+          'turn_id': 'prompt-id',
+          'content': 'ls -la',
+          'tool_name': 'Bash',
+          'tool_status': 'completed',
+          'attachment_count': 0,
+          'truncated': false,
+        });
+        final nextTool = ConversationItem.fromJson({
+          ...nativeTool.json,
+          'id': 'next-tool',
+          'content': 'git status',
+        });
+        final preview = ConversationItem.fromJson({
+          ...nativeTool.json,
+          'id': '${claudeFollowerToolPrefix}native-tool',
+          'turn_id': 'bridge-id',
+          'tool_status': 'running',
+          'ephemeral': true,
+        });
+        final liveOnlyPreview = ConversationItem.fromJson({
+          ...preview.json,
+          'id': '${claudeFollowerToolPrefix}live-only',
+        });
+        final page = ConversationEventPage.fromJson({
+          'events': [nativeTool.json, nextTool.json],
+          'warnings': [],
+        });
+
+        apply(snapshot(0, items: const []));
+        if (first == 'history') {
+          history.mergePage(page);
+          apply(envelope('item-upsert', 1, preview.json));
+        } else {
+          apply(envelope('item-upsert', 1, preview.json));
+          expect(history.items.map((v) => v.id), ['native-tool']);
+          expect(history.items.single.ephemeral, isTrue);
+          expect(
+            sessionStreamItemWireId(state.items.single),
+            '${claudeFollowerToolPrefix}native-tool',
+          );
+          history.mergePage(page);
+        }
+
+        expect(history.items.map((v) => v.id), ['native-tool', 'next-tool']);
+        expect(history.items.first.ephemeral, isFalse);
+        expect(history.items.first.toolStatus, 'completed');
+
+        // A live-only preview arrives, then snapshot retires both preview wire IDs.
+        apply(envelope('item-upsert', 2, liveOnlyPreview.json));
+        expect(history.items.map((v) => v.id), [
+          'native-tool',
+          'next-tool',
+          'live-only',
+        ]);
+
+        apply(
+          snapshot(
+            3,
+            items: const [],
+            payload: {
+              'replaceItems': true,
+              'preserveItemsOutsideCoverage': true,
+              'removedItemIds': [
+                '${claudeFollowerToolPrefix}live-only',
+                '${claudeFollowerToolPrefix}native-tool',
+              ],
+            },
+          ),
+        );
+        expect(history.items.map((v) => v.id), ['native-tool', 'next-tool']);
+        expect(history.items.first.toolStatus, 'completed');
+      },
+    );
+  }
+
+  test(
+    'full snapshot replaces previews by original wire ID without dropping completed HTTP tools',
+    () {
+      final history = ConversationHistory();
+      var state = ConversationState(sessionId: 's1');
+      void apply(SessionStreamEvent event) {
+        state = reduceSessionEvent(state, event);
+        history.applyStream(
+          ConversationUpdate(
+            state: state,
+            event: HostEvent(type: 'session-event', data: event.json),
+          ),
+        );
+      }
+
+      final completedTool = ConversationItem.fromJson({
+        'id': 'toolu_http',
+        'kind': 'tool-summary',
+        'turn_id': 'native-turn',
+        'content': 'README.md',
+        'tool_name': 'Read',
+        'tool_status': 'completed',
+        'attachment_count': 0,
+        'truncated': false,
+      });
+      final preview = ConversationItem.fromJson({
+        ...completedTool.json,
+        'id': '${claudeFollowerToolPrefix}toolu_http',
+        'turn_id': 'bridge-turn',
+        'tool_status': 'running',
+        'ephemeral': true,
+      });
+
+      apply(snapshot(0, items: const []));
+      apply(envelope('item-upsert', 1, preview.json));
+      expect(history.items.single.id, 'toolu_http');
+      expect(history.items.single.ephemeral, isTrue);
+
+      history.mergePage(
+        ConversationEventPage.fromJson({
+          'events': [completedTool.json],
+          'warnings': [],
+        }),
+      );
+      expect(history.items.single.ephemeral, isFalse);
+      expect(history.items.single.toolStatus, 'completed');
+
+      apply(
+        snapshot(
+          2,
+          items: [preview],
+          payload: {
+            'authoritativeTurnIds': <String>[],
+            'replaceItems': true,
+            'preserveItemsOutsideCoverage': false,
+          },
+        ),
+      );
+      expect(history.items.map((v) => v.id), ['toolu_http']);
+      expect(history.items.single.ephemeral, isFalse);
+      expect(history.items.single.toolStatus, 'completed');
+    },
+  );
+
+  test(
+    'removedEphemeralItemIds retires only ephemeral previews and preserves native history with same ID',
+    () {
+      final history = ConversationHistory();
+      var state = ConversationState(sessionId: 's1');
+      void apply(SessionStreamEvent event) {
+        state = reduceSessionEvent(state, event);
+        history.applyStream(
+          ConversationUpdate(
+            state: state,
+            event: HostEvent(type: 'session-event', data: event.json),
+          ),
+        );
+      }
+
+      final persistedTool = ConversationItem.fromJson({
+        'id': 'toolu_same',
+        'kind': 'tool-summary',
+        'turn_id': 'native-turn',
+        'content': 'echo hi',
+        'tool_name': 'Bash',
+        'tool_status': 'completed',
+        'attachment_count': 0,
+        'truncated': false,
+      });
+      final previewOnly = ConversationItem.fromJson({
+        'id': 'toolu_ephemeral',
+        'kind': 'tool-summary',
+        'turn_id': 'bridge-turn',
+        'content': 'echo temp',
+        'tool_name': 'Bash',
+        'tool_status': 'running',
+        'ephemeral': true,
+        'attachment_count': 0,
+        'truncated': false,
+      });
+
+      history.mergePage(
+        ConversationEventPage.fromJson({
+          'events': [persistedTool.json],
+          'warnings': [],
+        }),
+      );
+      apply(snapshot(0, items: [previewOnly]));
+      expect(history.items.map((v) => v.id), ['toolu_same', 'toolu_ephemeral']);
+
+      apply(
+        snapshot(
+          1,
+          items: const [],
+          payload: {
+            'removedEphemeralItemIds': ['toolu_same', 'toolu_ephemeral'],
+            'preserveItemsOutsideCoverage': true,
+          },
+        ),
+      );
+      expect(history.items.map((v) => v.id), ['toolu_same']);
+      expect(history.items.single.ephemeral, isFalse);
+    },
+  );
+
+  test(
+    'transcriptTurnId aligns streaming prefix, keeps unpersisted suffix and other turns, and clears on null',
+    () {
+      final initial = LiveState.fromJson({
+        'sessionId': 's1',
+        'status': 'running',
+        'revision': 1,
+        'turnId': 'bridge-turn-1',
+        'transcriptTurnId': 'native-turn-2',
+        'sendEnabled': false,
+        'streamText': 'Checking repo.Running tests.Finalizing',
+      });
+      expect(initial.transcriptTurnId, 'native-turn-2');
+      expect(initial.turnId, 'bridge-turn-1');
+
+      final cleared = initial.merge({'transcriptTurnId': null});
+      expect(cleared.transcriptTurnId, isNull);
+      expect(cleared.turnId, 'bridge-turn-1');
+
+      final persistedOtherTurn = item(
+        'm0',
+        turn: 'native-turn-1',
+        content: 'Checking repo.Running tests.Finalizing',
+      );
+      final persisted1 = item(
+        'm1',
+        turn: 'native-turn-2',
+        content: 'Checking repo.',
+      );
+      final persisted2 = item(
+        'm2',
+        turn: 'native-turn-2',
+        content: 'Running tests.',
+      );
+      final cliOutput = ConversationItem.fromJson({
+        ...item('m-cli', turn: 'native-turn-2', content: 'Finalizing').json,
+        'cli_output': true,
+      });
+
+      // Same text in an earlier turn is not stripped for native-turn-2.
+      expect(
+        terminalStreamRemainder(
+          'Checking repo.Running tests.Finalizing',
+          [persistedOtherTurn],
+          'native-turn-2',
+        ),
+        'Checking repo.Running tests.Finalizing',
+      );
+      // Only contiguous persisted prefix in native-turn-2 is stripped; cli_output ignored.
+      expect(
+        terminalStreamRemainder(
+          'Checking repo.Running tests.Finalizing',
+          [persistedOtherTurn, persisted1, persisted2, cliOutput],
+          'native-turn-2',
+        ),
+        'Finalizing',
+      );
+      // Persisted reply already ahead of streamText yields empty remainder.
+      expect(
+        terminalStreamRemainder(
+          'Checking',
+          [persisted1],
+          'native-turn-2',
+        ),
+        '',
+      );
+    },
+  );
 }

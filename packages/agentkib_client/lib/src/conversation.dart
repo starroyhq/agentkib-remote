@@ -1,5 +1,6 @@
 import 'dart:convert' show jsonEncode;
 import 'dart:math';
+import 'conversation_tools.dart';
 import 'direct_transport.dart';
 import 'generated/remote_protocol.g.dart';
 import 'models.dart';
@@ -217,6 +218,70 @@ List<ConversationItem> mergeConversationItems(
   return List.unmodifiable(items);
 }
 
+final _streamWireIds = Expando<String>('sessionStreamItemWireId');
+
+/// Original wire ID received on the session stream for [item], which may carry
+/// [claudeFollowerToolPrefix] while [ConversationItem.id] holds the native ID.
+String sessionStreamItemWireId(ConversationItem item) =>
+    _streamWireIds[item] ?? item.id;
+
+List<ConversationItem> _mergeStreamItems(
+  List<ConversationItem> previous,
+  List<ConversationItem> incoming,
+) {
+  Set<String>? persistedTools;
+  final items = <ConversationItem>[];
+  for (final item in incoming) {
+    // The wire keeps preview IDs separate so older clients can remove them
+    // independently. Use native identity only for the local view.
+    final nativeId = item.ephemeral && item.kind == 'tool-summary'
+        ? nativeIdOfClaudeFollowerTool(item.id)
+        : null;
+    if (nativeId == null) {
+      items.add(item);
+      continue;
+    }
+    persistedTools ??= {
+      for (final candidate in [...previous, ...incoming])
+        if (candidate.kind == 'tool-summary' && !candidate.ephemeral)
+          candidate.id,
+    };
+    if (persistedTools.contains(nativeId)) continue;
+    final preview = ConversationItem.fromJson({...item.json, 'id': nativeId});
+    _streamWireIds[preview] = item.id;
+    items.add(preview);
+  }
+  return items.isEmpty ? previous : mergeConversationItems(previous, items);
+}
+
+/// Returns the unpersisted trailing suffix of terminal streaming [text] for
+/// [transcriptTurnId], removing only contiguous prefixes that exactly match
+/// persisted non-CLI `agent-message` items in that same turn.
+String terminalStreamRemainder(
+  String text,
+  List<ConversationItem> events,
+  String transcriptTurnId,
+) {
+  if (text.isEmpty) return '';
+  var covered = 0;
+  for (final event in events) {
+    if (event.turnId != transcriptTurnId ||
+        event.kind != 'agent-message' ||
+        event.ephemeral ||
+        event.cliOutput ||
+        event.content.isEmpty) {
+      continue;
+    }
+    if (!text.startsWith(event.content, covered)) {
+      if (event.content.startsWith(text.substring(covered))) return '';
+      break;
+    }
+    covered += event.content.length;
+    if (covered == text.length) break;
+  }
+  return text.substring(covered);
+}
+
 /// Port of conversation-state v2. Delivery sequence and control revision are
 /// independent. Rejected frames never advance the applied cursor.
 ConversationState reduceSessionEvent(
@@ -257,8 +322,8 @@ ConversationState reduceSessionEvent(
       seq: event.seq,
       cursor: event.cursor,
       live: live,
-      items: mergeConversationItems(
-        [],
+      items: _mergeStreamItems(
+        const [],
         ((payload['items'] as List?) ?? const [])
             .map((v) => ConversationItem.fromJson(jsonObject(v)))
             .toList(),
@@ -296,7 +361,7 @@ ConversationState reduceSessionEvent(
       );
     case 'item-upsert':
       return next.copyWith(
-        items: mergeConversationItems(state.items, [
+        items: _mergeStreamItems(state.items, [
           ConversationItem.fromJson(payload),
         ]),
       );
