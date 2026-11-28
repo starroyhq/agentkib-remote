@@ -911,7 +911,6 @@
   "reviewFailed": "失败",
   "reviewCancelled": "已取消",
   "reviewEnded": "已结束",
-  "reviewViewResult": "查看结果",
   "relayUsageTitle": "本月中继流量",
   "relayUsageHint": "所有电脑共享，双向中继流量计入；局域网直连不计入。GB 按十进制字节计算。",
   "relayUsageUnavailable": "暂时无法更新用量，剩余额度尚未确认。",

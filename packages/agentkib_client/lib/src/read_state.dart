@@ -7,7 +7,8 @@ class ConversationReadState extends WireModel {
     if (!{'codex-native', 'agentkib'}.contains(source) ||
         !{'read', 'unread', 'unknown'}.contains(status) ||
         !{'current', 'stale'}.contains(freshness) ||
-        !_nullableId(json['version'])) {
+        !_nullableId(json['version']) ||
+        (json['canAcknowledge'] != null && json['canAcknowledge'] is! bool)) {
       throw const FormatException('Invalid conversation read state');
     }
     if (json['firstUnread'] != null) {
@@ -52,6 +53,8 @@ class ConversationReadState extends WireModel {
       : ConversationResult.fromJson(jsonObject(json['latestResult']));
   bool get current =>
       freshness == 'current' && status != 'unknown' && version != null;
+  bool get canAcknowledge => json['canAcknowledge'] != false;
+  bool get canAutoAcknowledge => unread && current && canAcknowledge;
   bool get unread => status == 'unread';
   bool get emptyThreadUnread =>
       unread && firstUnread?['type'] == 'threadStart' && latestResult == null;

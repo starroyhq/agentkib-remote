@@ -13,6 +13,61 @@ class ConversationReviewLaunch {
   final ConversationReadState readState;
 }
 
+/// Outcome of a single reading acknowledgement attempt.
+enum ReadAckOutcome {
+  /// The host confirmed the session as read.
+  acknowledged,
+
+  /// A transient refusal before mutation (e.g. rate limit, busy, timeout) or
+  /// a host response still reporting unread/unconfirmable. Does not consume
+  /// this result's auto-ack opportunity.
+  retryable,
+
+  /// The host rejected the stale version with 409 conflict and fresh state was
+  /// read back.
+  conflict,
+
+  /// The write outcome is unknown or permanently rejected; never replay the
+  /// write automatically.
+  uncertain,
+
+  /// Preconditions were not met or the attempt was already deduplicated.
+  ignored,
+}
+
+/// Transient read-side errors that may be retried with backoff.
+bool isTemporaryReadStateError(Object error) {
+  if (error is TimeoutException) return true;
+  if (error is ApiException) {
+    return const {0, 408, 429, 500, 502, 503, 504}.contains(error.statusCode) ||
+        const {
+          'connection_failed',
+          'network_unknown',
+          'request_timeout',
+          'timeout',
+          'rate_limited',
+          'operation_busy',
+          'request_budget_paused',
+          'read_state_unavailable',
+        }.contains(error.code) ||
+        (error.statusCode == 409 && error.code == 'operation_busy');
+  }
+  return false;
+}
+
+/// Transient refusal before the host applied a read-state update. Never
+/// matches an unknown control outcome.
+bool isRetryableReadStateUpdateError(Object error) {
+  if (error is! ApiException || error.outcomeUnknown) return false;
+  return error.statusCode == 429 ||
+      error.code == 'rate_limited' ||
+      error.code == 'operation_busy' ||
+      error.code == 'request_budget_paused' ||
+      const {408, 502, 503, 504}.contains(error.statusCode) ||
+      (error.controlOutcome == 'not-dispatched' &&
+          isTemporaryReadStateError(error));
+}
+
 final readStateProvider = ChangeNotifierProvider((ref) {
   final account = ref.read(accountProvider);
   final repository = ReadStateRepository(
@@ -29,18 +84,32 @@ final readStateProvider = ChangeNotifierProvider((ref) {
 /// Shared, memory-only projection. The host/native provider owns durable cursors;
 /// a directory cache, background history read or failed ACK cannot mark read.
 class ReadStateRepository extends ChangeNotifier {
-  ReadStateRepository(this.host, {int Function()? accountGeneration})
-    : _accountGeneration = accountGeneration ?? (() => 0) {
+  ReadStateRepository(
+    this.host, {
+    int Function()? accountGeneration,
+    this.reuseWindow = defaultReuseWindow,
+    DateTime Function()? now,
+  }) : _accountGeneration = accountGeneration ?? (() => 0),
+       _now = now ?? DateTime.now {
     host.addListener(_sync);
     _lastAccount = _accountGeneration();
     _sync();
   }
+
+  /// Short window during which a current read-state snapshot is reused rather
+  /// than issuing repeated GETs (aligned with desktop REUSE_MS = 350ms).
+  static const defaultReuseWindow = Duration(milliseconds: 350);
+
   final HostRepository host;
   final int Function() _accountGeneration;
+  final Duration reuseWindow;
+  final DateTime Function() _now;
   final _states = <String, ConversationReadState>{};
   final _errors = <String, Object>{};
   final _unsupported = <String>{};
   final _reads = <String, Future<ConversationReadState?>>{};
+  final _queuedForce = <String, Future<ConversationReadState?>>{};
+  final _lastReadAt = <String, DateTime>{};
   final _revisions = <String, int>{};
   final _observed = <String, int>{};
   final _attempted = <(String, String, String?)>{};
@@ -133,11 +202,36 @@ class ReadStateRepository extends ChangeNotifier {
     _attempted.removeWhere((attempt) => attempt.$1 == id);
   }
 
+  void _markFresh(String id) {
+    if (_disposed || reuseWindow <= Duration.zero) {
+      _lastReadAt.remove(id);
+      return;
+    }
+    _lastReadAt[id] = _now();
+  }
+
+  void _invalidateFresh(String id) {
+    _lastReadAt.remove(id);
+  }
+
+  void _clearFresh() {
+    _lastReadAt.clear();
+  }
+
+  bool _isFresh(String id) {
+    final readAt = _lastReadAt[id];
+    if (readAt == null || reuseWindow <= Duration.zero) return false;
+    final age = _now().difference(readAt);
+    return !age.isNegative && age < reuseWindow;
+  }
+
   void reset({bool requireFreshCatalog = true}) {
     _states.clear();
     _errors.clear();
     _unsupported.clear();
     _reads.clear();
+    _queuedForce.clear();
+    _clearFresh();
     _revisions.clear();
     _attempted.clear();
     _catalog = null;
@@ -157,6 +251,7 @@ class ReadStateRepository extends ChangeNotifier {
     }
     _blockedCatalog = null;
     if (!current) {
+      _clearFresh();
       var changed = false;
       // Disk directories contain only a safe stale projection. Retain that
       // knowledge on cold start, without turning it into an authorized read.
@@ -197,6 +292,7 @@ class ReadStateRepository extends ChangeNotifier {
         } else if (!sameJson(old.json, incoming.json)) {
           // A catalog request may have started before a visible ACK. Read back
           // independently rather than letting that old directory restore unread.
+          _invalidateFresh(session.id);
           unawaited(refresh(session.id));
         }
       } catch (error) {
@@ -207,12 +303,48 @@ class ReadStateRepository extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// Ensures at most one in-flight `readState` GET per session at a time, and
+  /// reuses a recent current result within [reuseWindow] unless [force] is true.
+  /// Forced reads serialize after any in-flight read instead of overlapping it.
   Future<ConversationReadState?> refresh(String id, {bool force = false}) {
     if (!current || unsupported(id)) return Future.value(state(id));
+    final inflight = _reads[id];
     if (!force) {
-      final flight = _reads[id];
-      if (flight != null) return flight;
+      if (inflight != null) return inflight;
+      final cached = _states[id];
+      if (_isFresh(id) &&
+          cached != null &&
+          cached.current &&
+          _errors[id] == null) {
+        return Future.value(cached);
+      }
+      return _startRead(id);
     }
+    if (inflight != null) {
+      final queued = _queuedForce[id];
+      if (queued != null) return queued;
+      final scope = _scope;
+      late final Future<ConversationReadState?> next;
+      next = inflight.then(
+        (_) => _runQueuedForce(id, scope),
+        onError: (_) => _runQueuedForce(id, scope),
+      );
+      _queuedForce[id] = next;
+      return next.whenComplete(() {
+        if (identical(_queuedForce[id], next)) _queuedForce.remove(id);
+      });
+    }
+    return _startRead(id);
+  }
+
+  Future<ConversationReadState?> _runQueuedForce(String id, Object scope) {
+    if (_disposed || scope != _scope || !current || unsupported(id)) {
+      return Future.value(state(id));
+    }
+    return _reads[id] ?? _startRead(id);
+  }
+
+  Future<ConversationReadState?> _startRead(String id) {
     final scope = _scope, client = host.client!;
     final revision = _revisions[id] = (_revisions[id] ?? 0) + 1;
     bool valid() =>
@@ -231,13 +363,20 @@ class ReadStateRepository extends ChangeNotifier {
           // a cached version while the authoritative source is uncertain.
           _states[id] = previous!.stale;
           _errors[id] = const ApiException('read_state_unavailable');
+          _invalidateFresh(id);
         } else {
           _states[id] = next;
           _errors.remove(id);
+          if (next.current && next.canAcknowledge) {
+            _markFresh(id);
+          } else {
+            _invalidateFresh(id);
+          }
         }
         _unsupported.remove(id);
       } catch (error) {
         if (!valid()) return state(id);
+        _invalidateFresh(id);
         if (error is ApiException &&
             error.statusCode == 404 &&
             {'read_state_unsupported', 'not_found'}.contains(error.code)) {
@@ -257,20 +396,24 @@ class ReadStateRepository extends ChangeNotifier {
     });
   }
 
-  Future<void> acknowledge(String id, ConversationReadState shown) async {
+  Future<ReadAckOutcome> acknowledge(
+    String id,
+    ConversationReadState shown,
+  ) async {
     final cached = state(id);
     if (!current ||
-        !shown.current ||
-        !shown.unread ||
+        !shown.canAutoAcknowledge ||
         cached?.version != shown.version ||
-        !cached!.current) {
-      return;
+        !cached!.canAutoAcknowledge) {
+      return ReadAckOutcome.ignored;
     }
     final key = (id, shown.version!, shown.latestResult?.id);
-    if (!_attempted.add(key)) return;
+    if (!_attempted.add(key)) return ReadAckOutcome.ignored;
     final scope = _scope, client = host.client!;
     final revision = _revisions[id] = (_revisions[id] ?? 0) + 1;
+    _invalidateFresh(id);
     _reads.remove(id);
+    _queuedForce.remove(id);
     bool valid() =>
         !_disposed &&
         scope == _scope &&
@@ -283,15 +426,40 @@ class ReadStateRepository extends ChangeNotifier {
         expectedVersion: shown.version!,
         seenResultId: shown.latestResult?.id,
       );
-      if (!valid()) return;
+      if (!valid()) return ReadAckOutcome.ignored;
       _states[id] = next;
       _errors.remove(id);
+      if (next.unread) {
+        // Host did not settle to read (e.g. canAcknowledge: false / stale).
+        // Keep the opportunity open for backoff retry while still visible.
+        _attempted.remove(key);
+        _invalidateFresh(id);
+        notifyListeners();
+        return ReadAckOutcome.retryable;
+      }
+      if (next.current) _markFresh(id);
       notifyListeners();
-    } catch (_) {
-      if (!valid()) return;
-      // Conflict, unknown transport outcome, and explicit failure all recover
-      // with GET. Ordinary rebuilds and catalog notifications cannot replay it.
+      return ReadAckOutcome.acknowledged;
+    } catch (error) {
+      if (!valid()) return ReadAckOutcome.ignored;
+      if (isRetryableReadStateUpdateError(error)) {
+        // Transient refusal before host mutation (rate limit, busy, timeout):
+        // do not consume this result's auto-ack opportunity.
+        _attempted.remove(key);
+        _errors[id] = error;
+        _invalidateFresh(id);
+        notifyListeners();
+        return ReadAckOutcome.retryable;
+      }
+      final conflict =
+          error is ApiException &&
+          !error.outcomeUnknown &&
+          error.statusCode == 409 &&
+          error.code == 'read_state_conflict';
+      // Conflict, unknown transport outcome, and non-retryable failure recover
+      // with GET. Unknown outcomes never replay the write automatically.
       await refresh(id, force: true);
+      return conflict ? ReadAckOutcome.conflict : ReadAckOutcome.uncertain;
     }
   }
 
@@ -299,6 +467,7 @@ class ReadStateRepository extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _clearFresh();
     host.removeListener(_sync);
     super.dispose();
   }

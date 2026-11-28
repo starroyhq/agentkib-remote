@@ -57,7 +57,6 @@ import 'usage_limit_notice.dart';
 import 'worker_report_card.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
-import '../inbox/inbox_review.dart' show resultLabel;
 export 'interaction_screen.dart';
 
 const _maxConversationReadingWidth = 720.0;
@@ -107,16 +106,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   late final ConversationStateStore stateStore;
   late final ReadStateRepository _reading;
   late final VoidCallback _releaseReading;
-  bool _readScheduled = false, _readForeground = true, _reviewLocated = false;
-  int _reviewSeeks = 0;
-  bool _preparingReading = false;
-  String? _readingProofVersion;
-  String? _failedReadingVersion;
-  final _readingProofItems = <String, JsonMap>{};
+  bool _readScheduled = false, _readForeground = true;
+  bool _preparingReading = false, _readingAcknowledging = false;
+  String? _readingProofVersion, _readingProofResultId;
+  List<ConversationItem> _readingProofEvents = const [];
   final _attemptedReadingResults = <String>{};
-  final _readingMarkerKey = GlobalKey();
-  ConversationReadState? _reviewTarget;
-  final _resultContentKeys = <String, GlobalKey>{};
+  Timer? _readingRetryTimer;
+  int _readingRetryAttempts = 0;
+  Duration _readingRetryElapsed = Duration.zero;
+  static const _readRetryFirstDelay = Duration(milliseconds: 400);
+  static const _readRetryMaxDelay = Duration(seconds: 8);
+  static const _readRetryMaxAttempts = 11;
+  static const _readRetryWindow = Duration(seconds: 70);
   final composer = TextEditingController();
   late final ScrollController scroll;
   final _viewport = GlobalKey();
@@ -183,7 +184,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // hears that its stream closed after this frame, not while this page is
     // being built.
     controller = stateStore.acquire(widget.session, exclusive: false);
-    _reviewTarget = widget.reviewState;
     if (widget.reviewState != null) controller.readingPosition.reset();
     _reading = ref.read(readStateProvider);
     _reading.addListener(_readChanged);
@@ -247,61 +247,150 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _scheduleReadCheck();
   }
 
-  ConversationItem? _resultItem(ConversationReadState reading) {
-    final result = reading.latestResult;
-    if (result == null) return null;
-    bool reply(ConversationItem item) =>
-        item.kind == 'agent-message' && item.messagePhase != 'analysis';
-    if (result.itemId != null) {
-      return controller.items
-          .where((item) => item.id == result.itemId && reply(item))
-          .firstOrNull;
+  bool get _isAtBottom =>
+      scroll.hasClients &&
+      scroll.position.extentAfter < conversationBottomThreshold;
+
+  bool _canCheckReading() {
+    if (!mounted ||
+        !_readForeground ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !_reading.current ||
+        !controller.valid ||
+        controller.suspended ||
+        controller.loading ||
+        controller.error != null ||
+        !controller.connected ||
+        !_isAtBottom) {
+      return false;
     }
-    if (result.turnId != null) {
-      return controller.items
-          .where((item) => item.turnId == result.turnId && reply(item))
-          .lastOrNull;
-    }
-    return null;
+    final visibleBounds = _visibleTranscriptBounds();
+    return visibleBounds != null && visibleBounds.height > 0;
   }
 
-  bool _needsTerminalMarker(ConversationReadState state) {
-    if (state.emptyThreadUnread) return true;
-    final result = state.latestResult;
-    if (result == null) return false;
-    final item = _resultItem(state);
-    if (item != null) {
-      return item.content.trim().isEmpty &&
-          item.attachmentCount == 0 &&
-          !item.truncated;
-    }
-    return result.itemId == null ||
-        controller.items.any(
-          (item) =>
-              item.id == result.itemId &&
-              (item.kind != 'agent-message' || item.messagePhase == 'analysis'),
-        );
+  static bool _sameReadResult(
+    ConversationReadState before,
+    ConversationReadState after,
+  ) {
+    final left = before.latestResult, right = after.latestResult;
+    return before.source == after.source &&
+        before.firstUnread?['type'] == after.firstUnread?['type'] &&
+        left?.id == right?.id &&
+        left?.turnId == right?.turnId &&
+        left?.itemId == right?.itemId &&
+        left?.outcome == right?.outcome &&
+        left?.completedAt == right?.completedAt;
   }
 
-  bool _itemVisible(ConversationItem item) {
-    return _renderVisible(
-      _resultContentKeys[item.id]?.currentContext?.findRenderObject(),
+  static String _readResultKey(ConversationReadState reading) =>
+      '${reading.source}:${reading.latestResult?.id ?? 'threadStart'}';
+
+  bool _historyMatchesProof(List<ConversationItem> displayed) {
+    if (_readingProofEvents.isEmpty) return displayed.isEmpty;
+    if (displayed.isEmpty ||
+        displayed.last.id != _readingProofEvents.last.id) {
+      return false;
+    }
+    final byId = {for (final item in displayed) item.id: item.json};
+    for (final item in _readingProofEvents) {
+      if (!sameJson(byId[item.id], item.json)) return false;
+    }
+    return true;
+  }
+
+  bool _historyContinuesAfterResult(
+    List<ConversationItem> events,
+    ConversationResult result,
+    String? activeTurnId,
+  ) {
+    final completedAt = result.completedAt;
+    if (completedAt == null ||
+        (activeTurnId != null && activeTurnId == result.turnId)) {
+      return false;
+    }
+    return events.any(
+      (event) =>
+          event.kind == 'user-message' &&
+          event.turnId != null &&
+          event.turnId != result.turnId &&
+          event.timestamp != null &&
+          event.timestamp!.isAfter(completedAt),
     );
   }
 
-  bool _renderVisible(RenderObject? render) {
-    final bounds = _visibleTranscriptBounds();
-    if (render is! RenderBox ||
-        !render.attached ||
-        !render.hasSize ||
-        bounds == null ||
-        bounds.height <= 0) {
-      return false;
+  /// Foreground at the bottom of currently rendered history covers all
+  /// completed results already rendered, without requiring scrolling back
+  /// through earlier replies; it never covers a newer result absent from
+  /// rendered history.
+  bool _historyCoversReading(ConversationReadState reading) {
+    if (!_historyMatchesProof(controller.items)) return false;
+    final result = reading.latestResult;
+    if (result == null) {
+      if (!reading.emptyThreadUnread) return false;
+      if (controller.items.isEmpty) {
+        return controller.nextCursor == null &&
+            controller.visibleStreamText.isEmpty &&
+            controller.live?.status == 'idle';
+      }
+      return true;
     }
-    final top = render.localToGlobal(Offset.zero).dy;
-    return render.size.height > 0 &&
-        top < bounds.bottom &&
-        top + render.size.height > bounds.top;
+    final activeTurnId =
+        controller.live?.status != 'idle' ? controller.live?.turnId : null;
+    if (activeTurnId != null && activeTurnId == result.turnId) return false;
+    final items = _readingProofEvents;
+    if (result.itemId != null) {
+      if (items.any((item) => item.id == result.itemId)) return true;
+      return _historyContinuesAfterResult(items, result, activeTurnId);
+    }
+    if (result.turnId != null) {
+      if (items.any((item) => item.turnId == result.turnId)) return true;
+      return _historyContinuesAfterResult(items, result, activeTurnId);
+    }
+    return _historyContinuesAfterResult(items, result, activeTurnId);
+  }
+
+  void _cancelReadingRetryTimer() {
+    _readingRetryTimer?.cancel();
+    _readingRetryTimer = null;
+  }
+
+  void _resetReadingRetry() {
+    _cancelReadingRetryTimer();
+    _readingRetryAttempts = 0;
+    _readingRetryElapsed = Duration.zero;
+  }
+
+  void _clearReadingProof() {
+    _readingProofVersion = null;
+    _readingProofResultId = null;
+    _readingProofEvents = const [];
+  }
+
+  void _scheduleReadingRetry() {
+    if (!_canCheckReading()) {
+      _cancelReadingRetryTimer();
+      return;
+    }
+    if (_readingRetryTimer?.isActive == true) return;
+    if (_readingRetryAttempts >= _readRetryMaxAttempts) return;
+    final shift = _readingRetryAttempts > 5 ? 5 : _readingRetryAttempts;
+    var delay = Duration(
+      milliseconds: math.min(
+        _readRetryMaxDelay.inMilliseconds,
+        _readRetryFirstDelay.inMilliseconds << shift,
+      ),
+    );
+    final hostBackoff = controller.client.requestBackoffRemaining;
+    if (hostBackoff > delay) delay = hostBackoff;
+    if (_readingRetryElapsed + delay > _readRetryWindow) return;
+    _readingRetryAttempts++;
+    _readingRetryElapsed += delay;
+    _readingRetryTimer = Timer(delay, () {
+      _readingRetryTimer = null;
+      if (!_canCheckReading()) return;
+      _clearReadingProof();
+      unawaited(_prepareReadingSnapshot());
+    });
   }
 
   /// The footer is transparent but its controls can obscure a result. Reading
@@ -328,45 +417,103 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   Future<void> _prepareReadingSnapshot() async {
-    if (_preparingReading) return;
+    if (_preparingReading || _readingAcknowledging || !_canCheckReading()) {
+      return;
+    }
     _preparingReading = true;
+    var shouldRetry = false;
     try {
-      final first = await _reading.refresh(widget.session.id, force: true);
-      if (!mounted ||
-          !controller.valid ||
-          first?.current != true ||
-          first?.unread != true ||
-          !_readForeground ||
-          ModalRoute.of(context)?.isCurrent != true) {
+      final first = await _reading.refresh(widget.session.id);
+      if (!_canCheckReading()) return;
+      final firstError = _reading.error(widget.session.id);
+      if (firstError != null) {
+        if (isTemporaryReadStateError(firstError)) shouldRetry = true;
         return;
       }
-      _failedReadingVersion = first!.version;
+      if (first == null) return;
+      if (!first.unread && first.current) {
+        _resetReadingRetry();
+        return;
+      }
+      if (!first.canAutoAcknowledge) {
+        // Host says temporarily unconfirmable (canAcknowledge: false, empty
+        // version, stale, or unknown): retry with backoff without consuming
+        // this result's auto-ack opportunity.
+        shouldRetry = true;
+        return;
+      }
       final page = await controller.readLatestForReceipt();
-      if (page == null || !mounted || !controller.valid) return;
+      if (page == null || !_canCheckReading()) return;
       final last = await _reading.refresh(widget.session.id, force: true);
-      if (!mounted ||
-          !controller.valid ||
-          last?.current != true ||
-          first.version != last!.version ||
-          !_readForeground ||
-          ModalRoute.of(context)?.isCurrent != true) {
+      if (!_canCheckReading()) return;
+      final lastError = _reading.error(widget.session.id);
+      if (lastError != null) {
+        if (isTemporaryReadStateError(lastError)) shouldRetry = true;
+        return;
+      }
+      if (last == null) return;
+      if (!last.unread && last.current) {
+        _resetReadingRetry();
+        return;
+      }
+      if (!last.canAutoAcknowledge ||
+          first.version != last.version ||
+          !_sameReadResult(first, last)) {
+        shouldRetry = true;
         return;
       }
       // The visible history was loaded between two identical authoritative
       // snapshots. Cached item IDs and a live connection alone cannot ACK.
       _readingProofVersion = last.version;
-      _failedReadingVersion = null;
-      _readingProofItems
-        ..clear()
-        ..addEntries(page.events.map((item) => MapEntry(item.id, item.json)));
-    } catch (_) {
-      // Reading failed: retain unread and wait for an explicit refresh/entry.
+      _readingProofResultId = last.latestResult?.id;
+      _readingProofEvents = page.events;
+    } catch (error) {
+      if (isTemporaryReadStateError(error)) shouldRetry = true;
     } finally {
       _preparingReading = false;
-      if (mounted && _readingProofVersion != null) {
-        setState(() {});
-        _scheduleReadCheck();
+      if (mounted) {
+        if (_readingProofVersion != null) {
+          setState(() {});
+          _scheduleReadCheck();
+        } else if (shouldRetry) {
+          _scheduleReadingRetry();
+        }
       }
+    }
+  }
+
+  Future<void> _acknowledgeReading(
+    ConversationReadState reading,
+    String resultKey,
+  ) async {
+    _attemptedReadingResults.add(resultKey);
+    _readingAcknowledging = true;
+    try {
+      final outcome = await _reading.acknowledge(widget.session.id, reading);
+      if (!mounted) return;
+      switch (outcome) {
+        case ReadAckOutcome.acknowledged:
+          _resetReadingRetry();
+        case ReadAckOutcome.retryable:
+          _attemptedReadingResults.remove(resultKey);
+          _clearReadingProof();
+          _scheduleReadingRetry();
+        case ReadAckOutcome.conflict:
+          final next = _reading.state(widget.session.id);
+          if (next != null &&
+              next.source == reading.source &&
+              next.unread &&
+              next.firstUnread?['type'] != 'threadStart' &&
+              next.version != reading.version) {
+            _attemptedReadingResults.remove(resultKey);
+            _clearReadingProof();
+            _scheduleReadingRetry();
+          }
+        case ReadAckOutcome.uncertain || ReadAckOutcome.ignored:
+          break;
+      }
+    } finally {
+      _readingAcknowledging = false;
     }
   }
 
@@ -376,93 +523,45 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     WidgetsBinding.instance.ensureVisualUpdate();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _readScheduled = false;
-      if (!mounted ||
-          !_readForeground ||
-          ModalRoute.of(context)?.isCurrent != true ||
-          !_reading.current ||
-          !controller.valid ||
-          controller.suspended ||
-          controller.loading ||
-          controller.error != null ||
-          !controller.connected ||
-          !scroll.hasClients) {
+      if (!_canCheckReading()) {
+        _cancelReadingRetryTimer();
         return;
       }
       final reading = _reading.state(widget.session.id);
-      if (reading == null || !reading.current || !reading.unread) return;
-      final visibleBounds = _visibleTranscriptBounds();
-      if (visibleBounds == null || visibleBounds.height <= 0) return;
-      final resultKey = reading.latestResult?.id ?? 'threadStart';
-      if (_attemptedReadingResults.contains(resultKey)) return;
-      if (_readingProofVersion != reading.version) {
-        if (_failedReadingVersion == reading.version) return;
-        unawaited(_prepareReadingSnapshot());
+      if (reading == null) {
+        if (_reading.supported &&
+            !_preparingReading &&
+            _readingRetryTimer == null) {
+          unawaited(_prepareReadingSnapshot());
+        }
         return;
       }
-      // A review entry locates the selected result. Ordinary entry keeps its
-      // saved anchor and can acknowledge only what is actually on screen.
-      final target = _reviewTarget;
-      if (!_reviewLocated && target != null && _reviewSeeks < 8) {
-        final item = _resultItem(target);
-        if (item == null &&
-            _needsTerminalMarker(target) &&
-            !_renderVisible(
-              _readingMarkerKey.currentContext?.findRenderObject(),
-            )) {
-          _reviewSeeks++;
-          _bottom(animated: false);
-          _scheduleReadCheck();
-          return;
-        }
-        if (item != null && !_itemVisible(item)) {
-          _reviewSeeks++;
-          _restoring = false;
-          _nearBottom = false;
-          final targetContext = _resultContentKeys[item.id]?.currentContext;
-          if (targetContext != null) {
-            unawaited(
-              Scrollable.ensureVisible(
-                targetContext,
-                // Centering in the full scroll viewport can leave the result
-                // behind a tall footer. Its top remains the reading origin.
-                alignment: 0,
-                duration: Duration.zero,
-              ),
-            );
-          } else {
-            final index = controller.items.indexOf(item);
-            final fraction = controller.items.length < 2
-                ? 1.0
-                : index / (controller.items.length - 1);
-            scroll.jumpTo(
-              (scroll.position.maxScrollExtent * fraction).clamp(
-                0.0,
-                scroll.position.maxScrollExtent,
-              ),
-            );
-          }
-          _scheduleReadCheck();
-          return;
-        }
-        _reviewLocated = item != null || target.emptyThreadUnread;
+      if (!reading.unread && reading.current) {
+        _resetReadingRetry();
+        return;
       }
-      final latest = _resultItem(reading);
-      final visibleEmpty =
-          reading.emptyThreadUnread &&
-          controller.items.isEmpty &&
-          controller.nextCursor == null &&
-          controller.visibleStreamText.isEmpty &&
-          controller.live?.status == 'idle';
-      final visibleTerminalMarker =
-          _needsTerminalMarker(reading) &&
-          _renderVisible(_readingMarkerKey.currentContext?.findRenderObject());
-      if (visibleEmpty ||
-          latest != null &&
-              sameJson(_readingProofItems[latest.id], latest.json) &&
-              _itemVisible(latest) ||
-          visibleTerminalMarker) {
-        _attemptedReadingResults.add(resultKey);
-        unawaited(_reading.acknowledge(widget.session.id, reading));
+      final resultKey = _readResultKey(reading);
+      if (_attemptedReadingResults.contains(resultKey) ||
+          _readingAcknowledging) {
+        return;
+      }
+      if (!reading.canAutoAcknowledge) {
+        if (!_preparingReading && _readingRetryTimer == null) {
+          _scheduleReadingRetry();
+        }
+        return;
+      }
+      if (_readingProofVersion != reading.version ||
+          _readingProofResultId != reading.latestResult?.id) {
+        if (!_preparingReading && _readingRetryTimer == null) {
+          unawaited(_prepareReadingSnapshot());
+        }
+        return;
+      }
+      if (_historyCoversReading(reading)) {
+        unawaited(_acknowledgeReading(reading, resultKey));
+      } else if (!_preparingReading && _readingRetryTimer == null) {
+        _scheduleReadingRetry();
       }
     });
   }
@@ -626,12 +725,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   void _applyChange() {
-    final reading = _reading.state(widget.session.id);
-    final result = reading == null ? null : _resultItem(reading);
-    if (_readingProofVersion != null &&
-        result != null &&
-        !sameJson(_readingProofItems[result.id], result.json)) {
-      _readingProofVersion = _failedReadingVersion = null;
+    if (_readingProofVersion != null && !_historyMatchesProof(controller.items)) {
+      _clearReadingProof();
     }
     _scheduleReadCheck();
     _trackTurn();
@@ -716,6 +811,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
+      _cancelReadingRetryTimer();
       controller.suspend();
     }
     if (state == AppLifecycleState.resumed) {
@@ -731,22 +827,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     await controller.resume();
     if (!mounted || !controller.valid) return;
     // Lifecycle recovery refreshes the display without repeating a receipt
-    // whose outcome was unknown. A new route or explicit view grants retry.
-    _readingProofVersion = null;
-    _failedReadingVersion = null;
-    await _reading.refresh(widget.session.id, force: true);
-    _scheduleReadCheck();
-  }
-
-  Future<void> _viewUnreadResult() async {
-    _reading.allowVisibleRetry(widget.session.id);
-    _attemptedReadingResults.clear();
-    _readingProofVersion = _failedReadingVersion = null;
-    _reviewLocated = false;
-    _reviewSeeks = 0;
-    _reviewTarget = await _reading.refresh(widget.session.id, force: true);
-    if (!mounted || !controller.valid) return;
-    _restoring = false;
+    // whose outcome was unknown.
+    _clearReadingProof();
+    _resetReadingRetry();
+    await _reading.refresh(widget.session.id);
     _scheduleReadCheck();
   }
 
@@ -1194,6 +1278,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   @override
   void dispose() {
     _disconnectTimer?.cancel();
+    _cancelReadingRetryTimer();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
     _releaseReading();
@@ -1776,45 +1861,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             itemBuilder: (context, index) {
               if (index == blocks.length + 2) {
                 final card = _endCard(context);
-                final reading = _reading.state(widget.session.id);
-                final marker =
-                    reading?.unread == true && _needsTerminalMarker(reading!);
                 return Column(
                   key: const ValueKey('conversation-transcript-tail'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (marker)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: KeyedSubtree(
-                          key: _readingMarkerKey,
-                          child: Text(
-                            resultLabel(s, reading),
-                            key: const ValueKey('reading-result-marker'),
-                          ),
-                        ),
-                      ),
                     if (card != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 8, bottom: 4),
                         child: card,
                       ),
                     ?_conversationErrorNotice(context),
-                    if (reading?.unread == true)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          key: const ValueKey('reading-view-result'),
-                          onPressed: _reading.current
-                              ? _viewUnreadResult
-                              : null,
-                          icon: const Icon(
-                            Icons.mark_chat_unread_outlined,
-                            size: 16,
-                          ),
-                          label: Text(s.reviewViewResult),
-                        ),
-                      ),
                     ConversationStatusStrip(
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
@@ -1865,9 +1921,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   item: first,
                   controller: controller,
                   paneWidth: messagePaneWidth,
-                  contentKey: first.kind == 'agent-message'
-                      ? _resultContentKeys.putIfAbsent(first.id, GlobalKey.new)
-                      : null,
                 );
               }
               return ToolActivityGroup(

@@ -1762,7 +1762,6 @@
   "reviewFailed": "Failed",
   "reviewCancelled": "Cancelled",
   "reviewEnded": "Ended",
-  "reviewViewResult": "View result",
   "relayUsageTitle": "Monthly relay data",
   "relayUsageHint": "Shared by all your computers. Both relay directions count; local network connections do not. GB uses decimal bytes.",
   "relayUsageUnavailable": "Usage could not be refreshed. The remaining allowance is unconfirmed.",

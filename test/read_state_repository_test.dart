@@ -189,4 +189,118 @@ void main() {
       expect(reading.state('session-test')!.current, isFalse);
     },
   );
+  test(
+    'concurrent and short-window refreshes coalesce to one GET and serialize forced reads',
+    () async {
+      var now = DateTime(2026, 11, 28, 12);
+      final timed = ReadStateRepository(
+        host,
+        accountGeneration: () => account,
+        now: () => now,
+      );
+      addTearDown(timed.dispose);
+      final firstGate = Completer<ConversationReadState>();
+      var active = 0, maxActive = 0;
+      client.onRead = () async {
+        active++;
+        if (active > maxActive) maxActive = active;
+        try {
+          if (client.readingGets == 1) return await firstGate.future;
+          return client.reading;
+        } finally {
+          active--;
+        }
+      };
+      final a = timed.refresh('session-test');
+      final b = timed.refresh('session-test');
+      final forced = timed.refresh('session-test', force: true);
+      expect(client.readingGets, 1);
+      firstGate.complete(readingState(version: 'v1'));
+      await Future.wait([a, b, forced]);
+      expect(maxActive, 1);
+      expect(client.readingGets, 2);
+      // Immediate repeat within reuseWindow reuses the fresh snapshot.
+      now = now.add(const Duration(milliseconds: 200));
+      await timed.refresh('session-test');
+      await timed.refresh('session-test');
+      expect(client.readingGets, 2);
+      // Once reuseWindow elapses, a new GET is issued.
+      now = now.add(const Duration(milliseconds: 200));
+      await timed.refresh('session-test');
+      expect(client.readingGets, 3);
+    },
+  );
+  test(
+    'rate-limit and busy ACK refusals stay retryable without consuming the attempt',
+    () async {
+      for (final error in const [
+        ApiException('rate_limited', statusCode: 429),
+        ApiException('operation_busy', statusCode: 409),
+        ApiException(
+          'request_timeout',
+          statusCode: 503,
+          controlOutcome: 'not-dispatched',
+        ),
+      ]) {
+        final shown = reading.state('session-test')!;
+        client.onAcknowledge = (_, _) async => throw error;
+        final outcome = await reading.acknowledge('session-test', shown);
+        expect(outcome, ReadAckOutcome.retryable);
+        expect(reading.state('session-test')!.unread, isTrue);
+      }
+      client.onAcknowledge = null;
+      final beforePosts = client.readingPosts;
+      final ok = await reading.acknowledge(
+        'session-test',
+        reading.state('session-test')!,
+      );
+      expect(ok, ReadAckOutcome.acknowledged);
+      expect(reading.state('session-test')!.unread, isFalse);
+      expect(client.readingPosts, beforePosts + 1);
+      // Already acknowledged: further calls are ignored.
+      final again = await reading.acknowledge(
+        'session-test',
+        readingState(version: 'v1'),
+      );
+      expect(again, ReadAckOutcome.ignored);
+      expect(client.readingPosts, beforePosts + 1);
+    },
+  );
+  test(
+    'canAcknowledge false or empty version blocks ACK without consuming opportunity',
+    () async {
+      client.reading = readingState(canAcknowledge: false);
+      await reading.refresh('session-test', force: true);
+      expect(
+        await reading.acknowledge(
+          'session-test',
+          reading.state('session-test')!,
+        ),
+        ReadAckOutcome.ignored,
+      );
+      expect(client.readingPosts, 0);
+
+      client.reading = readingState(version: null);
+      await reading.refresh('session-test', force: true);
+      expect(
+        await reading.acknowledge(
+          'session-test',
+          reading.state('session-test')!,
+        ),
+        ReadAckOutcome.ignored,
+      );
+      expect(client.readingPosts, 0);
+
+      client.reading = readingState(version: 'v1', canAcknowledge: true);
+      await reading.refresh('session-test', force: true);
+      expect(
+        await reading.acknowledge(
+          'session-test',
+          reading.state('session-test')!,
+        ),
+        ReadAckOutcome.acknowledged,
+      );
+      expect(client.readingPosts, 1);
+    },
+  );
 }
