@@ -830,6 +830,7 @@
   "notificationPolicyApproval": "審批",
   "notificationPolicyCompleted": "本輪完成",
   "notificationPolicyFailed": "本輪失敗",
+  "notificationPolicyWorkerResults": "Worker 的結果",
   "notificationPolicyTiming": "時機",
   "notificationPolicyOnlyAway": "只在我離開電腦時提醒",
   "notificationPolicyQuietHours": "勿擾時段",

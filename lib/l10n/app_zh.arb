@@ -830,6 +830,7 @@
   "notificationPolicyApproval": "审批",
   "notificationPolicyCompleted": "本轮完成",
   "notificationPolicyFailed": "本轮失败",
+  "notificationPolicyWorkerResults": "Worker 的结果",
   "notificationPolicyTiming": "时机",
   "notificationPolicyOnlyAway": "只在我离开电脑时提醒",
   "notificationPolicyQuietHours": "勿扰时段",

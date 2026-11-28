@@ -1550,6 +1550,7 @@
   "notificationPolicyApproval": "Approval",
   "notificationPolicyCompleted": "Turn completed",
   "notificationPolicyFailed": "Turn failed",
+  "notificationPolicyWorkerResults": "Worker results",
   "notificationPolicyTiming": "Timing",
   "notificationPolicyOnlyAway": "Only when I’m away",
   "notificationPolicyQuietHours": "Quiet hours",

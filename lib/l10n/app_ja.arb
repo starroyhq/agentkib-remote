@@ -830,6 +830,7 @@
   "notificationPolicyApproval": "承認",
   "notificationPolicyCompleted": "ターンの完了",
   "notificationPolicyFailed": "ターンの失敗",
+  "notificationPolicyWorkerResults": "ワーカーの結果",
   "notificationPolicyTiming": "タイミング",
   "notificationPolicyOnlyAway": "離席中のみ通知",
   "notificationPolicyQuietHours": "通知を控える時間帯",

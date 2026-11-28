@@ -28,9 +28,12 @@ class NotificationPolicyScreen extends ConsumerWidget {
     final push = ref.watch(pushProvider);
     final current = host.current;
     final access = host.access;
-    final client = access?.approved == true && access?.pushPolicyVersion == 1
+    final client =
+        access?.approved == true && access?.supportsNotificationPolicy == true
         ? host.client
         : null;
+    final supportsWorkerResults =
+        client != null && access?.supportsWorkerResultNotifications == true;
     final ios = defaultTargetPlatform == TargetPlatform.iOS;
     final denied = push.device?.permission == 'denied';
     // Avoid stacking a duplicate master "Notifications" toggle above the
@@ -66,9 +69,11 @@ class NotificationPolicyScreen extends ConsumerWidget {
                       host.generation,
                       client,
                       access?.device?.id,
+                      access?.pushPolicyVersion,
                     )),
                     client: client,
                     loadingAccess: host.busy && access == null,
+                    supportsWorkerResults: supportsWorkerResults,
                   ),
                   if (host.saved.isNotEmpty) ...[
                     const SizedBox(height: AppSpace.section),
@@ -125,9 +130,11 @@ class _PolicyControls extends StatefulWidget {
     super.key,
     required this.client,
     required this.loadingAccess,
+    required this.supportsWorkerResults,
   });
   final AgentKibClient? client;
   final bool loadingAccess;
+  final bool supportsWorkerResults;
 
   @override
   State<_PolicyControls> createState() => _PolicyControlsState();
@@ -306,6 +313,17 @@ class _PolicyControlsState extends State<_PolicyControls>
                     ? (value) => _load(
                         NotificationPolicyPatch(categories: {category: value}),
                       )
+                    : null,
+              ),
+            if (widget.supportsWorkerResults)
+              SettingsRow.toggle(
+                key: const ValueKey('host-notification-worker-results'),
+                label: s.notificationPolicyWorkerResults,
+                icon: Icons.hub_outlined,
+                selected: policy?.workerResults ?? false,
+                onChanged: editable
+                    ? (value) =>
+                          _load(NotificationPolicyPatch(workerResults: value))
                     : null,
               ),
           ],

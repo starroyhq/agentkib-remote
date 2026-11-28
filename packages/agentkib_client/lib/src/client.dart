@@ -25,6 +25,12 @@ import 'direct_transport.dart';
 const _routes = AgentKibRemoteContract.remoteRequestPath;
 const _errors = AgentKibRemoteContract.remoteErrorCodes;
 const _featureVersions = AgentKibRemoteContract.remoteFeatureVersions;
+const _notificationPolicyContract =
+    AgentKibRemoteContract.remoteNotificationPolicyContract;
+final _accessQuery = <String, String>{
+  _notificationPolicyContract['requestVersionQuery']! as String:
+      '${_featureVersions['pushPolicyVersion']}',
+};
 final _accessCapabilities =
     AgentKibRemoteContract.remoteCapabilities['access'] as Map<String, String>;
 final _deviceCapabilities =
@@ -1262,7 +1268,7 @@ class AgentKibClient {
     try {
       final uri = connection.endpoint(
         _routes['access']!,
-        rateDiagnostics ? const {'rateDiagnostics': '1'} : null,
+        rateDiagnostics ? const {'rateDiagnostics': '1'} : _accessQuery,
       );
       final request =
           http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
@@ -1475,7 +1481,11 @@ class AgentKibClient {
     if (connection.isLan && _info == null) await info();
     final generation = _identityGeneration;
     final read = ++_accessReads;
-    final data = await _object(_routes['access']!, accessRead: read);
+    final data = await _object(
+      _routes['access']!,
+      query: _accessQuery,
+      accessRead: read,
+    );
     if (generation != _identityGeneration || read != _accessReads) {
       throw const ApiException('stale_response');
     }
@@ -1691,7 +1701,11 @@ class AgentKibClient {
   bool get canReadNotificationPolicy =>
       !_closed &&
       _access?.approved == true &&
-      _access?.pushPolicyVersion == _featureVersions['pushPolicyVersion'];
+      _access?.supportsNotificationPolicy == true;
+
+  bool get supportsWorkerResultNotifications =>
+      canReadNotificationPolicy &&
+      _access?.supportsWorkerResultNotifications == true;
 
   bool get canUpdateNotificationPolicy =>
       canReadNotificationPolicy &&
@@ -1727,6 +1741,19 @@ class AgentKibClient {
       throw ApiException(
         _errors['permissionDenied']!,
         statusCode: 403,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
+    final workerField =
+        (_notificationPolicyContract['workerResults']!
+                as Map<String, Object?>)['field']!
+            as String;
+    if (patch != null &&
+        patch.containsKey(workerField) &&
+        !supportsWorkerResultNotifications) {
+      throw ApiException(
+        _errors['capabilityUnavailable']!,
+        statusCode: 404,
         controlOutcome: _outcomes['notDispatched'],
       );
     }
