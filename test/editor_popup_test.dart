@@ -86,7 +86,7 @@ void main() {
 
   for (final anchored in [false, true]) {
     testWidgets(
-      'native page ${anchored ? 'popover' : 'sheet'} keeps the accessory in the Flutter compositor',
+      'native page ${anchored ? 'popover' : 'sheet'} keeps native glass mode and preserves editor focus',
       (tester) async {
         final focus = await mount(
           tester,
@@ -106,10 +106,8 @@ void main() {
         final popup = find.byKey(const ValueKey('editor-popup-surface'));
         expect(
           LiquidGlassTheme.modeOf(tester.element(popup)),
-          LiquidGlassMode.fallback,
+          LiquidGlassMode.native,
         );
-        expect(find.byType(UiKitView), findsNothing);
-        expect(find.byType(BackdropFilter), findsWidgets);
         expect(tester.state(find.byType(EditableText)), same(editor));
         expect(focus.hasFocus, isTrue);
         expect(tester.testTextInput.isVisible, isTrue);

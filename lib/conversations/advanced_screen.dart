@@ -327,32 +327,18 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                     ],
                     if (controls.has('inspect')) ...[
                       const SizedBox(height: AppSpace.section),
-                      OverflowBar(
-                        alignment: MainAxisAlignment.spaceBetween,
-                        overflowAlignment: OverflowBarAlignment.end,
-                        overflowSpacing: 8,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: 14,
-                              top: 14,
-                            ),
-                            child: Semantics(
-                              header: true,
-                              child: FieldLabel(s.inspect),
-                            ),
-                          ),
-                          LiquidGlassButton(
-                            key: const ValueKey('inspect'),
-                            id: 'inspect',
-                            icon: Icons.refresh,
-                            sfSymbol: 'arrow.clockwise',
-                            label: s.inspect,
-                            onPressed: controls.allowed('inspect')
-                                ? () => controls.run(context, 'inspect')
-                                : null,
-                          ),
-                        ],
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: LiquidGlassButton(
+                          key: const ValueKey('inspect'),
+                          id: 'inspect',
+                          icon: Icons.refresh,
+                          sfSymbol: 'arrow.clockwise',
+                          label: s.inspect,
+                          onPressed: controls.allowed('inspect')
+                              ? () => controls.run(context, 'inspect')
+                              : null,
+                        ),
                       ),
                       if (controls.inspection != null)
                         Container(

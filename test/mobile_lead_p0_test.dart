@@ -11,7 +11,6 @@ import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -500,18 +499,18 @@ void main() {
         await tester.pump();
 
         // Immediately disabled to block double-send, but NOT spinning yet.
-        var button = tester.widget<LiquidGlassButton>(sendFinder);
+        var button = tester.widget<ComposerCircleButton>(sendFinder);
         expect(button.onPressed, isNull);
         expect(button.loading, isFalse);
 
         // Still silent at 250ms (< 300ms).
         await tester.pump(const Duration(milliseconds: 250));
-        button = tester.widget<LiquidGlassButton>(sendFinder);
+        button = tester.widget<ComposerCircleButton>(sendFinder);
         expect(button.loading, isFalse);
 
         // Past 300ms -> in-place spinner appears.
         await tester.pump(const Duration(milliseconds: 60));
-        button = tester.widget<LiquidGlassButton>(sendFinder);
+        button = tester.widget<ComposerCircleButton>(sendFinder);
         expect(button.loading, isTrue);
 
         sendFlight.complete(
@@ -519,7 +518,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        button = tester.widget<LiquidGlassButton>(sendFinder);
+        button = tester.widget<ComposerCircleButton>(sendFinder);
         expect(button.loading, isFalse);
         expect(find.byType(SnackBar), findsNothing);
       },
@@ -590,7 +589,7 @@ void main() {
         );
         expect(
           tester
-              .widget<LiquidGlassButton>(
+              .widget<ComposerCircleButton>(
                 find.byKey(const ValueKey('composer-send')),
               )
               .onPressed,
@@ -610,7 +609,10 @@ void main() {
         final sendFinder = find.byKey(const ValueKey('composer-send'));
         await tester.tap(sendFinder);
         await tester.pump(const Duration(milliseconds: 100));
-        expect(tester.widget<LiquidGlassButton>(sendFinder).loading, isFalse);
+        expect(
+          tester.widget<ComposerCircleButton>(sendFinder).loading,
+          isFalse,
+        );
 
         fastSend.complete(
           ControlResult.fromJson({'accepted': true, 'requestId': 'req-fast'}),
@@ -618,7 +620,10 @@ void main() {
         await tester.pumpAndSettle();
         // Advance past 300ms after completion to ensure timer was cancelled.
         await tester.pump(ChatComposer.busyIndicatorDelay);
-        expect(tester.widget<LiquidGlassButton>(sendFinder).loading, isFalse);
+        expect(
+          tester.widget<ComposerCircleButton>(sendFinder).loading,
+          isFalse,
+        );
       },
     );
   });

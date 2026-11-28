@@ -207,7 +207,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   children: [
                     LiquidGlassButton(
                       key: const Key('export-diagnostics'),
-                      prominent: true,
+                      id: 'export-diagnostics',
                       label: s.exportDiagnostics,
                       icon: Icons.ios_share,
                       sfSymbol: 'square.and.arrow.up',

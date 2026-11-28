@@ -358,86 +358,84 @@ class FailureCard extends StatelessWidget {
   final List<String> output;
   final VoidCallback? onViewLog, onFix;
 
-  static final _errorLine = RegExp(
-    r'\b(error|fatal|failed|failure)\b',
-    caseSensitive: false,
-  );
-
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    final command = this.command;
+    final command = this.command?.trim();
+    final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
+    final hasCommand = command != null && command.isNotEmpty;
+    final metaStyle = AppText.meta.copyWith(color: colors.textSecondary);
     return Card(
       key: const ValueKey('turn-failure'),
       child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Heading(
-              mark: _Mark(icon: Icons.close, colors: colors.failed),
-              title: title,
-              subtitle: subtitle,
-            ),
-            if (command?.isNotEmpty == true || output.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.surface2,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (command != null && command.isNotEmpty) ...[
-                          Text(
-                            '\$ $command',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: appMono.copyWith(
-                              color: colors.textPrimary,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (output.isNotEmpty) const SizedBox(height: 8),
-                        ],
-                        if (output.isNotEmpty) ...[
-                          Text(
-                            s.outputLastLines(output.length),
-                            style: AppText.meta.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                        ],
-                        for (final line in output)
-                          Text(
-                            line,
-                            style: appMono.copyWith(
-                              fontSize: 13,
-                              height: 1.45,
-                              color: _errorLine.hasMatch(line)
-                                  ? colors.failed.text
-                                  : colors.textSecondary,
-                            ),
-                          ),
-                      ],
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox.square(
+                      dimension: 28,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.failed.soft,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.close,
+                          size: AppIconSize.tiny,
+                          color: colors.failed.main,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.rowTitle.copyWith(
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          if (hasSubtitle)
+                            Text(
+                              subtitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: metaStyle,
+                            ),
+                          if (hasCommand)
+                            Text(
+                              '\$ $command',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: appMono.copyWith(
+                                fontSize: 12,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: OverflowBar(
-                alignment: onViewLog == null
-                    ? MainAxisAlignment.end
-                    : MainAxisAlignment.spaceBetween,
-                overflowSpacing: 8,
-                overflowAlignment: OverflowBarAlignment.end,
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (onViewLog != null)
                     TextButton(
@@ -446,18 +444,10 @@ class FailureCard extends StatelessWidget {
                       style: TextButton.styleFrom(
                         foregroundColor: colors.textSecondary,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(44, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(child: Text(s.viewFullLog)),
-                          const SizedBox(width: 2),
-                          const Icon(
-                            Icons.chevron_right,
-                            size: AppIconSize.tiny,
-                          ),
-                        ],
-                      ),
+                      child: Text(s.viewFullLog),
                     ),
                   LiquidGlassButton(
                     key: const ValueKey('turn-failure-fix'),
@@ -471,8 +461,8 @@ class FailureCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

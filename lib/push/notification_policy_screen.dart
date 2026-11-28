@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../account/computer_names.dart';
+import '../core/providers.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/chrome.dart';
@@ -14,6 +15,7 @@ import '../ui/group.dart';
 import '../ui/settings_row.dart';
 import '../ui/tokens.dart';
 import '../ui/toast.dart';
+import 'push_provider.dart';
 import 'push_settings.dart';
 
 class NotificationPolicyScreen extends ConsumerWidget {
@@ -22,12 +24,20 @@ class NotificationPolicyScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final host = ref.watch(hostProvider), s = context.strings;
+    final preferences = ref.watch(preferencesProvider);
+    final push = ref.watch(pushProvider);
     final current = host.current;
     final access = host.access;
     final client = access?.approved == true && access?.pushPolicyVersion == 1
         ? host.client
         : null;
     final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final denied = push.device?.permission == 'denied';
+    // Avoid stacking a duplicate master "Notifications" toggle above the
+    // per-computer toggle when alerts are already enabled and this computer
+    // supports per-computer policy controls.
+    final showDeviceAlertsToggle =
+        ios && (client == null || denied || !preferences.pushAlerts);
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -47,7 +57,7 @@ class NotificationPolicyScreen extends ConsumerWidget {
                   40,
                 ),
                 children: [
-                  if (ios) ...[
+                  if (showDeviceAlertsToggle) ...[
                     const AppGroup(children: [PushAlertsRow()]),
                     const SizedBox(height: AppSpace.section),
                   ],

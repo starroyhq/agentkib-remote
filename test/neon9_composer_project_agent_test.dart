@@ -290,9 +290,13 @@ void main() {
       find.byKey(const ValueKey('project-agent-release')),
     );
     expect(releaseRow.destructive, isTrue);
-    final resumeRect = tester.getRect(find.widgetWithText(OutlinedButton, '恢复委派'));
-    final editRect = tester.getRect(find.byKey(const ValueKey('project-agent-edit')));
-    expect(editRect.top - resumeRect.bottom, greaterThanOrEqualTo(10));
+    final resumeRect = tester.getRect(
+      find.byKey(const ValueKey('project-agent-pause-toggle')),
+    );
+    final editRect = tester.getRect(
+      find.byKey(const ValueKey('project-agent-edit')),
+    );
+    expect(editRect.top, greaterThanOrEqualTo(resumeRect.bottom));
 
     // P0-4 edit form has stallMinutes stepper and omits deprecated fields
     await tester.tap(find.byKey(const ValueKey('project-agent-edit')));

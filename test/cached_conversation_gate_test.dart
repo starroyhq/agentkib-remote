@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/config.dart';
@@ -17,7 +18,6 @@ import 'package:agentkib_remote/push/push_controller.dart';
 import 'package:agentkib_remote/push/push_platform.dart';
 import 'package:agentkib_remote/push/push_provider.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -788,7 +788,7 @@ void main() {
       );
       expect(
         tester
-            .widget<LiquidGlassButton>(
+            .widget<ComposerCircleButton>(
               find.byKey(const ValueKey('composer-send')),
             )
             .onPressed,
@@ -817,7 +817,7 @@ void main() {
       );
       expect(
         tester
-            .widget<LiquidGlassButton>(
+            .widget<ComposerCircleButton>(
               find.byKey(const ValueKey('composer-send')),
             )
             .onPressed,

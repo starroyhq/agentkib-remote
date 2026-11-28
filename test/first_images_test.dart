@@ -1,11 +1,11 @@
 import 'dart:convert';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -176,7 +176,7 @@ void main() {
         find.byKey(const ValueKey('attachment-upload-failed')),
         findsOneWidget,
       );
-      final sendButton = tester.widget<LiquidGlassButton>(
+      final sendButton = tester.widget<ComposerCircleButton>(
         find.byKey(const ValueKey('composer-send')),
       );
       expect(sendButton.onPressed, isNull);

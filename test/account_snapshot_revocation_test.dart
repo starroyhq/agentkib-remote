@@ -162,13 +162,14 @@ Future<void> _openRevocation(
     matching: find.byType(ComputerRow),
   );
   await tester.tap(
-    find.descendant(of: row, matching: find.byTooltip('Revoke')),
+    find.descendant(
+      of: row,
+      matching: find.byTooltip(computers ? 'More options' : 'Revoke'),
+    ),
   );
   await tester.pumpAndSettle();
-  if (!computers) {
-    await tester.tap(find.text('Revoke').last);
-    await tester.pumpAndSettle();
-  }
+  await tester.tap(find.text('Revoke').last);
+  await tester.pumpAndSettle();
   expect(find.text('Confirm'), findsOneWidget);
 }
 

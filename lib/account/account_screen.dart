@@ -184,11 +184,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     final profile = account.profile;
     final content = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         AppSpace.gutter,
         0,
         AppSpace.gutter,
-        120,
+        math.max(140.0, MediaQuery.paddingOf(context).bottom + 104.0),
       ),
       children: [
         AppLargeTitle(
