@@ -129,17 +129,19 @@ void main() {
     expect(rootRoute.isCurrent, isTrue);
     await tester.tap(find.byKey(const ValueKey('catalog-create')));
     await tester.pumpAndSettle();
-    final sheetRoute = ModalRoute.of(tester.element(find.text('Codex')))!;
-    expect(sheetRoute, isA<PopupRoute<Object?>>());
-    expect(sheetRoute.navigator, same(rootNavigator));
+    final createRoute = ModalRoute.of(
+      tester.element(find.byKey(const ValueKey('create-agent'))),
+    )!;
+    expect(createRoute, isA<PageRoute<Object?>>());
+    expect(createRoute.navigator, same(rootNavigator));
     expect(rootRoute.isCurrent, isFalse);
-    expect(find.text('Claude Code'), findsOneWidget);
-    // Cancel the new-conversation sheet: no managed session or model
+    expect(find.byKey(const ValueKey('create-workspace')), findsOneWidget);
+    // Cancel the new-conversation page: no managed session or model
     // invocation.
     rootNavigator.pop();
     await tester.pumpAndSettle();
     expect(rootRoute.isCurrent, isTrue);
-    expect(find.text('Claude Code'), findsNothing);
+    expect(find.byKey(const ValueKey('create-agent')), findsNothing);
     expect(client.sends, 0);
     await tester.tap(find.text('Synthetic conversation'));
     await tester.pumpAndSettle();

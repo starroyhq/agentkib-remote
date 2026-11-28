@@ -186,19 +186,11 @@ void main() {
       expect(find.text('Build a quieter mobile interface'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('catalog-create')));
       await tester.pump();
-      // The sheet reads the agent's options behind an indeterminate
-      // indicator; settling every frame cannot finish while it loads.
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(AppSheetPage), findsOneWidget);
-      // The first message is the sheet's only text field.
-      expect(
-        find.descendant(
-          of: find.byType(AppSheetPage),
-          matching: find.byKey(const ValueKey('create-message')),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Cancel'));
+      expect(find.byType(AppSheetPage), findsNothing);
+      expect(find.byKey(const ValueKey('create-composer')), findsOneWidget);
+      expect(find.byKey(const ValueKey('create-message')), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
