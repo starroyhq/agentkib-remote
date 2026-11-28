@@ -96,6 +96,7 @@ class ApiException implements Exception {
     this.statusCode,
     this.controlOutcome,
     this.requestId,
+    this.reason,
   });
   final String code;
   final int? statusCode;
@@ -103,6 +104,9 @@ class ApiException implements Exception {
   /// Unknown writes must be reconciled through their receipt, never retried.
   final String? controlOutcome;
   final String? requestId;
+
+  /// Structured refusal reason returned alongside [code], when present.
+  final String? reason;
   bool get outcomeUnknown => controlOutcome == 'unknown';
   @override
   String toString() =>

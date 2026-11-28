@@ -117,9 +117,12 @@ void main() {
       final http = spec['http'];
       if (http != null) {
         final httpSpec = jsonObject(http);
+        final reasonFor = httpSpec['reasonFor'];
         expect(sample['http'], {
           'status': httpSpec['status'],
-          'body': {'error': code},
+          'body': reasonFor is String
+              ? {'error': reasonFor, 'reason': code}
+              : {'error': code},
         }, reason: name);
         expect(
           sample['httpStatusOverrides'],
