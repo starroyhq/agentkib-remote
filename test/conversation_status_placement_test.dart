@@ -256,6 +256,10 @@ void main() {
     );
     expect(find.bySemanticsLabel('Connection lost, restoring…'), findsOneWidget);
     expect(find.text('Connection lost, restoring…'), findsNothing);
+    expect(
+      find.descendant(of: status, matching: find.text('Reconnecting')),
+      findsOneWidget,
+    );
     expect(find.text('Working…'), findsNothing);
   });
 

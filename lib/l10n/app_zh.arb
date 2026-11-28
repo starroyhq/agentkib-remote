@@ -548,6 +548,7 @@
   "sessionSettings": "会话设置",
   "draftKept": "草稿已保留",
   "connectionRestoring": "连接中断，正在恢复…",
+  "reconnectingShort": "正在重连",
   "relaySendUnavailable": "远程暂不可用",
   "toolCommands": "执行了 {n} 个命令",
   "toolFiles": "修改 {n} 个文件",

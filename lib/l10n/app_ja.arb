@@ -548,6 +548,7 @@
   "sessionSettings": "会話の設定",
   "draftKept": "下書きを保持しています",
   "connectionRestoring": "接続が切れました。復旧しています…",
+  "reconnectingShort": "再接続中",
   "relaySendUnavailable": "リモートアクセスは一時的に利用できません",
   "toolCommands": "{n} 件のコマンドを実行",
   "toolFiles": "{n} 件のファイルを変更",

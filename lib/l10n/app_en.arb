@@ -891,6 +891,7 @@
   "sessionSettings": "Conversation settings",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
+  "reconnectingShort": "Reconnecting",
   "relaySendUnavailable": "Remote access temporarily unavailable",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
   "@toolCommands": {

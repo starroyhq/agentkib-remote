@@ -351,7 +351,13 @@ void main() {
       );
       expect(find.text('Connection lost, restoring…'), findsNothing);
       expect(find.text('Draft kept'), findsNothing);
-      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Reconnecting'),
+        ),
+        findsOneWidget,
+      );
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'send': false},
