@@ -13,6 +13,7 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   private var events: FlutterEventSink?
   private var alertToken: String?
   private var activityStartToken: String?
+  private let currentActivityStartToken: () -> Data?
   /// A notification tapped before Flutter listened.
   private var pendingOpen: [String: Any]?
   private struct PendingApproval {
@@ -30,6 +31,24 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   private var visible: (device: String, session: String)?
   private var started = false
 
+  init(currentActivityStartToken: @escaping () -> Data? = {
+    if #available(iOS 17.2, *) { return Activity<ComputerActivityAttributes>.pushToStartToken }
+    return nil
+  }) {
+    self.currentActivityStartToken = currentActivityStartToken
+  }
+
+  var reportedActivityStartToken: String? {
+    // ActivityKit may already have a token when the app starts. The stream
+    // announces changes, and a queued event can be older than the current value.
+    currentActivityStartToken()?.hexEncoded ?? activityStartToken
+  }
+
+  func receiveActivityStartToken(_ token: String) {
+    activityStartToken = token
+    emit(["type": "tokens"])
+  }
+
   func start() {
     guard !started else { return }
     started = true
@@ -38,8 +57,7 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     center.setNotificationCategories(Self.approvalCategories())
     if #available(iOS 17.2, *) {
       LiveActivityWatcher.shared.start { [weak self] token in
-        self?.activityStartToken = token
-        self?.emit(["type": "tokens"])
+        self?.receiveActivityStartToken(token)
       }
     }
     // The device token can change between launches; iOS hands it over again.
@@ -145,7 +163,7 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         if #available(iOS 17.2, *) {
           value["liveActivitiesSupported"] = true
           value["liveActivitiesEnabled"] = ActivityAuthorizationInfo().areActivitiesEnabled
-          if let token = self.activityStartToken { value["activityStartToken"] = token }
+          if let token = self.reportedActivityStartToken { value["activityStartToken"] = token }
         }
         result(value)
       }
@@ -379,9 +397,17 @@ final class LiveActivityWatcher {
     let device = activity.attributes.deviceId, id = activity.id
     let reporter = reporter
     Task {
-      for await token in activity.pushTokenUpdates {
+      let updates = activity.pushTokenUpdates
+      var lastToken: Data?
+      func reportToken(_ observed: Data?) async {
+        guard activity.activityState != .dismissed, activity.activityState != .ended,
+          let token = activity.pushToken ?? observed, token != lastToken
+        else { return }
+        lastToken = token
         await reporter.report(device: device, activity: id, token: token.hexEncoded)
       }
+      await reportToken(nil)
+      for await token in updates { await reportToken(token) }
     }
     Task {
       for await state in activity.activityStateUpdates where state == .dismissed || state == .ended {
@@ -393,10 +419,11 @@ final class LiveActivityWatcher {
 }
 
 /// Reports to the relay with the registration's report key, not the account's tokens, which
-/// only Flutter refreshes. One request at a time, in order; what fails waits for the next report
-/// or the next launch.
+/// only Flutter refreshes. Transient failures are retried while background time permits.
 @available(iOS 17.2, *)
 actor ActivityReporter {
+  typealias Credentials = (apiOrigin: URL, registration: String, reportKey: String)
+
   private struct Report: Equatable {
     let activity: String
     /// Nil reports that the activity ended.
@@ -404,6 +431,23 @@ actor ActivityReporter {
   }
   private var pending: [String: Report] = [:]
   private var sending = false
+  private let credentials: () -> Credentials?
+  private let send: (URLRequest) async -> Int?
+
+  init(
+    credentials: (() -> Credentials?)? = nil,
+    send: ((URLRequest) async -> Int?)? = nil
+  ) {
+    self.credentials = credentials ?? Self.loadCredentials
+    self.send = send ?? Self.send
+  }
+
+  private static func loadCredentials() -> Credentials? {
+    guard let reporter = PushKeychain.reporter(), let key = PushKeychain.reportKey() else {
+      return nil
+    }
+    return (reporter.apiOrigin, reporter.registration, key)
+  }
 
   func report(device: String, activity: String, token: String) async {
     pending[device] = Report(activity: activity, token: token)
@@ -418,33 +462,61 @@ actor ActivityReporter {
   }
 
   func flush() async {
-    guard !sending, let reporter = PushKeychain.reporter(), let key = PushKeychain.reportKey()
-    else { return }
+    guard !sending, !pending.isEmpty, let authority = credentials() else { return }
     sending = true
     defer { sending = false }
-    while let (device, report) = pending.first {
+    await Self.withBackgroundTime { await self.flush(using: authority) }
+  }
+
+  private func flush(using authority: Credentials) async {
+    let retryDelays: [UInt64] = [0, 1_000_000_000, 3_000_000_000]
+    while !Task.isCancelled, let (device, report) = pending.first {
       var body: [String: Any] = [
-        "registration": reporter.registration, "reportKey": key, "deviceId": device,
+        "registration": authority.registration, "reportKey": authority.reportKey, "deviceId": device,
         "activityId": report.activity,
       ]
       if let token = report.token { body["updateToken"] = token }
       guard
         let url = URL(
           string: report.token == nil ? "/v1/push/activity/remove" : "/v1/push/activity",
-          relativeTo: reporter.apiOrigin),
+          relativeTo: authority.apiOrigin),
         let data = try? JSONSerialization.data(withJSONObject: body)
       else { return }
-      var request = URLRequest(url: url, timeoutInterval: 20)
+      var request = URLRequest(url: url, timeoutInterval: 8)
       request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = data
-      let task = await MainActor.run { UIApplication.shared.beginBackgroundTask(expirationHandler: nil) }
-      let status = await Self.send(request)
-      await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
-      // Taken, or refused for good (the login or the computer ended): either way it is done.
-      guard let status, status != 429, status < 500 else { return }
-      if pending[device] == report { pending[device] = nil }
+      for delay in retryDelays {
+        if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+        guard !Task.isCancelled, let current = credentials(), current == authority else { return }
+        guard pending[device] == report else { break }
+        let status = await send(request)
+        if status == 429 { return }  // Leave the report pending without retrying the relay's limit.
+        if let status, status < 500 {
+          if pending[device] == report { pending[device] = nil }
+          break
+        }
+        if pending[device] != report { break }
+      }
+      if pending[device] == report { return }
     }
+  }
+
+  @MainActor private static func withBackgroundTime(_ work: @escaping () async -> Void) async {
+    let drain = Task { await work() }
+    var lease = UIBackgroundTaskIdentifier.invalid
+    func finish() {
+      guard lease != .invalid else { return }
+      let active = lease
+      lease = .invalid
+      UIApplication.shared.endBackgroundTask(active)
+    }
+    lease = UIApplication.shared.beginBackgroundTask {
+      drain.cancel()
+      finish()
+    }
+    await drain.value
+    finish()
   }
 
   private static func send(_ request: URLRequest) async -> Int? {
