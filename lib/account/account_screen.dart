@@ -441,7 +441,6 @@ class SettingsScreen extends ConsumerWidget {
               SettingsRow.toggle(
                 icon: Icons.blur_off,
                 label: s.opaque,
-                subtitle: s.opaqueHint,
                 selected: preferences.reduceTransparency,
                 onChanged: (value) => preferences.update(opaque: value),
               ),
@@ -527,23 +526,11 @@ class _ProfileHeader extends StatelessWidget {
               ExcludeSemantics(child: avatar),
               const SizedBox(width: 14),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      account.restoring ? s.accountRestoring : s.notSignedIn,
-                      style: AppText.sectionTitle.copyWith(
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      s.loginHint,
-                      style: AppText.rowSubtitle.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  account.restoring ? s.accountRestoring : s.notSignedIn,
+                  style: AppText.sectionTitle.copyWith(
+                    color: colors.textPrimary,
+                  ),
                 ),
               ),
             ],
@@ -771,9 +758,6 @@ class _ComputersSection extends StatelessWidget {
                       ? s.online
                       : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
-                  hint: !device.revoked && !device.online
-                      ? s.offlineComputerHint
-                      : null,
                   trailing: device.revoked || onRevoke == null
                       ? null
                       : Builder(
@@ -1590,7 +1574,6 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
   ) {
     final s = context.strings, colors = AppColors.of(context);
     return AppGroup(
-      footer: s.sessionsFooter,
       separatorIndent: LoginSessionRow.textInset,
       children: [
         for (final item in items)

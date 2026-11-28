@@ -282,7 +282,7 @@ void main() {
 
     // P0-4 usage-limit pause copy and U68 empty-state cleanup
     expect(find.byKey(const ValueKey('project-agent-summary')), findsOneWidget);
-    expect(find.textContaining('达到使用上限'), findsOneWidget);
+    expect(find.textContaining('已达使用上限'), findsOneWidget);
     expect(find.text('在桌面会话目录中指派 Worker。'), findsNothing);
 
     // P1-2 destructive release row in its own AppGroup, and vertical gap between buttons

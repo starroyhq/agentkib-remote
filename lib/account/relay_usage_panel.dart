@@ -82,11 +82,6 @@ class RelayUsagePanel extends StatelessWidget {
                 ],
                 if (failed || usage == null && !account.relayUsageLoading)
                   Text(s.relayUsageUnavailable),
-                const SizedBox(height: 8),
-                Text(
-                  s.relayUsageHint,
-                  style: AppText.meta.copyWith(color: colors.textSecondary),
-                ),
                 if (failed)
                   Align(
                     alignment: AlignmentDirectional.centerStart,

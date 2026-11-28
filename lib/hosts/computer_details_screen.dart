@@ -92,11 +92,6 @@ class _Details extends StatelessWidget {
     final access = host.access, device = access?.device;
     final approved = access?.approved == true;
     final connection = computerConnection(host);
-    final note = AppText.meta.copyWith(color: colors.textSecondary);
-    Widget footnote(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-      child: Text(text, style: note),
-    );
     final list = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
@@ -301,7 +296,6 @@ class _Details extends StatelessWidget {
               ),
           ],
         ),
-        footnote(s.disconnectHint),
         if (approved) ...[
           const SizedBox(height: AppSpace.section),
           AppGroup(
@@ -316,7 +310,6 @@ class _Details extends StatelessWidget {
               ),
             ],
           ),
-          footnote(s.endAccessHint),
         ],
       ],
     );

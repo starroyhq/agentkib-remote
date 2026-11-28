@@ -120,7 +120,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                 padding: const EdgeInsets.only(top: 12),
                 child: AppGroup(
                   header: o.onboardingStart,
-                  footer: o.independent,
                   separatorIndent: SettingsRow.textInset,
                   children: [
                     if (account.profile == null)
@@ -159,7 +158,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                   SettingsRow(
                     icon: Icons.account_circle_outlined,
                     label: s.login,
-                    subtitle: s.loginHint,
                     onTap: () async {
                       if (await openAccountAuthentication(context) && mounted) {
                         await connectByScan();
@@ -225,9 +223,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                               ? s.online
                               : s.offline,
                           detail: displayTime(context, device.lastSeenAt),
-                          hint: !device.revoked && !device.online
-                              ? s.offlineComputerHint
-                              : null,
                           onTap:
                               device.revoked ||
                                   device.connectionUri == null ||

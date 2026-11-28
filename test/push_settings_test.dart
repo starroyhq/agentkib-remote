@@ -88,16 +88,12 @@ SettingsRow _row(WidgetTester tester, String key) =>
     tester.widget<SettingsRow>(find.byKey(ValueKey(key)));
 
 void main() {
-  testWidgets('both are on by default and say what they do', (tester) async {
+  testWidgets('both are on by default without explanatory subtitles', (
+    tester,
+  ) async {
     await _pump(tester, device: _device());
-    expect(
-      _row(tester, 'account-push-alerts').subtitle,
-      'When a session needs you or ends',
-    );
-    expect(
-      _row(tester, 'account-push-live-activity').subtitle,
-      'On the Lock Screen and in the Dynamic Island while sessions run',
-    );
+    expect(_row(tester, 'account-push-alerts').subtitle, isNull);
+    expect(_row(tester, 'account-push-live-activity').subtitle, isNull);
   });
 
   testWidgets('say when iOS has them off or cannot start them', (tester) async {

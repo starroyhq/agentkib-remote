@@ -637,7 +637,7 @@ void main() {
     );
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
-    expect(find.text('Not granted'), findsOneWidget);
+    expect(find.text('Not granted'), findsNothing);
     await tester.tap(find.text('Fork'));
     await tester.pumpAndSettle();
     expect(find.text('Fork'), findsOneWidget);

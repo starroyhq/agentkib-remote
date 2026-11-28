@@ -133,7 +133,7 @@ void main() {
         }),
       );
       expect(
-        find.textContaining('has not trusted this workspace'),
+        find.textContaining('Workspace not authorized'),
         findsOneWidget,
       );
     },
@@ -150,7 +150,7 @@ void main() {
         'reason': 'devin-workspace-untrusted',
       }),
     );
-    expect(find.textContaining('has not trusted this workspace'), findsNothing);
+    expect(find.textContaining('Workspace not authorized'), findsNothing);
   });
 
   testWidgets('working is an inline transcript tail after the last reply', (

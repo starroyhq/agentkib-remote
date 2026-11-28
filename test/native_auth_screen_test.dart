@@ -148,7 +148,7 @@ void main() {
   ) async {
     final s = lookupAppLocalizations(const Locale('en'));
     await _mount(tester);
-    expect(find.text(s.noSignInNeeded), findsOneWidget);
+    expect(find.text(s.noSignInNeeded), findsNothing);
     expect(find.text(s.scanConnect), findsOneWidget);
     await _tap(tester, 'scan');
     expect(find.byType(AccountAuthenticationScreen), findsNothing);

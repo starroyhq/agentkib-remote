@@ -779,13 +779,24 @@ void main() {
     );
     final newest = find.descendant(
       of: recent,
-      matching: find.text('stream_recovery_failed'),
+      matching: find.text('Offline'),
     );
     final older = find.descendant(
       of: recent,
-      matching: find.text('stream_idle_timeout'),
+      matching: find.text('Request timed out'),
     );
     expect(tester.getTopLeft(newest).dy, lessThan(tester.getTopLeft(older).dy));
+    expect(
+      find.descendant(
+        of: recent,
+        matching: find.text('stream_recovery_failed'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: recent, matching: find.text('stream_idle_timeout')),
+      findsNothing,
+    );
     expect(
       find.descendant(of: recent, matching: find.text('08:42:09')),
       findsNWidgets(2),
@@ -832,11 +843,15 @@ void main() {
     final recent = find.byKey(const Key('diagnostics-connection-errors'));
     expect(recent, findsOneWidget);
     expect(
+      find.descendant(of: recent, matching: find.text('Offline')),
+      findsOneWidget,
+    );
+    expect(
       find.descendant(
         of: recent,
         matching: find.text('stream_connection_failed'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.descendant(of: recent, matching: find.text('route_changed')),
