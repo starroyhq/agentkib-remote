@@ -522,28 +522,27 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     } else {
       status = const SizedBox(width: double.infinity);
     }
-    final live = controller.live;
     final plan = turnPlanFor(controller);
-    final turnActive = switch (live?.status) {
-      'running' ||
-      'awaiting-approval' ||
-      'waiting-approval' ||
-      'waiting-input' => true,
-      _ => live?.externalTurn?.running == true,
-    };
     final showPlan =
-        controller.valid &&
-        !controller.connectionRestoring &&
-        (turnActive || plan != null);
+        controller.valid && !controller.connectionRestoring && plan != null;
     final band = showPlan
-        ? Row(
-            children: [
-              Expanded(child: status),
-              const SizedBox(width: 8),
-              Flexible(
-                child: TurnPlanButton(controller: controller, plan: plan),
-              ),
-            ],
+        ? LayoutBuilder(
+            builder: (context, constraints) {
+              final maxPlanWidth = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth * 0.45
+                  : double.infinity;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: status),
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxPlanWidth),
+                    child: TurnPlanButton(controller: controller, plan: plan),
+                  ),
+                ],
+              );
+            },
           )
         : status;
     // A zero-length AnimatedSize finishes inside its own layout, which Flutter

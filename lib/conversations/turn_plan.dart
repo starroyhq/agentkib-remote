@@ -25,8 +25,8 @@ TurnPlanProgress? turnPlanFor(ConversationController controller) {
   );
 }
 
-/// Shown beside the live status. Older hosts leave the button disabled and
-/// any plan text already in the transcript remains readable.
+/// Shown inline on the trailing side of the status strip only when the current
+/// turn reports a live plan.
 String? _planTurn(ConversationController controller) =>
     controller.live?.turnId ??
     controller.live?.completedTurnId ??
@@ -39,18 +39,37 @@ class TurnPlanButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.strings;
     final plan = this.plan;
-    return LiquidGlassButton(
+    if (plan == null) return const SizedBox.shrink();
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final label = plan.truncated
+        ? s.planChip
+        : s.turnPlanProgress(plan.completed, plan.steps.length);
+    void open() => _showPlan(context, controller);
+    return Semantics(
       key: const ValueKey('turn-plan-progress'),
-      id: 'turn-plan-progress',
-      label: plan == null || plan.truncated
-          ? s.planChip
-          : s.turnPlanProgress(plan.completed, plan.steps.length),
-      icon: Icons.checklist,
-      sfSymbol: 'checklist',
-      iconSize: AppIconSize.tiny,
-      onPressed: plan == null ? null : () => _showPlan(context, controller),
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: open,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: open,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 8, top: 8, bottom: 8),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
