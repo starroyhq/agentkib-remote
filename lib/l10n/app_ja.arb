@@ -1102,5 +1102,6 @@
   "projectAgentRoleActorProjectAgent": "プロジェクト Agent",
   "projectAgentRoleChangedSet": "{actor}が {worker} の役割を「{label}」に設定",
   "projectAgentRoleChangedCleared": "{actor}が {worker} の役割をクリア",
-  "projectAgentRefresh": "更新"
+  "projectAgentRefresh": "更新",
+  "sentAttachments": "送信済みの添付ファイル"
 }

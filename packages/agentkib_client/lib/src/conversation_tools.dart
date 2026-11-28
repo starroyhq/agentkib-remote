@@ -23,6 +23,7 @@ bool isHiddenBlankMessage(ConversationItem item) {
         displayUserMessageText(item.content, item.images).trim().isEmpty &&
         item.attachmentCount == 0 &&
         item.images.isEmpty &&
+        item.attachments.isEmpty &&
         !item.truncated;
   }
   if (item.kind == 'agent-message') {
@@ -30,6 +31,7 @@ bool isHiddenBlankMessage(ConversationItem item) {
         item.content.trim().isEmpty &&
         item.attachmentCount == 0 &&
         item.images.isEmpty &&
+        item.attachments.isEmpty &&
         !item.truncated;
   }
   return false;

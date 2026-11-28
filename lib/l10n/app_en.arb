@@ -2298,5 +2298,6 @@
       }
     }
   },
-  "projectAgentRefresh": "Refresh"
+  "projectAgentRefresh": "Refresh",
+  "sentAttachments": "Sent attachments"
 }

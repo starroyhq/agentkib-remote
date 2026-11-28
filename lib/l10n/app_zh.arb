@@ -1102,5 +1102,6 @@
   "projectAgentRoleActorProjectAgent": "项目 Agent",
   "projectAgentRoleChangedSet": "{actor}将 {worker} 的职责设为「{label}」",
   "projectAgentRoleChangedCleared": "{actor}清除了 {worker} 的职责",
-  "projectAgentRefresh": "刷新"
+  "projectAgentRefresh": "刷新",
+  "sentAttachments": "已发送的附件"
 }

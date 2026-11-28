@@ -747,6 +747,27 @@ class ConversationItem extends WireModel {
   /// on its own through [AgentKibClient.sessionImage].
   List<ConversationImage> get images =>
       list('images', (value) => ConversationImage.fromJson(jsonObject(value)));
+
+  /// Structured attachments sent with a `user-message` (images and files).
+  /// Older hosts omit this field, returning an empty list.
+  List<ConversationSentAttachment> get attachments => list(
+    'attachments',
+    (value) => ConversationSentAttachment.fromJson(jsonObject(value)),
+  );
+}
+
+/// One attachment carried on a sent `user-message` (`user-message.attachments`).
+class ConversationSentAttachment extends WireModel {
+  ConversationSentAttachment.fromJson(super.value);
+
+  String get name => string('name');
+
+  /// `'image'` or `'file'`.
+  String get kind => string('kind', 'file');
+  String get mimeType => string('mimeType');
+  int get size => integer('size');
+  bool get available => flag('available');
+  String? get imageId => optionalString('imageId');
 }
 
 /// Worker 汇报中等待处理的审批或提问条目。

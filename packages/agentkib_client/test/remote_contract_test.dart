@@ -347,6 +347,80 @@ void main() {
       expect(historyQuestion.answer?.notes, 'Put open entries first.');
     },
   );
+
+  test(
+    'shared sent attachment fixture decodes current structured attachments and previous host fallback',
+    () {
+      const contract = AgentKibRemoteContract.remoteSentAttachmentContract;
+      expect(contract['optional'], isTrue);
+      expect(contract['field'], 'attachments');
+      expect(contract['eventKind'], 'user-message');
+
+      final sample = jsonObject(
+        jsonDecode(
+          File('fixtures/conversation-sent-attachments.json').readAsStringSync(),
+        ),
+      );
+      final current = ConversationEventPage.fromJson(
+        jsonObject(sample['current']),
+      );
+      expect(current.events, hasLength(2));
+
+      final withAttachments = current.events[0];
+      expect(withAttachments.id, 'user-message-with-attachments');
+      expect(withAttachments.attachmentCount, 3);
+      expect(withAttachments.attachments, hasLength(3));
+      expect(withAttachments.attachments[0].name, 'screenshot.png');
+      expect(withAttachments.attachments[0].kind, 'image');
+      expect(withAttachments.attachments[0].mimeType, 'image/png');
+      expect(withAttachments.attachments[0].size, 58317);
+      expect(withAttachments.attachments[0].available, isTrue);
+      expect(
+        withAttachments.attachments[0].imageId,
+        'session-image-v1-00000000-0000-4000-8000-000000000001',
+      );
+      expect(withAttachments.attachments[1].name, 'log.txt');
+      expect(withAttachments.attachments[1].kind, 'file');
+      expect(withAttachments.attachments[1].size, 122);
+      expect(withAttachments.attachments[1].available, isTrue);
+      expect(withAttachments.attachments[1].imageId, isNull);
+      expect(withAttachments.attachments[2].name, 'older-screenshot.png');
+      expect(withAttachments.attachments[2].kind, 'image');
+      expect(withAttachments.attachments[2].available, isFalse);
+      expect(withAttachments.attachments[2].imageId, isNull);
+
+      final nativeImage = current.events[1];
+      expect(nativeImage.id, 'user-message-with-native-image');
+      expect(nativeImage.attachments, isEmpty);
+      expect(nativeImage.images, hasLength(1));
+
+      final previous = ConversationEventPage.fromJson(
+        jsonObject(sample['previous']),
+      );
+      expect(previous.events, hasLength(1));
+      expect(previous.events.single.attachments, isEmpty);
+      expect(previous.events.single.attachmentCount, 0);
+
+      // Attachment-only user message with empty text is not treated as blank.
+      final attachmentOnly = ConversationItem.fromJson({
+        'id': 'user-attachment-only',
+        'kind': 'user-message',
+        'content': '',
+        'attachment_count': 0,
+        'attachments': [
+          {
+            'name': 'report.pdf',
+            'kind': 'file',
+            'mimeType': 'application/pdf',
+            'size': 2048,
+            'available': true,
+          },
+        ],
+        'truncated': false,
+      });
+      expect(isHiddenBlankMessage(attachmentOnly), isFalse);
+    },
+  );
 }
 
 void _expectIpc(JsonMap spec, Object? sample, String code, String name) {

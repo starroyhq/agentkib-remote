@@ -624,13 +624,13 @@ class _AttachmentTile extends StatelessWidget {
                             child: Row(
                               children: [
                                 Icon(
-                                  _iconForKind(kind, item.icon),
+                                  attachmentIconForKind(kind, item.icon),
                                   size: 12,
-                                  color: _accentColor(context, kind),
+                                  color: attachmentAccentColor(context, kind),
                                 ),
                                 const SizedBox(width: 4),
                                 Expanded(
-                                  child: _MiddleTruncatedFilename(
+                                  child: MiddleTruncatedFilename(
                                     name: item.label,
                                   ),
                                 ),
@@ -839,9 +839,9 @@ class _IconBody extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            _iconForKind(kind, fallbackIcon),
+            attachmentIconForKind(kind, fallbackIcon),
             size: 22,
-            color: _accentColor(context, kind),
+            color: attachmentAccentColor(context, kind),
           ),
           if (badge != null && badge!.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -1011,9 +1011,14 @@ class _DelayedUploadOverlayState extends State<_DelayedUploadOverlay> {
   }
 }
 
-class _MiddleTruncatedFilename extends StatelessWidget {
-  const _MiddleTruncatedFilename({required this.name});
+class MiddleTruncatedFilename extends StatelessWidget {
+  const MiddleTruncatedFilename({
+    super.key,
+    required this.name,
+    this.color,
+  });
   final String name;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -1022,7 +1027,7 @@ class _MiddleTruncatedFilename extends StatelessWidget {
       fontSize: 9.5,
       fontWeight: FontWeight.w500,
       height: 1.1,
-      color: colors.textPrimary,
+      color: color ?? colors.textPrimary,
     );
     final parts = splitAttachmentFilename(name);
     if (parts.ext.isEmpty) {
@@ -1114,7 +1119,7 @@ class _RemoveBadge extends StatelessWidget {
   }
 }
 
-IconData _iconForKind(AttachmentIconKind kind, IconData fallback) =>
+IconData attachmentIconForKind(AttachmentIconKind kind, IconData fallback) =>
     switch (kind) {
       AttachmentIconKind.table => Icons.table_chart_outlined,
       AttachmentIconKind.code => Icons.code,
@@ -1132,7 +1137,7 @@ IconData _iconForKind(AttachmentIconKind kind, IconData fallback) =>
       AttachmentIconKind.file => fallback,
     };
 
-Color _accentColor(BuildContext context, AttachmentIconKind kind) {
+Color attachmentAccentColor(BuildContext context, AttachmentIconKind kind) {
   final colors = AppColors.of(context);
   return switch (kind) {
     AttachmentIconKind.table => colors.completed.main,
