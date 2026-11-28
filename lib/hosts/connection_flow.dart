@@ -8,6 +8,7 @@ import '../account/computer_names.dart';
 import '../account/account_scope.dart';
 import '../account/auth_screen.dart';
 import '../core/providers.dart';
+import '../core/reason_codes.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
@@ -353,31 +354,60 @@ mixin ComputerConnectionFlow<T extends ConsumerStatefulWidget>
                 child: ConnectionRouteLabel(host: host),
               )
             else ...[
-              const SizedBox(height: 12),
-              Text(
-                host.connecting
+              () {
+                final catalogReason = host.error == null
+                    ? null
+                    : resolveReasonCode(
+                        host.error!,
+                        Localizations.localeOf(context),
+                        scope: ReasonScope.catalog,
+                      );
+                final recognizedCatalogReason =
+                    catalogReason != null && catalogReason.recognized
+                    ? catalogReason
+                    : null;
+                final detailText = host.connecting
                     ? s.connectingComputer(context.computerName(computer))
                     : relayExhausted
                     ? s.relayUsageExhausted
-                    : s.computerConnectionUnavailable,
-                style: AppText.rowSubtitle.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: LiquidGlassButton(
-                  key: const ValueKey('computer-retry'),
-                  id: 'computer-retry',
-                  label: s.retryConnection,
-                  icon: Icons.refresh,
-                  sfSymbol: 'arrow.clockwise',
-                  onPressed: host.busy || host.restoringSelection
-                      ? null
-                      : () => retryCurrentComputer(host),
-                ),
-              ),
+                    : recognizedCatalogReason?.phrase ??
+                          s.computerConnectionUnavailable;
+                final showRetry =
+                    recognizedCatalogReason == null ||
+                    recognizedCatalogReason.action != ReasonActionKind.none;
+                final retryLabel = recognizedCatalogReason == null
+                    ? s.retryConnection
+                    : (reasonActionLabel(recognizedCatalogReason.action, s) ??
+                          s.retryConnection);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 12),
+                    Text(
+                      detailText,
+                      style: AppText.rowSubtitle.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    if (showRetry) ...[
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: LiquidGlassButton(
+                          key: const ValueKey('computer-retry'),
+                          id: 'computer-retry',
+                          label: retryLabel,
+                          icon: Icons.refresh,
+                          sfSymbol: 'arrow.clockwise',
+                          onPressed: host.busy || host.restoringSelection
+                              ? null
+                              : () => retryCurrentComputer(host),
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              }(),
             ],
           ],
         ),

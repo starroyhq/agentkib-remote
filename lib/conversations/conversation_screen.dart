@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/providers.dart';
+import '../core/reason_codes.dart';
 import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
@@ -912,8 +913,36 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _recoveryCovers(error)) {
       return null;
     }
-    final s = context.strings,
-        message = _conversationErrorText(context.strings, error);
+    final s = context.strings;
+    final resolved = resolveReasonCode(
+      error,
+      Localizations.localeOf(context),
+      scope: ReasonScope.history,
+    );
+    if (resolved.recognized) {
+      final canAct = !controller.acting && !controller.connectionRestoring;
+      final VoidCallback? onAction = !canAct
+          ? null
+          : switch (resolved.action) {
+              ReasonActionKind.refresh ||
+              ReasonActionKind.retry => () => perform(context, _resume),
+              ReasonActionKind.reconcile => () => perform(
+                context,
+                controller.reconcile,
+              ),
+              ReasonActionKind.searchAgain ||
+              ReasonActionKind.reconnect ||
+              ReasonActionKind.none => null,
+            };
+      return ErrorNotice(
+        error,
+        key: const ValueKey('conversation-reason-notice'),
+        message: resolved.phrase,
+        actionLabel: reasonActionLabel(resolved.action, s),
+        retry: onAction,
+      );
+    }
+    final message = _conversationErrorText(context.strings, error);
     return ErrorNotice(
       error,
       message: message,
@@ -923,6 +952,51 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               message == s.conversationRequestFailed
           ? null
           : () => perform(context, _resume),
+    );
+  }
+
+  Widget? _historyWarningNotice(BuildContext context) {
+    final raw = controller.historyWarnings
+        .where(
+          (code) =>
+              code.isNotEmpty &&
+              code !=
+                  AgentKibRemoteContract
+                      .remoteErrorCodes['antigravityAcpDisabled'],
+        )
+        .toList();
+    if (raw.isEmpty) return null;
+    final s = context.strings;
+    final locale = Localizations.localeOf(context);
+    final primary = raw.first;
+    final hasLoadedItems = controller.items.isNotEmpty;
+    final resolved = resolveReasonCode(
+      ApiException(primary),
+      locale,
+      scope: ReasonScope.history,
+    );
+    final message = hasLoadedItems && isCachedHistoryWarning(primary)
+        ? cachedHistoryWarningPhrase(locale)
+        : resolved.phrase;
+    final VoidCallback? onAction = controller.acting
+        ? null
+        : switch (resolved.action) {
+            ReasonActionKind.refresh ||
+            ReasonActionKind.retry => () => perform(context, _resume),
+            ReasonActionKind.reconcile => () => perform(
+              context,
+              controller.reconcile,
+            ),
+            ReasonActionKind.searchAgain ||
+            ReasonActionKind.reconnect ||
+            ReasonActionKind.none => null,
+          };
+    return ErrorNotice(
+      primary,
+      key: const ValueKey('conversation-history-warning'),
+      message: message,
+      actionLabel: reasonActionLabel(resolved.action, s),
+      retry: onAction,
     );
   }
 
@@ -1867,6 +1941,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         child: card,
                       ),
                     ?_conversationErrorNotice(context),
+                    ?_historyWarningNotice(context),
                     ConversationStatusStrip(
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,

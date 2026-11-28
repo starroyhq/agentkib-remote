@@ -2315,6 +2315,7 @@
   "projectAgentWorkerAssigned": "Assigned",
   "projectAgentAssignOutcomeUnknown": "Pending verification",
   "projectAgentAssignReconcile": "Verify",
+  "searchAgain": "Search again",
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
   "queueDockTitle": "Queued · {count}",

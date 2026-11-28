@@ -1112,6 +1112,7 @@
   "projectAgentWorkerAssigned": "已指派",
   "projectAgentAssignOutcomeUnknown": "待核对",
   "projectAgentAssignReconcile": "核对",
+  "searchAgain": "重新搜索",
   "sentAttachments": "已发送的附件",
   "newSessionHint": "描述要做的事，在所选工作区新建会话…",
   "queueDockTitle": "排队中 · {count}",

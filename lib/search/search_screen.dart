@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../conversations/session_activity.dart';
+import '../core/reason_codes.dart';
 import '../core/strings.dart';
 import '../history/history_controller.dart';
 import '../history/history_record_screen.dart';
@@ -501,10 +502,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     return ListView(
       padding: padding,
       children: [
-        if (error != null)
-          error is ApiException && error.code == 'invalid_history_reference'
-              ? ErrorNotice(s.invalidReference)
-              : ErrorNotice(error, retry: _search),
+        if (error != null) _searchErrorNotice(context, error, model),
         if (status != null && !status.enabled)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -561,6 +559,33 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
             child: HistoryCoverageNote(status: status),
           ),
       ],
+    );
+  }
+
+  Widget _searchErrorNotice(
+    BuildContext context,
+    Object error,
+    HistoryController model,
+  ) {
+    final s = context.strings;
+    final resolved = resolveReasonCode(
+      error,
+      Localizations.localeOf(context),
+      scope: ReasonScope.search,
+    );
+    final VoidCallback? onAction = switch (resolved.action) {
+      ReasonActionKind.searchAgain || ReasonActionKind.retry => _search,
+      ReasonActionKind.refresh => () => unawaited(model.refreshStatus()),
+      ReasonActionKind.reconcile ||
+      ReasonActionKind.reconnect ||
+      ReasonActionKind.none => null,
+    };
+    return ErrorNotice(
+      error,
+      key: const ValueKey('search-error-notice'),
+      message: resolved.recognized ? resolved.phrase : s.errorText(error),
+      actionLabel: reasonActionLabel(resolved.action, s),
+      retry: onAction,
     );
   }
 

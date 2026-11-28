@@ -1112,6 +1112,7 @@
   "projectAgentWorkerAssigned": "割り当て済み",
   "projectAgentAssignOutcomeUnknown": "要確認",
   "projectAgentAssignReconcile": "確認",
+  "searchAgain": "再検索",
   "sentAttachments": "送信済みの添付ファイル",
   "newSessionHint": "作業内容を入力して、選択したワークスペースでセッションを開始…",
   "queueDockTitle": "キュー中 · {count}",

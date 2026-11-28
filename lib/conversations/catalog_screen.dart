@@ -8,6 +8,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../core/providers.dart';
+import '../core/reason_codes.dart';
 import '../hosts/computer_switcher_sheet.dart';
 import '../hosts/connection_flow.dart';
 import '../hosts/host_repository.dart';
@@ -87,6 +88,57 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     } catch (_) {
       // Keep the last catalog visible without interrupting browsing.
     }
+  }
+
+  Widget? _catalogSourceNotice(
+    BuildContext context,
+    HostRepository host,
+    ConversationCatalog? catalog,
+  ) {
+    if (catalog == null || host.catalogIsCached || host.catalogIsStale) {
+      return null;
+    }
+    final reasons = <String>[
+      for (final issue in catalog.sourceIssues) ...issue.reasons,
+    ];
+    if (reasons.isEmpty && catalog.complete != false) return null;
+    final s = context.strings;
+    final locale = Localizations.localeOf(context);
+    final resolvedList = reasons.isEmpty
+        ? [
+            resolveReasonCode(
+              const ApiException('source-partial'),
+              locale,
+              scope: ReasonScope.catalog,
+            ),
+          ]
+        : [
+            for (final code in reasons.toSet())
+              resolveReasonCode(
+                ApiException(code),
+                locale,
+                scope: ReasonScope.catalog,
+              ),
+          ];
+    final phrases = {for (final item in resolvedList) item.phrase}.toList();
+    final actionable = resolvedList.cast<ResolvedReason?>().firstWhere(
+      (item) =>
+          item!.action == ReasonActionKind.retry ||
+          item.action == ReasonActionKind.refresh,
+      orElse: () => null,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ErrorNotice(
+        reasons.isEmpty ? 'source-partial' : reasons.first,
+        key: const ValueKey('catalog-source-issues'),
+        message: phrases.join(' · '),
+        actionLabel: actionable == null
+            ? null
+            : reasonActionLabel(actionable.action, s),
+        retry: actionable == null ? null : () => _refreshCatalog(host),
+      ),
+    );
   }
 
   Widget _emptyCatalog(
@@ -372,6 +424,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       onVerify: () => perform(context, host.reconcile),
                     ),
                   ),
+                if (live) ?_catalogSourceNotice(context, host, catalog),
                 _CatalogFilters(
                   archive: archive,
                   onArchive: (value) => setState(() => archive = value),

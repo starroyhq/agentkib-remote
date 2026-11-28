@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
+import '../core/reason_codes.dart';
 import 'composer_attachments.dart';
 
 enum DraftUploadStatus { uploading, failed }
@@ -126,6 +127,7 @@ class ConversationController extends ChangeNotifier {
   StreamSubscription<ConversationUpdate>? _subscription;
   final history = ConversationHistory();
   List<ConversationItem> get items => history.items;
+  List<String> get historyWarnings => history.warnings;
   LiveState? live;
   SessionCapabilities? capabilities;
   SessionSettings? settings;
@@ -1279,8 +1281,12 @@ class ConversationController extends ChangeNotifier {
         final ConversationEventPage page;
         try {
           page = await client.events(session.id, cursor: cursor);
-        } catch (_) {
-          if (restarted || !_current(epoch)) rethrow;
+        } catch (e) {
+          // D04: rebuild from the newest page at most once only for stale cursor
+          // errors; other failures retain the loaded page, error, and live state.
+          if (restarted || !_current(epoch) || !isStaleHistoryCursorError(e)) {
+            rethrow;
+          }
           restarted = true;
           final latest = await client.events(session.id);
           if (!_current(epoch) || history.generation != pageEpoch) return;
