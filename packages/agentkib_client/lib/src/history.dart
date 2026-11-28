@@ -1,4 +1,5 @@
 import 'conversation.dart';
+import 'conversation_tools.dart';
 import 'models.dart';
 
 List<ConversationItem> _removePersistedOverlays(
@@ -125,11 +126,43 @@ class NativeHistoryCoverage {
     this.authoritativeTurnIds = const {},
     this.removedTurnIds = const {},
     this.removedItemIds = const {},
+    this.removedEphemeralItemIds = const {},
     this.preserveOutsideCoverage = false,
   });
   final List<ConversationItem> items;
-  final Set<String> authoritativeTurnIds, removedTurnIds, removedItemIds;
+  final Set<String> authoritativeTurnIds,
+      removedTurnIds,
+      removedItemIds,
+      removedEphemeralItemIds;
   final bool preserveOutsideCoverage;
+}
+
+Set<String> _retiredFollowerToolIds(
+  Set<String> removedItemIds,
+  Set<String> removedEphemeralItemIds,
+) => {
+  for (final id in removedItemIds) ?nativeIdOfClaudeFollowerTool(id),
+  for (final id in removedEphemeralItemIds) ?nativeIdOfClaudeFollowerTool(id),
+};
+
+bool _retiresEphemeralItem(
+  ConversationItem item,
+  Set<String> removedEphemeralItemIds,
+  Set<String> retiredFollowerToolIds,
+) {
+  if (!item.ephemeral) return false;
+  final wireId = sessionStreamItemWireId(item);
+  if (removedEphemeralItemIds.contains(item.id) ||
+      removedEphemeralItemIds.contains(wireId)) {
+    return true;
+  }
+  final nativeFromWire = nativeIdOfClaudeFollowerTool(wireId);
+  if (nativeFromWire != null &&
+      removedEphemeralItemIds.contains(nativeFromWire)) {
+    return true;
+  }
+  return item.kind == 'tool-summary' &&
+      retiredFollowerToolIds.contains(item.id);
 }
 
 List<ConversationItem> mergeNativeCoverage(
@@ -140,11 +173,20 @@ List<ConversationItem> mergeNativeCoverage(
     ...coverage.authoritativeTurnIds,
     ...coverage.removedTurnIds,
   };
+  final retiredFollowerTools = _retiredFollowerToolIds(
+    coverage.removedItemIds,
+    coverage.removedEphemeralItemIds,
+  );
   final visible = history
       .where(
         (v) =>
             !coverage.removedItemIds.contains(v.id) &&
-            !excluded.contains(v.turnId),
+            !excluded.contains(v.turnId) &&
+            !_retiresEphemeralItem(
+              v,
+              coverage.removedEphemeralItemIds,
+              retiredFollowerTools,
+            ),
       )
       .toList();
   final loaded = {for (final item in history) item.id: item};
@@ -154,11 +196,27 @@ List<ConversationItem> mergeNativeCoverage(
             visible,
             coverage.preserveOutsideCoverage,
           )
-          .where(
-            (v) =>
-                !coverage.removedItemIds.contains(v.id) &&
-                !coverage.removedTurnIds.contains(v.turnId),
-          )
+          .where((v) {
+            if (coverage.removedItemIds.contains(v.id) ||
+                coverage.removedTurnIds.contains(v.turnId) ||
+                _retiresEphemeralItem(
+                  v,
+                  coverage.removedEphemeralItemIds,
+                  retiredFollowerTools,
+                )) {
+              return false;
+            }
+            final existing = loaded[v.id];
+            // Leaving the history row in place also keeps its native ordering.
+            if (v.ephemeral &&
+                v.kind == 'tool-summary' &&
+                existing != null &&
+                existing.kind == 'tool-summary' &&
+                !existing.ephemeral) {
+              return false;
+            }
+            return true;
+          })
           .map((item) {
             final old = loaded[item.id];
             if (item.truncated &&
@@ -194,6 +252,7 @@ List<ConversationItem> mergeHistoryWithSnapshot(
     authoritativeTurnIds: _ids(event.payload['authoritativeTurnIds']),
     removedTurnIds: _ids(event.payload['removedTurnIds']),
     removedItemIds: _ids(event.payload['removedItemIds']),
+    removedEphemeralItemIds: _ids(event.payload['removedEphemeralItemIds']),
     preserveOutsideCoverage:
         event.payload['preserveItemsOutsideCoverage'] == true,
   ),
@@ -262,11 +321,21 @@ class ConversationHistory {
       ..._coverage.removedItemIds,
       if (snapshot) ..._ids(p['removedItemIds']),
     };
+    final removedEphemeralItems = {
+      ..._coverage.removedEphemeralItemIds,
+      if (snapshot) ..._ids(p['removedEphemeralItemIds']),
+    };
+    final retiredFollowerTools = _retiredFollowerToolIds(
+      removedItems,
+      removedEphemeralItems,
+    );
     final preserve = snapshot
         ? p['preserveItemsOutsideCoverage'] == true
         : _coverage.preserveOutsideCoverage;
     final replace = snapshot && p['replaceItems'] == true;
-    final replacedIds = _sourceItems.map((v) => v.id).toSet();
+    // Match wire IDs here so a persisted HTTP tool remains available for
+    // reconciliation when a full snapshot replaces stream previews.
+    final replacedIds = _sourceItems.map(sessionStreamItemWireId).toSet();
     _sourceItems = update.state.items;
     _coverage = NativeHistoryCoverage(
       items: _sourceItems,
@@ -275,15 +344,21 @@ class ConversationHistory {
           : _coverage.authoritativeTurnIds,
       removedTurnIds: removedTurns,
       removedItemIds: removedItems,
+      removedEphemeralItemIds: removedEphemeralItems,
       preserveOutsideCoverage: preserve,
     );
     _items = mergeNativeCoverage(
       _items
           .where(
             (v) =>
-                !replace ||
-                preserve ||
-                !v.ephemeral && !replacedIds.contains(v.id),
+                !_retiresEphemeralItem(
+                  v,
+                  removedEphemeralItems,
+                  retiredFollowerTools,
+                ) &&
+                (!replace ||
+                    preserve ||
+                    !v.ephemeral && !replacedIds.contains(v.id)),
           )
           .toList(),
       _coverage,

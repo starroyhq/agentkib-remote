@@ -1130,6 +1130,7 @@ class LiveState extends WireModel {
   String get status => string('status');
   int get revision => integer('revision');
   String? get turnId => optionalString('turnId');
+  String? get transcriptTurnId => optionalString('transcriptTurnId');
   String? get completedTurnId => optionalString('completedTurnId');
   String? get executionMode => optionalString('executionMode');
   bool get sendEnabled => flag('sendEnabled');
