@@ -26,10 +26,19 @@ class Preferences extends ChangeNotifier {
   /// for permission once; these only say what this phone asks computers for.
   bool pushAlerts = true;
   bool pushLiveActivity = true;
+  static const legacyQuickRepliesKey = 'quickReplies';
   Future<void> initialize() async {
     final revision = _revision;
     try {
       final store = await _loadStore();
+      if (_disposed) return;
+      if (store.containsKey(legacyQuickRepliesKey)) {
+        try {
+          await store.remove(legacyQuickRepliesKey);
+        } catch (_) {
+          // Legacy cleanup must not block loading preferences.
+        }
+      }
       if (_disposed || revision != _revision) return;
       theme =
           ThemeMode.values

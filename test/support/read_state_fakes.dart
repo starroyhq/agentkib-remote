@@ -3,17 +3,19 @@ import 'fakes.dart';
 
 ConversationReadState readingState({
   String status = 'unread',
-  String version = 'v1',
+  String? version = 'v1',
   String result = 'r1',
   String outcome = 'completed',
   String source = 'codex-native',
   bool empty = false,
   String freshness = 'current',
+  bool? canAcknowledge,
 }) => ConversationReadState.fromJson({
   'source': source,
   'status': status,
   'freshness': freshness,
   'version': version,
+  'canAcknowledge': ?canAcknowledge,
   'firstUnread': status != 'unread'
       ? null
       : empty

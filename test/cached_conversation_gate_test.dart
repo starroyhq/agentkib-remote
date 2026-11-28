@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
@@ -12,7 +13,11 @@ import 'package:agentkib_remote/hosts/computers_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/push/push_controller.dart';
+import 'package:agentkib_remote/push/push_platform.dart';
+import 'package:agentkib_remote/push/push_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -239,7 +244,21 @@ void main() {
         expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
         if (!openWhileCached) {
           await _open(tester, router);
-          expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
+          // Cached row enters the conversation view immediately instead of
+          // showing a full-page computer connecting gate.
+          expect(find.text('Cached title'), findsOneWidget);
+          expect(find.text('Connecting to Synthetic computer'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('conversation-status')),
+              matching: find.text('Connecting'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('conversation-switch-computer')),
+            findsNothing,
+          );
           expect(find.byType(ConversationScreen), findsNothing);
           expect(client.connections, 1);
           _expectNoConversationReads(client);
@@ -257,8 +276,16 @@ void main() {
           expect(find.text('All caught up'), findsNothing);
           await _open(tester, router);
         }
-        // 缓存行打开会话仍经 ensureConnected() 等新读到的目录。
-        expect(find.text('Loading conversation…'), findsOneWidget);
+        // 缓存行仍在会话壳内等待新目录，不切整页加载态。
+        expect(find.text('Cached title'), findsOneWidget);
+        expect(find.text('Loading conversation…'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('conversation-status')),
+            matching: find.text('Connecting'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byType(ConversationScreen), findsNothing);
         _expectNoConversationReads(client);
 
@@ -298,17 +325,24 @@ void main() {
         router,
         extra: ConversationLaunch(_session(), firstMessage: 'Do not replay'),
       );
-      expect(find.text('Synthetic computer is offline'), findsOneWidget);
+      expect(find.text('Cached title'), findsOneWidget);
+      expect(find.text('Synthetic computer is offline'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Offline'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(ConversationScreen), findsNothing);
       _expectNoConversationReads(client);
       expect(
-        find.byKey(const ValueKey('conversation-connection-back')),
-        findsOneWidget,
-      );
-      expect(
         find.byKey(const ValueKey('conversation-switch-computer')),
-        findsOneWidget,
+        findsNothing,
       );
+      // Draft typed while offline in the conversation view survives promotion.
+      await tester.enterText(find.byType(TextField), 'Keep draft across connect');
+      await tester.pump();
 
       client.offline = false;
       client.listing = _catalog(_session(title: 'Fresh retry title'));
@@ -321,6 +355,10 @@ void main() {
       );
       expect(screen.session.title, 'Fresh retry title');
       expect(screen.firstMessage, isNull);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Keep draft across connect',
+      );
       client.ready();
       await _pump(tester);
       expect(client.sends, 0);
@@ -411,9 +449,7 @@ void main() {
       await host.initialize();
       final router = await _mount(tester, host);
       await _open(tester, router);
-      await tester.tap(
-        find.byKey(const ValueKey('conversation-connection-back')),
-      );
+      router.go('/sessions');
       await _pump(tester);
       authorization.complete(approvedAccess());
       await _pump(tester);
@@ -446,9 +482,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey('conversation-connection-back')),
-      );
+      router.pop();
       authorization.complete(approvedAccess());
       await _pump(tester);
       expect(router.routeInformationProvider.value.uri.path, '/inbox');
@@ -652,4 +686,290 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'first connection without any cached session row keeps the full-page connecting gate',
+    (tester) async {
+      final authorization = Completer<Access>();
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            _GateClient(connection)..authorization = () => authorization.future,
+      );
+      unawaited(
+        host.connect(_address, name: _computerName).catchError((Object _) {}),
+      );
+      final router = await _mount(tester, host);
+      router.go('/conversation/unknown-session');
+      await _pump(tester);
+      expect(find.text('Connecting to Synthetic computer'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('conversation-connection-back')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('conversation-switch-computer')),
+        findsOneWidget,
+      );
+      expect(find.byType(ConversationScreen), findsNothing);
+      authorization.complete(approvedAccess());
+      await _pump(tester);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'entered conversation stays in place through disconnect, background resume, and recovery',
+    (tester) async {
+      late _GateClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) => client = _GateClient(connection)
+          ..page = ConversationEventPage.fromJson({
+            'events': [
+              {
+                'id': 'm1',
+                'kind': 'agent-message',
+                'content': 'Loaded transcript body stays visible',
+                'turn_id': 't1',
+              },
+            ],
+            'next_cursor': null,
+          }),
+      );
+      await host.connect(_address, name: _computerName);
+      final router = await _mount(tester, host);
+      await _open(tester, router);
+      client.ready();
+      await _pump(tester);
+      expect(find.byType(ConversationScreen), findsOneWidget);
+      expect(find.text('Cached title'), findsOneWidget);
+      expect(find.text('Loaded transcript body stays visible'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Keep my unsent draft');
+      await tester.pump();
+
+      // Network drops: stay on ConversationScreen with concise Reconnecting
+      // status in the status strip, never a full-page connecting gate.
+      client.offline = true;
+      client.updates.add(
+        ConversationUpdate(
+          state: ConversationState(
+            sessionId: 'session-test',
+            live: client.state,
+            ready: false,
+          ),
+          connected: false,
+          event: const HostEvent(type: 'disconnected'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(ConversationStatusStrip.settleDelay);
+      await tester.pump();
+
+      expect(find.byType(ConversationScreen), findsOneWidget);
+      expect(find.text('Connecting to Synthetic computer'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('conversation-switch-computer')),
+        findsNothing,
+      );
+      expect(find.text('Cached title'), findsOneWidget);
+      expect(find.text('Loaded transcript body stays visible'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Keep my unsent draft',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Reconnecting'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<LiquidGlassButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // Background -> foreground resume also stays on the conversation page.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      client.offline = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _pump(tester);
+      client.ready();
+      await _pump(tester);
+
+      expect(find.byType(ConversationScreen), findsOneWidget);
+      expect(find.text('Reconnecting'), findsNothing);
+      expect(find.text('Loaded transcript body stays visible'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Keep my unsent draft',
+      );
+      expect(
+        tester
+            .widget<LiquidGlassButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'push notification enters cached conversation in place and never tears down the same open session',
+    (tester) async {
+      final secrets = MemorySecrets();
+      const relayAddress = 'https://dev-1.control.remote.agentkib.com';
+      final seedConn = HostRepository.connection(relayAddress);
+      await SecureHostCredentials(secrets).write(
+        seedConn.storageKey,
+        HostCredentials(bearerToken: 'synthetic-relay-credential'),
+      );
+      final seeder = HostRepository(
+        secrets,
+        clientFactory: (connection, _, _) => _GateClient(connection),
+      );
+      try {
+        await seeder.connect(relayAddress, name: _computerName);
+      } finally {
+        seeder.dispose();
+      }
+      final authorization = Completer<Access>();
+      late _GateClient client;
+      final host = HostRepository(
+        secrets,
+        clientFactory: (connection, _, _) => client = _GateClient(connection)
+          ..authorization = () => authorization.future,
+      );
+      await host.initialize();
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final pushPlatform = _FakePushPlatform();
+      final push = PushController(
+        platform: pushPlatform,
+        preferences: Preferences(),
+        apiOrigin: Uri.https('api.example.test'),
+        accountId: () => null,
+        register: (_) async => 'reg-1',
+        unregister: () async {},
+        computer: () => null,
+      );
+      addTearDown(pushPlatform.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            hostProvider.overrideWith((_) => host),
+            accountProvider.overrideWith((_) => _account(secrets)),
+            pushProvider.overrideWith((_) => push),
+            preferencesProvider.overrideWith(
+              (_) => Preferences()
+                ..locale = const Locale('en')
+                ..reduceMotion = true
+                ..reduceTransparency = true,
+            ),
+            secretStoreProvider.overrideWithValue(secrets),
+          ],
+          child: const AgentKibApp(),
+        ),
+      );
+      await _pump(tester);
+
+      // Opening from a notification while connecting with a cached catalog row
+      // lands directly in the conversation shell, never a full-page gate.
+      pushPlatform.emitOpen(
+        const PushOpen(device: 'dev-1', sessionId: 'session-test'),
+      );
+      await _pump(tester);
+      // Let the pushed conversation route finish its transition so InboxScreen
+      // moves offstage.
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(find.byType(InboxScreen), findsNothing);
+      expect(find.text('Cached title'), findsOneWidget);
+      expect(find.text('Connecting to Synthetic computer'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.text('Connecting'),
+        ),
+        findsOneWidget,
+      );
+
+      authorization.complete(approvedAccess());
+      await _pump(tester);
+      client.ready();
+      await _pump(tester);
+      expect(find.byType(ConversationScreen), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Draft kept on push');
+      await tester.pump();
+
+      // Another notification for the same active session stays in place.
+      pushPlatform.emitOpen(
+        const PushOpen(device: 'dev-1', sessionId: 'session-test'),
+      );
+      await _pump(tester);
+      expect(find.byType(ConversationScreen), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Draft kept on push',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _FakePushPlatform implements PushPlatform {
+  final _events = StreamController<PushEvent>.broadcast();
+  void emitOpen(PushOpen open) => _events.add(PushOpened(open));
+  void dispose() => unawaited(_events.close());
+
+  @override
+  Stream<PushEvent> get events => _events.stream;
+  @override
+  Future<PushDeviceState?> state() async => const PushDeviceState(
+    permission: 'granted',
+    environment: 'production',
+    bundleId: 'ai.agentkib.remote',
+    publicKey: 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw',
+    reportKey: 'r',
+    alertToken: 'aa',
+    activityStartToken: 'bb',
+    liveActivitiesSupported: false,
+    liveActivitiesEnabled: false,
+  );
+  @override
+  Future<bool> requestPermission() async => false;
+  @override
+  Future<void> configureReporter({
+    required Uri apiOrigin,
+    required String registration,
+  }) async {}
+  @override
+  Future<void> signedOut() async {}
+  @override
+  Future<PushOpen?> takeOpen() async => null;
+  @override
+  Future<PushApprovalAction?> takeApproval() async => null;
+  @override
+  Future<void> finishApproval(String deliveryId, {required bool open}) async {}
+  @override
+  Future<void> setVisible({String? device, String? sessionId}) async {}
 }

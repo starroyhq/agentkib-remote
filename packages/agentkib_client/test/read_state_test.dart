@@ -49,6 +49,20 @@ void main() {
         }).current,
         isFalse,
       );
+      final deferred = ConversationReadState.fromJson({
+        ...reading(),
+        'canAcknowledge': false,
+      });
+      expect(deferred.current, isTrue);
+      expect(deferred.canAcknowledge, isFalse);
+      expect(deferred.canAutoAcknowledge, isFalse);
+      final noVersion = ConversationReadState.fromJson({
+        ...reading(),
+        'version': null,
+      });
+      expect(noVersion.current, isFalse);
+      expect(noVersion.canAutoAcknowledge, isFalse);
+      expect(ConversationReadState.fromJson(reading()).canAutoAcknowledge, isTrue);
       expect(SessionSummary.fromJson({'id': 'old'}).readState, isNull);
       expect(Access.fromJson(fixture('access')).readStateVersion, isNull);
     },
@@ -58,6 +72,7 @@ void main() {
       {'source': 'guess'},
       {'status': 'done'},
       {'version': 1},
+      {'canAcknowledge': 'no'},
       {'freshness': 'cached'},
       {
         'firstUnread': {'type': 'unknown'},

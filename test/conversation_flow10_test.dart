@@ -2,9 +2,9 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
+import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
-import 'package:agentkib_remote/ui/quick_reply.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -188,10 +188,9 @@ void main() {
       .first;
   final summary = find.byKey(const ValueKey('turn-summary'));
   final failure = find.byKey(const ValueKey('turn-failure'));
-  final replies = find.byKey(const ValueKey('quick-replies'));
 
   void expectNoQuickReplyEntry() {
-    expect(replies, findsNothing);
+    expect(find.byKey(const ValueKey('quick-replies')), findsNothing);
     expect(find.byKey(const ValueKey('quick-replies-edit')), findsNothing);
     expect(find.byKey(const ValueKey('quick-reply-field')), findsNothing);
   }
@@ -203,7 +202,7 @@ void main() {
       live: _live(status: 'running'),
     );
     expect(summary, findsNothing);
-    expect(replies, findsNothing);
+    expectNoQuickReplyEntry();
     await report(tester, _live(outcome: 'succeeded'));
     await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
     expect(find.text('Turn complete · took 12 min'), findsOneWidget);
@@ -212,14 +211,14 @@ void main() {
     expect(find.text('−1'), findsOneWidget);
     expect(find.byKey(const ValueKey('turn-archive')), findsOneWidget);
     expect(find.byKey(const ValueKey('turn-changes')), findsOneWidget);
-    expect(replies, findsOneWidget);
+    expectNoQuickReplyEntry();
     // The next run takes the card away.
     await report(tester, _live(status: 'running'));
     expect(summary, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('an idle conversation opened later shows no summary', (
+  testWidgets('an idle conversation opened later shows no summary or quick replies', (
     tester,
   ) async {
     await open(
@@ -228,7 +227,7 @@ void main() {
       live: _live(outcome: 'succeeded'),
     );
     expect(summary, findsNothing);
-    expect(replies, findsOneWidget);
+    expectNoQuickReplyEntry();
   });
 
   testWidgets('without a reported outcome the turn only ended', (tester) async {
@@ -346,10 +345,10 @@ void main() {
   });
 
   testWidgets(
-    'shortcuts fill only while idle and manual drafts remain editable',
+    'idle, running and approval states render no quick reply row and preserve draft focus',
     (tester) async {
       await open(tester, events: _turn, live: _live());
-      expect(replies, findsOneWidget);
+      expectNoQuickReplyEntry();
       final field = find.descendant(
         of: find.byType(ChatComposer),
         matching: find.byType(TextField),
@@ -362,20 +361,11 @@ void main() {
       await tester.enterText(field, 'Draft while idle');
       await tester.pumpAndSettle();
       expect(composerField(tester).controller!.text, 'Draft while idle');
-      await tester.tap(find.byKey(const ValueKey(('quick-reply', 1))));
-      await tester.pumpAndSettle();
-      expect(
-        composerField(tester).controller!.text,
-        'Draft while idle\nRun the tests first',
-      );
       expect(client.sends, 0);
       await report(tester, _live(status: 'running'));
       expectNoQuickReplyEntry();
       expect(tester.widget<EditableText>(editor).focusNode, same(focus));
-      expect(
-        composerField(tester).controller!.text,
-        'Draft while idle\nRun the tests first',
-      );
+      expect(composerField(tester).controller!.text, 'Draft while idle');
       await tester.enterText(field, 'Draft while running');
       await tester.pumpAndSettle();
       await report(
@@ -400,7 +390,7 @@ void main() {
       await tester.enterText(field, 'Draft while approval is pending');
       await tester.pumpAndSettle();
       await report(tester, _live());
-      expect(replies, findsOneWidget);
+      expectNoQuickReplyEntry();
       expect(tester.widget<EditableText>(editor).focusNode, same(focus));
       expect(
         composerField(tester).controller!.text,
@@ -411,19 +401,11 @@ void main() {
     },
   );
 
-  testWidgets('a read-only device has disabled shortcut controls', (
+  testWidgets('a read-only device disables composer without quick replies', (
     tester,
   ) async {
     await open(tester, events: _turn, live: _live(), device: {'send': false});
-    expect(replies, findsOneWidget);
-    expect(
-      tester.widget<QuickReplyBar>(find.byType(QuickReplyBar)).onSelected,
-      isNull,
-    );
-    expect(
-      tester.widget<QuickReplyBar>(find.byType(QuickReplyBar)).onEdit,
-      isNull,
-    );
+    expectNoQuickReplyEntry();
     expect(
       tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
       isFalse,
@@ -432,8 +414,9 @@ void main() {
     expect(client.sends, 0);
   });
 
-  testWidgets('an operation to verify has no shortcut entry and is never '
-      'automatically resent', (tester) async {
+  testWidgets('an operation to verify is never automatically resent', (
+    tester,
+  ) async {
     await open(tester, events: _turn, live: _live());
     client.onSend = () async {
       client.pending = [
@@ -459,24 +442,22 @@ void main() {
     expect(client.sends, 1);
   });
 
-  testWidgets('shortcuts open the editor and load existing custom replies', (
+  testWidgets('legacy quickReplies preference is cleared on upgrade', (
     tester,
   ) async {
     const storageKey = 'quickReplies';
-    const saved = '["Keep local workflow","Run pre-existing tests"]';
-    SharedPreferences.setMockInitialValues({storageKey: saved});
-    final preferences = await SharedPreferences.getInstance();
-    await open(tester, events: _turn, live: _live());
-    expect(replies, findsOneWidget);
-    expect(find.text('Keep local workflow'), findsOneWidget);
-    final edit = find.byKey(const ValueKey('quick-replies-edit'));
-    await tester.tap(edit);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('quick-reply-add')), findsOneWidget);
-    expect(find.text('Run pre-existing tests'), findsWidgets);
-    expect(client.sends, 0);
-    await preferences.reload();
-    expect(preferences.getString(storageKey), saved);
+    SharedPreferences.setMockInitialValues({
+      storageKey: '["Keep local workflow","Run pre-existing tests"]',
+      'theme': 'dark',
+    });
+    final store = await SharedPreferences.getInstance();
+    expect(store.containsKey(storageKey), isTrue);
+    final preferences = Preferences();
+    addTearDown(preferences.dispose);
+    await preferences.initialize();
+    expect(store.containsKey(storageKey), isFalse);
+    expect(store.getString(storageKey), isNull);
+    expect(preferences.theme, ThemeMode.dark);
   });
 
   testWidgets('the plan entry is hidden when the host reports no live steps', (
@@ -728,7 +709,7 @@ void main() {
     expect(client.sends, 0);
   });
 
-  testWidgets('the failure card and shortcuts fit 320 points at 1.8x text', (
+  testWidgets('the failure card fits 320 points at 1.8x text without quick replies', (
     tester,
   ) async {
     await open(
@@ -748,7 +729,7 @@ void main() {
       textScale: 1.8,
     );
     await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
-    expect(replies, findsOneWidget);
+    expectNoQuickReplyEntry();
     expect(tester.takeException(), isNull);
   });
 

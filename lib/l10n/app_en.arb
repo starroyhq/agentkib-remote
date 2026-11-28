@@ -891,6 +891,7 @@
   "sessionSettings": "Conversation settings",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
+  "reconnectingShort": "Reconnecting",
   "relaySendUnavailable": "Remote access temporarily unavailable",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
   "@toolCommands": {
@@ -1182,42 +1183,7 @@
   "flashlight": "Flashlight",
   "needsPairing": "Needs pairing",
   "continuePairing": "Continue pairing",
-  "quickReplies": "Quick replies",
-  "quickRepliesEdit": "Edit quick replies",
-  "quickReplyAdd": "Add quick reply",
-  "quickReplyNew": "New quick reply",
-  "quickReplyRemove": "Remove {text}",
-  "@quickReplyRemove": {
-    "placeholders": {
-      "text": {
-        "type": "String"
-      }
-    }
-  },
-  "quickReplyMove": "Reorder {text}",
-  "@quickReplyMove": {
-    "placeholders": {
-      "text": {
-        "type": "String"
-      }
-    }
-  },
-  "quickReplyFillHint": "Fills in the message without sending",
-  "quickRepliesRestore": "Restore defaults",
-  "quickRepliesRestoreHint": "Replace your quick replies with the defaults?",
-  "quickRepliesFull": "You can keep up to {n} quick replies",
-  "@quickRepliesFull": {
-    "placeholders": {
-      "n": {
-        "type": "int"
-      }
-    }
-  },
-  "quickReplyTooLong": "The message is too long to add this",
-  "quickReplyContinue": "Continue",
-  "quickReplyRunTests": "Run the tests first",
-  "quickReplyExplain": "Explain this change",
-  "quickReplySummarize": "Summarize progress so far",
+  "draftTooLong": "The message is too long to add this",
   "turnCompleted": "Turn complete",
   "turnPlanProgress": "Plan {done}/{total}",
   "@turnPlanProgress": {
@@ -1762,7 +1728,6 @@
   "reviewFailed": "Failed",
   "reviewCancelled": "Cancelled",
   "reviewEnded": "Ended",
-  "reviewViewResult": "View result",
   "relayUsageTitle": "Monthly relay data",
   "relayUsageHint": "Shared by all your computers. Both relay directions count; local network connections do not. GB uses decimal bytes.",
   "relayUsageUnavailable": "Usage could not be refreshed. The remaining allowance is unconfirmed.",

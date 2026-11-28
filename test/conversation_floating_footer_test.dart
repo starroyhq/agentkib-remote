@@ -323,7 +323,7 @@ void main() {
   });
 
   testWidgets(
-    'a result behind the footer stays unread until exposed above it',
+    'a result behind the footer stays unread until scrolled to the bottom above it',
     (tester) async {
       await open(tester, unread: true, ready: false);
       await enterDraft(tester, lines: 6);
@@ -338,91 +338,41 @@ void main() {
       expect(hiddenRect.bottom, lessThan(tester.getRect(body).bottom));
       client.ready();
       await tester.pumpAndSettle();
-      expect(client.readingGets, greaterThanOrEqualTo(2));
-      expect(client.eventReads, greaterThanOrEqualTo(2));
       expect(client.readingPosts, 0);
-      final openTop = tester.getRect(body).top + 16;
-      final expose = tester.getRect(finalReply).top - openTop;
-      reader.jumpTo((reader.pixels + expose).clamp(0, reader.maxScrollExtent));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+      await jumpToLatest(tester);
       expectReplyClearOfFooter(tester);
       expect(client.readingPosts, 1);
       expect(client.sends, 0);
     },
   );
 
-  for (final (outcome, label) in [
-    ('completed', 'Completed'),
-    ('failed', 'Failed'),
-    ('cancelled', 'Cancelled'),
-  ]) {
-    testWidgets('an empty $outcome result uses its visible ending marker', (
-      tester,
-    ) async {
-      await open(
-        tester,
-        unread: true,
-        ready: false,
-        resultText: ' \n ',
-        outcome: outcome,
-      );
-      await jumpToLatest(tester);
-      final marker = find.byKey(const ValueKey('reading-result-marker'));
-      expect(marker, findsOneWidget);
-      expect(tester.widget<Text>(marker).data, label);
-      expect(
-        tester.getRect(marker).bottom,
-        lessThan(tester.getRect(footer).top),
-      );
-      expect(client.readingPosts, 0);
-      client.ready();
-      await tester.pumpAndSettle();
-      expect(client.readingPosts, 1);
-      expect(client.sends, 0);
-      expect(tester.takeException(), isNull);
-    });
+  for (final outcome in ['completed', 'failed', 'cancelled']) {
+    testWidgets(
+      'an empty $outcome result acknowledges at bottom without a terminal marker',
+      (tester) async {
+        await open(
+          tester,
+          unread: true,
+          ready: false,
+          resultText: ' \n ',
+          outcome: outcome,
+        );
+        await jumpToLatest(tester);
+        expect(
+          find.byKey(const ValueKey('reading-result-marker')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('reading-view-result')), findsNothing);
+        expect(client.readingPosts, 0);
+        client.ready();
+        await tester.pumpAndSettle();
+        expect(client.readingPosts, 1);
+        expect(client.sends, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
-
-  testWidgets('visible marker padding cannot ACK its footer-obscured text', (
-    tester,
-  ) async {
-    await open(
-      tester,
-      unread: true,
-      ready: false,
-      resultText: '',
-      outcome: 'failed',
-    );
-    await enterDraft(tester, lines: 6);
-    await jumpToLatest(tester);
-    final marker = find.byKey(const ValueKey('reading-result-marker'));
-    final padding = find
-        .ancestor(of: marker, matching: find.byType(Padding))
-        .first;
-    final reader = position(tester);
-    final hiddenTop = tester.getRect(footer).top + 8;
-    final change = tester.getRect(marker).top - hiddenTop;
-    reader.jumpTo((reader.pixels + change).clamp(0, reader.maxScrollExtent));
-    await tester.pumpAndSettle();
-    expect(tester.getRect(padding).top, lessThan(tester.getRect(footer).top));
-    expect(tester.getRect(marker).top, greaterThan(tester.getRect(footer).top));
-    expect(
-      tester.getRect(marker).bottom,
-      lessThan(tester.getRect(body).bottom),
-    );
-    client.ready();
-    await tester.pumpAndSettle();
-    expect(client.readingGets, greaterThanOrEqualTo(2));
-    expect(client.eventReads, greaterThanOrEqualTo(2));
-    expect(client.readingPosts, 0);
-    final openTop = tester.getRect(body).top + 16;
-    final expose = tester.getRect(marker).top - openTop;
-    reader.jumpTo((reader.pixels + expose).clamp(0, reader.maxScrollExtent));
-    await tester.pumpAndSettle();
-    expect(client.readingPosts, 1);
-    expect(client.sends, 0);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets(
     'narrow large text can still bring the last reply above the footer',
