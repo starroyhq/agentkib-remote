@@ -1,6 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/quick_reply.dart';
@@ -478,7 +479,7 @@ void main() {
     expect(preferences.getString(storageKey), saved);
   });
 
-  testWidgets('the plan is disabled if the host declares no live steps', (
+  testWidgets('the plan entry is hidden when the host reports no live steps', (
     tester,
   ) async {
     await open(
@@ -487,16 +488,17 @@ void main() {
       live: _live(status: 'running'),
     );
     final plan = find.byKey(const ValueKey('turn-plan-progress'));
-    await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
-    expect(tester.widget<LiquidGlassButton>(plan).onPressed, isNull);
-    for (final status in [
+    final status = find.byKey(const ValueKey('conversation-status'));
+    await tester.scrollUntilVisible(status, 200, scrollable: conversation);
+    expect(plan, findsNothing);
+    for (final statusName in [
       'awaiting-approval',
       'waiting-approval',
       'waiting-input',
+      'idle',
     ]) {
-      await report(tester, _live(status: status));
-      expect(plan, findsOneWidget, reason: status);
-      expect(tester.widget<LiquidGlassButton>(plan).onPressed, isNull);
+      await report(tester, _live(status: statusName));
+      expect(plan, findsNothing, reason: statusName);
     }
     client.updates.add(
       ConversationUpdate(
@@ -514,7 +516,7 @@ void main() {
     expect(plan, findsNothing);
   });
 
-  testWidgets('the checklist updates live and never crosses turns', (
+  testWidgets('the checklist displays inline, updates live, and never crosses turns', (
     tester,
   ) async {
     const snapshot = {
@@ -534,7 +536,29 @@ void main() {
     );
     final plan = find.byKey(const ValueKey('turn-plan-progress'));
     await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
-    expect(tester.widget<LiquidGlassButton>(plan).label, 'Plan 1/3');
+    expect(tester.widget(plan), isNot(isA<LiquidGlassButton>()));
+    expect(
+      find.descendant(of: plan, matching: find.byType(LiquidGlassButton)),
+      findsNothing,
+    );
+    final label = find.descendant(of: plan, matching: find.text('Plan 1/3'));
+    final working = find.text('Working…');
+    expect(label, findsOneWidget);
+    expect(working, findsOneWidget);
+    expect(
+      tester.getRect(plan).left,
+      greaterThan(tester.getRect(working).right),
+    );
+    expect(
+      (tester.getRect(find.byType(ConversationStatusStrip)).right -
+              tester.getRect(plan).right)
+          .abs(),
+      lessThanOrEqualTo(2),
+    );
+    expect(
+      (tester.getCenter(plan).dy - tester.getCenter(working).dy).abs(),
+      lessThanOrEqualTo(4),
+    );
     await tester.tap(plan);
     await tester.pumpAndSettle();
     expect(find.text('Build iOS'), findsOneWidget);
@@ -565,6 +589,43 @@ void main() {
       ),
     );
     expect(find.text('Build iOS'), findsNothing);
+    Navigator.pop(tester.element(find.byKey(const ValueKey('turn-plan-close'))));
+    await tester.pumpAndSettle();
+    expect(plan, findsNothing);
+  });
+
+  testWidgets('inline plan progress fits 320 points at 1.8x text', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      planDeclared: true,
+      events: _turn,
+      live: _live(
+        status: 'running',
+        extra: {
+          'planProgress': {
+            'turnId': 'turn-a',
+            'steps': [
+              {'id': '1', 'text': 'Step 1', 'status': 'completed'},
+              {'id': '2', 'text': 'Step 2', 'status': 'completed'},
+              {'id': '3', 'text': 'Step 3', 'status': 'in_progress'},
+              {'id': '4', 'text': 'Step 4', 'status': 'pending'},
+              {'id': '5', 'text': 'Step 5', 'status': 'pending'},
+            ],
+            'currentStepId': '3',
+          },
+        },
+      ),
+      size: const Size(320, 640),
+      textScale: 1.8,
+    );
+    final plan = find.byKey(const ValueKey('turn-plan-progress'));
+    await tester.scrollUntilVisible(plan, 200, scrollable: conversation);
+    expect(find.text('Working…'), findsOneWidget);
+    expect(find.text('Plan 2/5'), findsOneWidget);
+    expect(tester.getRect(plan).right, lessThanOrEqualTo(320));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the reported summary includes the last failed check', (
