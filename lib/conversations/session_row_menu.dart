@@ -7,6 +7,7 @@ import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/popover_menu.dart';
+import 'read_state_repository.dart';
 
 /// Agents whose older management route offers rename, archive and delete.
 const _managedAgents = ['codex', 'claude-code'];
@@ -57,11 +58,15 @@ class SessionRowMenu extends ConsumerStatefulWidget {
   final void Function(String? message, {VoidCallback? onRetry})? onStatusError;
 
   @override
-  ConsumerState<SessionRowMenu> createState() => _SessionRowMenuState();
+  ConsumerState<SessionRowMenu> createState() => SessionRowMenuState();
 }
 
-class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
+class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   bool _busy = false;
+
+  /// Opens the session row action menu (shared by the trailing `⋯` button and
+  /// long-pressing the session row).
+  Future<void> open() => _busy ? Future<void>.value() : _open();
 
   SessionSummary get session => widget.session;
   HostRepository get host => widget.host;
@@ -131,6 +136,20 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     }
     if (!mounted || !current()) return;
 
+    final reading = ref.read(readStateProvider);
+    final showReadMark = reading.supportsSessionMark(session);
+    ConversationReadState? readState;
+    if (showReadMark) {
+      readState = reading.state(session.id) ?? session.readState;
+      if (readState == null || !readState.current) {
+        readState = await reading.refresh(session.id);
+      }
+      if (!mounted || !current()) return;
+    }
+    final readMarkTarget = readState?.unread == true ? 'read' : 'unread';
+    final canReadMark =
+        showReadMark && readState != null && readState.canManualMark;
+
     bool enabled(String action) =>
         !readOnly && features[action]?.available == true;
 
@@ -139,6 +158,16 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
         features['archive'] != null || features['unarchive'] != null;
     final wasPinned = session.pinned == true;
     final manage = <PopoverMenuItem<String>>[
+      if (showReadMark)
+        PopoverMenuItem(
+          value: 'mark:$readMarkTarget',
+          id: 'session-menu-read-state',
+          label: readMarkTarget == 'read' ? s.markAsRead : s.markAsUnread,
+          icon: readMarkTarget == 'read'
+              ? Icons.mark_chat_read_outlined
+              : Icons.mark_chat_unread_outlined,
+          enabled: canReadMark,
+        ),
       PopoverMenuItem(
         value: 'pin',
         id: 'session-menu-pin',
@@ -184,6 +213,16 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     );
     if (choice == null || !current()) return;
     switch (choice) {
+      case 'mark:read':
+      case 'mark:unread':
+        if (canReadMark) {
+          await _markReadState(
+            reading,
+            choice.substring('mark:'.length),
+            readState,
+            current,
+          );
+        }
       case 'pin':
         if (_canPin(client) && wasPinned == (session.pinned == true)) {
           await _togglePin(client, session.id, !wasPinned, current);
@@ -194,6 +233,33 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
         await _delete();
       default:
         await _toggleArchive(choice);
+    }
+  }
+
+  Future<void> _markReadState(
+    ReadStateRepository reading,
+    String mark,
+    ConversationReadState shown,
+    bool Function() current,
+  ) async {
+    if (!mounted || _busy) return;
+    setState(() => _busy = true);
+    widget.onStatusError?.call(null);
+    final s = context.strings;
+    try {
+      final outcome = await reading.mark(session.id, mark: mark, shown: shown);
+      if (!current()) return;
+      switch (outcome) {
+        case ReadMarkOutcome.updated:
+        case ReadMarkOutcome.ignored:
+          widget.onStatusError?.call(null);
+        case ReadMarkOutcome.conflict:
+          widget.onStatusError?.call(s.readStateConflict);
+        case ReadMarkOutcome.uncertain:
+          widget.onStatusError?.call(s.uncertain);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 

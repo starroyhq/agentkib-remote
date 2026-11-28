@@ -25,6 +25,7 @@ import '../ui/verify_card.dart';
 import 'catalog_folds.dart';
 import 'delegation.dart';
 import 'new_conversation_screen.dart';
+import 'read_state_repository.dart';
 import 'session_activity.dart';
 import 'session_row_menu.dart';
 
@@ -52,6 +53,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   bool creating = false;
   int _rowErrorGeneration = -1;
   final Map<String, ({String message, VoidCallback? onRetry})> _rowErrors = {};
+  final Map<String, GlobalKey<SessionRowMenuState>> _menuKeys = {};
+
+  GlobalKey<SessionRowMenuState> _menuKey(String sessionId) =>
+      _menuKeys.putIfAbsent(sessionId, GlobalKey<SessionRowMenuState>.new);
 
   void _setRowError(
     String sessionId,
@@ -293,6 +298,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   @override
   Widget build(BuildContext context) {
     final host = ref.watch(hostProvider), s = context.strings;
+    final reading = ref.watch(readStateProvider);
     final waiting = ref.watch(inboxProvider).waitingSessionIds;
     navigateWhenApproved(host);
     if (!host.hasCatalogSnapshot) {
@@ -504,6 +510,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                         SessionRow(
                           key: ValueKey('session:${item.id}'),
                           selected: widget.selectedSessionId == item.id,
+                          unread:
+                              live &&
+                              !host.catalogIsCached &&
+                              reading.state(item.id)?.unread == true,
+                          unreadDotKey: ValueKey('session-unread:${item.id}'),
                           title: displaySessionTitle(
                             item.title,
                             s.untitledSession,
@@ -541,6 +552,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                               ? _rowErrors[item.id]?.onRetry
                               : null,
                           trailing: SessionRowMenu(
+                            key: _menuKey(item.id),
                             session: item,
                             host: host,
                             onStatusError: (message, {onRetry}) => _setRowError(
@@ -550,6 +562,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                               onRetry: onRetry,
                             ),
                           ),
+                          onLongPress: () => _menuKey(item.id).currentState?.open(),
                           onTap: item.readable ? () => _open(item) : null,
                         ),
                     ],
