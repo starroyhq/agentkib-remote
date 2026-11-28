@@ -2350,6 +2350,37 @@ class AgentKibClient {
     ),
   );
 
+  /// Explicitly marks a conversation as `'read'` or `'unread'` when the host
+  /// advertises `readStateMarkVersion: 1`. Conflict (`read_state_conflict`) or
+  /// connection loss permits only GET recovery, never an automatic POST retry.
+  Future<ConversationReadState> markReadState(
+    String sessionId, {
+    required String expectedVersion,
+    required String? seenResultId,
+    required String mark,
+  }) async {
+    if (mark != 'read' && mark != 'unread') {
+      throw ApiException(
+        _errors['invalidInput']!,
+        statusCode: 400,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
+    return ConversationReadState.fromJson(
+      jsonObject(
+        (await _object(
+          _routes['readState']!,
+          body: {
+            'sessionId': sessionId,
+            'expectedVersion': expectedVersion,
+            'seenResultId': seenResultId,
+            'mark': mark,
+          },
+        ))['readState'],
+      ),
+    );
+  }
+
   Future<SubagentCatalog> subagents(String sessionId) async {
     final value = SubagentCatalog.fromJson(
       await _object(_routes['subagents']!, query: {'sessionId': sessionId}),

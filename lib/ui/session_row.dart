@@ -22,7 +22,10 @@ class SessionRow extends StatelessWidget {
     this.meta,
     this.contextPercent,
     this.onTap,
+    this.onLongPress,
     this.trailing,
+    this.unread = false,
+    this.unreadDotKey,
     this.worktreeName,
     this.worktreeDeleted = false,
     this.worktreeLabel,
@@ -54,6 +57,13 @@ class SessionRow extends StatelessWidget {
   /// Context window used, 0–100. Hidden when null.
   final int? contextPercent;
   final VoidCallback? onTap;
+
+  /// Optional long-press action, such as opening the row's action menu.
+  final VoidCallback? onLongPress;
+
+  /// Whether the host currently reports this conversation as unread.
+  final bool unread;
+  final Key? unreadDotKey;
 
   /// A control at the row's trailing edge, such as a per-row menu. It keeps
   /// its own hit area and semantics, apart from the row's tap.
@@ -101,6 +111,7 @@ class SessionRow extends StatelessWidget {
         selected: selected ? true : null,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
@@ -122,6 +133,22 @@ class SessionRow extends StatelessWidget {
                         builder: (context, constraints) => Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (unread) ...[
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: SizedBox.square(
+                                  key: unreadDotKey,
+                                  dimension: 7,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: colors.running.main,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
                             Expanded(
                               child: Text(
                                 title,

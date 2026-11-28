@@ -74,6 +74,16 @@ void main() {
         );
         expect(parsed.readStateVersion, features['readStateVersion']);
         if (parsed.approved) {
+          if (status == 'approved') {
+            expect(
+              parsed.readStateMarkVersion,
+              features['readStateMarkVersion'],
+            );
+            expect(parsed.supportsReadStateMark, isTrue);
+          } else {
+            expect(parsed.readStateMarkVersion, isNull);
+            expect(parsed.supportsReadStateMark, isFalse);
+          }
           expect(parsed.device?.send, isTrue);
           expect(parsed.device?.approve, isTrue);
           expect(parsed.taskSummaryVersion, features['taskSummaryVersion']);

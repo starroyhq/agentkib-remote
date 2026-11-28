@@ -35,6 +35,22 @@ enum ReadAckOutcome {
   ignored,
 }
 
+/// Outcome of a manual mark-read / mark-unread action.
+enum ReadMarkOutcome {
+  /// Host confirmed the requested read/unread status.
+  updated,
+
+  /// Host returned 409 `read_state_conflict` and fresh state was loaded back.
+  conflict,
+
+  /// Write outcome was unknown or failed; fresh state was loaded back without
+  /// replaying the POST.
+  uncertain,
+
+  /// Preconditions (capability, verified status, or version) were not met.
+  ignored,
+}
+
 /// Transient read-side errors that may be retried with backoff.
 bool isTemporaryReadStateError(Object error) {
   if (error is TimeoutException) return true;
@@ -138,6 +154,16 @@ class ReadStateRepository extends ChangeNotifier {
       host.routeState != ConnectionRouteState.recovering;
   bool get supported =>
       host.access?.readStateVersion == 1 || _states.isNotEmpty;
+  bool get supportsManualMark =>
+      current && host.access?.supportsReadStateMark == true;
+
+  /// Whether manual mark-read / mark-unread is available for [session].
+  bool supportsSessionMark(SessionSummary session) =>
+      supportsManualMark &&
+      !unsupported(session.id) &&
+      (readStateMarkAgents.contains(session.agent) ||
+          _states.containsKey(session.id) ||
+          session.readState != null);
   bool get hasUnsupported => !supported || _unsupported.isNotEmpty;
   bool get hasFallback =>
       _states.values.any((state) => state.source == 'agentkib');
@@ -460,6 +486,64 @@ class ReadStateRepository extends ChangeNotifier {
       // with GET. Unknown outcomes never replay the write automatically.
       await refresh(id, force: true);
       return conflict ? ReadAckOutcome.conflict : ReadAckOutcome.uncertain;
+    }
+  }
+
+  /// Explicitly marks [id] as `'read'` or `'unread'` using [shown]'s verified
+  /// version. On `read_state_conflict` or uncertain transport outcome, reloads
+  /// current state via GET and never replays the POST.
+  Future<ReadMarkOutcome> mark(
+    String id, {
+    required String mark,
+    ConversationReadState? shown,
+  }) async {
+    final target = shown ?? state(id);
+    if (!supportsManualMark ||
+        target == null ||
+        !target.canManualMark ||
+        target.version == null) {
+      return ReadMarkOutcome.ignored;
+    }
+    final scope = _scope, client = host.client!;
+    final revision = _revisions[id] = (_revisions[id] ?? 0) + 1;
+    _invalidateFresh(id);
+    _reads.remove(id);
+    _queuedForce.remove(id);
+    bool valid() =>
+        !_disposed &&
+        scope == _scope &&
+        current &&
+        identical(client, host.client) &&
+        _revisions[id] == revision;
+    try {
+      final next = await client.markReadState(
+        id,
+        expectedVersion: target.version!,
+        seenResultId: target.latestResult?.id,
+        mark: mark,
+      );
+      if (!valid()) return ReadMarkOutcome.ignored;
+      _states[id] = next;
+      _errors.remove(id);
+      if (next.unread) {
+        allowVisibleRetry(id);
+      }
+      if (next.current) {
+        _markFresh(id);
+      } else {
+        _invalidateFresh(id);
+      }
+      notifyListeners();
+      return ReadMarkOutcome.updated;
+    } catch (error) {
+      if (!valid()) return ReadMarkOutcome.ignored;
+      final conflict =
+          error is ApiException &&
+          !error.outcomeUnknown &&
+          error.statusCode == 409 &&
+          error.code == 'read_state_conflict';
+      await refresh(id, force: true);
+      return conflict ? ReadMarkOutcome.conflict : ReadMarkOutcome.uncertain;
     }
   }
 

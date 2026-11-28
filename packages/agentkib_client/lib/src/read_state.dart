@@ -1,5 +1,9 @@
 import 'models.dart';
 
+/// Agents whose provider supports host-authoritative read state and manual
+/// read/unread marking.
+const readStateMarkAgents = <String>{'codex', 'claude-code', 'devin'};
+
 /// Host-authoritative reading state. Versions are opaque equality tokens;
 /// execution status and history timestamps are never reading cursors.
 class ConversationReadState extends WireModel {
@@ -55,6 +59,11 @@ class ConversationReadState extends WireModel {
       freshness == 'current' && status != 'unknown' && version != null;
   bool get canAcknowledge => json['canAcknowledge'] != false;
   bool get canAutoAcknowledge => unread && current && canAcknowledge;
+
+  /// Whether this state carries a verified current status and version usable
+  /// for an explicit `mark: "read" | "unread"` update.
+  bool get canManualMark =>
+      current && canAcknowledge && (status == 'read' || status == 'unread');
   bool get unread => status == 'unread';
   bool get emptyThreadUnread =>
       unread && firstUnread?['type'] == 'threadStart' && latestResult == null;

@@ -199,4 +199,101 @@ void main() {
       expect(await h.client.pendingControls(), isEmpty);
     },
   );
+
+  test(
+    'markReadState sends explicit mark and gates capability on readStateMarkVersion == 1',
+    () async {
+      final legacy = Access.fromJson(fixture('access'));
+      expect(legacy.readStateMarkVersion, isNull);
+      expect(legacy.supportsReadStateMark, isFalse);
+
+      final enabled = Access.fromJson({
+        ...fixture('access'),
+        'readStateMarkVersion': 1,
+      });
+      expect(enabled.readStateMarkVersion, 1);
+      expect(enabled.supportsReadStateMark, isTrue);
+
+      final future = Access.fromJson({
+        ...fixture('access'),
+        'readStateMarkVersion': 2,
+      });
+      expect(future.supportsReadStateMark, isFalse);
+
+      final bodies = <JsonMap>[];
+      final h = Harness(
+        access: {
+          ...fixture('access'),
+          'readStateVersion': 1,
+          'readStateMarkVersion': 1,
+          'device': {
+            ...jsonObject(fixture('access')['device']),
+            'send': false,
+            'approve': false,
+          },
+        },
+        handler: (request) async {
+          expect(endpoint(request), 'read-state');
+          expect(request.method, 'POST');
+          final body = requestBody(request);
+          bodies.add(body);
+          final nextStatus = body['mark'] == 'unread' ? 'unread' : 'read';
+          return response({
+            'readState': {
+              ...reading(status: nextStatus),
+              if (nextStatus == 'unread')
+                'firstUnread': {'type': 'threadStart'},
+            },
+          });
+        },
+      );
+      addTearDown(h.client.closeAndWait);
+      await h.client.connect();
+
+      final unread = await h.client.markReadState(
+        's1',
+        expectedVersion: 'native:opaque-1',
+        seenResultId: null,
+        mark: 'unread',
+      );
+      expect(unread.unread, isTrue);
+      expect(unread.firstUnread?['type'], 'threadStart');
+      expect(bodies.last, {
+        'sessionId': 's1',
+        'expectedVersion': 'native:opaque-1',
+        'seenResultId': null,
+        'mark': 'unread',
+      });
+
+      final read = await h.client.markReadState(
+        's1',
+        expectedVersion: 'native:opaque-1',
+        seenResultId: 'r1',
+        mark: 'read',
+      );
+      expect(read.unread, isFalse);
+      expect(bodies.last, {
+        'sessionId': 's1',
+        'expectedVersion': 'native:opaque-1',
+        'seenResultId': 'r1',
+        'mark': 'read',
+      });
+
+      await expectLater(
+        h.client.markReadState(
+          's1',
+          expectedVersion: 'v1',
+          seenResultId: null,
+          mark: 'bogus',
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.code, 'code', 'invalid_input')
+              .having((e) => e.controlOutcome, 'outcome', 'not-dispatched'),
+        ),
+      );
+      expect(bodies, hasLength(2));
+      expect(await h.client.pendingControls(), isEmpty);
+    },
+  );
 }

@@ -108,6 +108,19 @@ class Access extends WireModel {
   int? get readStateVersion =>
       optionalInt(_accessCapabilities['readStateVersion']!);
 
+  /// Version of optional manual read/unread marking supported by this host.
+  /// Older hosts or unsupported versions read as absent.
+  int? get readStateMarkVersion =>
+      switch (json[_accessCapabilities['readStateMarkVersion']]) {
+        final int version => version,
+        _ => null,
+      };
+
+  /// Whether this host offers manual read/unread marking in the version this
+  /// client speaks.
+  bool get supportsReadStateMark =>
+      readStateMarkVersion == _featureVersions['readStateMarkVersion'];
+
   /// Version of the optional, device-scoped home task projection.
   int? get taskSummaryVersion =>
       switch (json[_accessCapabilities['taskSummaryVersion']]) {
