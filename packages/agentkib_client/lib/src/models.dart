@@ -812,6 +812,29 @@ class WorkspaceSummary extends WireModel {
   CatalogCheckout? get checkout => object('checkout', CatalogCheckout.fromJson);
 }
 
+/// One workspace/agent scope that still needs verification during a partial
+/// catalog read (`ConversationCatalog.incompleteSources`).
+class IncompleteSessionSource extends WireModel {
+  IncompleteSessionSource.fromJson(super.value);
+  String get workspaceId => string('workspaceId');
+  String get agent => string('agent');
+}
+
+/// Registered source-level failure projected onto a workspace visible to this
+/// device (`ConversationCatalog.sourceIssues`).
+class ConversationCatalogSourceIssue extends WireModel {
+  ConversationCatalogSourceIssue.fromJson(super.value);
+  String get workspaceId => string('workspaceId');
+  String get agent => string('agent');
+  List<String> get reasons => List<String>.unmodifiable(
+    strings('reasons').where(
+      (reason) =>
+          reason.isNotEmpty &&
+          reason != AgentKibRemoteContract.remoteErrorCodes['antigravityAcpDisabled'],
+    ),
+  );
+}
+
 class ConversationCatalog extends WireModel {
   ConversationCatalog.fromJson(super.value);
   List<SessionSummary> get sessions =>
@@ -820,6 +843,25 @@ class ConversationCatalog extends WireModel {
       ? list('workspaces', (v) => WorkspaceSummary.fromJson(jsonObject(v)))
       : null;
   bool get indexEnabled => flag('indexEnabled');
+
+  /// False while one or more visible source scopes still need verification.
+  /// Absent (`null`) on older hosts.
+  bool? get complete =>
+      json['complete'] is bool ? json['complete'] as bool : null;
+
+  /// Scopes whose cached rows may be retained during partial/background refreshes.
+  List<IncompleteSessionSource> get incompleteSources => list(
+    'incompleteSources',
+    (v) => IncompleteSessionSource.fromJson(jsonObject(v)),
+  );
+
+  /// Registered failures for workspace sources visible to this device.
+  List<ConversationCatalogSourceIssue> get sourceIssues => List.unmodifiable(
+    list(
+      'sourceIssues',
+      (v) => ConversationCatalogSourceIssue.fromJson(jsonObject(v)),
+    ).where((issue) => issue.reasons.isNotEmpty),
+  );
 }
 
 class ConversationItem extends WireModel {

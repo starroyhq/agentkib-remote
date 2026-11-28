@@ -420,13 +420,22 @@ class AppBanner extends StatelessWidget {
 }
 
 class ErrorNotice extends StatelessWidget {
-  const ErrorNotice(this.error, {super.key, this.retry, this.message});
+  const ErrorNotice(
+    this.error, {
+    super.key,
+    this.retry,
+    this.message,
+    this.actionLabel,
+  });
   final Object error;
   final VoidCallback? retry;
 
   /// Replaces the generic text for [error], for errors of a domain with its
   /// own messages, such as the account service.
   final String? message;
+
+  /// Overrides the recovery button label (defaults to `s.retry`).
+  final String? actionLabel;
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context), s = context.strings;
@@ -444,7 +453,7 @@ class ErrorNotice extends StatelessWidget {
             id: 'error-refresh',
             icon: Icons.refresh,
             sfSymbol: 'arrow.clockwise',
-            label: s.retry,
+            label: actionLabel ?? s.retry,
             onPressed: retry,
           );
     // Large text puts the refresh button below the message.

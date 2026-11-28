@@ -388,7 +388,9 @@ class ConversationHistory {
       nextCursor = page.nextCursor;
       _cursorPage = [for (final item in page.events) item.id];
     }
-    warnings = List.unmodifiable({...warnings, ...page.warnings});
+    warnings = older
+        ? List.unmodifiable({...warnings, ...page.warnings})
+        : List.unmodifiable(page.warnings);
     return true;
   }
 
