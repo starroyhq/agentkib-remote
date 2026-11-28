@@ -47,6 +47,25 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   String agent = '', archive = 'active';
   bool creating = false;
+  int _rowErrorGeneration = -1;
+  final Map<String, ({String message, VoidCallback? onRetry})> _rowErrors = {};
+
+  void _setRowError(
+    String sessionId,
+    int generation,
+    String? message, {
+    VoidCallback? onRetry,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      _rowErrorGeneration = generation;
+      if (message == null) {
+        _rowErrors.remove(sessionId);
+      } else {
+        _rowErrors[sessionId] = (message: message, onRetry: onRetry);
+      }
+    });
+  }
 
   bool _canUseComputer(HostRepository host) =>
       host.client != null &&
@@ -271,7 +290,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             sliver: SliverList.list(
               children: [
-                if (creating) const LinearProgressIndicator(),
+                if (creating)
+                  const DelayedSpinner(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                  ),
                 if (live && host.pending.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -418,7 +440,22 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                               item.updatedAt?.toIso8601String(),
                             ),
                           ].join(' · '),
-                          trailing: SessionRowMenu(session: item, host: host),
+                          errorText: _rowErrorGeneration == host.generation
+                              ? _rowErrors[item.id]?.message
+                              : null,
+                          onRetry: _rowErrorGeneration == host.generation
+                              ? _rowErrors[item.id]?.onRetry
+                              : null,
+                          trailing: SessionRowMenu(
+                            session: item,
+                            host: host,
+                            onStatusError: (message, {onRetry}) => _setRowError(
+                              item.id,
+                              host.generation,
+                              message,
+                              onRetry: onRetry,
+                            ),
+                          ),
                           onTap: item.readable ? () => _open(item) : null,
                         ),
                     ],

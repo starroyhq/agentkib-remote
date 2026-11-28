@@ -43,9 +43,18 @@ String worktreeChip(CatalogWorktree worktree, AppLocalizations s) {
 /// agent，如 Codex）与永久删除。host 决定每个会话提供哪些操作。镜像 TS web
 /// 的 SessionRowMenu。
 class SessionRowMenu extends ConsumerStatefulWidget {
-  const SessionRowMenu({super.key, required this.session, required this.host});
+  const SessionRowMenu({
+    super.key,
+    required this.session,
+    required this.host,
+    this.onStatusError,
+  });
   final SessionSummary session;
   final HostRepository host;
+
+  /// Reports a short in-place error (and optional retry callback) on this row;
+  /// called with `null` when cleared or on success.
+  final void Function(String? message, {VoidCallback? onRetry})? onStatusError;
 
   @override
   ConsumerState<SessionRowMenu> createState() => _SessionRowMenuState();
@@ -194,29 +203,40 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     bool pinned,
     bool Function() current,
   ) async {
-    if (_busy) return;
+    if (!mounted || _busy) return;
     setState(() => _busy = true);
+    widget.onStatusError?.call(null);
     final s = context.strings;
-    final messenger = ScaffoldMessenger.of(context);
     try {
+      var failed = false;
       try {
         await client.setSessionPinned(sessionId, pinned);
       } on ApiException catch (error) {
         if (!current()) return;
+        failed = true;
         final message = switch (error.code) {
           'session_pin_busy' ||
           'session_pin_unavailable' => s.operationUnavailable,
           _ when error.outcomeUnknown => s.uncertain,
           _ => s.errorText(error),
         };
-        messenger.showSnackBar(SnackBar(content: Text(message)));
+        widget.onStatusError?.call(
+          message,
+          onRetry: error.outcomeUnknown
+              ? null
+              : () => _togglePin(client, sessionId, pinned, current),
+        );
       }
       // Re-read the host after a confirmed change or an uncertain outcome.
       // A read never resends the pin request.
       if (current()) await host.refresh();
+      if (!failed && current()) widget.onStatusError?.call(null);
     } catch (error) {
       if (current()) {
-        messenger.showSnackBar(SnackBar(content: Text(s.errorText(error))));
+        widget.onStatusError?.call(
+          s.errorText(error),
+          onRetry: () => _togglePin(client, sessionId, pinned, current),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -267,9 +287,9 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   /// 结果不确定时绝不自动重发，删除此情形不移除行。
   Future<void> _run(String action, {String? name}) async {
     final client = host.client;
-    if (client == null) return;
+    if (!mounted || _busy || client == null) return;
     setState(() => _busy = true);
-    final messenger = ScaffoldMessenger.of(context);
+    widget.onStatusError?.call(null);
     final s = context.strings;
     try {
       await client.runSessionManagement(
@@ -280,15 +300,24 @@ class _SessionRowMenuState extends ConsumerState<SessionRowMenu> {
       );
       if (action == 'delete') host.dropDeletedSession(session.id);
       await host.refresh();
+      if (mounted) widget.onStatusError?.call(null);
     } on ApiException catch (e) {
+      if (!mounted) return;
       final message = e.controlOutcome == 'not-dispatched'
           ? _notDispatchedReason(s, action, e)
           : e.outcomeUnknown
           ? s.uncertain
           : s.errorText(e);
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      widget.onStatusError?.call(
+        message,
+        onRetry: e.outcomeUnknown ? null : () => _run(action, name: name),
+      );
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(s.errorText(e))));
+      if (!mounted) return;
+      widget.onStatusError?.call(
+        s.errorText(e),
+        onRetry: () => _run(action, name: name),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -396,20 +396,6 @@ ThemeData buildAppTheme(Brightness brightness) {
       checkmarkColor: colors.onSurface,
       labelStyle: text.labelLarge?.copyWith(color: colors.onSurface),
     ),
-    snackBarTheme: SnackBarThemeData(
-      behavior: SnackBarBehavior.floating,
-      elevation: 0,
-      backgroundColor: colors.surfaceContainerHighest,
-      contentTextStyle: text.bodyMedium?.copyWith(color: colors.onSurface),
-      actionTextColor: colors.onSurface,
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: AppSpace.gutter,
-        vertical: 12,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-    ),
     dialogTheme: DialogThemeData(
       backgroundColor: colors.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,

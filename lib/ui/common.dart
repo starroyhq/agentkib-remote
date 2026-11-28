@@ -17,11 +17,15 @@ class DelayedSpinner extends StatefulWidget {
     this.delay = const Duration(milliseconds: 300),
     this.centered = true,
     this.padding,
+    this.size = 32,
+    this.style = LiquidGlassActivityIndicatorStyle.medium,
   });
 
   final Duration delay;
   final bool centered;
   final EdgeInsetsGeometry? padding;
+  final double size;
+  final LiquidGlassActivityIndicatorStyle style;
 
   @override
   State<DelayedSpinner> createState() => _DelayedSpinnerState();
@@ -52,7 +56,10 @@ class _DelayedSpinnerState extends State<DelayedSpinner> {
   @override
   Widget build(BuildContext context) {
     if (!_visible) return const SizedBox.shrink();
-    Widget child = const CircularProgressIndicator.adaptive();
+    Widget child = LiquidGlassActivityIndicator(
+      size: widget.size,
+      style: widget.style,
+    );
     if (widget.centered) child = Center(child: child);
     if (widget.padding case final padding?) {
       child = Padding(padding: padding, child: child);
@@ -64,26 +71,34 @@ class _DelayedSpinnerState extends State<DelayedSpinner> {
 Future<T?> perform<T>(
   BuildContext context,
   Future<T> Function() action, {
-  bool showSuccess = false,
   String? Function(Object error)? errorMessage,
+  void Function(Object error, String message)? onError,
 }) async {
   try {
-    final result = await action();
-    if (context.mounted && showSuccess) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.success)));
-    }
-    return result;
+    return await action();
   } catch (e) {
     if (context.mounted) {
       final message = errorMessage == null
           ? context.strings.errorText(e)
           : errorMessage(e);
       if (message != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        if (onError != null) {
+          onError(e, message);
+        } else {
+          await showPaneAwareAlert<void>(
+            context: context,
+            title: Text(context.strings.failed),
+            content: Text(message),
+            semanticLabel: message,
+            actions: [
+              LiquidGlassAlertAction<void>(
+                value: null,
+                label: context.strings.close,
+                cancel: true,
+              ),
+            ],
+          );
+        }
       }
     }
     return null;

@@ -152,11 +152,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
               ),
             ],
           ),
-          if (host.busy || host.restoringSelection || creating)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: LinearProgressIndicator(),
-            ),
+          if (host.restoringSelection ||
+              creating ||
+              (host.busy &&
+                  (!connected ||
+                      summary != null ||
+                      inbox.hasItems ||
+                      !inbox.loading)))
+            const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 12)),
           if (host.error != null && connected)
             ErrorNotice(
               host.error!,

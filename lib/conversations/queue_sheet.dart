@@ -48,6 +48,7 @@ class _QueueSheetState extends State<_QueueSheet> {
   /// starts, like the revision of an input dialog when it opens.
   int? _draftRevision;
   bool _adding = false;
+  bool _draftStale = false;
 
   @override
   void dispose() {
@@ -67,13 +68,17 @@ class _QueueSheetState extends State<_QueueSheet> {
     final revision = _draftRevision ?? c.live?.revision;
     if (revision == null ||
         !controls.allowed('queue-add', revision: revision)) {
-      _draftRevision = c.live?.revision;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.strings.staleDraft)));
+      setState(() {
+        _draftRevision = c.live?.revision;
+        _draftStale = true;
+      });
       return;
     }
-    setState(() => _adding = true);
+    setState(() {
+      _adding = true;
+      _draftStale = false;
+    });
+    controls.clearStaleAction();
     final result = await controls.run(
       context,
       'queue-add',
@@ -230,10 +235,7 @@ class _QueueSheetState extends State<_QueueSheet> {
           ),
           const SizedBox(height: 16),
           if (controls.loading || c.acting)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
+            const DelayedSpinner(padding: EdgeInsets.only(bottom: 12)),
           if (!c.valid)
             InlineNotice(icon: Icons.link_off, text: s.hostChanged)
           else ...[
@@ -262,9 +264,9 @@ class _QueueSheetState extends State<_QueueSheet> {
                   text: q!.requiresResume ? s.queueRecovery : s.queuePaused,
                 ),
               ),
-            if (q != null &&
-                !fresh &&
-                !controls.loading &&
+            if (((q != null && !fresh && !controls.loading) ||
+                    _draftStale ||
+                    controls.staleAction) &&
                 controls.error == null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -273,7 +275,12 @@ class _QueueSheetState extends State<_QueueSheet> {
                   tone: NoticeTone.warning,
                   text: s.staleDraft,
                   actionLabel: s.reloadDraft,
-                  onAction: controls.loading ? null : controls.load,
+                  onAction: controls.loading
+                      ? null
+                      : () {
+                          setState(() => _draftStale = false);
+                          controls.load();
+                        },
                 ),
               ),
             if (q != null && items.isEmpty)
@@ -309,6 +316,7 @@ class _QueueSheetState extends State<_QueueSheet> {
               maxLines: 4,
               textInputAction: TextInputAction.newline,
               onChanged: (value) => setState(() {
+                _draftStale = false;
                 if (value.trim().isEmpty) {
                   _draftRevision = null;
                 } else {

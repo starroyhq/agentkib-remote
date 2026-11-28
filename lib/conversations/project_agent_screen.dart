@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
@@ -274,7 +275,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             if (_showLoading)
               const Padding(
                 padding: EdgeInsets.only(top: 24),
-                child: Center(child: CircularProgressIndicator.adaptive()),
+                child: Center(child: LiquidGlassActivityIndicator()),
               )
             else
               const SizedBox.shrink()

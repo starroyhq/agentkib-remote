@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:intl/intl.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
+import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/tokens.dart';
 import 'account_repository.dart';
@@ -37,7 +39,7 @@ class RelayUsagePanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (account.relayUsageLoading)
-                  const LinearProgressIndicator(minHeight: 2),
+                  const DelayedSpinner(padding: EdgeInsets.only(bottom: 8)),
                 if (usage != null) ...[
                   Text(
                     s.relayUsageAmounts(
@@ -49,14 +51,16 @@ class RelayUsagePanel extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: usage.fraction,
+                  LiquidGlassProgressView(
+                    progress: usage.fraction,
+                    height: 6,
                     color: critical
                         ? colors.failed.main
                         : warning
                         ? colors.waiting.main
                         : colors.textPrimary,
-                    backgroundColor: colors.surface2,
+                    trackColor: colors.surface2,
+                    semanticLabel: s.relayUsageTitle,
                   ),
                   const SizedBox(height: 8),
                   Text(s.relayUsageRemaining(_amount(usage.remainingBytes))),

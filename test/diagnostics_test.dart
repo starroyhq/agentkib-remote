@@ -944,18 +944,41 @@ void main() {
     },
   );
 
+  testWidgets('export completion shows no SnackBar', (tester) async {
+    final log = AppDiagnostics()
+      ..recordLifecycle(DiagnosticLifecycleState.resumed);
+    addTearDown(log.dispose);
+    await pumpDiagnostics(
+      tester,
+      log,
+      share: (_, _) async => DiagnosticShareOutcome.completed,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('export-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byKey(const Key('diagnostics-export-error')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
-    'export error records only category and displays localized failure',
+    'export error records only category and displays localized in-place failure with retry',
     (tester) async {
       final log = AppDiagnostics();
       addTearDown(log.dispose);
+      var shouldFail = true;
       await pumpDiagnostics(
         tester,
         log,
-        share: (_, _) async => throw PlatformException(
-          code: 'secret-token',
-          message: '/Users/private',
-        ),
+        share: (_, _) async {
+          if (shouldFail) {
+            throw PlatformException(
+              code: 'secret-token',
+              message: '/Users/private',
+            );
+          }
+          return DiagnosticShareOutcome.completed;
+        },
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('export-diagnostics')));
@@ -963,7 +986,14 @@ void main() {
       expect(events(log).single['category'], 'platform');
       expect(events(log).single['source'], 'export');
       expect(log.exportJson(), isNot(contains('secret-token')));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(const Key('diagnostics-export-error')), findsOneWidget);
       expect(find.text('Unable to open sharing. Try again'), findsOneWidget);
+      shouldFail = false;
+      await tester.tap(find.byKey(const Key('diagnostics-export-retry')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(const Key('diagnostics-export-error')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );

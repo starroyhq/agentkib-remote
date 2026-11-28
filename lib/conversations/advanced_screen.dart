@@ -234,7 +234,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                   ),
                   children: [
                     if (controls.loading || c.acting)
-                      const LinearProgressIndicator(minHeight: 2),
+                      const DelayedSpinner(padding: EdgeInsets.only(bottom: 10)),
                     if (controls.error != null)
                       ErrorNotice(controls.error!, retry: controls.load),
                     if (c.error != null) ErrorNotice(c.error!),
@@ -706,6 +706,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         ? <String, Object?>{'restoreDefaults': true}
         : draft.parameters();
     if (params.isEmpty || restore && !draft.writable('restoreDefaults')) return;
+    if (mounted) setState(() => error = null);
     final result = await perform(
       context,
       () => c.run((ctx) {
@@ -722,6 +723,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           parameters: params,
         );
       }),
+      onError: (e, _) {
+        if (mounted) setState(() => error = e);
+      },
     );
     if (mounted && c.valid && result != null) await _reload();
   }
@@ -927,7 +931,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             if (_showBusy)
               const Padding(
                 padding: EdgeInsets.only(bottom: 10),
-                child: LinearProgressIndicator(),
+                child: Center(child: LiquidGlassActivityIndicator(size: 28)),
               ),
             if (error != null) ErrorNotice(error!),
             if (!settings.available) notice(s.unsupported),
@@ -1179,6 +1183,7 @@ class _GoalSheetState extends State<_GoalSheet> {
       return;
     }
     if (!mounted || !enabled(action) || revision != goal.revision) return;
+    if (mounted) setState(() => error = null);
     final result = await perform(
       context,
       () => c.run((ctx) {
@@ -1205,6 +1210,9 @@ class _GoalSheetState extends State<_GoalSheet> {
               : {},
         );
       }),
+      onError: (e, _) {
+        if (mounted) setState(() => error = e);
+      },
     );
     if (mounted && c.valid && result != null) await _reload();
   }
@@ -1262,10 +1270,7 @@ class _GoalSheetState extends State<_GoalSheet> {
           ),
           const SizedBox(height: 16),
           if (loading || c.acting)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
+            const DelayedSpinner(padding: EdgeInsets.only(bottom: 12)),
           if (!c.valid)
             InlineNotice(icon: Icons.link_off, text: s.hostChanged)
           else ...[

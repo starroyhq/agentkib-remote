@@ -500,7 +500,7 @@ void main() {
     expect(
       find.descendant(
         of: still,
-        matching: find.byType(CircularProgressIndicator),
+        matching: find.byType(StatusMarkRing),
       ),
       findsOneWidget,
     );
@@ -536,7 +536,7 @@ void main() {
         connection: ComputerConnection.connecting,
       ),
     );
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(StatusMarkRing), findsOneWidget);
     expect(find.text('· Connecting'), findsOneWidget);
     semantics.dispose();
   });
