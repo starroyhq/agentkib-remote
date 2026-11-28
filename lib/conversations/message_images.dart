@@ -2,48 +2,123 @@ import 'dart:typed_data';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
-import '../ui/common.dart';
 
 import '../core/strings.dart';
 import '../ui/chrome.dart';
+import '../ui/common.dart';
 import '../ui/tokens.dart';
 
-/// Message images already read from one computer, newest last. A failed read
-/// is not kept, so the next attempt reads the image again.
-class _ImageStore {
-  static final _stores = Expando<_ImageStore>();
+/// Message images already read from one computer, newest last.
+///
+/// Failed reads are tracked in [_failed] so scrolling off-screen and back does
+/// not automatically hammer the host again; callers must pass `retry: true`
+/// after an explicit user retry tap.
+class MessageImageStore {
+  static final _stores = Expando<MessageImageStore>();
   static const _limit = 48;
 
-  static _ImageStore of(AgentKibClient client) =>
-      _stores[client] ??= _ImageStore();
+  static MessageImageStore of(AgentKibClient client) =>
+      _stores[client] ??= MessageImageStore();
+
+  /// Clears all cached images and failure flags for [client] (e.g. on
+  /// connection/access change).
+  static void invalidate(AgentKibClient client) {
+    final store = _stores[client];
+    if (store == null) return;
+    store._entries.clear();
+    store._resolved.clear();
+    store._failed.clear();
+  }
+
+  static String _key(String sessionId, String imageId) => '$sessionId\u0000$imageId';
 
   // Insertion-ordered, so the first key is the one read longest ago.
   final _entries = <String, Future<Uint8List>>{};
+  final _resolved = <String, Uint8List>{};
+  final _failed = <String>{};
+
+  Uint8List? cachedBytes(String sessionId, String imageId) =>
+      _resolved[_key(sessionId, imageId)];
+
+  bool isFailed(String sessionId, String imageId) =>
+      _failed.contains(_key(sessionId, imageId));
+
+  void markFailed(String sessionId, String imageId) {
+    final key = _key(sessionId, imageId);
+    _entries.remove(key);
+    _resolved.remove(key);
+    _failed.add(key);
+  }
 
   Future<Uint8List> read(
     AgentKibClient client,
     String sessionId,
-    String imageId,
-  ) {
-    final key = '$sessionId\u0000$imageId';
+    String imageId, {
+    bool retry = false,
+  }) {
+    final key = _key(sessionId, imageId);
+    if (retry) {
+      _failed.remove(key);
+      _entries.remove(key);
+      _resolved.remove(key);
+    }
     final kept = _entries.remove(key);
     if (kept != null) return _entries[key] = kept;
-    final read = client
-        .sessionImage(sessionId, imageId)
-        .then((data) => data.bytes);
+    final read = client.sessionImage(sessionId, imageId).then((data) {
+      if (data.bytes.isEmpty) {
+        throw const FormatException('Empty image response');
+      }
+      return data.bytes;
+    });
     _entries[key] = read;
     read.then<void>(
-      (_) {},
+      (bytes) {
+        if (identical(_entries[key], read)) {
+          _failed.remove(key);
+          _resolved[key] = bytes;
+        }
+      },
       onError: (Object _) {
-        if (identical(_entries[key], read)) _entries.remove(key);
+        if (identical(_entries[key], read)) {
+          _entries.remove(key);
+          _resolved.remove(key);
+          _failed.add(key);
+        }
       },
     );
     while (_entries.length > _limit) {
-      _entries.remove(_entries.keys.first);
+      final oldest = _entries.keys.first;
+      _entries.remove(oldest);
+      _resolved.remove(oldest);
     }
     return read;
   }
 }
+
+/// Opens the existing full-screen pinch-zoom preview for a message or sent
+/// attachment image.
+void openMessageImagePreview(
+  BuildContext context,
+  Uint8List bytes,
+  String name,
+) => Navigator.of(context).push<void>(
+  MaterialPageRoute(
+    builder: (context) => Scaffold(
+      appBar: appNavigationBar(context, title: name),
+      body: InteractiveViewer(
+        maxScale: 5,
+        child: Center(
+          child: Image.memory(
+            bytes,
+            semanticLabel: name,
+            errorBuilder: (_, _, _) =>
+                const Icon(Icons.broken_image_outlined),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
 
 /// The images a message carries, as on the desktop: each is read from the
 /// computer when its message is shown, a tap opens it, and a tap on one that
@@ -103,9 +178,9 @@ class _ThumbnailState extends State<_Thumbnail> {
 
   late Future<Uint8List> _bytes = _read();
 
-  Future<Uint8List> _read() => _ImageStore.of(
+  Future<Uint8List> _read({bool retry = false}) => MessageImageStore.of(
     widget.client,
-  ).read(widget.client, widget.sessionId, widget.image.id);
+  ).read(widget.client, widget.sessionId, widget.image.id, retry: retry);
 
   @override
   void didUpdateWidget(_Thumbnail old) {
@@ -145,10 +220,10 @@ class _ThumbnailState extends State<_Thumbnail> {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: ready
-                  ? () => _open(context, bytes, name)
+                  ? () => openMessageImagePreview(context, bytes, name)
                   : failed
                   ? () => setState(() {
-                      _bytes = _read();
+                      _bytes = _read(retry: true);
                     })
                   : null,
               child: SizedBox(
@@ -195,24 +270,4 @@ class _ThumbnailState extends State<_Thumbnail> {
       },
     );
   }
-
-  void _open(BuildContext context, Uint8List bytes, String name) =>
-      Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (context) => Scaffold(
-            appBar: appNavigationBar(context, title: name),
-            body: InteractiveViewer(
-              maxScale: 5,
-              child: Center(
-                child: Image.memory(
-                  bytes,
-                  semanticLabel: name,
-                  errorBuilder: (_, _, _) =>
-                      const Icon(Icons.broken_image_outlined),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
 }

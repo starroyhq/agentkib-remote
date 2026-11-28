@@ -50,6 +50,7 @@ import 'interaction_screen.dart';
 import 'message_images.dart';
 import 'photo_picking.dart';
 import 'policy_labels.dart';
+import 'sent_attachments.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
 import 'worker_report_card.dart';
@@ -2921,13 +2922,42 @@ class MessageCard extends StatelessWidget {
     }
     final colors = Theme.of(context).colorScheme;
     final conversation = controller;
+    final sentAttachments = !isToolItem(item) || item.questionnaire != null
+        ? item.attachments
+        : const <ConversationSentAttachment>[];
+    final sentImageIds = {
+      for (final attachment in sentAttachments)
+        if (attachment.imageId != null) attachment.imageId!,
+    };
+    final nativeImages = item.images;
+    final nativeImageIds = {for (final image in nativeImages) image.id};
+    final images = conversation == null
+        ? const <ConversationImage>[]
+        : [
+            for (final image in nativeImages)
+              if (!sentImageIds.contains(image.id)) image,
+          ];
+    final totalAttachments = math.max(
+      0,
+      math.max(
+        item.attachmentCount,
+        nativeImages.length +
+            sentAttachments
+                .where(
+                  (attachment) =>
+                      attachment.imageId == null ||
+                      !nativeImageIds.contains(attachment.imageId),
+                )
+                .length,
+      ),
+    );
+    final otherAttachments = math.max(
+      0,
+      totalAttachments - images.length - sentAttachments.length,
+    );
     if (item.questionnaire case final questionnaire?) {
-      final images = conversation == null
-          ? const <ConversationImage>[]
-          : item.images;
-      final otherAttachments =
-          math.max(item.attachmentCount, item.images.length) - images.length;
-      final Widget? attachments = images.isEmpty && otherAttachments <= 0
+      final Widget? attachments =
+          images.isEmpty && sentAttachments.isEmpty && otherAttachments <= 0
           ? null
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2940,9 +2970,23 @@ class MessageCard extends StatelessWidget {
                     images: images,
                     alignEnd: false,
                   ),
-                if (otherAttachments > 0)
+                if (sentAttachments.isNotEmpty)
                   Padding(
                     padding: EdgeInsets.only(top: images.isNotEmpty ? 6 : 0),
+                    child: SentAttachmentStrip(
+                      attachments: sentAttachments,
+                      client: conversation?.client,
+                      sessionId: conversation?.session.id,
+                      alignEnd: false,
+                    ),
+                  ),
+                if (otherAttachments > 0)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: images.isNotEmpty || sentAttachments.isNotEmpty
+                          ? 6
+                          : 0,
+                    ),
                     child: Text(
                       '📎 $otherAttachments',
                       style: Theme.of(context).textTheme.labelSmall,
@@ -2965,20 +3009,17 @@ class MessageCard extends StatelessWidget {
         child: ToolDetailRow(item: item),
       );
     }
-    // As on the desktop: a message's images show above it, read from the
-    // computer; the bubble keeps the text without Codex's envelopes for them
-    // and counts only the other attachments.
-    final images = conversation == null
-        ? const <ConversationImage>[]
-        : item.images;
+    // Native images (e.g. Codex image blocks) render above the bubble; structured
+    // sent attachments render below the message bubble (or right-aligned alone
+    // with no empty bubble when the message has no text).
     final text = user
         ? displayUserMessageText(item.content, item.images)
         : item.content;
-    final otherAttachments =
-        math.max(item.attachmentCount, item.images.length) - images.length;
     final bubble =
         text.trim().isNotEmpty || otherAttachments > 0 || item.truncated;
-    if (!bubble && images.isEmpty) return const SizedBox.shrink();
+    if (!bubble && images.isEmpty && sentAttachments.isEmpty) {
+      return const SizedBox.shrink();
+    }
     return Padding(
       padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? 14 : 16),
       child: Align(
@@ -2997,7 +3038,7 @@ class MessageCard extends StatelessWidget {
             children: [
               if (images.isNotEmpty)
                 MessageImages(
-                  key: bubble ? null : contentKey,
+                  key: bubble || sentAttachments.isNotEmpty ? null : contentKey,
                   client: conversation!.client,
                   sessionId: conversation.session.id,
                   images: images,
@@ -3006,6 +3047,7 @@ class MessageCard extends StatelessWidget {
               if (images.isNotEmpty && bubble) const SizedBox(height: 8),
               if (bubble)
                 DecoratedBox(
+                  key: user ? ValueKey('user-message-bubble:${item.id}') : null,
                   decoration: BoxDecoration(
                     color: user
                         ? colors.surfaceContainerHigh
@@ -3084,6 +3126,16 @@ class MessageCard extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (sentAttachments.isNotEmpty) ...[
+                if (bubble || images.isNotEmpty) const SizedBox(height: 8),
+                SentAttachmentStrip(
+                  key: bubble ? null : contentKey,
+                  attachments: sentAttachments,
+                  client: conversation?.client,
+                  sessionId: conversation?.session.id,
+                  alignEnd: user,
+                ),
+              ],
             ],
           ),
         ),

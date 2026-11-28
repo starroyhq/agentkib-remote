@@ -1083,5 +1083,6 @@
   "uploadFailed": "アップロード失敗",
   "questionNote": "メモ",
   "questionNotePlaceholder": "メモを追加（任意）",
-  "questionNoteTooLong": "各メモはUTF-8で8192バイト以内にしてください。"
+  "questionNoteTooLong": "各メモはUTF-8で8192バイト以内にしてください。",
+  "sentAttachments": "送信済みの添付ファイル"
 }

@@ -1083,5 +1083,6 @@
   "uploadFailed": "上傳失敗",
   "questionNote": "備註",
   "questionNotePlaceholder": "補充備註（選填）",
-  "questionNoteTooLong": "每條備註不超過 8192 個 UTF-8 位元組，請縮短備註。"
+  "questionNoteTooLong": "每條備註不超過 8192 個 UTF-8 位元組，請縮短備註。",
+  "sentAttachments": "已傳送的附件"
 }

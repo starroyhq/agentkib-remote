@@ -2249,5 +2249,6 @@
   "questionNoteTooLong": "Each note must fit within 8192 UTF-8 bytes. Shorten your note.",
   "@questionNoteTooLong": {
     "description": "Shown when a question preview note exceeds the 8192 UTF-8 byte host limit."
-  }
+  },
+  "sentAttachments": "Sent attachments"
 }

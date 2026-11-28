@@ -1083,5 +1083,6 @@
   "uploadFailed": "上传失败",
   "questionNote": "备注",
   "questionNotePlaceholder": "补充备注（可选）",
-  "questionNoteTooLong": "每条备注不超过 8192 个 UTF-8 字节，请缩短备注。"
+  "questionNoteTooLong": "每条备注不超过 8192 个 UTF-8 字节，请缩短备注。",
+  "sentAttachments": "已发送的附件"
 }
