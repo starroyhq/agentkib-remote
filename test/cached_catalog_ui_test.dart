@@ -237,7 +237,10 @@ void main() {
     await _mount(tester, host);
     expect(find.text('Cached conversation'), findsNothing);
     expect(find.byKey(const ValueKey('pair-open')), findsOneWidget);
-    expect(find.byKey(const ValueKey('computer-switcher')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('catalog-computer-subtitle')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -294,7 +297,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(InboxScreen), findsNothing);
-      expect(find.text('· Online'), findsOneWidget);
+      expect(find.text('Studio'), findsOneWidget);
       expect(find.text('Cached conversation'), findsOneWidget);
       expect(find.byKey(const ValueKey('catalog-cached')), findsOneWidget);
       // 缓存行的等待标记要等新读到的目录。

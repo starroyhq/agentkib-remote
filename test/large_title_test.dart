@@ -63,7 +63,7 @@ void main() {
             await tester.pumpAndSettle();
             final title = find.descendant(
               of: find.byType(AppLargeTitle),
-              matching: find.byType(Text),
+              matching: find.byKey(const ValueKey('large-title-heading')),
             );
             final style = tester.widget<Text>(title).style;
             expect(style?.fontSize, 34);
