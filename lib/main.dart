@@ -244,9 +244,12 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
   /// Notifications can open a computer's inbox or a session. The task center
   /// widget keeps the current computer selected.
   Future<void> _openNotification(PushOpen open) async {
-    router.go('/inbox');
     final device = open.device;
-    if (device == null) return;
+    final session = open.sessionId;
+    if (device == null) {
+      router.go('/inbox');
+      return;
+    }
     final host = ref.read(hostProvider);
     final computer = host.saved
         .where(
@@ -254,18 +257,45 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
               Uri.tryParse(saved.address)?.host.startsWith('$device.') == true,
         )
         .firstOrNull;
-    if (computer == null) return;
-    if (host.current?.address != computer.address) {
-      try {
-        await host.connect(computer.address, name: computer.name);
-      } catch (_) {
-        // The repository keeps the chosen computer and shows its error.
-        return;
-      }
+    if (computer == null) {
+      router.go('/inbox');
+      return;
     }
-    final session = open.sessionId;
+    final config = router.routerDelegate.currentConfiguration;
+    final top = config.matches.isEmpty ? null : config.matches.last;
+    final currentPath =
+        (top is ImperativeRouteMatch ? top.matches.uri : config.uri)
+            .pathSegments;
+    if (session != null &&
+        host.current?.address == computer.address &&
+        currentPath.length == 2 &&
+        currentPath.first == 'conversation' &&
+        currentPath.last == session) {
+      return;
+    }
+    router.go('/inbox');
+    if (host.current?.address != computer.address) {
+      // Begin connecting immediately without blocking navigation: connect()
+      // publishes current and generation synchronously, and the conversation
+      // gate enters the conversation view as soon as a cached row is present.
+      unawaited(
+        host.connect(computer.address, name: computer.name).catchError((
+          Object _,
+        ) {
+          // The repository keeps the chosen computer and shows its error.
+        }),
+      );
+    }
     if (!mounted || session == null) return;
-    unawaited(router.push('/conversation/${Uri.encodeComponent(session)}'));
+    final cached = host.catalog?.sessions
+        .where((item) => item.id == session)
+        .firstOrNull;
+    unawaited(
+      router.push(
+        '/conversation/${Uri.encodeComponent(session)}',
+        extra: cached,
+      ),
+    );
   }
 
   /// Alerts about the session on screen are not shown as banners.

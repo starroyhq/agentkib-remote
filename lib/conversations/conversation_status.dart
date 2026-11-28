@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -194,6 +196,9 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
   /// shown. Before that, a missing connection is still being made rather
   /// than lost.
   bool _wasConnected = false;
+  bool _disconnectPending = false;
+  bool _showDisconnectStatus = false;
+  Timer? _disconnectTimer;
 
   ConversationController get controller => widget.controller;
 
@@ -201,7 +206,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
   void initState() {
     super.initState();
     controller.addListener(_changed);
-    if (controller.connected) _wasConnected = true;
+    _observeDisconnect();
   }
 
   @override
@@ -210,12 +215,18 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     if (oldWidget.controller != controller) {
       oldWidget.controller.removeListener(_changed);
       controller.addListener(_changed);
-      _wasConnected = controller.connected;
+      _wasConnected = false;
+      _disconnectPending = false;
+      _showDisconnectStatus = false;
+      _disconnectTimer?.cancel();
+      _disconnectTimer = null;
+      _observeDisconnect();
     }
   }
 
   @override
   void dispose() {
+    _disconnectTimer?.cancel();
     controller.removeListener(_changed);
     super.dispose();
   }
@@ -225,8 +236,29 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       (_wasConnected ||
           controller.client.routeState == ConnectionRouteState.recovering);
 
-  void _changed() {
+  bool get _disconnected =>
+      controller.valid &&
+      (controller.relayConnectionInterrupted ||
+          controller.composerAvailability ==
+              ComposerAvailability.reconnecting ||
+          _lost);
+
+  void _observeDisconnect() {
     if (controller.connected) _wasConnected = true;
+    final disconnected = _disconnected;
+    if (disconnected == _disconnectPending) return;
+    _disconnectPending = disconnected;
+    _showDisconnectStatus = false;
+    _disconnectTimer?.cancel();
+    _disconnectTimer = disconnected
+        ? Timer(ConversationStatusStrip.settleDelay, () {
+            if (mounted) setState(() => _showDisconnectStatus = true);
+          })
+        : null;
+  }
+
+  void _changed() {
+    _observeDisconnect();
     if (mounted) setState(() {});
   }
 
@@ -258,7 +290,15 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       return (StatusTone.neutral, s.relaySendUnavailable, reason, false, null);
     }
     if (controller.relayConnectionInterrupted) {
-      return null;
+      return _showDisconnectStatus
+          ? (
+              StatusTone.neutral,
+              _wasConnected ? s.reconnectingShort : s.connecting,
+              null,
+              true,
+              null,
+            )
+          : null;
     }
     final availability = controller.composerAvailability;
     final agent = agentName(controller.session.agent);
@@ -293,10 +333,20 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.readOnlyPermission,
     }.contains(availability);
     final activeQuestions = activeLiveQuestions(controller);
-    // A connection loss supersedes old live state and is shown as a quiet
-    // header status dot after settleDelay, never as a transcript text strip.
+    // A connection loss supersedes old live state and shows a single short
+    // status word in the strip after settleDelay, clearing automatically on
+    // recovery (no explanatory prose, U68).
     return switch (availability) {
-      _ when _lost => null,
+      _ when _lost =>
+        _showDisconnectStatus
+            ? (
+                StatusTone.neutral,
+                _wasConnected ? s.reconnectingShort : s.connecting,
+                null,
+                true,
+                null,
+              )
+            : null,
       ComposerAvailability.verifying => (
         StatusTone.verify,
         s.statusVerify,
@@ -318,7 +368,16 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         null,
         widget.onOpenRequests,
       ),
-      ComposerAvailability.reconnecting ||
+      ComposerAvailability.reconnecting =>
+        _showDisconnectStatus
+            ? (
+                StatusTone.neutral,
+                _wasConnected ? s.reconnectingShort : s.connecting,
+                null,
+                true,
+                null,
+              )
+            : null,
       ComposerAvailability.loading => null,
       ComposerAvailability.compacting => (
         StatusTone.running,

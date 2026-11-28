@@ -83,6 +83,7 @@ class ConversationScreen extends ConsumerStatefulWidget {
     required this.session,
     this.firstMessage,
     this.firstImages = const [],
+    this.initialDraft,
     this.reviewState,
   });
   final SessionSummary session;
@@ -95,6 +96,10 @@ class ConversationScreen extends ConsumerStatefulWidget {
   /// [firstMessage]. If one does not upload, nothing is sent: the message and
   /// the images that did upload stay in the composer.
   final List<XFile> firstImages;
+
+  /// Draft typed while connecting in place; preserved into the composer
+  /// without auto-sending.
+  final String? initialDraft;
   final ConversationReadState? reviewState;
   @override
   ConsumerState<ConversationScreen> createState() => _ConversationScreenState();
@@ -195,8 +200,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           : controller.readingPosition.scrollOffset,
     );
     final first = widget.firstMessage?.trim() ?? '';
+    final initialDraft = widget.initialDraft ?? '';
     if (first.isNotEmpty && controller.draftText.trim().isEmpty) {
       controller.updateDraft(first);
+    } else if (initialDraft.isNotEmpty && controller.draftText.isEmpty) {
+      controller.updateDraft(initialDraft);
     }
     composer.text = controller.draftText;
     _nearBottom = controller.readingPosition.followLatest;
