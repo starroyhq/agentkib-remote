@@ -94,26 +94,31 @@ class PushController extends ChangeNotifier {
   bool _again = false, _disposed = false, _asked = false;
   String? _account, _registered;
   final _subscribed = <String, String>{};
-  final _failed = <String, (DateTime, Object)>{};
+  final _failed = <String, ({DateTime at, Object error, String? desired})>{};
 
   /// Runs [work] unless it failed within [retryAfter]; meanwhile its failure
   /// stands.
-  Future<void> _attempt(String key, Future<void> Function() work) async {
+  Future<void> _attempt(
+    String key,
+    Future<void> Function() work, {
+    String? desired,
+  }) async {
     final failed = _failed[key];
     if (failed != null) {
       final unsupported =
-          failed.$2 is AccountException &&
-          (failed.$2 as AccountException).status == 404;
-      if (_now().difference(failed.$1) <
-          (unsupported ? unsupportedRetryAfter : retryAfter)) {
-        throw failed.$2;
+          failed.error is AccountException &&
+          (failed.error as AccountException).status == 404;
+      if ((unsupported || failed.desired == desired) &&
+          _now().difference(failed.at) <
+              (unsupported ? unsupportedRetryAfter : retryAfter)) {
+        throw failed.error;
       }
     }
     try {
       await work();
       _failed.remove(key);
     } catch (failure) {
-      _failed[key] = (_now(), failure);
+      _failed[key] = (at: _now(), error: failure, desired: desired);
       rethrow;
     }
   }
@@ -228,10 +233,7 @@ class PushController extends ChangeNotifier {
           state.liveActivitiesEnabled;
       Object? failure;
       try {
-        await _attempt(
-          'register',
-          () => _register(account, state!, alerts, live),
-        );
+        await _register(account, state, alerts, live);
       } catch (error) {
         failure = error;
       }
@@ -260,12 +262,14 @@ class PushController extends ChangeNotifier {
     if (!alerts && !live) {
       // Also once per launch: tokens an earlier launch registered go.
       if (_registered != 'none') {
-        try {
-          await unregister();
-        } on AccountException catch (failure) {
-          // An older relay without notifications has nothing to remove.
-          if (failure.status != 404) rethrow;
-        }
+        await _attempt('register', () async {
+          try {
+            await unregister();
+          } on AccountException catch (failure) {
+            // An older relay without notifications has nothing to remove.
+            if (failure.status != 404) rethrow;
+          }
+        }, desired: 'none');
       }
       _registered = 'none';
       return;
@@ -285,21 +289,24 @@ class PushController extends ChangeNotifier {
       reportKey,
     ].join('|');
     if (fingerprint == _registered) return;
-    final registration = await register(
-      PushRegistration(
-        environment: state.environment,
-        bundleId: state.bundleId,
-        reportKey: reportKey,
-        alertToken: alertToken,
-        activityStartToken: startToken,
-      ),
-    );
-    if (_disposed || accountId() != account) return;
-    await platform.configureReporter(
-      apiOrigin: apiOrigin,
-      registration: registration,
-    );
-    _registered = fingerprint;
+    // An older POST's transient failure must not defer a newly issued token.
+    await _attempt('register', () async {
+      final registration = await register(
+        PushRegistration(
+          environment: state.environment,
+          bundleId: state.bundleId,
+          reportKey: reportKey,
+          alertToken: alertToken,
+          activityStartToken: startToken,
+        ),
+      );
+      if (_disposed || accountId() != account) return;
+      await platform.configureReporter(
+        apiOrigin: apiOrigin,
+        registration: registration,
+      );
+      _registered = fingerprint;
+    }, desired: fingerprint);
   }
 
   /// Once per computer and launch: the computer ignores a repeat of the same

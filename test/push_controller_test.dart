@@ -108,6 +108,11 @@ class Harness {
       accountId: () => accountId,
       register: (registration) async {
         registered.add(registration);
+        if (registerResponse case final response?) {
+          registerResponse = null;
+          registerStarted?.complete();
+          return response.future;
+        }
         if (registerFailure != null) throw registerFailure!;
         return _registration;
       },
@@ -132,6 +137,8 @@ class Harness {
   final registered = <PushRegistration>[];
   int unregistered = 0;
   Object? registerFailure, unregisterFailure;
+  Completer<void>? registerStarted;
+  Completer<String>? registerResponse;
   final subscriptions = <String>[];
   final approvalSubscriptions = <bool?>[];
   final submitted = <PushApprovalAction>[];
@@ -384,6 +391,45 @@ void main() {
       await h.controller.sync();
       expect(h.registered.single.alertToken, 'aa');
       expect(h.unregistered, 0);
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'registers a newly issued start token after the earlier POST fails',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      final firstResponse = Completer<String>();
+      h.registerStarted = Completer<void>();
+      h.registerResponse = firstResponse;
+      final start = h.controller.start();
+      await h.registerStarted!.future;
+      h.platform.state_ = const PushDeviceState(
+        permission: 'granted',
+        environment: 'production',
+        bundleId: 'ai.agentkib.remote',
+        publicKey: _key,
+        reportKey: 'r',
+        alertToken: 'aa',
+        activityStartToken: 'cc',
+        liveActivitiesSupported: true,
+        liveActivitiesEnabled: true,
+      );
+      h.platform.events_.add(const PushTokensChanged());
+      await pumpEventQueue();
+      firstResponse.completeError(
+        const AccountException('push_unavailable', status: 503),
+      );
+      await start;
+      expect(h.registered.map((value) => value.activityStartToken), [
+        'bb',
+        'cc',
+      ]);
+      expect(h.registered.last.alertToken, 'aa');
+      expect(h.controller.error, isNull);
+      await h.controller.sync();
+      expect(h.registered, hasLength(2));
       h.controller.dispose();
     },
   );
