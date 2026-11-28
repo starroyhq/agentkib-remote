@@ -170,14 +170,20 @@ void main() {
       ComputersScreen,
       ComputerRow,
     );
-    expect(
-      find.descendant(of: legacy, matching: find.byTooltip('Rename')),
-      findsNothing,
+    await tester.tap(
+      find.descendant(of: legacy, matching: find.byTooltip('More options')),
     );
+    await tester.pumpAndSettle();
+    expect(find.text('Rename'), findsNothing);
+    expect(find.text('Revoke'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     final named = await _row(tester, 'Studio', ComputersScreen, ComputerRow);
     await tester.tap(
-      find.descendant(of: named, matching: find.byTooltip('Rename')),
+      find.descendant(of: named, matching: find.byTooltip('More options')),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();
     await _enterName(tester, 'Laptop');
     expect(account.renames, [(_named, 'Laptop')]);

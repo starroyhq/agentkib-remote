@@ -294,8 +294,7 @@ void main() {
     await tester.scrollUntilVisible(failure, 200, scrollable: conversation);
     expect(find.text('Command failed'), findsOneWidget);
     expect(find.text('Exit code 1 · shell'), findsOneWidget);
-    expect(find.text('Last 3 lines of output'), findsOneWidget);
-    expect(find.text('Exit code: 1'), findsOneWidget);
+    expect(find.text('Last 3 lines of output'), findsNothing);
     expect(find.text('Building com.example.app for device…'), findsNothing);
     expect(find.byKey(const ValueKey('turn-failure-log')), findsOneWidget);
     await tester.enterText(

@@ -161,13 +161,14 @@ class AppPageHeader extends StatelessWidget {
     final textAlign = mergeIntoRail ? TextAlign.start : TextAlign.center;
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Flexible(
           child: Semantics(
             header: true,
             child: Text(
               title,
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: textAlign,
               style: theme.textTheme.titleMedium?.copyWith(

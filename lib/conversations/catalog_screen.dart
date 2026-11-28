@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -432,7 +434,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ),
             ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: math.max(
+                140.0,
+                MediaQuery.paddingOf(context).bottom + 104.0,
+              ),
+            ),
+          ),
         ],
       ),
     );

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
@@ -258,8 +259,38 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final title = editingRoleWorker != null
         ? s.projectAgentRoleEditTitle(editingRoleWorker.name)
         : s.projectAgent;
+    final activeForm = editingRoleWorker == null ? _form : null;
+    Future<void> submitForm(_Form form) async {
+      final operation = form.update ? 'update' : 'designate';
+      if (await _run(operation, scope: form.scope()) && mounted) {
+        setState(() => _form = null);
+      }
+    }
+
     return Scaffold(
-      appBar: appNavigationBar(context, title: title),
+      appBar: appNavigationBar(
+        context,
+        title: title,
+        actions: [
+          if (activeForm != null) ...[
+            LiquidGlassAction(
+              id: 'project-agent-cancel',
+              label: s.cancel,
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _form = null;
+                      _failure = null;
+                    }),
+            ),
+            LiquidGlassAction(
+              id: 'project-agent-save',
+              label: activeForm.update ? s.save : s.projectAgentDesignate,
+              onPressed: _busy ? null : () => unawaited(submitForm(activeForm)),
+            ),
+          ],
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpace.gutter,
@@ -350,8 +381,11 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     );
   }
 
-  Widget _disabledDesignate(AppLocalizations s) =>
-      FilledButton(onPressed: null, child: Text(s.projectAgentDesignate));
+  Widget _disabledDesignate(AppLocalizations s) => LiquidGlassButton(
+    prominent: true,
+    label: s.projectAgentDesignate,
+    onPressed: null,
+  );
 
   List<Widget> _setUp(BuildContext context, ProjectAgentStatus status) {
     final s = context.strings;
@@ -382,12 +416,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         if (!canDesignate)
           _disabledDesignate(s)
         else
-          FilledButton(
+          LiquidGlassButton(
+            prominent: true,
+            label: '${s.projectAgentDesignate}…',
             onPressed: () => setState(() {
               _failure = null;
               _form = _Form();
             }),
-            child: Text('${s.projectAgentDesignate}…'),
           ),
       ];
     }
@@ -451,28 +486,6 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           recoveryAction: _recoveryButton(context, failure, lead: lead),
         ),
       ],
-      const SizedBox(height: 16),
-      FilledButton(
-        onPressed: _busy
-            ? null
-            : () async {
-                final operation = form.update ? 'update' : 'designate';
-                if (await _run(operation, scope: form.scope()) && mounted) {
-                  setState(() => _form = null);
-                }
-              },
-        child: Text(form.update ? s.save : s.projectAgentDesignate),
-      ),
-      const SizedBox(height: 10),
-      TextButton(
-        onPressed: _busy
-            ? null
-            : () => setState(() {
-                _form = null;
-                _failure = null;
-              }),
-        child: Text(s.cancel),
-      ),
     ];
   }
 
@@ -615,26 +628,38 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           recoveryAction: _recoveryButton(context, failure, lead: lead),
         ),
       ],
-      if (showToggle || mayResume) const SizedBox(height: 16),
-      if (showToggle)
-        OutlinedButton(
-          onPressed: _busy
-              ? null
-              : () => unawaited(_run(lead.paused ? 'resume' : 'pause')),
-          child: Text(lead.paused ? s.projectAgentResume : s.projectAgentPause),
+      if (showToggle || mayResume) ...[
+        const SizedBox(height: 16),
+        AppGroup(
+          separatorIndent: SettingsRow.textInset,
+          children: [
+            if (showToggle)
+              SettingsRow(
+                key: const ValueKey('project-agent-pause-toggle'),
+                icon: lead.paused
+                    ? Icons.play_arrow_outlined
+                    : Icons.pause_outlined,
+                label: lead.paused ? s.projectAgentResume : s.projectAgentPause,
+                chevron: false,
+                onTap: _busy
+                    ? null
+                    : () => unawaited(_run(lead.paused ? 'resume' : 'pause')),
+              ),
+            if (mayResume)
+              SettingsRow(
+                key: const ValueKey('project-agent-edit'),
+                icon: Icons.tune,
+                label: s.projectAgentEdit,
+                onTap: _busy
+                    ? null
+                    : () => setState(() {
+                        _failure = null;
+                        _form = _Form.of(lead.scope);
+                      }),
+              ),
+          ],
         ),
-      if (showToggle && mayResume) const SizedBox(height: 10),
-      if (mayResume)
-        OutlinedButton(
-          key: const ValueKey('project-agent-edit'),
-          onPressed: _busy
-              ? null
-              : () => setState(() {
-                  _failure = null;
-                  _form = _Form.of(lead.scope);
-                }),
-          child: Text(s.projectAgentEdit),
-        ),
+      ],
       if (mayRelease) ...[
         const SizedBox(height: AppSpace.section),
         AppGroup(
@@ -1145,7 +1170,7 @@ class _Form {
   };
 }
 
-/// A whole number from [min] to [max], one step at a time.
+/// A whole number from [min] to [max], using the adaptive glass stepper.
 class _Stepper extends StatelessWidget {
   const _Stepper({
     super.key,
@@ -1165,16 +1190,20 @@ class _Stepper extends StatelessWidget {
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          tooltip: '−',
-          onPressed: value > min ? () => onChanged(value - 1) : null,
-          icon: const Icon(Icons.remove),
+        Text(
+          '$value',
+          style: AppText.rowTitle.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
-        Text('$value'),
-        IconButton(
-          tooltip: '+',
-          onPressed: value < max ? () => onChanged(value + 1) : null,
-          icon: const Icon(Icons.add),
+        const SizedBox(width: 12),
+        LiquidGlassStepper(
+          value: value.toDouble().clamp(min.toDouble(), max.toDouble()),
+          min: min.toDouble(),
+          max: max.toDouble(),
+          step: 1,
+          semanticLabel: label,
+          onChanged: (next) => onChanged(next.round().clamp(min, max)),
         ),
       ],
     ),

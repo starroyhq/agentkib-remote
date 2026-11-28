@@ -17,6 +17,7 @@ import '../ui/common.dart';
 import '../ui/computer_row.dart';
 import '../ui/form_fields.dart';
 import '../ui/group.dart';
+import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
@@ -239,88 +240,104 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                 ),
                           trailing: device.revoked
                               ? null
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (device.renamable)
-                                      IconButton(
-                                        tooltip: s.rename,
-                                        icon: Icon(
-                                          Icons.edit_outlined,
-                                          size: AppIconSize.small,
-                                          color: colors.textSecondary,
-                                        ),
-                                        onPressed:
-                                            account.busy || account.uncertain
-                                            ? null
-                                            : () async {
-                                                if (await renameAccountDevice(
-                                                      context,
-                                                      account,
-                                                      device,
-                                                      identity: identity,
-                                                    ) &&
-                                                    mounted &&
-                                                    identity.valid) {
-                                                  await _refresh();
-                                                }
-                                              },
-                                      ),
-                                    IconButton(
-                                      tooltip: s.revoke,
-                                      icon: Icon(
-                                        Icons.link_off,
-                                        size: AppIconSize.small,
-                                        color: colors.textSecondary,
-                                      ),
-                                      onPressed:
-                                          account.busy || account.uncertain
-                                          ? null
-                                          : () async {
-                                              if (!await confirmAction(
-                                                    context,
-                                                    s.revoke,
-                                                    device.id,
-                                                    destructive: true,
-                                                  ) ||
-                                                  !context.mounted ||
-                                                  !identity.valid) {
-                                                return;
-                                              }
-                                              if (!await verifyAccount(
+                              : Builder(
+                                  builder: (anchor) => IconButton(
+                                    key: ValueKey('computer-menu-${device.id}'),
+                                    tooltip: s.moreOptions,
+                                    icon: Icon(
+                                      Icons.more_horiz,
+                                      size: AppIconSize.small,
+                                      color: colors.textSecondary,
+                                    ),
+                                    onPressed:
+                                        account.busy || account.uncertain
+                                        ? null
+                                        : () async {
+                                            final choice =
+                                                await showPopoverMenu<String>(
+                                                  context,
+                                                  anchorContext: anchor,
+                                                  semanticLabel:
+                                                      s.accountDeviceName(
+                                                        device,
+                                                      ),
+                                                  sections: [
+                                                    [
+                                                      if (device.renamable)
+                                                        PopoverMenuItem(
+                                                          id: 'computer-rename-${device.id}',
+                                                          value: 'rename',
+                                                          label: s.rename,
+                                                          icon: Icons
+                                                              .edit_outlined,
+                                                        ),
+                                                      PopoverMenuItem(
+                                                        id: 'computer-revoke-${device.id}',
+                                                        value: 'revoke',
+                                                        label: s.revoke,
+                                                        icon: Icons.link_off,
+                                                        destructive: true,
+                                                      ),
+                                                    ],
+                                                  ],
+                                                );
+                                            if (!context.mounted ||
+                                                !identity.valid ||
+                                                choice == null) {
+                                              return;
+                                            }
+                                            if (choice == 'rename') {
+                                              if (await renameAccountDevice(
                                                     context,
                                                     account,
+                                                    device,
                                                     identity: identity,
-                                                  ) ||
-                                                  !context.mounted ||
-                                                  !identity.valid) {
-                                                return;
-                                              }
-                                              final result = await perform(
-                                                context,
-                                                () => account.mutate(
-                                                  '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-                                                  {},
-                                                  'DELETE',
-                                                ),
-                                              );
-                                              if (result != null &&
-                                                  identity.valid &&
-                                                  device.connectionUri !=
-                                                      null) {
-                                                await host
-                                                    .clearComputerSnapshot(
-                                                      device
-                                                          .connectionUri!
-                                                          .origin,
-                                                    );
-                                              }
-                                              if (mounted && identity.valid) {
+                                                  ) &&
+                                                  mounted &&
+                                                  identity.valid) {
                                                 await _refresh();
                                               }
-                                            },
-                                    ),
-                                  ],
+                                              return;
+                                            }
+                                            if (!await confirmAction(
+                                                  context,
+                                                  s.revoke,
+                                                  device.id,
+                                                  destructive: true,
+                                                ) ||
+                                                !context.mounted ||
+                                                !identity.valid) {
+                                              return;
+                                            }
+                                            if (!await verifyAccount(
+                                                  context,
+                                                  account,
+                                                  identity: identity,
+                                                ) ||
+                                                !context.mounted ||
+                                                !identity.valid) {
+                                              return;
+                                            }
+                                            final result = await perform(
+                                              context,
+                                              () => account.mutate(
+                                                '/v1/account/devices/${Uri.encodeComponent(device.id)}',
+                                                {},
+                                                'DELETE',
+                                              ),
+                                            );
+                                            if (result != null &&
+                                                identity.valid &&
+                                                device.connectionUri != null) {
+                                              await host.clearComputerSnapshot(
+                                                device.connectionUri!.origin,
+                                              );
+                                            }
+                                            if (mounted && identity.valid) {
+                                              await _refresh();
+                                            }
+                                          },
+                                  ),
                                 ),
                         ),
                     ],
@@ -339,7 +356,6 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       name: context.computerName(saved),
                       tone: StatusTone.neutral,
                       state: saved.authorized ? s.paired : s.notPaired,
-                      detail: saved.address,
                       trailing: Icon(
                         Icons.chevron_right,
                         size: AppIconSize.small,
