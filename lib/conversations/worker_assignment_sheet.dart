@@ -1,0 +1,752 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+
+import '../core/strings.dart';
+import '../ui/agent_identity.dart';
+import '../ui/app_theme.dart';
+import '../ui/group.dart';
+import '../ui/sheets.dart';
+import '../ui/tokens.dart';
+import 'project_agent_reasons.dart';
+import 'session_row_menu.dart';
+import 'worker_role_editor.dart';
+
+const _maxCachedLeads = 8;
+
+final LinkedHashMap<String, ProjectAgentAssignmentOptions> _optionsCache =
+    LinkedHashMap<String, ProjectAgentAssignmentOptions>();
+
+String _cacheKey(AgentKibClient client, String leadSessionId) =>
+    '${client.connection.storageKey}\u0000$leadSessionId';
+
+ProjectAgentAssignmentOptions? _readCachedOptions(String key) =>
+    _optionsCache[key];
+
+void _writeCachedOptions(String key, ProjectAgentAssignmentOptions options) {
+  _optionsCache.remove(key);
+  _optionsCache[key] = options;
+  while (_optionsCache.length > _maxCachedLeads) {
+    _optionsCache.remove(_optionsCache.keys.first);
+  }
+}
+
+void _evictCachedOptions(String key) {
+  _optionsCache.remove(key);
+}
+
+/// Clears the in-memory Worker assignment candidate cache.
+@visibleForTesting
+void clearWorkerAssignmentCache() {
+  _optionsCache.clear();
+}
+
+/// Opens the Worker assignment glass sheet for [leadSession].
+///
+/// Shows the last cached candidate list immediately and refreshes from the host
+/// in the background. Read-only devices can browse candidates while the confirm
+/// action stays dimmed (U16). Unknown assignment outcomes never auto-replay;
+/// they enter a verification state with a read-only check action.
+Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
+  BuildContext context, {
+  required AgentKibClient client,
+  required ConversationCatalog? catalog,
+  required SessionSummary leadSession,
+  required ProjectAgent? lead,
+  required bool mayAssign,
+  ValueChanged<ProjectAgentStatus>? onStatusUpdated,
+}) => showAppSheet<ProjectAgentStatus>(
+  context,
+  title: context.strings.projectAgentAssignWorkers,
+  builder: (_) => WorkerAssignmentSheet(
+    client: client,
+    catalog: catalog,
+    leadSession: leadSession,
+    lead: lead,
+    mayAssign: mayAssign,
+    onStatusUpdated: onStatusUpdated,
+  ),
+);
+
+class WorkerAssignmentSheet extends StatefulWidget {
+  const WorkerAssignmentSheet({
+    super.key,
+    required this.client,
+    required this.catalog,
+    required this.leadSession,
+    required this.lead,
+    required this.mayAssign,
+    this.onStatusUpdated,
+  });
+
+  final AgentKibClient client;
+  final ConversationCatalog? catalog;
+  final SessionSummary leadSession;
+  final ProjectAgent? lead;
+  final bool mayAssign;
+  final ValueChanged<ProjectAgentStatus>? onStatusUpdated;
+
+  @override
+  State<WorkerAssignmentSheet> createState() => _WorkerAssignmentSheetState();
+}
+
+class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
+  late final String _key;
+  ProjectAgentAssignmentOptions? _options;
+  ProjectAgentFailure? _loadFailure;
+  ProjectAgentFailure? _submitFailure;
+  final List<String> _selected = [];
+  bool _loading = false;
+  bool _showLoading = false;
+  bool _submitting = false;
+  bool _reconciling = false;
+  bool _outcomeUnknown = false;
+  int _loadToken = 0;
+  Timer? _loadingTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _key = _cacheKey(widget.client, widget.leadSession.id);
+    _options = _readCachedOptions(_key);
+    if (_options == null) {
+      _loadingTimer = Timer(const Duration(milliseconds: 300), () {
+        if (mounted && _options == null && _loadFailure == null) {
+          setState(() => _showLoading = true);
+        }
+      });
+    }
+    unawaited(_loadOptions());
+  }
+
+  @override
+  void dispose() {
+    _loadToken++;
+    _loadingTimer?.cancel();
+    super.dispose();
+  }
+
+  static bool _isNotDispatched(Object error) =>
+      error is ApiException &&
+      error.controlOutcome ==
+          AgentKibRemoteContract.remoteControlOutcomes['notDispatched'];
+
+  Future<void> _loadOptions() async {
+    final token = ++_loadToken;
+    setState(() {
+      _loading = true;
+      _loadFailure = null;
+    });
+    try {
+      final options = await widget.client.projectAgentAssignmentOptions(
+        widget.leadSession.id,
+      );
+      if (!mounted || token != _loadToken) return;
+      _loadingTimer?.cancel();
+      _writeCachedOptions(_key, options);
+      setState(() {
+        _options = options;
+        _loading = false;
+        _showLoading = false;
+        _loadFailure = null;
+        _pruneSelection(options);
+      });
+    } catch (error) {
+      if (!mounted || token != _loadToken) return;
+      _loadingTimer?.cancel();
+      final failure = extractProjectAgentFailure(
+        error,
+        Localizations.localeOf(context),
+      );
+      setState(() {
+        _loading = false;
+        _showLoading = false;
+        _loadFailure = failure;
+      });
+    }
+  }
+
+  void _pruneSelection(ProjectAgentAssignmentOptions options) {
+    if (!options.capable || options.reason != null || options.remaining <= 0) {
+      _selected.clear();
+      return;
+    }
+    final eligible = {
+      for (final candidate in options.candidates)
+        if (candidate.selectable) candidate.sessionId,
+    };
+    _selected.removeWhere((id) => !eligible.contains(id));
+    if (_selected.length > options.remaining) {
+      _selected.removeRange(options.remaining, _selected.length);
+    }
+  }
+
+  Future<void> _confirm(List<String> workers) async {
+    if (workers.isEmpty ||
+        !widget.mayAssign ||
+        _submitting ||
+        _reconciling ||
+        _outcomeUnknown) {
+      return;
+    }
+    _loadToken++;
+    _evictCachedOptions(_key);
+    setState(() {
+      _submitting = true;
+      _submitFailure = null;
+      _loadFailure = null;
+    });
+    try {
+      final result = await widget.client.assignProjectAgentWorkers(
+        widget.leadSession.id,
+        workers,
+      );
+      if (!mounted) return;
+      widget.onStatusUpdated?.call(result);
+      Navigator.of(context).pop(result);
+    } catch (error) {
+      if (!mounted) return;
+      if (_isNotDispatched(error)) {
+        final failure = extractProjectAgentFailure(
+          error,
+          Localizations.localeOf(context),
+        );
+        setState(() {
+          _submitting = false;
+          _submitFailure = ProjectAgentFailure(
+            code: failure.code,
+            phrase: failure.phrase,
+            retry: failure.retry,
+            recovery: failure.recovery,
+            outcomeUnknown: false,
+          );
+          _outcomeUnknown = false;
+        });
+        unawaited(_loadOptions());
+        return;
+      }
+      // Outcome is unknown: lock submission, show pending verification, and
+      // never replay the POST automatically.
+      setState(() {
+        _submitting = false;
+        _submitFailure = null;
+        _outcomeUnknown = true;
+      });
+    }
+  }
+
+  /// Read-only reconciliation after an unknown assignment outcome.
+  Future<void> _reconcile() async {
+    if (_reconciling || _submitting) return;
+    final token = ++_loadToken;
+    setState(() {
+      _reconciling = true;
+      _loadFailure = null;
+    });
+    try {
+      final results = await Future.wait([
+        widget.client.projectAgent(widget.leadSession.id),
+        widget.client.projectAgentAssignmentOptions(widget.leadSession.id),
+      ]);
+      if (!mounted || token != _loadToken) return;
+      final status = results[0] as ProjectAgentStatus;
+      final options = results[1] as ProjectAgentAssignmentOptions;
+      _writeCachedOptions(_key, options);
+      widget.onStatusUpdated?.call(status);
+      setState(() {
+        _options = options;
+        _selected.clear();
+        _reconciling = false;
+        _outcomeUnknown = false;
+        _loadFailure = null;
+        _submitFailure = null;
+      });
+    } catch (error) {
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _reconciling = false;
+        // Keep _outcomeUnknown true so the user can check again without
+        // re-enabling write replay.
+        _loadFailure = extractProjectAgentFailure(
+          error,
+          Localizations.localeOf(context),
+        );
+      });
+    }
+  }
+
+  Map<String, SessionSummary> _sessionsById() {
+    final map = <String, SessionSummary>{};
+    for (final session in widget.catalog?.sessions ?? const <SessionSummary>[]) {
+      map[session.id] = session;
+    }
+    return map;
+  }
+
+  Map<String, ProjectAgentWorker> _workersById() {
+    final map = <String, ProjectAgentWorker>{};
+    for (final worker in widget.lead?.workers ?? const <ProjectAgentWorker>[]) {
+      map[worker.sessionId] = worker;
+    }
+    return map;
+  }
+
+  List<String> _validSelected(ProjectAgentAssignmentOptions? options) {
+    if (options == null ||
+        !options.capable ||
+        options.reason != null ||
+        options.remaining <= 0) {
+      return const [];
+    }
+    final eligible = {
+      for (final candidate in options.candidates)
+        if (candidate.selectable) candidate.sessionId,
+    };
+    return _selected
+        .where(eligible.contains)
+        .take(options.remaining)
+        .toList(growable: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final locale = Localizations.localeOf(context);
+    final options = _options;
+    final validSelected = _validSelected(options);
+    final effectiveRemaining = options == null
+        ? 0
+        : (options.remaining - validSelected.length).clamp(0, options.remaining);
+    final busy = _submitting || _reconciling;
+    final canConfirm =
+        widget.mayAssign &&
+        !busy &&
+        !_outcomeUnknown &&
+        validSelected.isNotEmpty &&
+        options != null &&
+        options.capable &&
+        options.reason == null &&
+        options.remaining > 0;
+    final leadTitle = displaySessionTitle(
+      widget.leadSession.title,
+      s.untitledSession,
+    );
+    final sessionsById = _sessionsById();
+    final workersById = _workersById();
+
+    return PopScope(
+      canPop: !busy,
+      child: AppSheetPage(
+        key: const ValueKey('worker-assignment-sheet'),
+        actions: [
+          LiquidGlassAction(
+            id: 'assign-workers-cancel',
+            label: s.cancel,
+            onPressed: busy ? null : () => Navigator.of(context).pop(),
+          ),
+          LiquidGlassAction(
+            id: 'assign-workers-confirm',
+            label: s.projectAgentAssignConfirm,
+            onPressed: canConfirm
+                ? () => unawaited(_confirm(validSelected))
+                : null,
+          ),
+        ],
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    s.projectAgentAssignWorkers,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ),
+              if (_showLoading) ...[
+                const SizedBox(width: 8),
+                const SizedBox.square(
+                  dimension: 18,
+                  child: LiquidGlassActivityIndicator(),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            leadTitle,
+            key: const ValueKey('assign-workers-lead-title'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 16),
+          if (_outcomeUnknown) ...[
+            _UnknownOutcomeBanner(
+              label: s.projectAgentAssignOutcomeUnknown,
+              actionLabel: s.projectAgentAssignReconcile,
+              busy: _reconciling,
+              onReconcile: () => unawaited(_reconcile()),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (_submitFailure case final failure?) ...[
+            ProjectAgentFailureBanner(
+              failure: failure,
+              recoveryAction: TextButton(
+                key: const ValueKey('assign-workers-refresh'),
+                onPressed: busy || _loading
+                    ? null
+                    : () {
+                        setState(() => _submitFailure = null);
+                        unawaited(_loadOptions());
+                      },
+                child: Text(s.projectAgentRefresh),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (_loadFailure case final failure?) ...[
+            ProjectAgentFailureBanner(
+              failure: failure,
+              recoveryAction: TextButton(
+                key: const ValueKey('assign-workers-retry'),
+                onPressed: busy || _loading
+                    ? null
+                    : () => unawaited(_outcomeUnknown ? _reconcile() : _loadOptions()),
+                child: Text(
+                  _outcomeUnknown
+                      ? s.projectAgentAssignReconcile
+                      : s.projectAgentRefresh,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (options == null && _loadFailure == null)
+            SizedBox(
+              height: 120,
+              child: Center(
+                child: _showLoading
+                    ? const LiquidGlassActivityIndicator()
+                    : const SizedBox.shrink(),
+              ),
+            )
+          else if (options != null) ...[
+            if (options.candidates.isEmpty)
+              AppGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 20,
+                    ),
+                    child: Text(
+                      !options.capable
+                          ? projectAgentReasonPhrase(
+                              locale,
+                              options.reason ?? 'lead-requires-managed-claude',
+                            )
+                          : s.projectAgentAssignEmpty,
+                      key: const ValueKey('assign-workers-empty'),
+                      style: AppText.rowSubtitle.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else
+              AppGroup(
+                separatorIndent: 48,
+                children: [
+                  for (final candidate in options.candidates)
+                    _candidateRow(
+                      context,
+                      candidate: candidate,
+                      options: options,
+                      selected: validSelected.contains(candidate.sessionId),
+                      effectiveRemaining: effectiveRemaining,
+                      busy: busy,
+                      session: sessionsById[candidate.sessionId],
+                      worker: workersById[candidate.sessionId],
+                    ),
+                ],
+              ),
+            if (options.capable && options.reason == null) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Text(
+                  s.projectAgentAssignRemaining(effectiveRemaining),
+                  key: const ValueKey('assign-workers-remaining'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.meta.copyWith(
+                    color: colors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _candidateRow(
+    BuildContext context, {
+    required ProjectAgentAssignmentCandidate candidate,
+    required ProjectAgentAssignmentOptions options,
+    required bool selected,
+    required int effectiveRemaining,
+    required bool busy,
+    required SessionSummary? session,
+    required ProjectAgentWorker? worker,
+  }) {
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final locale = Localizations.localeOf(context);
+    final checked = candidate.assigned || selected;
+
+    final String? unavailableReason;
+    if (candidate.assigned) {
+      unavailableReason = null;
+    } else if (candidate.reason != null) {
+      unavailableReason = candidate.reason;
+    } else if (!options.capable) {
+      unavailableReason = options.reason ?? 'lead-requires-managed-claude';
+    } else if (options.reason != null) {
+      unavailableReason = options.reason;
+    } else if (!checked && options.remaining == 0) {
+      unavailableReason = 'worker-limit-reached';
+    } else {
+      unavailableReason = null;
+    }
+
+    final reachedSelectionCap =
+        unavailableReason == null && !checked && effectiveRemaining <= 0;
+    final isUnavailable = unavailableReason != null;
+    final statusPhrase = unavailableReason != null
+        ? projectAgentReasonPhrase(locale, unavailableReason)
+        : null;
+
+    final canToggle =
+        !candidate.assigned &&
+        !isUnavailable &&
+        !reachedSelectionCap &&
+        widget.mayAssign &&
+        !busy &&
+        !_outcomeUnknown;
+
+    final title = session != null
+        ? displaySessionTitle(session.title, s.untitledSession)
+        : (worker?.title?.trim().isNotEmpty == true
+              ? worker!.title!.trim()
+              : worker?.name.trim().isNotEmpty == true
+              ? worker!.name.trim()
+              : candidate.sessionId);
+    final worktreeText = session?.worktree == null
+        ? null
+        : worktreeChip(session!.worktree!, s);
+    final dimmed = isUnavailable || reachedSelectionCap;
+
+    return Semantics(
+      button: !candidate.assigned && widget.mayAssign && !isUnavailable,
+      selected: checked,
+      enabled: canToggle,
+      label: [
+        title,
+        if (candidate.assigned) s.projectAgentWorkerAssigned,
+        ?statusPhrase,
+      ].join(' · '),
+      child: Material(
+        color: selected
+            ? colors.prominent.withValues(alpha: 0.08)
+            : Colors.transparent,
+        child: InkWell(
+          key: ValueKey('assign-worker-row-${candidate.sessionId}'),
+          onTap: canToggle
+              ? () => setState(() {
+                  _submitFailure = null;
+                  if (selected) {
+                    _selected.remove(candidate.sessionId);
+                  } else if (effectiveRemaining > 0) {
+                    _selected.add(candidate.sessionId);
+                  }
+                })
+              : null,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: LayoutBuilder(
+                builder: (context, constraints) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Opacity(
+                      opacity: dimmed ? 0.45 : 1,
+                      child: SizedBox.square(
+                        dimension: 24,
+                        child: Center(
+                          child: AgentMark(agent: session?.agent, size: 20),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            key: ValueKey(
+                              'assign-worker-title-${candidate.sessionId}',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.rowTitle.copyWith(
+                              color: dimmed
+                                  ? colors.textTertiary
+                                  : colors.textPrimary,
+                            ),
+                          ),
+                          if (worktreeText != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              worktreeText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.meta.copyWith(
+                                color: colors.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (statusPhrase != null) ...[
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth * 0.4,
+                        ),
+                        child: DecoratedBox(
+                          key: ValueKey(
+                            'assign-worker-reason-${candidate.sessionId}',
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.surface2,
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                            border: Border.all(color: colors.separator),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            child: Text(
+                              statusPhrase,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.tag.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ] else if (checked) ...[
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.check,
+                        key: ValueKey(
+                          'assign-worker-check-${candidate.sessionId}',
+                        ),
+                        size: AppIconSize.small,
+                        color: candidate.assigned
+                            ? colors.completed.main
+                            : colors.prominent,
+                        semanticLabel: candidate.assigned
+                            ? s.projectAgentWorkerAssigned
+                            : null,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UnknownOutcomeBanner extends StatelessWidget {
+  const _UnknownOutcomeBanner({
+    required this.label,
+    required this.actionLabel,
+    required this.busy,
+    required this.onReconcile,
+  });
+
+  final String label;
+  final String actionLabel;
+  final bool busy;
+  final VoidCallback onReconcile;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
+        key: const ValueKey('assign-workers-unknown'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: colors.verify.main.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.help_outline,
+              size: AppIconSize.small,
+              color: colors.verify.main,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.rowSubtitle.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: colors.verify.text,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              key: const ValueKey('assign-workers-reconcile'),
+              onPressed: busy ? null : onReconcile,
+              child: Text(actionLabel),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

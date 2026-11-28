@@ -421,6 +421,87 @@ void main() {
       expect(isHiddenBlankMessage(attachmentOnly), isFalse);
     },
   );
+
+  test(
+    'shared project agent assignment fixture decodes access gate, options, and three outcomes',
+    () {
+      const contract =
+          AgentKibRemoteContract.remoteProjectAgentAssignmentContract;
+      expect(contract['optionsOperation'], 'lead-assignment-options');
+      expect(contract['assignOperation'], 'lead-assign-workers');
+      expect(contract['assignSuccessOutcome'], 'accepted');
+
+      final access = jsonObject(fixture['access']);
+      final enabled = Access.fromJson(
+        jsonObject(access['approvedWithProjectAgentAssignment']),
+      );
+      expect(
+        enabled.projectAgentAssignmentVersion,
+        features['projectAgentAssignmentVersion'],
+      );
+      expect(enabled.supportsProjectAgentAssignment, isTrue);
+      // Read-only device in fixture can view options but cannot assign.
+      expect(mayAssignProjectAgentWorkers(enabled), isFalse);
+
+      final legacy = Access.fromJson(jsonObject(access['approved']));
+      expect(legacy.projectAgentAssignmentVersion, isNull);
+      expect(legacy.supportsProjectAgentAssignment, isFalse);
+
+      final sample = jsonObject(fixture['projectAgentAssignment']);
+      expect(
+        jsonObject(sample['optionsQuery'])['operation'],
+        contract['optionsOperation'],
+      );
+      expect(
+        jsonObject(sample['assignQuery'])['operation'],
+        contract['assignOperation'],
+      );
+      expect(
+        jsonObject(sample['assign'])['operation'],
+        contract['assignOperation'],
+      );
+
+      final options = ProjectAgentAssignmentOptions.fromJson(
+        jsonObject(sample['options']),
+      );
+      expect(options.capable, isTrue);
+      expect(options.remaining, 2);
+      expect(options.eligibility?.executionSide, 'agentkib');
+      expect(options.eligibility?.availability.available, isTrue);
+      expect(options.eligibility?.toolsReady, isNull);
+      expect(options.candidates, hasLength(3));
+      expect(options.candidates[0].sessionId, 'example-new-worker');
+      expect(options.candidates[0].selectable, isTrue);
+      expect(options.candidates[0].assigned, isFalse);
+      expect(options.candidates[1].sessionId, 'example-disconnected-worker');
+      expect(options.candidates[1].reason, 'worker-terminal-disconnected');
+      expect(options.candidates[1].selectable, isFalse);
+      expect(
+        options.candidates[1].eligibility?.availability.available,
+        isFalse,
+      );
+      expect(options.candidates[2].sessionId, 'example-assigned-worker');
+      expect(options.candidates[2].assigned, isTrue);
+      expect(options.candidates[2].selectable, isFalse);
+
+      final assigned = ProjectAgentAssignWorkersResult.fromJson(
+        jsonObject(sample['assigned']),
+      );
+      expect(assigned.controlOutcome, contract['assignSuccessOutcome']);
+      expect(assigned.capable, isTrue);
+      expect(assigned.lead?.sessionId, 'example-lead');
+      expect(assigned.lead?.workers.single.sessionId, 'example-new-worker');
+
+      expect(
+        jsonObject(sample['refused'])['controlOutcome'],
+        AgentKibRemoteContract.remoteControlOutcomes['notDispatched'],
+      );
+      expect(
+        jsonObject(sample['unconfirmed'])['controlOutcome'],
+        AgentKibRemoteContract.remoteControlOutcomes['unknown'],
+      );
+    },
+  );
 }
 
 void _expectIpc(JsonMap spec, Object? sample, String code, String name) {

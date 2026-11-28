@@ -16,6 +16,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'project_agent_reasons.dart';
+import 'worker_assignment_sheet.dart';
 import 'worker_role_editor.dart';
 
 /// A conversation as a Project Agent: its workers, roles, stopping one's turn
@@ -201,6 +202,40 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
 
   bool _mayEditLead(ProjectAgent lead) =>
       _mayLead && (lead.scope.approvals.isEmpty || _device!.approve);
+
+  bool get _supportsAssignment =>
+      !_lan &&
+      c.host.access?.approved == true &&
+      c.host.access?.supportsProjectAgentAssignment == true;
+
+  bool _mayAssign(ProjectAgent? lead) =>
+      !_lan && mayAssignProjectAgentWorkers(c.host.access, lead: lead);
+
+  Future<void> _openAssignWorkers(ProjectAgentStatus status) async {
+    final updated = await showWorkerAssignmentSheet(
+      context,
+      client: c.client,
+      catalog: c.host.catalog,
+      leadSession: c.session,
+      lead: status.lead,
+      mayAssign: _mayAssign(status.lead),
+      onStatusUpdated: (next) {
+        if (!mounted) return;
+        setState(() {
+          _status = next;
+          _error = null;
+          _failure = null;
+        });
+      },
+    );
+    if (updated != null && mounted) {
+      setState(() {
+        _status = updated;
+        _error = null;
+        _failure = null;
+      });
+    }
+  }
 
   Widget? _recoveryButton(
     BuildContext context,
@@ -424,6 +459,21 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               _form = _Form();
             }),
           ),
+        if (_supportsAssignment) ...[
+          const SizedBox(height: 12),
+          AppGroup(
+            children: [
+              SettingsRow(
+                key: const ValueKey('project-agent-assign-workers'),
+                icon: Icons.person_add_alt_1_outlined,
+                label: s.projectAgentAssignWorkers,
+                onTap: _busy
+                    ? null
+                    : () => unawaited(_openAssignWorkers(status)),
+              ),
+            ],
+          ),
+        ],
       ];
     }
     return _formView(form);
@@ -627,11 +677,20 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           recoveryAction: _recoveryButton(context, failure, lead: lead),
         ),
       ],
-      if (showToggle || mayResume) ...[
+      if (_supportsAssignment || showToggle || mayResume) ...[
         const SizedBox(height: 16),
         AppGroup(
           separatorIndent: SettingsRow.textInset,
           children: [
+            if (_supportsAssignment)
+              SettingsRow(
+                key: const ValueKey('project-agent-assign-workers'),
+                icon: Icons.person_add_alt_1_outlined,
+                label: s.projectAgentAssignWorkers,
+                onTap: _busy
+                    ? null
+                    : () => unawaited(_openAssignWorkers(status)),
+              ),
             if (showToggle)
               SettingsRow(
                 key: const ValueKey('project-agent-pause-toggle'),

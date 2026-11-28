@@ -143,6 +143,20 @@ class Access extends WireModel {
   bool get supportsAnswerNotes =>
       answerNotesVersion == _featureVersions['answerNotesVersion'];
 
+  /// Version of optional paired Project Agent Worker assignment supported by
+  /// this host. Older hosts or unsupported versions read as absent.
+  int? get projectAgentAssignmentVersion =>
+      switch (json[_accessCapabilities['projectAgentAssignmentVersion']]) {
+        final int version => version,
+        _ => null,
+      };
+
+  /// Whether this host offers paired Project Agent Worker assignment in the
+  /// version this client speaks.
+  bool get supportsProjectAgentAssignment =>
+      projectAgentAssignmentVersion ==
+      _featureVersions['projectAgentAssignmentVersion'];
+
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
   String get bootId => string('bootId');
@@ -666,6 +680,105 @@ class ProjectAgentStatus extends WireModel {
   /// Prefers [eligibility.availability.available], falling back to [capable] on
   /// older hosts.
   bool get leadAvailable => eligibility?.availability.available ?? capable;
+}
+
+/// One visible session in the lead's execution project returned by
+/// `GET /managed/project-agent?operation=lead-assignment-options`.
+class ProjectAgentAssignmentCandidate extends WireModel {
+  ProjectAgentAssignmentCandidate.fromJson(super.value) {
+    final id = json['sessionId'];
+    if (id is! String || id.isEmpty) {
+      throw const FormatException('Invalid assignment candidate sessionId');
+    }
+    final rawReason = json['reason'];
+    if (rawReason != null && rawReason is! String) {
+      throw const FormatException('Invalid assignment candidate reason');
+    }
+    final rawAssigned = json['assigned'];
+    if (rawAssigned != null && rawAssigned is! bool) {
+      throw const FormatException('Invalid assignment candidate assigned');
+    }
+    if (json['eligibility'] != null) {
+      ProjectAgentWorkerEligibility.fromJson(jsonObject(json['eligibility']));
+    }
+  }
+
+  String get sessionId => string('sessionId');
+  String? get reason => optionalString('reason');
+  bool get assigned => flag('assigned');
+  bool get selectable => !assigned && reason == null;
+  ProjectAgentWorkerEligibility? get eligibility =>
+      object('eligibility', ProjectAgentWorkerEligibility.fromJson);
+}
+
+/// Response from `GET /managed/project-agent?operation=lead-assignment-options`.
+class ProjectAgentAssignmentOptions extends WireModel {
+  ProjectAgentAssignmentOptions.fromJson(super.value) {
+    if (json['capable'] is! bool) {
+      throw const FormatException('Invalid assignment options capable');
+    }
+    final rawRemaining = json['remaining'];
+    if (rawRemaining is! int || rawRemaining < 0) {
+      throw const FormatException('Invalid assignment options remaining');
+    }
+    final rawReason = json['reason'];
+    if (rawReason != null && rawReason is! String) {
+      throw const FormatException('Invalid assignment options reason');
+    }
+    if (json['eligibility'] != null) {
+      ProjectAgentLeadEligibility.fromJson(jsonObject(json['eligibility']));
+    }
+    final rawCandidates = json['candidates'];
+    if (rawCandidates is! List) {
+      throw const FormatException('Invalid assignment options candidates');
+    }
+    for (final item in rawCandidates) {
+      ProjectAgentAssignmentCandidate.fromJson(jsonObject(item));
+    }
+  }
+
+  bool get capable => json['capable'] as bool;
+  int get remaining => json['remaining'] as int;
+  String? get reason => optionalString('reason');
+  ProjectAgentLeadEligibility? get eligibility =>
+      object('eligibility', ProjectAgentLeadEligibility.fromJson);
+  List<ProjectAgentAssignmentCandidate> get candidates => list(
+    'candidates',
+    (v) => ProjectAgentAssignmentCandidate.fromJson(jsonObject(v)),
+  );
+}
+
+/// Confirmed response from
+/// `POST /managed/project-agent?operation=lead-assign-workers`.
+class ProjectAgentAssignWorkersResult extends ProjectAgentStatus {
+  ProjectAgentAssignWorkersResult.fromJson(super.value) : super.fromJson();
+
+  String? get controlOutcome => optionalString('controlOutcome');
+}
+
+/// Maximum number of Workers accepted in one assignment request.
+const projectAgentMaxWorkers = 10;
+
+/// Whether a paired device's grants allow submitting `lead-assign-workers`
+/// (read-only devices may still inspect candidates via `lead-assignment-options`).
+bool mayAssignProjectAgentWorkers(Access? access, {ProjectAgent? lead}) {
+  final device = access?.device;
+  if (access?.approved != true ||
+      access?.supportsProjectAgentAssignment != true ||
+      device == null) {
+    return false;
+  }
+  if (device.accessMode != 'full' ||
+      !device.send ||
+      !device.manage ||
+      !device.advancedControl ||
+      !device.settings) {
+    return false;
+  }
+  if (lead != null && lead.scope.approvals.isNotEmpty && !device.approve) {
+    return false;
+  }
+  return true;
 }
 
 /// The catalog's view of a conversation's execution: its status, such as
