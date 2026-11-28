@@ -741,6 +741,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       await controller.host.ensureConnected();
       if (!mounted || !controller.valid) return;
       await controller.resume(preserveLive: true);
+      if (mounted && controller.valid) {
+        unawaited(controls.load(capabilities: false));
+      }
     } catch (_) {
       // Host and controller keep their own connection errors; Slot A stays
       // offline so the user can retry again without duplicating dialogs.
@@ -916,6 +919,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Future<void> _resume() async {
     await controller.resume();
     if (!mounted || !controller.valid) return;
+    // Refresh queue and schedule state alongside live/capabilities on
+    // foreground return so passive Slot B states update automatically.
+    unawaited(controls.load(capabilities: false));
     // Lifecycle recovery refreshes the display without repeating a receipt
     // whose outcome was unknown.
     _clearReadingProof();
@@ -1678,11 +1684,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           usageLimitTakesPriority: usageLimitTakesPriority,
           onReconcile: () => unawaited(controls.reconcileManaged(context)),
           onResumeSchedule: () => unawaited(controls.resumeSchedule(context)),
-          onRefresh: () => unawaited(
-            controller
-                .initialize(preserveLive: true)
-                .then((_) => mounted ? controls.load(capabilities: false) : null),
-          ),
           onTakeOver: () => unawaited(controls.handoverTerminal(context)),
         );
         final scheduleHandledBySlot =

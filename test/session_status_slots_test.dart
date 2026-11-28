@@ -623,7 +623,7 @@ void main() {
 
   group('Slot B — mobile U35 occupied states & #504 dual-button layout', () {
     testWidgets(
-      'terminal Claude shows 占用中 + 刷新 + 接管 (never 交回终端 / 连接终端 / 终端未连接)',
+      'terminal Claude occupied shows only 接管 (no persistent 刷新, never 交回终端 / 连接终端 / 终端未连接)',
       (tester) async {
         await openSession(
           tester,
@@ -636,16 +636,139 @@ void main() {
           }),
         );
 
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsOneWidget);
+        final slotB = find.byKey(const ValueKey('session-status-slot-b'));
+        expect(slotB, findsOneWidget);
         expect(find.text('占用中'), findsOneWidget);
-        expect(find.byKey(const ValueKey('slot-b-refresh')), findsOneWidget);
+        // Only one action button in occupied state: 接管 (no persistent 刷新).
+        expect(
+          find.descendant(of: slotB, matching: find.byType(InkWell)),
+          findsOneWidget,
+        );
         expect(find.byKey(const ValueKey('slot-b-takeover')), findsOneWidget);
         expect(find.text('接管'), findsOneWidget);
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-takeover')))
+              .onTap,
+          isNotNull,
+        );
+        expect(find.byKey(const ValueKey('slot-b-refresh')), findsNothing);
+        expect(find.text('刷新'), findsNothing);
         // U35 mobile rule: desktop-only actions never appear.
         expect(find.textContaining('交回终端'), findsNothing);
         expect(find.textContaining('连接终端'), findsNothing);
         expect(find.textContaining('终端未连接'), findsNothing);
         expect(find.textContaining('回电脑'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'terminal Claude occupied keeps 接管 silently dimmed (U16) when terminalHandoverReady is false and still has only one action',
+      (tester) async {
+        await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-follower',
+            'executionLocation': 'terminal',
+            'sendEnabled': false,
+            'terminalHandover': {'remoteAvailable': false},
+          }),
+        );
+
+        final slotB = find.byKey(const ValueKey('session-status-slot-b'));
+        expect(slotB, findsOneWidget);
+        expect(find.text('占用中'), findsOneWidget);
+        expect(
+          find.descendant(of: slotB, matching: find.byType(InkWell)),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('slot-b-refresh')), findsNothing);
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-takeover')))
+              .onTap,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'occupied state automatically re-reads live state on foreground resume and on stream reconnect',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-follower',
+            'executionLocation': 'terminal',
+            'sendEnabled': false,
+            'terminalHandover': {'remoteAvailable': true},
+          }),
+        );
+        expect(find.text('占用中'), findsOneWidget);
+        final readsBeforeReconnect = env.client.liveReads;
+
+        // 1. Stream disconnect -> reconnect re-reads live state automatically.
+        env.client.state = LiveState.fromJson({
+          ...idleLive(13).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+        });
+        env.client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: 'session-test',
+              live: env.client.state,
+              ready: false,
+            ),
+            connected: false,
+            event: const HostEvent(type: 'disconnected'),
+          ),
+        );
+        await tester.pump();
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(env.client.liveReads, greaterThan(readsBeforeReconnect));
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+
+        // 2. Put session back in occupied state, then background -> foreground
+        //    resume automatically re-reads live state and clears 占用中.
+        env.client.state = LiveState.fromJson({
+          ...idleLive(14).json,
+          'executionMode': 'claude-follower',
+          'executionLocation': 'terminal',
+          'sendEnabled': false,
+          'terminalHandover': {'remoteAvailable': false},
+        });
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(find.text('占用中'), findsOneWidget);
+
+        final readsBeforeForeground = env.client.liveReads;
+        env.client.state = LiveState.fromJson({
+          ...idleLive(15).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+        });
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(env.client.liveReads, greaterThan(readsBeforeForeground));
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+        expect(tester.takeException(), isNull);
       },
     );
 

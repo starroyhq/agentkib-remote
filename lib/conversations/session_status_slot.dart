@@ -576,7 +576,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   required bool usageLimitTakesPriority,
   required VoidCallback onReconcile,
   required VoidCallback onResumeSchedule,
-  required VoidCallback onRefresh,
   required VoidCallback onTakeOver,
 }) {
   if (!controller.valid) return null;
@@ -652,8 +651,10 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   if (hasActiveRequestCard) return null;
 
   // Priority 2: Mobile-safe session unavailable / ownership states (U35).
+  // No persistent manual "Refresh" button lives in Slot B: occupancy and
+  // disconnected states refresh automatically on foreground resume, stream
+  // reconnect, and host state pushes.
   final availability = controller.composerAvailability;
-  final canRefresh = !controller.acting && !controller.connectionRestoring;
   if (controls.terminalClaude &&
       !controller.canSend &&
       live?.status != 'running' &&
@@ -665,12 +666,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
       icon: Icons.desktop_mac_outlined,
       title: strings.statusSlotOccupied,
       actions: [
-        SessionStatusAction(
-          key: const ValueKey('slot-b-refresh'),
-          label: strings.refresh,
-          style: SessionStatusActionStyle.secondary,
-          onPressed: canRefresh ? onRefresh : null,
-        ),
         SessionStatusAction(
           key: const ValueKey('slot-b-takeover'),
           label: strings.statusSlotTakeOver,
@@ -696,14 +691,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
       tone: SessionStatusTone.muted,
       icon: Icons.desktop_mac_outlined,
       title: strings.statusSlotOccupied,
-      actions: [
-        SessionStatusAction(
-          key: const ValueKey('slot-b-refresh'),
-          label: strings.refresh,
-          style: SessionStatusActionStyle.secondary,
-          onPressed: canRefresh ? onRefresh : null,
-        ),
-      ],
     );
   }
 
@@ -727,14 +714,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
           tone: SessionStatusTone.red,
           icon: Icons.error_outline,
           title: strings.statusSlotIncompatibleVersion,
-          actions: [
-            SessionStatusAction(
-              key: const ValueKey('slot-b-refresh'),
-              label: strings.refresh,
-              style: SessionStatusActionStyle.secondary,
-              onPressed: canRefresh ? onRefresh : null,
-            ),
-          ],
         );
       case 'dsh-runtime-offline' || 'runtime-offline' || 'provider-offline':
         return SessionStatusSlotData(
@@ -743,14 +722,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
           tone: SessionStatusTone.muted,
           icon: Icons.link_off,
           title: strings.statusSlotNotConnected,
-          actions: [
-            SessionStatusAction(
-              key: const ValueKey('slot-b-refresh'),
-              label: strings.refresh,
-              style: SessionStatusActionStyle.secondary,
-              onPressed: canRefresh ? onRefresh : null,
-            ),
-          ],
         );
       case 'dsh-session-controller-unavailable' || 'read-only' || 'view-only':
         return SessionStatusSlotData(
@@ -759,14 +730,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
           tone: SessionStatusTone.muted,
           icon: Icons.visibility_outlined,
           title: strings.statusSlotViewOnly,
-          actions: [
-            SessionStatusAction(
-              key: const ValueKey('slot-b-refresh'),
-              label: strings.refresh,
-              style: SessionStatusActionStyle.secondary,
-              onPressed: canRefresh ? onRefresh : null,
-            ),
-          ],
         );
       default:
         break;
