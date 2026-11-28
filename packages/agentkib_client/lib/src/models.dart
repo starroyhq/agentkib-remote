@@ -19,6 +19,8 @@ final _accessCapabilities =
 final _deviceCapabilities =
     AgentKibRemoteContract.remoteCapabilities['device'] as Map<String, String>;
 const _featureVersions = AgentKibRemoteContract.remoteFeatureVersions;
+const _notificationPolicyContract =
+    AgentKibRemoteContract.remoteNotificationPolicyContract;
 
 JsonMap jsonObject(Object? value) {
   if (value is! Map) throw const FormatException('Expected a JSON object');
@@ -119,6 +121,15 @@ class Access extends WireModel {
         final int version => version,
         _ => null,
       };
+
+  /// Whether this host offers the per-computer notification policy API (v1 or v2).
+  bool get supportsNotificationPolicy =>
+      pushPolicyVersion == _notificationPolicyContract['legacyVersion'] ||
+      pushPolicyVersion == _featureVersions['pushPolicyVersion'];
+
+  /// Whether this host offers the v2 Worker results toggle on notification policy.
+  bool get supportsWorkerResultNotifications =>
+      pushPolicyVersion == _featureVersions['pushPolicyVersion'];
 
   /// Version of optional question answer notes (`answerNotes`) accepted on
   /// question replies. Older hosts or unsupported versions read as absent.
@@ -1119,6 +1130,7 @@ class LiveState extends WireModel {
   String get status => string('status');
   int get revision => integer('revision');
   String? get turnId => optionalString('turnId');
+  String? get transcriptTurnId => optionalString('transcriptTurnId');
   String? get completedTurnId => optionalString('completedTurnId');
   String? get executionMode => optionalString('executionMode');
   bool get sendEnabled => flag('sendEnabled');

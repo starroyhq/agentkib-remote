@@ -48,6 +48,10 @@ class NotificationPolicy {
       }
       categories[category] = value;
     }
+    final workerResults = data['workerResults'];
+    if (workerResults != null && workerResults is! bool) {
+      throw const FormatException('Invalid notification policy workerResults');
+    }
     final quietHours = data['quietHours'];
     return NotificationPolicy._(
       enabled: enabled,
@@ -56,6 +60,7 @@ class NotificationPolicy {
       quietHours: quietHours == null
           ? null
           : NotificationQuietHours.fromJson(jsonObject(quietHours)),
+      workerResults: workerResults as bool? ?? false,
     );
   }
 
@@ -64,9 +69,10 @@ class NotificationPolicy {
     required this.onlyAway,
     required this.categories,
     required this.quietHours,
+    required this.workerResults,
   });
 
-  final bool enabled, onlyAway;
+  final bool enabled, onlyAway, workerResults;
   final Map<NotificationCategory, bool> categories;
   final NotificationQuietHours? quietHours;
 }
@@ -80,13 +86,14 @@ class NotificationPolicyPatch {
     this.onlyAway,
     this.quietHours,
     this.clearQuietHours = false,
+    this.workerResults,
   }) : categories = categories == null ? null : Map.unmodifiable(categories) {
     if (clearQuietHours && quietHours != null) {
       throw ArgumentError('Cannot set and clear notification quiet hours');
     }
   }
 
-  final bool? enabled, onlyAway;
+  final bool? enabled, onlyAway, workerResults;
   final Map<NotificationCategory, bool>? categories;
   final NotificationQuietHours? quietHours;
   final bool clearQuietHours;
@@ -100,5 +107,6 @@ class NotificationPolicyPatch {
     'onlyAway': ?onlyAway,
     if (quietHours != null || clearQuietHours)
       'quietHours': quietHours?.toJson(),
+    'workerResults': ?workerResults,
   };
 }
