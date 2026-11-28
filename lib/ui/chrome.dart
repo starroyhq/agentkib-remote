@@ -20,6 +20,7 @@ class AppLargeTitle extends StatelessWidget {
     this.subtitleKey,
     this.onSubtitleTap,
     this.actions = const [],
+    this.actionsKey,
     this.showSidebar = true,
     this.padding = const EdgeInsets.fromLTRB(
       AppSpace.gutter,
@@ -35,6 +36,7 @@ class AppLargeTitle extends StatelessWidget {
   final Key? subtitleKey;
   final VoidCallback? onSubtitleTap;
   final List<LiquidGlassAction> actions;
+  final Key? actionsKey;
   final bool showSidebar;
   final EdgeInsetsGeometry padding;
 
@@ -138,7 +140,10 @@ class AppLargeTitle extends StatelessWidget {
                   ),
                 ),
                 if (!mergeIntoRail && actions.isNotEmpty)
-                  LiquidGlassButtonGroup(actions: actions),
+                  KeyedSubtree(
+                    key: actionsKey,
+                    child: LiquidGlassButtonGroup(actions: actions),
+                  ),
               ],
             ),
           ),
@@ -150,6 +155,7 @@ class AppLargeTitle extends StatelessWidget {
     return DuoRailContribution(
       entry: DuoRailEntry(
         actionsBuilder: actions.isEmpty ? null : (_) => actions,
+        actionsKey: actionsKey,
       ),
       child: header,
     );

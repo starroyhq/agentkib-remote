@@ -587,11 +587,28 @@ void main() {
         const ValueKey('create-permission:workspace-write-auto-review'),
       );
       expect(autoReviewItem, findsOneWidget);
-      expect(tester.widget<InkWell>(autoReviewItem).onTap, isNull);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(
+                of: autoReviewItem,
+                matching: find.byType(InkWell),
+              ),
+            )
+            .onTap,
+        isNull,
+      );
       final askItem = find.byKey(
         const ValueKey('create-permission:workspace-write-on-request'),
       );
-      expect(tester.widget<InkWell>(askItem).onTap, isNotNull);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: askItem, matching: find.byType(InkWell)),
+            )
+            .onTap,
+        isNotNull,
+      );
       await tester.tap(askItem);
       await tester.pumpAndSettle();
 

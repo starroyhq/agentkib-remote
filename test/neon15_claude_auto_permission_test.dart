@@ -218,8 +218,18 @@ void main() {
 
         final disabledLabel = find.text(expectedLabel);
         expect(disabledLabel, findsOneWidget);
-        final disabledText = tester.widget<Text>(disabledLabel);
-        expect(disabledText.style?.color, AppColors.light.textTertiary);
+        final disabledRow = find.byKey(const ValueKey('auto'));
+        expect(
+          tester
+              .widget<InkWell>(
+                find.descendant(
+                  of: disabledRow,
+                  matching: find.byType(InkWell),
+                ),
+              )
+              .onTap,
+          isNull,
+        );
         expect(find.byIcon(Icons.lock_outline), findsNothing);
         await tester.tap(disabledLabel);
         await tester.pumpAndSettle();
@@ -230,7 +240,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(client.savedParameters, isEmpty);
 
-        // 2) Available auto: amber risky accent, selectable, saves permissionMode: 'auto'.
+        // 2) Available auto: selectable via native menu, saves permissionMode: 'auto'.
         client.currentSettings = _claudeSettings(autoAvailable: true);
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
@@ -238,8 +248,18 @@ void main() {
         await tester.pumpAndSettle();
         final enabledLabel = find.text(expectedLabel);
         expect(enabledLabel, findsOneWidget);
-        final enabledText = tester.widget<Text>(enabledLabel);
-        expect(enabledText.style?.color, AppColors.light.waiting.main);
+        final enabledRow = find.byKey(const ValueKey('auto'));
+        expect(
+          tester
+              .widget<InkWell>(
+                find.descendant(
+                  of: enabledRow,
+                  matching: find.byType(InkWell),
+                ),
+              )
+              .onTap,
+          isNotNull,
+        );
         await tester.tap(enabledLabel);
         await tester.pumpAndSettle();
         expect(sheetActionEnabled(tester, 'settings-save'), isTrue);

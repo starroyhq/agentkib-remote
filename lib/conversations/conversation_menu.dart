@@ -1,21 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
-import '../ui/popover_menu.dart';
 import 'advanced_screen.dart';
 import 'conversation_controls.dart';
 import 'conversation_status.dart';
 import 'project_agent_screen.dart';
-
-enum _MenuAction {
-  settings,
-  rename,
-  archive,
-  fork,
-  terminalHandover,
-  controls,
-  projectAgent,
-}
 
 /// The conversation's More menu. Rows without permission stay disabled.
 /// Details holds execution status, verification, and the host's capabilities.
@@ -31,94 +21,113 @@ Future<void> showConversationMenu(
   final archived = controls.session.archived;
   final archive = archived ? 'unarchive' : 'archive';
   final open = c.valid && !c.loading && !readOnly;
-  final choice = await showPopoverMenu<_MenuAction>(
-    context,
+  final choice = await showLiquidGlassMenu<String>(
+    context: context,
     anchorContext: anchorContext,
     semanticLabel: s.controls,
-    sections: [
-      [
-        PopoverMenuItem(
-          id: 'menu-settings',
-          value: _MenuAction.settings,
-          label: s.sessionSettings,
-          icon: Icons.tune,
-          enabled: open && controls.settingsReadable,
-        ),
-      ],
-      [
-        PopoverMenuItem(
-          id: 'menu-rename',
-          value: _MenuAction.rename,
-          label: s.rename,
-          icon: Icons.edit_outlined,
-          enabled: ready('rename'),
-        ),
-        PopoverMenuItem(
-          id: 'menu-archive',
-          value: _MenuAction.archive,
-          label: archived ? s.unarchive : s.archive,
-          icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
-          enabled: ready(archive),
-        ),
-      ],
-      [
-        PopoverMenuItem(
-          id: 'menu-fork',
-          value: _MenuAction.fork,
-          label: s.fork,
-          icon: Icons.call_split,
-          enabled: ready('fork'),
-        ),
-        if (controls.terminalHandoverReady)
-          PopoverMenuItem(
-            id: 'menu-terminal-handover',
-            value: _MenuAction.terminalHandover,
-            label: s.terminalHandover,
-            icon: Icons.swap_horiz,
+    fitContent: true,
+    items: [
+      LiquidGlassMenuItem(
+        value: 'menu-settings',
+        label: s.sessionSettings,
+        icon: Icons.tune,
+        sfSymbol: 'slider.horizontal.3',
+        enabled: open && controls.settingsReadable,
+      ),
+      LiquidGlassMenuItem(
+        value: 'section:edit',
+        label: '',
+        displayInline: true,
+        children: [
+          LiquidGlassMenuItem(
+            value: 'menu-rename',
+            label: s.rename,
+            icon: Icons.edit_outlined,
+            sfSymbol: 'pencil',
+            enabled: ready('rename'),
           ),
-      ],
+          LiquidGlassMenuItem(
+            value: 'menu-archive',
+            label: archived ? s.unarchive : s.archive,
+            icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+            sfSymbol: archived ? 'tray.and.arrow.up' : 'archivebox',
+            enabled: ready(archive),
+          ),
+        ],
+      ),
+      LiquidGlassMenuItem(
+        value: 'section:branch',
+        label: '',
+        displayInline: true,
+        children: [
+          LiquidGlassMenuItem(
+            value: 'menu-fork',
+            label: s.fork,
+            icon: Icons.call_split,
+            sfSymbol: 'arrow.triangle.branch',
+            enabled: ready('fork'),
+          ),
+          if (controls.terminalHandoverReady)
+            LiquidGlassMenuItem(
+              value: 'menu-terminal-handover',
+              label: s.terminalHandover,
+              icon: Icons.swap_horiz,
+              sfSymbol: 'arrow.left.arrow.right',
+            ),
+        ],
+      ),
       // `projectAgent.lead` is the host's provider capability declaration
       // (sessions of this kind can become a Project Agent), distinct from
       // `orchestration.role` (whether this session is currently a Project Agent).
       if (controls.session.projectAgent?.lead == true)
-        [
-          PopoverMenuItem(
-            id: 'menu-project-agent',
-            value: _MenuAction.projectAgent,
-            label: s.projectAgentMenu,
-            icon: Icons.hub_outlined,
-            enabled: c.valid && !readOnly,
+        LiquidGlassMenuItem(
+          value: 'section:project-agent',
+          label: '',
+          displayInline: true,
+          children: [
+            LiquidGlassMenuItem(
+              value: 'menu-project-agent',
+              label: s.projectAgentMenu,
+              icon: Icons.hub_outlined,
+              sfSymbol: 'person.2',
+              enabled: c.valid && !readOnly,
+            ),
+          ],
+        ),
+      LiquidGlassMenuItem(
+        value: 'section:details',
+        label: '',
+        displayInline: true,
+        children: [
+          LiquidGlassMenuItem(
+            value: 'menu-controls',
+            label: s.details,
+            icon: Icons.info_outline,
+            sfSymbol: 'info.circle',
+            enabled: c.valid,
           ),
         ],
-      [
-        PopoverMenuItem(
-          id: 'menu-controls',
-          value: _MenuAction.controls,
-          label: s.details,
-          icon: Icons.info_outline,
-          enabled: c.valid,
-        ),
-      ],
+      ),
     ],
   );
   if (choice == null || !context.mounted || !c.valid) return;
   switch (choice) {
-    case _MenuAction.settings:
+    case 'menu-settings':
       await controls.openSettings(context);
-    case _MenuAction.rename:
+    case 'menu-rename':
       await controls.rename(context);
-    case _MenuAction.archive:
+    case 'menu-archive':
       await controls.toggleArchive(context);
-    case _MenuAction.fork:
+    case 'menu-fork':
       await controls.run(context, 'fork');
-    case _MenuAction.terminalHandover:
+    case 'menu-terminal-handover':
       await controls.handoverTerminal(context);
-    case _MenuAction.projectAgent:
+    case 'menu-project-agent':
       await Navigator.push<void>(
         context,
         MaterialPageRoute(builder: (_) => ProjectAgentScreen(controller: c)),
       );
-    case _MenuAction.controls:
+    case 'menu-controls':
       await Navigator.push<void>(
         context,
         MaterialPageRoute(

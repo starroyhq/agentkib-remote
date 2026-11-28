@@ -11,7 +11,6 @@ import '../ui/common.dart';
 import '../ui/file_rows.dart';
 import '../ui/group.dart';
 import '../ui/inspector_header.dart';
-import '../ui/popover_menu.dart';
 import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
 import 'artifact_preview_screen.dart';
@@ -260,41 +259,40 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
 
   Future<void> _chooseSource(BuildContext anchor) async {
     final s = context.strings;
-    final choice = await showPopoverMenu<_Source>(
-      context,
+    final choice = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.changeSource,
-      sections: [
-        [
-          PopoverMenuItem(
-            id: 'source-worktree',
-            value: _Source.worktree,
-            label: s.worktree,
-            subtitle: s.worktreeHint,
-            icon: Icons.folder_open_outlined,
-            trailing: source == _Source.worktree ? s.current : null,
-          ),
-          PopoverMenuItem(
-            id: 'source-staged',
-            value: _Source.staged,
-            label: s.staged,
-            subtitle: s.stagedHint,
-            icon: Icons.layers_outlined,
-            trailing: source == _Source.staged ? s.current : null,
-          ),
-          PopoverMenuItem(
-            id: 'source-commit',
-            value: _Source.commit,
-            label: s.chooseCommit,
-            subtitle: s.commitHint,
-            icon: Icons.commit,
-            trailing: source == _Source.commit ? s.current : null,
-          ),
-        ],
+      fitContent: true,
+      items: [
+        LiquidGlassMenuItem(
+          value: 'source-worktree',
+          label: s.worktree,
+          subtitle: s.worktreeHint,
+          icon: Icons.folder_open_outlined,
+          sfSymbol: 'folder',
+          selected: source == _Source.worktree,
+        ),
+        LiquidGlassMenuItem(
+          value: 'source-staged',
+          label: s.staged,
+          subtitle: s.stagedHint,
+          icon: Icons.layers_outlined,
+          sfSymbol: 'square.stack',
+          selected: source == _Source.staged,
+        ),
+        LiquidGlassMenuItem(
+          value: 'source-commit',
+          label: s.chooseCommit,
+          subtitle: s.commitHint,
+          icon: Icons.commit,
+          sfSymbol: 'point.3.connected.trianglepath.dotted',
+          selected: source == _Source.commit,
+        ),
       ],
     );
     if (choice == null || !mounted || !model.current) return;
-    if (choice == _Source.commit) {
+    if (choice == 'source-commit') {
       final value = await inputDialog(context, s.commit, [
         InputField('oid', s.commitId, required: true, maxLength: 64),
       ], message: s.commitHint);
@@ -306,7 +304,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
       });
     } else {
       setState(() {
-        source = choice;
+        source = choice == 'source-staged' ? _Source.staged : _Source.worktree;
         oid = null;
       });
     }

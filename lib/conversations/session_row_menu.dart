@@ -1,12 +1,12 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
-import '../ui/popover_menu.dart';
 import 'read_state_repository.dart';
 
 /// Agents whose older management route offers rename, archive and delete.
@@ -157,82 +157,96 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     final hasArchive =
         features['archive'] != null || features['unarchive'] != null;
     final wasPinned = session.pinned == true;
-    final manage = <PopoverMenuItem<String>>[
+    final manage = <LiquidGlassMenuItem<String>>[
       if (showReadMark)
-        PopoverMenuItem(
-          value: 'mark:$readMarkTarget',
-          id: 'session-menu-read-state',
+        LiquidGlassMenuItem(
+          value: 'session-menu-read-state',
           label: readMarkTarget == 'read' ? s.markAsRead : s.markAsUnread,
           icon: readMarkTarget == 'read'
               ? Icons.mark_chat_read_outlined
               : Icons.mark_chat_unread_outlined,
+          sfSymbol: readMarkTarget == 'read'
+              ? 'envelope.open'
+              : 'envelope.badge',
           enabled: canReadMark,
         ),
-      PopoverMenuItem(
-        value: 'pin',
-        id: 'session-menu-pin',
+      LiquidGlassMenuItem(
+        value: 'session-menu-pin',
         label: wasPinned ? s.unpinSession : s.pinSession,
         icon: wasPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        sfSymbol: wasPinned ? 'pin.slash' : 'pin',
         enabled: _canPin(client),
       ),
       if (_canManage)
-        PopoverMenuItem(
-          value: 'rename',
-          id: 'session-menu-rename',
+        LiquidGlassMenuItem(
+          value: 'session-menu-rename',
           label: s.rename,
           icon: Icons.edit_outlined,
+          sfSymbol: 'pencil',
           enabled: enabled('rename'),
         ),
       if (hasArchive)
-        PopoverMenuItem(
-          value: archiveAction,
-          id: 'session-menu-archive',
+        LiquidGlassMenuItem(
+          value: 'session-menu-archive',
           label: session.archived ? s.unarchive : s.archive,
           icon: session.archived
               ? Icons.unarchive_outlined
               : Icons.archive_outlined,
+          sfSymbol: session.archived ? 'tray.and.arrow.up' : 'archivebox',
           enabled: enabled(archiveAction),
         ),
     ];
-    final destructive = <PopoverMenuItem<String>>[
+    final destructive = <LiquidGlassMenuItem<String>>[
       if (features['delete'] != null)
-        PopoverMenuItem(
-          value: 'delete',
-          id: 'session-menu-delete',
+        LiquidGlassMenuItem(
+          value: 'session-menu-delete',
           label: s.deleteSession,
           icon: Icons.delete_outline,
+          sfSymbol: 'trash',
           destructive: true,
           enabled: enabled('delete'),
         ),
     ];
-    final choice = await showPopoverMenu<String>(
-      context,
+    final choice = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: context,
       semanticLabel: s.sessionMenu,
-      sections: [manage, destructive],
+      fitContent: true,
+      items: [
+        ...manage,
+        if (destructive.isNotEmpty)
+          if (manage.isNotEmpty)
+            LiquidGlassMenuItem(
+              value: 'section:destructive',
+              label: '',
+              displayInline: true,
+              children: destructive,
+            )
+          else
+            ...destructive,
+      ],
     );
     if (choice == null || !current()) return;
     switch (choice) {
-      case 'mark:read':
-      case 'mark:unread':
+      case 'session-menu-read-state':
         if (canReadMark) {
           await _markReadState(
             reading,
-            choice.substring('mark:'.length),
+            readMarkTarget,
             readState,
             current,
           );
         }
-      case 'pin':
+      case 'session-menu-pin':
         if (_canPin(client) && wasPinned == (session.pinned == true)) {
           await _togglePin(client, session.id, !wasPinned, current);
         }
-      case 'rename':
+      case 'session-menu-rename':
         await _rename();
-      case 'delete':
+      case 'session-menu-delete':
         await _delete();
-      default:
-        await _toggleArchive(choice);
+      case 'session-menu-archive':
+        await _toggleArchive(archiveAction);
     }
   }
 

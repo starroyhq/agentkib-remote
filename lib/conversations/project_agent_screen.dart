@@ -10,7 +10,6 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
-import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
@@ -1049,33 +1048,32 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         onPressed: _busy
             ? null
             : () async {
-                final choice = await showPopoverMenu<String>(
-                  context,
+                final choice = await showLiquidGlassMenu<String>(
+                  context: context,
                   anchorContext: anchor,
                   semanticLabel: worker.name,
-                  sections: [
-                    [
-                      if (showStop)
-                        PopoverMenuItem(
-                          id: 'worker-stop',
-                          value: 'stop',
-                          label: s.projectAgentStopWorker,
-                          icon: Icons.stop_circle_outlined,
-                          enabled: stopAllowed,
-                        ),
-                      if (mayRemove)
-                        PopoverMenuItem(
-                          id: 'worker-remove',
-                          value: 'remove',
-                          label: s.projectAgentRemoveWorker,
-                          icon: Icons.person_remove_outlined,
-                          destructive: true,
-                        ),
-                    ],
+                  fitContent: true,
+                  items: [
+                    if (showStop)
+                      LiquidGlassMenuItem(
+                        value: 'worker-stop',
+                        label: s.projectAgentStopWorker,
+                        icon: Icons.stop_circle_outlined,
+                        sfSymbol: 'stop.circle',
+                        enabled: stopAllowed,
+                      ),
+                    if (mayRemove)
+                      LiquidGlassMenuItem(
+                        value: 'worker-remove',
+                        label: s.projectAgentRemoveWorker,
+                        icon: Icons.person_remove_outlined,
+                        sfSymbol: 'person.badge.minus',
+                        destructive: true,
+                      ),
                   ],
                 );
                 if (!mounted || choice == null) return;
-                if (choice == 'stop') {
+                if (choice == 'worker-stop') {
                   await _run('stop-worker', worker: worker.sessionId);
                 } else if (await confirmAction(
                   context,

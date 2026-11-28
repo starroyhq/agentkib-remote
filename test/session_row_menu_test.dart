@@ -203,7 +203,14 @@ void main() {
     );
     await _openMenu(tester);
     final pin = find.byKey(const ValueKey('session-menu-pin'));
-    expect(tester.widget<InkWell>(pin).onTap, isNull);
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(of: pin, matching: find.byType(InkWell)),
+          )
+          .onTap,
+      isNull,
+    );
     expect((host.client! as _MenuClient).pinCalls, isEmpty);
   });
 
@@ -217,7 +224,14 @@ void main() {
     );
     await _openMenu(tester);
     final pin = find.byKey(const ValueKey('session-menu-pin'));
-    expect(tester.widget<InkWell>(pin).onTap, isNull);
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(of: pin, matching: find.byType(InkWell)),
+          )
+          .onTap,
+      isNull,
+    );
   });
 
   testWidgets('an uncertain pin stays as last reported without replay', (
@@ -288,7 +302,14 @@ void main() {
     );
     await _openMenu(tester);
     final delete = find.byKey(const ValueKey('session-menu-delete'));
-    expect(tester.widget<InkWell>(delete).onTap, isNull);
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(of: delete, matching: find.byType(InkWell)),
+          )
+          .onTap,
+      isNull,
+    );
     expect(find.text(en.deleteOwnerBusy), findsNothing);
   });
 

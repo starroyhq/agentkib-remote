@@ -26,7 +26,6 @@ import '../ui/form_fields.dart';
 import '../ui/group.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
-import '../ui/popover_menu.dart';
 import '../ui/question_card.dart';
 import '../ui/status_tag.dart';
 import '../ui/toast.dart';
@@ -1054,78 +1053,86 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final plan = _plan;
     final resources = controller.capabilities?.allows('resources') == true;
     final history = controller.host.access?.historySearch == true;
-    final choice = await showPopoverMenu<String>(
-      context,
+    final choice = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.attach,
-      preserveEditorFocus: true,
-      sections: [
-        [
-          PopoverMenuItem(
-            id: 'add-file',
-            value: 'file',
-            label: s.pickFile,
-            icon: Icons.insert_drive_file_outlined,
-            enabled: controller.canUploadFiles,
-          ),
-          PopoverMenuItem(
-            id: 'add-photo',
-            value: 'photo',
-            label: s.photo,
-            icon: Icons.image_outlined,
-            enabled: controller.canUploadImages,
-          ),
-          PopoverMenuItem(
-            id: 'add-camera',
-            value: 'camera',
-            label: s.takePhoto,
-            icon: Icons.photo_camera_outlined,
-            enabled: controller.canUploadImages,
-          ),
-        ],
-        [
-          PopoverMenuItem(
-            id: 'add-resources',
-            value: 'resources',
-            label: s.workspaceResources,
-            icon: Icons.account_tree_outlined,
-            enabled: resources && controller.canControl,
-          ),
-          PopoverMenuItem(
-            id: 'add-history',
-            value: 'history',
-            label: s.referenceHistory,
-            icon: Icons.history,
-            enabled: history && controller.valid,
-          ),
-        ],
-        [
-          PopoverMenuItem(
-            id: 'add-plan',
-            value: 'plan',
-            label: s.planChip,
-            icon: Icons.rule_outlined,
-            enabled: plan.available,
-            selected: plan.on,
-          ),
-          PopoverMenuItem(
-            id: 'add-goal',
-            value: 'goal',
-            label: s.goals,
-            icon: Icons.track_changes,
-            enabled: _canOpenGoal,
-          ),
-        ],
+      fitContent: true,
+      items: [
+        LiquidGlassMenuItem(
+          value: 'add-file',
+          label: s.pickFile,
+          icon: Icons.insert_drive_file_outlined,
+          sfSymbol: 'doc',
+          enabled: controller.canUploadFiles,
+        ),
+        LiquidGlassMenuItem(
+          value: 'add-photo',
+          label: s.photo,
+          icon: Icons.image_outlined,
+          sfSymbol: 'photo',
+          enabled: controller.canUploadImages,
+        ),
+        LiquidGlassMenuItem(
+          value: 'add-camera',
+          label: s.takePhoto,
+          icon: Icons.photo_camera_outlined,
+          sfSymbol: 'camera',
+          enabled: controller.canUploadImages,
+        ),
+        LiquidGlassMenuItem(
+          value: 'section:context',
+          label: '',
+          displayInline: true,
+          children: [
+            LiquidGlassMenuItem(
+              value: 'add-resources',
+              label: s.workspaceResources,
+              icon: Icons.account_tree_outlined,
+              sfSymbol: 'folder',
+              enabled: resources && controller.canControl,
+            ),
+            LiquidGlassMenuItem(
+              value: 'add-history',
+              label: s.referenceHistory,
+              icon: Icons.history,
+              sfSymbol: 'clock.arrow.circlepath',
+              enabled: history && controller.valid,
+            ),
+          ],
+        ),
+        LiquidGlassMenuItem(
+          value: 'section:modes',
+          label: '',
+          displayInline: true,
+          children: [
+            LiquidGlassMenuItem(
+              value: 'add-plan',
+              label: s.planChip,
+              icon: Icons.rule_outlined,
+              sfSymbol: 'checklist',
+              enabled: plan.available,
+              selected: plan.on,
+            ),
+            LiquidGlassMenuItem(
+              value: 'add-goal',
+              label: s.goals,
+              icon: Icons.track_changes,
+              sfSymbol: 'target',
+              enabled: _canOpenGoal,
+            ),
+          ],
+        ),
       ],
     );
     if (!mounted || !controller.valid || choice == null) return;
     switch (choice) {
-      case 'plan':
+      case 'add-plan':
         if (_plan.available && _plan.on == plan.on) await _setPlan(!plan.on);
-      case 'goal':
+      case 'add-goal':
         if (!_canOpenGoal || !mounted) return;
         await controls.openGoal(context);
-      case 'file':
+      case 'add-file':
         if (!controller.canUploadFiles) return;
         final result = await perform(
           context,
@@ -1187,11 +1194,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             );
           }
         }
-      case 'photo' || 'camera':
+      case 'add-photo' || 'add-camera':
         if (!controller.canUploadImages) return;
         final photos = await perform(
           context,
-          () => pickPhotos(ImagePicker(), camera: choice == 'camera'),
+          () => pickPhotos(ImagePicker(), camera: choice == 'add-camera'),
         );
         if (!mounted || !controller.valid || photos == null) return;
         // One upload runs at a time; failed photos remain on the strip to retry.
@@ -1211,9 +1218,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           );
           if (!uploaded) return;
         }
-      case 'resources':
+      case 'add-resources':
         await _resources();
-      case 'history':
+      case 'add-history':
         await _history();
     }
   }
@@ -2473,51 +2480,60 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       controller.live?.revision,
       controller.live?.turnId,
     );
-    final op = await showPopoverMenu<String>(
-      context,
+    final draftItems = <LiquidGlassMenuItem<String>>[
+      if (features.containsKey('steer'))
+        LiquidGlassMenuItem(
+          value: 'composer-steer',
+          label: s.steer,
+          icon: Icons.subdirectory_arrow_right,
+          sfSymbol: 'arrow.turn.down.right',
+          enabled: ready('steer'),
+        ),
+      if (features.containsKey('queue-add'))
+        LiquidGlassMenuItem(
+          value: 'composer-queue-add',
+          label: s.queueAdd,
+          subtitle: queued == null || queued == 0 ? null : '$queued',
+          icon: Icons.playlist_add,
+          sfSymbol: 'text.badge.plus',
+          enabled: ready('queue-add'),
+        ),
+    ];
+    final stopItem = LiquidGlassMenuItem(
+      value: 'composer-stop-turn',
+      label: s.stop,
+      icon: Icons.stop,
+      sfSymbol: 'stop.fill',
+    );
+    final op = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.draftActions,
-      sections: [
-        [
-          if (features.containsKey('steer'))
-            PopoverMenuItem(
-              id: 'composer-steer',
-              value: 'steer',
-              label: s.steer,
-              icon: Icons.subdirectory_arrow_right,
-              enabled: ready('steer'),
-            ),
-          if (features.containsKey('queue-add'))
-            PopoverMenuItem(
-              id: 'composer-queue-add',
-              value: 'queue-add',
-              label: s.queueAdd,
-              icon: Icons.playlist_add,
-              trailing: queued == null || queued == 0 ? null : '$queued',
-              enabled: ready('queue-add'),
-            ),
-        ],
+      fitContent: true,
+      items: [
+        ...draftItems,
         if (controller.canStop)
-          [
-            PopoverMenuItem(
-              id: 'composer-stop-turn',
-              value: 'stop',
-              label: s.stop,
-              icon: Icons.stop,
-            ),
-          ],
+          if (draftItems.isNotEmpty)
+            LiquidGlassMenuItem(
+              value: 'section:stop',
+              label: '',
+              displayInline: true,
+              children: [stopItem],
+            )
+          else
+            stopItem,
       ],
     );
     if (op == null) {
       _draftMenuSnapshot = null;
       return;
     }
-    if (op == 'stop') {
+    if (op == 'composer-stop-turn') {
       _draftMenuSnapshot = null;
       if (controller.canStop) await _stop();
       return;
     }
-    await _submitAlternative(op);
+    await _submitAlternative(op == 'composer-steer' ? 'steer' : 'queue-add');
   }
 
   /// 在普通发送前处理 `/` 命令：为无参命令打开 AgentKib 对应控制面板，
