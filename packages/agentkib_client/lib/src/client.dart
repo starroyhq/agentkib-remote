@@ -2652,7 +2652,7 @@ class AgentKibClient {
     String kind,
     JsonMap body, {
     String? agent,
-    String? interactionMethod,
+    String? questionMethod,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
     String? fixedRequestId,
@@ -2676,7 +2676,9 @@ class AgentKibClient {
             sessionId,
             body['turnId'],
             kind,
-            interactionMethod,
+            // The host identifies an approval by its native ID and binding.
+            // A lock-screen notification does not carry a provider method.
+            if (kind == 'answer') questionMethod,
             nativeId,
           ]);
     if (interactionKey != null &&
@@ -3207,7 +3209,7 @@ class AgentKibClient {
         'nativeDecision': nativeDecision
       else
         'decision': decision,
-    }, interactionMethod: approval.method);
+    });
   }
 
   Future<ControlResult> approveInteraction(
@@ -3230,7 +3232,7 @@ class AgentKibClient {
       'turnId': approval.turnId,
       'approvalId': approval.requestId,
       ...interaction,
-    }, interactionMethod: approval.method);
+    });
   }
 
   LiveState _guardApproval(
@@ -3388,7 +3390,7 @@ class AgentKibClient {
       'answers': answers,
       'answerNotes': ?cleanNotes,
       ...interaction,
-    }, interactionMethod: question.method);
+    }, questionMethod: question.method);
   }
 
   /// Agents whose sessions the host controls through the managed routes. What

@@ -423,11 +423,16 @@ class ConversationController extends ChangeNotifier {
         : ComposerAvailability.unavailable;
   }
 
-  bool canSubmitDraft(String operation) {
+  bool canSubmitDraft(String operation, {String? text}) {
+    final uncertain = _uncertainSend;
     if (hasUploadingDrafts ||
         hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
-        !attachments.every((item) => _acceptsAttachment(item.mime))) {
+        !attachments.every((item) => _acceptsAttachment(item.mime)) ||
+        // This is the input already sent under an unknown receipt. Changing
+        // the operation does not turn that input into a different draft.
+        uncertain != null &&
+            _matchesDraftPayload(uncertain, text ?? _draftText)) {
       return false;
     }
     if (operation == 'send') return canSend;
@@ -1511,7 +1516,7 @@ class ConversationController extends ChangeNotifier {
   );
 
   Future<ControlResult> submitDraft(String operation, String text) async {
-    if (!canSubmitDraft(operation)) {
+    if (!canSubmitDraft(operation, text: text)) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',
@@ -1663,6 +1668,7 @@ class ConversationController extends ChangeNotifier {
 
   void _acknowledge(_SubmittedDraft draft) {
     if (!valid) return;
+    final sameDraft = _matchesDraftPayload(draft, _draftText);
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     attachments = attachments
         .where((value) => !draft.attachments.any((sent) => sent.id == value.id))
@@ -1688,13 +1694,29 @@ class ConversationController extends ChangeNotifier {
     resourceIds = resourceIds
         .where((value) => !draft.resources.contains(value))
         .toList();
-    acknowledgedDraft = draft.text;
-    if (_draftText == draft.text) _draftText = '';
+    // An attachment-only edit can make a new draft with the same text. A
+    // receipt for the original submission must leave that text in the editor.
+    acknowledgedDraft = sameDraft || _draftText != draft.text
+        ? draft.text
+        : null;
+    if (sameDraft) _draftText = '';
     draftAcknowledgement++;
     _uncertainSend = null;
     _uncertainSendReceiptMissing = false;
     _changed();
   }
+
+  bool _matchesDraftPayload(_SubmittedDraft draft, String text) =>
+      draft.text == text &&
+      listEquals(draft.resources, resourceIds) &&
+      listEquals(
+        draft.attachments.map((item) => item.id).toList(),
+        attachments.map((item) => item.id).toList(),
+      ) &&
+      sameJson(
+        draft.references.map((item) => item.json).toList(),
+        references.map((item) => item.json).toList(),
+      );
 
   Future<void> _checkUncertainDraft() async {
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;

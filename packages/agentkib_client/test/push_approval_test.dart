@@ -239,6 +239,143 @@ void main() {
     },
   );
 
+  for (final pushFirst in [true, false]) {
+    test(
+      'one approval is submitted once across ${pushFirst ? 'lock screen then conversation' : 'conversation then lock screen'}',
+      () async {
+        const foregroundId = '00000000-0000-4000-8000-000000000001';
+        final originalId = pushFirst ? _id : foregroundId;
+        final approval = jsonObject(
+          (fixture('live')['approvals'] as List).single,
+        );
+        var confirmed = false;
+        final receiptReads = <String>[];
+        final host = Harness(
+          connection: _connection,
+          access: {
+            ..._access(),
+            'pendingInteractions': {'version': 1},
+          },
+          live: {
+            ...fixture('live'),
+            'runtimeBootId': 'runtime-fixture',
+            'approvals': [
+              approval,
+              {...approval, 'requestId': '12'},
+            ],
+            'pendingInteractions': [
+              for (final id in <Object>[12, '12'])
+                {
+                  'version': 1,
+                  'kind': 'approval',
+                  'binding': {
+                    'sessionId': 's1',
+                    'runtimeBootId': 'runtime-fixture',
+                    'turnId': 'turn-1',
+                    'requestId': id,
+                    'revision': 7,
+                  },
+                  'decisions': [
+                    {
+                      'id': 'decision-fixture',
+                      'kind': 'deny',
+                      'scope': 'once',
+                      'available': true,
+                    },
+                  ],
+                },
+            ],
+          },
+          handler: (request) async {
+            final path = endpoint(request);
+            if (path.startsWith('requests/')) {
+              final id = path.split('/').last;
+              receiptReads.add(id);
+              return response(
+                confirmed && id == originalId
+                    ? {..._accepted, 'requestId': id}
+                    : {'found': false, 'requestId': id},
+              );
+            }
+            if (path != 'approve') throw StateError('Unexpected request');
+            if (requestBody(request)['requestId'] == originalId) {
+              return response({
+                'code': 'outcome_unknown',
+                'controlOutcome': 'unknown',
+              }, status: 502);
+            }
+            return response({'accepted': true});
+          },
+        );
+        addTearDown(host.client.closeAndWait);
+        final context = await host.ready();
+        final live = await host.client.live('s1');
+        final action = PushApprovalAction.tryParse(
+          _payload(expiresAt: DateTime.utc(2100)),
+        )!;
+        Future<ControlResult> lockScreen() =>
+            host.client.approvePushAction(action, accountId: _account);
+        Future<ControlResult> conversation([Object id = 12]) =>
+            host.client.approveInteraction(
+              context,
+              approval: live.approvals.singleWhere(
+                (entry) => entry.requestId == id,
+              ),
+              interactionDecision: live
+                  .interactionFor(InteractionKind.approval, id, 'turn-1')!
+                  .decisions
+                  .single,
+            );
+        Future<ControlResult> original() =>
+            pushFirst ? lockScreen() : conversation();
+        Future<ControlResult> duplicate() =>
+            pushFirst ? conversation() : lockScreen();
+
+        await expectLater(
+          original(),
+          throwsA(apiError('outcome_unknown', outcome: 'unknown')),
+        );
+        await expectLater(
+          duplicate(),
+          throwsA(
+            apiError('control_outcome_unconfirmed', outcome: 'not-dispatched'),
+          ),
+        );
+        final posts = host.requests.where(
+          (request) => endpoint(request) == 'approve',
+        );
+        expect(posts.map((request) => requestBody(request)['requestId']), [
+          originalId,
+        ]);
+        expect(
+          (await host.client.pendingControls()).single.requestId,
+          originalId,
+        );
+
+        // The string ID belongs to a different native approval in this turn.
+        expect((await conversation('12')).accepted, isTrue);
+        expect(posts.map((request) => requestBody(request)['approvalId']), [
+          12,
+          '12',
+        ]);
+        confirmed = true;
+        receiptReads.clear();
+        expect(await host.client.reconcilePending(), isEmpty);
+        expect(receiptReads, [originalId]);
+        await expectLater(
+          duplicate(),
+          throwsA(
+            apiError(
+              'interaction_already_submitted',
+              outcome: 'not-dispatched',
+            ),
+          ),
+        );
+        expect(posts, hasLength(2));
+      },
+    );
+  }
+
   test('fresh access blocks old, unbound or revoked pairings', () async {
     for (final (freshAccess, account, error) in [
       (_access(version: null), _account, 'push_action_unavailable'),
