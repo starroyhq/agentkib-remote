@@ -11,6 +11,12 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "conversation-block-replay.json",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/conversation-block-replay.json"],
+      "sourceBlob": "b4655915ca50efec1c8ef4e4083175bb768e5e1a",
+      "status": "Byte-for-byte synthetic AgentKib replay fixture. Dart runs all wire cases offline. The desktop tests consume the native sparse transcript recipe."
+    },
+    {
       "fixture": "remote-contract.json",
       "sourceCommit": "e7f95ab2e44ffb0df9d75e8ab746ae2198b12fed",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],

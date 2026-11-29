@@ -125,7 +125,21 @@ class ConversationController extends ChangeNotifier {
   final String? _bootId, _deviceId;
   String? _historyScope;
   StreamSubscription<ConversationUpdate>? _subscription;
-  final history = ConversationHistory();
+  ConversationState? _historyProofScope;
+  late final history = ConversationHistory(
+    onPageApplied: (page) => _rememberHistoryBlocks(page.events),
+  );
+
+  void _rememberHistoryBlocks(List<ConversationItem> rows) {
+    final scope = _historyProofScope;
+    if (valid &&
+        !_suspended &&
+        scope != null &&
+        scope.historyCacheEpoch == history.historyCacheEpoch) {
+      client.rememberSessionHistoryBlocks(scope, rows);
+    }
+  }
+
   List<ConversationItem> get items => history.items;
   List<String> get historyWarnings => history.warnings;
   LiveState? live;
@@ -301,7 +315,11 @@ class ConversationController extends ChangeNotifier {
   List<String> resourceIds = [];
   String streamText = '';
   String get visibleStreamText {
-    if (live == null || live!.status == 'idle' || streamText.isEmpty) {
+    if (live == null ||
+        live!.status == 'idle' ||
+        (live!.blockIdentityProjection &&
+            live!.executionMode == 'claude-managed') ||
+        streamText.isEmpty) {
       return '';
     }
     final transcriptTurnId = live!.transcriptTurnId;
@@ -315,6 +333,7 @@ class ConversationController extends ChangeNotifier {
         );
     return nativeReply ? '' : streamText;
   }
+
   String? get nextCursor => history.nextCursor;
   Object? error;
   ApiException? relaySendFailure;
@@ -621,6 +640,7 @@ class ConversationController extends ChangeNotifier {
   void _end() {
     if (_ended || _disposed) return;
     _ended = true;
+    _historyProofScope = null;
     _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;
@@ -712,6 +732,7 @@ class ConversationController extends ChangeNotifier {
     _suspended = false;
     _liveAgain = false;
     _streamWasReady = false;
+    _historyProofScope = null;
     _cancelConnectedRefresh();
     final epoch = ++_loadEpoch;
     ++_historyReloadEpoch;
@@ -969,8 +990,14 @@ class ConversationController extends ChangeNotifier {
         _changed();
         return;
       }
-      if (loadHistory && history.applyStream(update)) {
-        unawaited(_refreshHistory());
+      if (loadHistory) {
+        final firstProofScope = _historyProofScope == null;
+        _historyProofScope = update.state;
+        if (history.applyStream(update)) unawaited(_refreshHistory());
+        if (firstProofScope) {
+          // The initial HTTP result can precede the first live snapshot.
+          _rememberHistoryBlocks(history.items);
+        }
       }
       if (update.state.live?.sessionId == session.id) {
         _liveDelivery++;
@@ -1128,6 +1155,7 @@ class ConversationController extends ChangeNotifier {
   void suspend() {
     if (_disposed) return;
     _suspended = true;
+    _historyProofScope = null;
     _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;

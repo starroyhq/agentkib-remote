@@ -18,6 +18,7 @@ class StreamTransport extends http.BaseClient {
   int nextStreamStatus = 200;
   JsonMap accessValue = fixture('access');
   Completer<JsonMap>? liveReply;
+  void Function(StreamController<List<int>>)? onStreamOpened;
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request);
@@ -28,6 +29,7 @@ class StreamTransport extends http.BaseClient {
         onCancel: () => cancelledStreams.add(index),
       );
       streams.add(controller);
+      onStreamOpened?.call(controller);
       final headers = nextStreamHeaders;
       final status = nextStreamStatus;
       nextStreamHeaders = null;
@@ -149,6 +151,87 @@ void main() {
     addTearDown(client.close);
     expect(client.streamIdleTimeout, const Duration(seconds: 45));
   });
+
+  test(
+    'only accepted proof in the current history window fences a delta',
+    () async {
+      final opened = Completer<StreamController<List<int>>>();
+      final transport = StreamTransport()
+        ..onStreamOpened = (stream) {
+          if (!opened.isCompleted) opened.complete(stream);
+        };
+      final client = AgentKibClient(
+        connection: HostConnection.https(
+          Uri.parse('https://host.example.invalid'),
+        ),
+        httpClient: transport,
+      );
+      addTearDown(client.close);
+      await client.connect();
+      final baseline = Completer<ConversationState>();
+      final accepted = Completer<ConversationState>();
+      final rejected = Completer<ConversationState>();
+      final subscription = client.watchSession('s1').listen((update) {
+        switch (update.event.sessionEvent?.seq) {
+          case 0:
+            baseline.complete(update.state);
+          case 1:
+            accepted.complete(update.state);
+          case 2:
+            rejected.complete(update.state);
+        }
+      });
+      addTearDown(subscription.cancel);
+      final stream = await opened.future;
+      stream.add(
+        frame(
+          'session-event',
+          snapshot(0, payload: {'historyCacheEpoch': 'current'}).json,
+        ),
+      );
+      final scope = await baseline.future;
+      const proof = {
+        'scope': 'synthetic_snapshot_001',
+        'message': 'synthetic_response_001',
+        'index': 0,
+        'kind': 'text',
+      };
+      ConversationItem authority(JsonMap identity) => ConversationItem.fromJson(
+        {'id': 'native', 'kind': 'agent-message', 'block_identity': identity},
+      );
+      void latePreview(int seq, JsonMap identity) {
+        stream.add(
+          frame(
+            'session-event',
+            envelope('text-delta', seq, {
+              'text': 'late preview fragment',
+              'offset': 8,
+              'itemId': 'temporary-wire-id',
+              'ephemeral': true,
+              'block_identity': identity,
+            }).json,
+          ),
+        );
+      }
+
+      client.rememberSessionHistoryBlocks(scope, [authority(proof)]);
+      latePreview(1, proof);
+      final next = await accepted.future;
+      expect(next.seq, 1);
+      expect(next.resyncRequired, isNull);
+      expect(next.items, isEmpty);
+
+      final otherBlock = {...proof, 'index': 1};
+      client.rememberSessionHistoryBlocks(
+        scope.copyWith(historyCacheEpoch: 'expired'),
+        [authority(otherBlock)],
+      );
+      latePreview(2, otherBlock);
+      final stale = await rejected.future;
+      expect(stale.seq, 1);
+      expect(stale.resyncRequired, 'text-offset-gap');
+    },
+  );
 
   test(
     'silent body aborts and reconnects from applied cursor, awaiting matching ready',

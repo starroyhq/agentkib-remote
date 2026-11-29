@@ -1,4 +1,5 @@
 import 'conversation.dart';
+import 'conversation_block_merge.dart';
 import 'conversation_tools.dart';
 import 'models.dart';
 
@@ -26,6 +27,10 @@ List<ConversationItem> _removePersistedOverlays(
   final persisted = {
     for (final v in incoming.where((v) => !v.ephemeral)) v.id: v,
   };
+  final proved = {
+    for (final item in incoming)
+      if (!item.ephemeral && item.blockIdentity != null) item.blockIdentity!,
+  };
   final persistedIds = preserve
       ? incoming
             .where(
@@ -39,6 +44,13 @@ List<ConversationItem> _removePersistedOverlays(
       : <String>{};
   return previous.where((item) {
     if (!item.ephemeral) return true;
+    if (item.activityOnly) return false;
+    final identity = item.blockIdentity;
+    if (identity != null) {
+      // An incomplete page can contain another block in this turn. A preview
+      // with its own proof is replaced only by the corresponding native block.
+      return !proved.contains(identity);
+    }
     final native = persisted[item.id];
     if (native != null &&
         item.content.length > native.content.length &&
@@ -67,23 +79,38 @@ List<ConversationItem> mergeOrderedHistory(
   List<String> beforeItemIds = const [],
   List<String> afterItemIds = const [],
 }) {
-  final page = {for (final item in incoming) item.id: item}.values.toList();
-  final ids = page.map((v) => v.id).toSet();
-  final loaded = {for (final item in previous) item.id: item}.values.toList();
+  final loaded = mergeBlockItems(const [], previous);
+  final authority = {
+    for (final item in loaded)
+      if (!item.ephemeral && item.blockIdentity != null)
+        item.blockIdentity!: item,
+  };
+  final page = mergeBlockItems(const [], incoming).map((item) {
+    final old = authority[item.blockIdentity];
+    return old == null ? item : preferConversationAuthority(old, item);
+  }).toList();
+  final identityByWireId = {
+    for (final item in [...loaded, ...page])
+      if (item.blockIdentity != null) item.id: item.blockIdentity!,
+  };
+  Object keyOf(ConversationItem item) =>
+      item.blockIdentity ?? identityByWireId[item.id] ?? item.id;
+  final ids = page.map(keyOf).toSet();
   final retainedIds = _removePersistedOverlays(
     loaded,
     page,
     preserveOutsideCoverage,
-  ).map((v) => v.id).toSet();
+  ).map(keyOf).toSet();
   final retained = loaded
-      .where((v) => retainedIds.contains(v.id) || ids.contains(v.id))
+      .where((v) => retainedIds.contains(keyOf(v)) || ids.contains(keyOf(v)))
       .toList();
   final prefix = <ConversationItem>[],
-      gaps = <String, List<ConversationItem>>{};
-  String? anchor;
+      gaps = <Object, List<ConversationItem>>{};
+  Object? anchor;
   for (final item in retained) {
-    if (ids.contains(item.id)) {
-      anchor = item.id;
+    final key = keyOf(item);
+    if (ids.contains(key)) {
+      anchor = key;
       gaps[anchor] = [];
     } else if (anchor == null) {
       prefix.add(item);
@@ -94,7 +121,7 @@ List<ConversationItem> mergeOrderedHistory(
   if (anchor == null) {
     final boundary = retained.indexWhere((v) => beforeItemIds.contains(v.id));
     if (boundary >= 0) {
-      return List.unmodifiable([
+      return orderConversationBlocks([
         ...retained.take(boundary),
         ...page,
         ...retained.skip(boundary),
@@ -102,20 +129,20 @@ List<ConversationItem> mergeOrderedHistory(
     }
     final after = retained.lastIndexWhere((v) => afterItemIds.contains(v.id));
     if (after >= 0) {
-      return List.unmodifiable([
+      return orderConversationBlocks([
         ...retained.take(after + 1),
         ...page,
         ...retained.skip(after + 1),
       ]);
     }
-    return List.unmodifiable(
+    return orderConversationBlocks(
       older ? [...page, ...retained] : [...retained, ...page],
     );
   }
   final suffix = gaps.remove(anchor)!;
-  return List.unmodifiable([
+  return orderConversationBlocks([
     ...prefix,
-    for (final item in page) ...[item, ...?gaps[item.id]],
+    for (final item in page) ...[item, ...?gaps[keyOf(item)]],
     ...suffix,
   ]);
 }
@@ -190,6 +217,15 @@ List<ConversationItem> mergeNativeCoverage(
       )
       .toList();
   final loaded = {for (final item in history) item.id: item};
+  final visibleIds = visible.map((item) => item.id).toSet();
+  final proved = {
+    for (final item in history)
+      if (!item.ephemeral &&
+          item.blockIdentity != null &&
+          !coverage.removedItemIds.contains(item.id) &&
+          !coverage.removedTurnIds.contains(item.turnId))
+        item.blockIdentity!: item,
+  };
   final native =
       _removePersistedOverlays(
             coverage.items,
@@ -207,6 +243,14 @@ List<ConversationItem> mergeNativeCoverage(
               return false;
             }
             final existing = loaded[v.id];
+            final authority = proved[v.blockIdentity];
+            if (v.ephemeral &&
+                authority != null &&
+                visibleIds.contains(authority.id)) {
+              // Keep the native block in its existing position when a stale
+              // stream item names an already displayed block.
+              return false;
+            }
             // Leaving the history row in place also keeps its native ordering.
             if (v.ephemeral &&
                 v.kind == 'tool-summary' &&
@@ -218,9 +262,12 @@ List<ConversationItem> mergeNativeCoverage(
             return true;
           })
           .map((item) {
+            final proof = proved[item.blockIdentity];
+            if (proof != null) return preferConversationAuthority(proof, item);
             final old = loaded[item.id];
             if (item.truncated &&
                 old != null &&
+                (item.blockIdentity == null || old.blockIdentity == null) &&
                 old.content.length > item.content.length &&
                 old.content.startsWith(item.content)) {
               return ConversationItem.fromJson({
@@ -261,10 +308,36 @@ List<ConversationItem> mergeHistoryWithSnapshot(
 Set<String> _ids(Object? value) =>
     value == null ? {} : (value as List).cast<String>().toSet();
 
+Set<String> _unprovedPreviewIds(String type, JsonMap payload) {
+  if (type == 'text-delta') {
+    final id = payload['itemId'];
+    if (id is String &&
+        payload.containsKey('block_identity') &&
+        conversationBlockIdentity(payload['block_identity'])?.kind != 'text') {
+      return {id};
+    }
+  }
+  if (type == 'item-upsert' || type == 'snapshot') {
+    final rows = type == 'snapshot'
+        ? (payload['items'] as List?) ?? const []
+        : [payload];
+    return {
+      for (final raw in rows)
+        if (ConversationItem.fromJson(jsonObject(raw)) case final row
+            when row.activityOnly)
+          row.id,
+    };
+  }
+  return const {};
+}
+
 /// UI-facing merge state. Capture [generation] before a page request and pass it
 /// to [mergePage]; a cache epoch reset then rejects stale in-flight results.
 /// [applyStream] returns true when an authoritative history reread is required.
 class ConversationHistory {
+  ConversationHistory({this.onPageApplied});
+
+  final void Function(ConversationEventPage page)? onPageApplied;
   List<ConversationItem> _items = const [], _sourceItems = const [];
   NativeHistoryCoverage _coverage = NativeHistoryCoverage();
   String? _historyCacheEpoch;
@@ -333,10 +406,16 @@ class ConversationHistory {
         ? p['preserveItemsOutsideCoverage'] == true
         : _coverage.preserveOutsideCoverage;
     final replace = snapshot && p['replaceItems'] == true;
+    final withdrawn = _unprovedPreviewIds(event.type, p);
     // Match wire IDs here so a persisted HTTP tool remains available for
     // reconciliation when a full snapshot replaces stream previews.
     final replacedIds = _sourceItems.map(sessionStreamItemWireId).toSet();
     _sourceItems = update.state.items;
+    final incomingPreviews = {
+      if (replace)
+        for (final item in _sourceItems)
+          if (item.ephemeral && item.blockIdentity != null) item.blockIdentity!,
+    };
     _coverage = NativeHistoryCoverage(
       items: _sourceItems,
       authoritativeTurnIds: snapshot
@@ -351,6 +430,8 @@ class ConversationHistory {
       _items
           .where(
             (v) =>
+                (!v.ephemeral ||
+                    !withdrawn.contains(sessionStreamItemWireId(v))) &&
                 !_retiresEphemeralItem(
                   v,
                   removedEphemeralItems,
@@ -358,7 +439,9 @@ class ConversationHistory {
                 ) &&
                 (!replace ||
                     preserve ||
-                    !v.ephemeral && !replacedIds.contains(v.id)),
+                    !v.ephemeral &&
+                        (!replacedIds.contains(v.id) ||
+                            incomingPreviews.contains(v.blockIdentity))),
           )
           .toList(),
       _coverage,
@@ -391,6 +474,7 @@ class ConversationHistory {
     warnings = older
         ? List.unmodifiable({...warnings, ...page.warnings})
         : List.unmodifiable(page.warnings);
+    onPageApplied?.call(page);
     return true;
   }
 

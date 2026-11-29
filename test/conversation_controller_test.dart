@@ -898,6 +898,34 @@ void main() {
     },
   );
   test(
+    'block projection leaves managed activity out of the transcript',
+    () async {
+      await ready();
+      controller.live = LiveState.fromJson({
+        ...idleLive().json,
+        'status': 'running',
+        'executionMode': 'claude-managed',
+        'turnId': 'turn',
+        'blockIdentityProjection': true,
+      });
+      controller.streamText = 'preview without transcript evidence';
+      expect(controller.visibleStreamText, isEmpty);
+      expect(controller.live?.status, 'running');
+
+      controller.live = LiveState.fromJson({
+        ...idleLive().json,
+        'status': 'running',
+        'executionMode': 'claude-follower',
+        'turnId': 'turn',
+        'blockIdentityProjection': true,
+      });
+      expect(
+        controller.visibleStreamText,
+        'preview without transcript evidence',
+      );
+    },
+  );
+  test(
     'concurrent history invalidations discard old page and fetch latest',
     () async {
       await ready();

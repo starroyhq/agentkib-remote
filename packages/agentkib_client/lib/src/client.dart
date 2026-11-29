@@ -4141,6 +4141,25 @@ class AgentKibClient {
         .map((frame) => frame.update);
   }
 
+  /// Join an accepted HTTP window to the active stream's settled identities.
+  /// The caller supplies the stream state under which it accepted the page.
+  void rememberSessionHistoryBlocks(
+    ConversationState source,
+    List<ConversationItem> rows,
+  ) {
+    if (_closed || _access?.approved != true || source.epoch == null) return;
+    for (final watcher in _watchers) {
+      final current = watcher.state;
+      if (watcher.sessionId == source.sessionId &&
+          current.runtimeBootId == source.runtimeBootId &&
+          current.epoch == source.epoch &&
+          current.historyCacheEpoch == source.historyCacheEpoch &&
+          current.resyncRequired == null) {
+        watcher.state = current.rememberNativeBlocks(rows);
+      }
+    }
+  }
+
   Future<void> _runWatcher(_SessionWatcher watcher) async {
     var consecutiveResync = 0;
     var shortFailures = 0;

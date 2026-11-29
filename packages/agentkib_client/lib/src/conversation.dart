@@ -1,5 +1,6 @@
 import 'dart:convert' show jsonEncode;
 import 'dart:math';
+import 'conversation_block_merge.dart';
 import 'conversation_tools.dart';
 import 'direct_transport.dart';
 import 'generated/remote_protocol.g.dart';
@@ -154,6 +155,8 @@ class ConversationState {
     this.live,
     List<ConversationItem> items = const [],
     this.streamText = '',
+    this.historyCacheEpoch,
+    this.settledBlocks = const {},
     this.resyncRequired,
     List<String> invalidatedDomains = const [],
     List<String> retiredEpochs = const [],
@@ -168,8 +171,20 @@ class ConversationState {
   final LiveState? live;
   final List<ConversationItem> items;
   final String streamText;
+  final String? historyCacheEpoch;
+  final Set<ConversationBlockIdentity> settledBlocks;
   final List<String> invalidatedDomains, retiredEpochs;
   final bool ready;
+
+  /// Record proved native rows from a history page that the caller accepted
+  /// in this stream's current history generation.
+  ConversationState rememberNativeBlocks(List<ConversationItem> rows) {
+    final next = rememberSettledBlocks(settledBlocks, rows);
+    return identical(next, settledBlocks)
+        ? this
+        : copyWith(settledBlocks: next);
+  }
+
   ConversationState copyWith({
     String? subscriptionId,
     String? runtimeBootId,
@@ -179,6 +194,8 @@ class ConversationState {
     LiveState? live,
     List<ConversationItem>? items,
     String? streamText,
+    String? historyCacheEpoch,
+    Set<ConversationBlockIdentity>? settledBlocks,
     String? resyncRequired,
     List<String>? invalidatedDomains,
     List<String>? retiredEpochs,
@@ -193,6 +210,8 @@ class ConversationState {
     live: live ?? this.live,
     items: items ?? this.items,
     streamText: streamText ?? this.streamText,
+    historyCacheEpoch: historyCacheEpoch ?? this.historyCacheEpoch,
+    settledBlocks: settledBlocks ?? this.settledBlocks,
     resyncRequired: resyncRequired ?? this.resyncRequired,
     invalidatedDomains: invalidatedDomains ?? this.invalidatedDomains,
     retiredEpochs: retiredEpochs ?? this.retiredEpochs,
@@ -203,20 +222,7 @@ class ConversationState {
 List<ConversationItem> mergeConversationItems(
   List<ConversationItem> previous,
   List<ConversationItem> incoming,
-) {
-  final items = [...previous];
-  final positions = {for (var i = 0; i < items.length; i++) items[i].id: i};
-  for (final item in incoming) {
-    final index = positions[item.id];
-    if (index == null) {
-      positions[item.id] = items.length;
-      items.add(item);
-    } else {
-      items[index] = item;
-    }
-  }
-  return List.unmodifiable(items);
-}
+) => mergeBlockItems(previous, incoming);
 
 final _streamWireIds = Expando<String>('sessionStreamItemWireId');
 
@@ -224,6 +230,13 @@ final _streamWireIds = Expando<String>('sessionStreamItemWireId');
 /// [claudeFollowerToolPrefix] while [ConversationItem.id] holds the native ID.
 String sessionStreamItemWireId(ConversationItem item) =>
     _streamWireIds[item] ?? item.id;
+
+List<ConversationItem> _withdrawPreview(
+  List<ConversationItem> items,
+  String id,
+) => items
+    .where((item) => !item.ephemeral || sessionStreamItemWireId(item) != id)
+    .toList();
 
 List<ConversationItem> _mergeStreamItems(
   List<ConversationItem> previous,
@@ -314,6 +327,35 @@ ConversationState reduceSessionEvent(
       if (!sameEpoch && state.epoch != null)
         jsonEncode([state.runtimeBootId, state.epoch]),
     ];
+    final cacheEpoch =
+        payload['historyCacheEpoch'] as String? ??
+        (sameEpoch ? state.historyCacheEpoch : null);
+    final sameHistory = sameEpoch && cacheEpoch == state.historyCacheEpoch;
+    final settled = sameHistory
+        ? state.settledBlocks
+        : const <ConversationBlockIdentity>{};
+    final removedIds = (payload['removedItemIds'] as List?) ?? const [];
+    final removedTurns = (payload['removedTurnIds'] as List?) ?? const [];
+    final authority = {
+      if (sameHistory)
+        for (final item in state.items)
+          if (!item.ephemeral &&
+              item.blockIdentity != null &&
+              !removedIds.contains(item.id) &&
+              !removedTurns.contains(item.turnId))
+            item.blockIdentity!: item,
+    };
+    final incoming = ((payload['items'] as List?) ?? const [])
+        .map((v) => ConversationItem.fromJson(jsonObject(v)))
+        .map((item) {
+          final identity = item.blockIdentity;
+          final old = authority[identity];
+          if (old != null) return preferConversationAuthority(old, item);
+          if (item.ephemeral && settled.contains(identity)) return null;
+          return item;
+        })
+        .nonNulls
+        .toList();
     return ConversationState(
       sessionId: state.sessionId,
       subscriptionId: event.subscriptionId,
@@ -322,13 +364,10 @@ ConversationState reduceSessionEvent(
       seq: event.seq,
       cursor: event.cursor,
       live: live,
-      items: _mergeStreamItems(
-        const [],
-        ((payload['items'] as List?) ?? const [])
-            .map((v) => ConversationItem.fromJson(jsonObject(v)))
-            .toList(),
-      ),
+      items: _mergeStreamItems(const [], incoming),
       streamText: live.streamText,
+      historyCacheEpoch: cacheEpoch,
+      settledBlocks: rememberSettledBlocks(settled, incoming),
       retiredEpochs: retired.length > 16
           ? retired.sublist(retired.length - 16)
           : retired,
@@ -360,10 +399,16 @@ ConversationState reduceSessionEvent(
             : state.streamText,
       );
     case 'item-upsert':
+      final item = ConversationItem.fromJson(payload);
+      if (item.activityOnly) {
+        return next.copyWith(items: _withdrawPreview(state.items, item.id));
+      }
+      if (item.ephemeral && state.settledBlocks.contains(item.blockIdentity)) {
+        return next;
+      }
       return next.copyWith(
-        items: _mergeStreamItems(state.items, [
-          ConversationItem.fromJson(payload),
-        ]),
+        items: _mergeStreamItems(state.items, [item]),
+        settledBlocks: rememberSettledBlocks(state.settledBlocks, [item]),
       );
     case 'invalidate':
       final domains = payload['domains'];
@@ -379,14 +424,36 @@ ConversationState reduceSessionEvent(
     case 'text-delta':
       final text = payload['text'], offset = payload['offset'];
       final itemId = payload['itemId'] as String?;
+      final identity = conversationBlockIdentity(payload['block_identity']);
+      if (identity != null && state.settledBlocks.contains(identity)) {
+        return next;
+      }
+      if (payload.containsKey('block_identity') &&
+          (itemId == null || identity == null || identity.kind != 'text')) {
+        // The live state also carries the active turn's streaming feedback.
+        // Consume this preview's cursor without adding it to history.
+        return itemId == null
+            ? next
+            : next.copyWith(items: _withdrawPreview(state.items, itemId));
+      }
       ConversationItem? existing;
       if (itemId != null) {
         for (final item in state.items) {
-          if (item.id == itemId) {
+          if (identity != null && item.blockIdentity == identity) {
             existing = item;
             break;
           }
+          if (item.id == itemId &&
+              (identity == null || item.blockIdentity == null)) {
+            existing = item;
+            if (identity == null) break;
+          }
         }
+      }
+      if (identity != null && existing != null && !existing.ephemeral) {
+        // The payload's offset belongs to a preview. Once its native block has
+        // arrived, even a new delivery sequence cannot resume that preview.
+        return next;
       }
       final previous = itemId != null
           ? (existing?.content ?? '')
@@ -411,7 +478,11 @@ ConversationState reduceSessionEvent(
         'truncated': false,
         ...?existing?.json,
         if (payload['turnId'] != null) 'turn_id': payload['turnId'],
-        if (payload.containsKey('ephemeral')) 'ephemeral': payload['ephemeral'],
+        if (identity != null)
+          'ephemeral': true
+        else if (payload.containsKey('ephemeral'))
+          'ephemeral': payload['ephemeral'],
+        if (identity != null) 'block_identity': payload['block_identity'],
         'content': content,
       });
       return next.copyWith(items: mergeConversationItems(state.items, [item]));

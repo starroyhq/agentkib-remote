@@ -877,6 +877,34 @@ class ConversationCatalog extends WireModel {
   );
 }
 
+typedef ConversationBlockIdentity = ({
+  String scope,
+  String message,
+  int index,
+  String kind,
+});
+
+final _conversationBlockToken = RegExp(r'^[A-Za-z0-9_-]{22}$');
+
+ConversationBlockIdentity? conversationBlockIdentity(Object? value) {
+  if (value is! Map) return null;
+  final scope = value['scope'];
+  final message = value['message'];
+  final index = value['index'];
+  final kind = value['kind'];
+  if (scope is! String ||
+      !_conversationBlockToken.hasMatch(scope) ||
+      message is! String ||
+      !_conversationBlockToken.hasMatch(message) ||
+      index is! int ||
+      index < 0 ||
+      index > 9007199254740991 ||
+      (kind != 'text' && kind != 'tool-use')) {
+    return null;
+  }
+  return (scope: scope, message: message, index: index, kind: kind as String);
+}
+
 class ConversationItem extends WireModel {
   ConversationItem.fromJson(super.value);
   String get id => string('id');
@@ -890,6 +918,19 @@ class ConversationItem extends WireModel {
   int get attachmentCount => integer('attachment_count');
   bool get truncated => flag('truncated');
   bool get ephemeral => flag('ephemeral');
+  late final ConversationBlockIdentity? blockIdentity =
+      switch (conversationBlockIdentity(json['block_identity'])) {
+        final identity?
+            when identity.kind == 'text' && kind == 'agent-message' ||
+                identity.kind == 'tool-use' && kind == 'tool-summary' =>
+          identity,
+        _ => null,
+      };
+
+  /// An old host omits the field. A host that reports a missing proof
+  /// explicitly keeps this item out of history.
+  bool get activityOnly =>
+      ephemeral && json.containsKey('block_identity') && blockIdentity == null;
   DateTime? get timestamp => dateValue(json['timestamp']);
 
   /// 结构化工具详情（`tool-summary` 项携带）。旧 host 不带该字段时返回 null，
@@ -1301,6 +1342,7 @@ class LiveState extends WireModel {
   String? get transcriptTurnId => optionalString('transcriptTurnId');
   String? get completedTurnId => optionalString('completedTurnId');
   String? get executionMode => optionalString('executionMode');
+  bool get blockIdentityProjection => flag('blockIdentityProjection');
   bool get sendEnabled => flag('sendEnabled');
   bool get stopEnabled => flag('stopEnabled');
   bool get cancelling => flag('cancelling');
