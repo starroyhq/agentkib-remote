@@ -607,8 +607,6 @@
   "collapseDiffContext": "收起未改动行",
   "diffContextFromHost": "只读补充上下文",
   "diffContextOmitted": "省略了 {n} 行未改动内容",
-  "worktreeHint": "尚未暂存的改动",
-  "stagedHint": "已 git add、待提交的改动",
   "chooseCommit": "指定提交…",
   "commitHint": "输入完整提交 SHA，查看这次提交的改动",
   "commitLabel": "提交 {sha}",

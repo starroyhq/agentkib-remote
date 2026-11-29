@@ -196,6 +196,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           enabled: enabled(archiveAction),
         ),
     ];
+    final deleteEnabled = enabled('delete');
     final destructive = <LiquidGlassMenuItem<String>>[
       if (features['delete'] != null)
         LiquidGlassMenuItem(
@@ -203,8 +204,10 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           label: s.deleteSession,
           icon: Icons.delete_outline,
           sfSymbol: 'trash',
-          destructive: true,
-          enabled: enabled('delete'),
+          // Keep disabled delete neutral grey in both planar fallback and
+          // UIKit; only actionable delete uses destructive red (U16).
+          destructive: deleteEnabled,
+          enabled: deleteEnabled,
         ),
     ];
     final choice = await showLiquidGlassMenu<String>(

@@ -607,8 +607,6 @@
   "collapseDiffContext": "変更されていない行を折りたたむ",
   "diffContextFromHost": "読み取り専用の補足コンテキスト",
   "diffContextOmitted": "変更されていない {n} 行を省略",
-  "worktreeHint": "まだステージされていない変更",
-  "stagedHint": "git add 済みでコミット待ちの変更",
   "chooseCommit": "コミットを指定…",
   "commitHint": "完全なコミット SHA を入力して、その変更を表示します",
   "commitLabel": "コミット {sha}",

@@ -9,6 +9,8 @@ import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:agentkib_remote/ui/menu_icons.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -598,6 +600,25 @@ void main() {
             .onTap,
         isNull,
       );
+      final disabledRiskyItem = find.byKey(
+        const ValueKey('create-permission:full-access-on-request'),
+      );
+      expect(disabledRiskyItem, findsOneWidget);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(
+                of: disabledRiskyItem,
+                matching: find.byType(InkWell),
+              ),
+            )
+            .onTap,
+        isNull,
+      );
+      expect(
+        find.descendant(of: disabledRiskyItem, matching: find.byType(Image)),
+        findsNothing,
+      );
       final askItem = find.byKey(
         const ValueKey('create-permission:workspace-write-on-request'),
       );
@@ -638,6 +659,52 @@ void main() {
         'agentPreset': null,
         'policyId': 'workspace-write-on-request',
       });
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'new-session permission menu marks enabled risky choices with amber warning icon',
+    (tester) async {
+      await _openNewSession(
+        tester,
+        fullAccess: true,
+        setup: (client, _) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'permissionPicker': true,
+              },
+            },
+            'policies': [
+              {'id': 'workspace-write-on-request', 'name': 'Ask'},
+              {'id': 'full-access-on-request', 'name': 'Full access'},
+            ],
+          };
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-permission')));
+      await tester.pumpAndSettle();
+      final askRow = find.byKey(
+        const ValueKey('create-permission:workspace-write-on-request'),
+      );
+      final riskyRow = find.byKey(
+        const ValueKey('create-permission:full-access-on-request'),
+      );
+      expect(
+        find.descendant(of: askRow, matching: find.byType(Image)),
+        findsNothing,
+      );
+      final riskyImage = tester.widget<Image>(
+        find.descendant(of: riskyRow, matching: find.byType(Image)),
+      );
+      expect(riskyImage.image, isA<MemoryImage>());
+      expect(
+        (riskyImage.image as MemoryImage).bytes,
+        riskyMenuIconPng(AppColors.light.waiting.main),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

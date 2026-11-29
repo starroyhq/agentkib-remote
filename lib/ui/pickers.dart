@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'app_theme.dart';
+import 'menu_icons.dart';
 import 'tokens.dart';
 
 /// A form field that picks one of several values from a glass menu.
@@ -151,12 +152,20 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
             : 300,
         items: [
           for (final entry in choices.entries)
-            LiquidGlassMenuItem<T>(
-              value: entry.key,
-              label: entry.value,
-              enabled: !disabledChoices.contains(entry.key),
-              selected: entry.key == value,
-            ),
+            () {
+              final enabled = !disabledChoices.contains(entry.key);
+              final showRisky = enabled && riskyChoices.contains(entry.key);
+              return LiquidGlassMenuItem<T>(
+                value: entry.key,
+                label: entry.value,
+                icon: showRisky ? Icons.warning_amber_rounded : null,
+                iconPng: showRisky
+                    ? riskyMenuIconPng(colors.waiting.main)
+                    : null,
+                enabled: enabled,
+                selected: entry.key == value,
+              );
+            }(),
         ],
         builder: (context, open) => Semantics(
           button: true,

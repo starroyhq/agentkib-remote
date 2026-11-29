@@ -21,6 +21,7 @@ import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/menu_icons.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'chat_composer.dart';
@@ -515,6 +516,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     required String? current,
   }) async {
     final s = context.strings;
+    final colors = AppColors.of(context);
     final chosen = await showLiquidGlassMenu<String>(
       context: context,
       anchorContext: anchor,
@@ -527,12 +529,18 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
           selected: current == null || current.isEmpty,
         ),
         for (final entry in entries)
-          LiquidGlassMenuItem<String>(
-            value: 'create-permission:${entry.option.id}',
-            label: entry.name,
-            enabled: entry.enabled,
-            selected: current == entry.option.id,
-          ),
+          () {
+            final showRisky =
+                entry.enabled && _isRiskyPermission(_agent, entry.option.id);
+            return LiquidGlassMenuItem<String>(
+              value: 'create-permission:${entry.option.id}',
+              label: entry.name,
+              icon: showRisky ? Icons.warning_amber_rounded : null,
+              iconPng: showRisky ? riskyMenuIconPng(colors.waiting.main) : null,
+              enabled: entry.enabled,
+              selected: current == entry.option.id,
+            );
+          }(),
       ],
     );
     if (!mounted || chosen == null) return;

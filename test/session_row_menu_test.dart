@@ -291,7 +291,9 @@ void main() {
     },
   );
 
-  testWidgets('a blocked delete stays visible and disabled', (tester) async {
+  testWidgets('a blocked delete stays visible and disabled in neutral grey', (
+    tester,
+  ) async {
     await _mount(
       tester,
       session: _session(),
@@ -310,7 +312,49 @@ void main() {
           .onTap,
       isNull,
     );
+    final theme = Theme.of(tester.element(delete));
+    final deleteTextStyle = tester.widget<DefaultTextStyle>(
+      find.descendant(of: delete, matching: find.byType(DefaultTextStyle)).first,
+    );
+    expect(deleteTextStyle.style.color, isNot(theme.colorScheme.error));
+    expect(deleteTextStyle.style.color, theme.colorScheme.onSurface);
+    expect(
+      tester
+          .widget<Opacity>(
+            find.descendant(of: delete, matching: find.byType(Opacity)),
+          )
+          .opacity,
+      lessThan(1),
+    );
     expect(find.text(en.deleteOwnerBusy), findsNothing);
+  });
+
+  testWidgets('an actionable delete stays destructive red in the menu', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      session: _session(),
+      features: {
+        'rename': {'available': true},
+        'delete': {'available': true},
+      },
+    );
+    await _openMenu(tester);
+    final delete = find.byKey(const ValueKey('session-menu-delete'));
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(of: delete, matching: find.byType(InkWell)),
+          )
+          .onTap,
+      isNotNull,
+    );
+    final theme = Theme.of(tester.element(delete));
+    final deleteTextStyle = tester.widget<DefaultTextStyle>(
+      find.descendant(of: delete, matching: find.byType(DefaultTextStyle)).first,
+    );
+    expect(deleteTextStyle.style.color, theme.colorScheme.error);
   });
 
   testWidgets('a Claude session without archive shows no archive item', (

@@ -268,7 +268,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         LiquidGlassMenuItem(
           value: 'source-worktree',
           label: s.worktree,
-          subtitle: s.worktreeHint,
           icon: Icons.folder_open_outlined,
           sfSymbol: 'folder',
           selected: source == _Source.worktree,
@@ -276,7 +275,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         LiquidGlassMenuItem(
           value: 'source-staged',
           label: s.staged,
-          subtitle: s.stagedHint,
           icon: Icons.layers_outlined,
           sfSymbol: 'square.stack',
           selected: source == _Source.staged,
@@ -284,7 +282,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         LiquidGlassMenuItem(
           value: 'source-commit',
           label: s.chooseCommit,
-          subtitle: s.commitHint,
           icon: Icons.commit,
           sfSymbol: 'point.3.connected.trianglepath.dotted',
           selected: source == _Source.commit,
