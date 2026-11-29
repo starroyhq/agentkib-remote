@@ -449,7 +449,7 @@ ConversationState reduceSessionEvent(
       final identity = conversationBlockIdentity(payload['block_identity']);
       if (identity != null &&
           (state.settledBlocks.contains(identity) ||
-              isForeignConversationPreview(
+              isForeignConversationBlock(
                 state.provedHistoryScopes,
                 payload['turnId'],
                 identity,

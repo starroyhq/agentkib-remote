@@ -36,13 +36,13 @@ Map<String, String> rememberProvedHistoryScopes(
 
 bool inProvedConversationScope(
   ConversationItem item,
-  Map<String, String> scopes,
-) =>
-    scopes.isEmpty ||
-    !item.ephemeral ||
-    !isForeignConversationPreview(scopes, item.turnId, item.blockIdentity);
+  Map<String, String> scopes, {
+  bool retainNativeHistory = false,
+}) =>
+    retainNativeHistory && !item.ephemeral ||
+    !isForeignConversationBlock(scopes, item.turnId, item.blockIdentity);
 
-bool isForeignConversationPreview(
+bool isForeignConversationBlock(
   Map<String, String> scopes,
   Object? turn,
   ConversationBlockIdentity? identity,

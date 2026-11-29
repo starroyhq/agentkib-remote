@@ -46,13 +46,13 @@ List<ConversationItem> _removePersistedOverlays(
     if (!item.ephemeral) return true;
     if (item.activityOnly) return false;
     final identity = item.blockIdentity;
-    if (identity != null) {
-      // An incomplete page can contain another block in this turn. A preview
-      // with its own proof is replaced only by the corresponding native block.
-      return !proved.contains(identity);
-    }
+    if (identity != null && proved.contains(identity)) return false;
+    // A complete native turn can retire the preview even when the host omits
+    // its optional identity. A bounded tail alone still cannot do so.
     final native = persisted[item.id];
-    if (native != null &&
+    final legacyMatch =
+        native != null && (identity == null || native.blockIdentity == null);
+    if (legacyMatch &&
         item.content.length > native.content.length &&
         item.content.startsWith(native.content)) {
       // An HTTP page can have been captured before newer text deltas arrived.
@@ -60,7 +60,7 @@ List<ConversationItem> _removePersistedOverlays(
       return true;
     }
     if (item.truncated &&
-        native != null &&
+        legacyMatch &&
         native.content.startsWith(item.content) &&
         (!native.truncated || native.content.length > item.content.length)) {
       return false;
@@ -85,10 +85,32 @@ List<ConversationItem> mergeOrderedHistory(
       if (!item.ephemeral && item.blockIdentity != null)
         item.blockIdentity!: item,
   };
-  final page = mergeBlockItems(const [], incoming).map((item) {
-    final old = authority[item.blockIdentity];
-    return old == null ? item : preferConversationAuthority(old, item);
-  }).toList();
+  final confirmedById = {
+    for (final item in loaded)
+      if (!item.ephemeral) item.id: item,
+  };
+  final page = mergeBlockItems(
+    const [],
+    incoming.map((item) {
+      final identity = item.blockIdentity;
+      final old = authority[identity];
+      if (old != null) return preferConversationAuthority(old, item);
+      final confirmed = confirmedById[item.id];
+      if (confirmed != null) {
+        final previousIdentity = confirmed.blockIdentity;
+        // A preview or an older continuation can share a transport ID with
+        // confirmed history. Neither supersedes an already established row.
+        if (item.ephemeral && (identity != null || previousIdentity != null) ||
+            older &&
+                identity != null &&
+                previousIdentity != null &&
+                identity.scope != previousIdentity.scope) {
+          return confirmed;
+        }
+      }
+      return item;
+    }).toList(),
+  );
   final identityByWireId = {
     for (final item in [...loaded, ...page])
       if (item.blockIdentity != null) item.id: item.blockIdentity!,
@@ -96,22 +118,28 @@ List<ConversationItem> mergeOrderedHistory(
   Object keyOf(ConversationItem item) =>
       item.blockIdentity ?? identityByWireId[item.id] ?? item.id;
   final ids = page.map(keyOf).toSet();
+  final pageWireKeys = {for (final item in page) item.id: keyOf(item)};
+  Object? anchorOf(ConversationItem item) {
+    final key = keyOf(item);
+    return ids.contains(key) ? key : pageWireKeys[item.id];
+  }
+
   final retainedIds = _removePersistedOverlays(
     loaded,
     page,
     preserveOutsideCoverage,
   ).map(keyOf).toSet();
   final retained = loaded
-      .where((v) => retainedIds.contains(keyOf(v)) || ids.contains(keyOf(v)))
+      .where((v) => retainedIds.contains(keyOf(v)) || anchorOf(v) != null)
       .toList();
   final prefix = <ConversationItem>[],
       gaps = <Object, List<ConversationItem>>{};
   Object? anchor;
   for (final item in retained) {
-    final key = keyOf(item);
-    if (ids.contains(key)) {
+    final key = anchorOf(item);
+    if (key != null) {
       anchor = key;
-      gaps[anchor] = [];
+      gaps.putIfAbsent(anchor, () => []);
     } else if (anchor == null) {
       prefix.add(item);
     } else {
@@ -155,13 +183,22 @@ class NativeHistoryCoverage {
     this.removedItemIds = const {},
     this.removedEphemeralItemIds = const {},
     this.preserveOutsideCoverage = false,
-  });
+    Map<String, String>? authoritativeTurnScopes,
+  }) : authoritativeTurnScopes =
+           authoritativeTurnScopes ??
+           (authoritativeTurnIds.isEmpty
+               ? const {}
+               : rememberProvedHistoryScopes(const {}, [
+                   for (final item in items)
+                     if (authoritativeTurnIds.contains(item.turnId)) item,
+                 ]));
   final List<ConversationItem> items;
   final Set<String> authoritativeTurnIds,
       removedTurnIds,
       removedItemIds,
       removedEphemeralItemIds;
   final bool preserveOutsideCoverage;
+  final Map<String, String> authoritativeTurnScopes;
 }
 
 Set<String> _retiredFollowerToolIds(
@@ -197,8 +234,13 @@ List<ConversationItem> mergeNativeCoverage(
   NativeHistoryCoverage coverage, {
   Map<String, String> provedHistoryScopes = const {},
 }) {
+  // Coverage belongs to the snapshot that declared it. A later upsert may
+  // verify its own block, but cannot extend that claim to a newer generation.
   final excluded = {
-    ...coverage.authoritativeTurnIds,
+    for (final turn in coverage.authoritativeTurnIds)
+      if (!provedHistoryScopes.containsKey(turn) ||
+          coverage.authoritativeTurnScopes[turn] == provedHistoryScopes[turn])
+        turn,
     ...coverage.removedTurnIds,
   };
   final retiredFollowerTools = _retiredFollowerToolIds(
@@ -210,7 +252,11 @@ List<ConversationItem> mergeNativeCoverage(
         (v) =>
             !coverage.removedItemIds.contains(v.id) &&
             !excluded.contains(v.turnId) &&
-            inProvedConversationScope(v, provedHistoryScopes) &&
+            inProvedConversationScope(
+              v,
+              provedHistoryScopes,
+              retainNativeHistory: true,
+            ) &&
             !_retiresEphemeralItem(
               v,
               coverage.removedEphemeralItemIds,
@@ -237,7 +283,11 @@ List<ConversationItem> mergeNativeCoverage(
           .where((v) {
             if (coverage.removedItemIds.contains(v.id) ||
                 coverage.removedTurnIds.contains(v.turnId) ||
-                !inProvedConversationScope(v, provedHistoryScopes) ||
+                isForeignConversationBlock(
+                  provedHistoryScopes,
+                  v.turnId,
+                  v.blockIdentity,
+                ) ||
                 _retiresEphemeralItem(
                   v,
                   coverage.removedEphemeralItemIds,
@@ -247,6 +297,17 @@ List<ConversationItem> mergeNativeCoverage(
             }
             final existing = loaded[v.id];
             final authority = proved[v.blockIdentity];
+            if (v.blockIdentity == null &&
+                existing != null &&
+                !existing.ephemeral &&
+                existing.blockIdentity != null &&
+                provedHistoryScopes[existing.turnId] ==
+                    existing.blockIdentity!.scope &&
+                visibleIds.contains(existing.id)) {
+              // A legacy overlay with no source evidence cannot replace a
+              // proved row in the newer history under the same wire ID.
+              return false;
+            }
             if (v.ephemeral &&
                 authority != null &&
                 visibleIds.contains(authority.id)) {
@@ -442,6 +503,9 @@ class ConversationHistory {
       authoritativeTurnIds: snapshot
           ? _ids(p['authoritativeTurnIds'])
           : _coverage.authoritativeTurnIds,
+      authoritativeTurnScopes: snapshot
+          ? null
+          : _coverage.authoritativeTurnScopes,
       removedTurnIds: removedTurns,
       removedItemIds: removedItems,
       removedEphemeralItemIds: removedEphemeralItems,
@@ -480,6 +544,7 @@ class ConversationHistory {
     int? latestRead,
   }) {
     if (generation != null && generation != _generation) return false;
+    final previousScopes = _provedHistoryScopes;
     if (!older) {
       final scopes = rememberProvedHistoryScopes(
         _provedHistoryScopes,
@@ -493,17 +558,51 @@ class ConversationHistory {
       }
     }
     final empty = _items.isEmpty;
+    final replacementAnchors = {
+      if (!identical(previousScopes, _provedHistoryScopes))
+        for (final item in page.events)
+          if (!item.ephemeral && item.blockIdentity != null) item.id,
+    };
+    final legacyTurns = {
+      if (!older)
+        for (final item in page.events)
+          if (!item.ephemeral &&
+              item.blockIdentity == null &&
+              item.turnId != null)
+            item.turnId,
+    };
+    // A legacy partial page cannot place a proved preview within its history.
+    // Without a shared anchor, show the native rows before the live overlay.
+    final pageBoundary = older
+        ? _cursorPage
+        : [
+            if (legacyTurns.isNotEmpty)
+              for (final item in _items)
+                if (item.ephemeral &&
+                    item.blockIdentity != null &&
+                    legacyTurns.contains(item.turnId))
+                  item.id,
+          ];
     _items = mergeNativeCoverage(
       mergeOrderedHistory(
         _items
             .where(
-              (item) => inProvedConversationScope(item, _provedHistoryScopes),
+              (item) => inProvedConversationScope(
+                item,
+                _provedHistoryScopes,
+                // A new HTTP proof withdraws old rows in this turn. Older
+                // native continuations and reused IDs keep their anchors.
+                retainNativeHistory:
+                    previousScopes[item.turnId] ==
+                        _provedHistoryScopes[item.turnId] ||
+                    replacementAnchors.contains(item.id),
+              ),
             )
             .toList(),
         page.events,
         older: older,
         preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
-        beforeItemIds: older ? _cursorPage : const [],
+        beforeItemIds: pageBoundary,
       ),
       _coverage,
       provedHistoryScopes: _provedHistoryScopes,
