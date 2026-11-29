@@ -328,52 +328,82 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
             actionWidgets.length >= 2 &&
             (constraints.maxWidth < 340 || scaledFont > 16);
         if (stackActions) {
-          return Padding(
-            padding: EdgeInsetsDirectional.fromSTEB(
-              isTop ? 14 : 12,
-              6,
-              isTop ? 10 : 8,
-              4,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                titleBlock,
-                const SizedBox(height: 2),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Wrap(
-                    spacing: 4,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: actionWidgets,
+          return DecoratedBox(
+            decoration: decoration,
+            child: Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                isTop ? 14 : 12,
+                6,
+                isTop ? 10 : 8,
+                4,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  titleBlock,
+                  const SizedBox(height: 2),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: actionWidgets,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         }
-        return ConstrainedBox(
-          constraints: BoxConstraints(minHeight: isTop ? 36 : 40),
-          child: Padding(
-            padding: EdgeInsetsDirectional.fromSTEB(
-              isTop ? 14 : 12,
-              0,
-              actionWidgets.isEmpty ? (isTop ? 14 : 12) : 6,
-              0,
+        // Keep the visual bar height at 36 pt (top) / 40 pt (bottom) while
+        // giving every button a genuine >= 44x44 pt hit-testable area inside
+        // the slot's own RenderBox bounds (D6 §2.3).
+        return Stack(
+          children: [
+            Positioned.fill(
+              top: isTop ? 0 : 2,
+              bottom: isTop ? 8 : 2,
+              child: DecoratedBox(decoration: decoration),
             ),
-            child: Row(
-              children: [
-                Expanded(child: titleBlock),
-                if (actionWidgets.isNotEmpty) const SizedBox(width: 6),
-                for (var i = 0; i < actionWidgets.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 4),
-                  actionWidgets[i],
-                ],
-              ],
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  isTop ? 14 : 12,
+                  0,
+                  actionWidgets.isEmpty ? (isTop ? 14 : 12) : 6,
+                  0,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: isTop
+                          ? Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 36,
+                                ),
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: titleBlock,
+                                ),
+                              ),
+                            )
+                          : titleBlock,
+                    ),
+                    if (actionWidgets.isNotEmpty) const SizedBox(width: 6),
+                    for (var i = 0; i < actionWidgets.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 4),
+                      actionWidgets[i],
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
         );
       },
     );
@@ -389,9 +419,8 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
       container: true,
       liveRegion: true,
       label: semantic,
-      child: DecoratedBox(
+      child: KeyedSubtree(
         key: data.slotKey,
-        decoration: decoration,
         child: Material(type: MaterialType.transparency, child: content),
       ),
     );
@@ -446,15 +475,21 @@ class _SlotActionButton extends StatelessWidget {
       ),
     );
 
-    // Maintain a generous >= 44x36..40 pt tap region around the 28 pt capsule
-    // while keeping disabled controls silently dimmed (U16).
+    // Maintain a >= 44x44 pt accessible tap region (D6 §2.3) around the
+    // compact 26/28 pt capsule while keeping disabled controls silently dimmed
+    // at 0.36 (light) / 0.32 (dark) (D6 §2.4 / U16).
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final disabledOpacity = dark ? 0.32 : 0.36;
+    final visual = enabled
+        ? capsule
+        : Opacity(opacity: disabledOpacity, child: capsule);
     final hitArea = ConstrainedBox(
-      constraints: BoxConstraints(minWidth: 44, minHeight: compact ? 36 : 40),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-          child: enabled ? capsule : Opacity(opacity: 0.38, child: capsule),
-        ),
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      child: Padding(
+        padding: compact
+            ? const EdgeInsets.fromLTRB(2, 5, 2, 13)
+            : const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+        child: Center(widthFactor: 1, heightFactor: 1, child: visual),
       ),
     );
 

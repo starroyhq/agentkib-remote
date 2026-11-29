@@ -217,8 +217,12 @@ class ConversationControls extends ChangeNotifier {
       resolveSessionSchedule(c.live, _queueCapabilities);
 
   /// Whether this device may dispatch `managedAction('reconcile')` now.
-  /// Respects `capabilities.features['reconcile']` when declared while staying
-  /// compatible with older hosts that omit the feature key.
+  /// Requires a matching session capability snapshot (D6 §2.4): missing,
+  /// cross-session, or empty-feature snapshots never enable reconciliation.
+  /// Honors `capabilities.features['reconcile']` whenever declared, requires
+  /// explicit declaration on `#514` schedule-capable hosts, and preserves
+  /// compatibility only for older hosts that return non-empty matching-session
+  /// capabilities without the newer `reconcile` / `schedule` fields.
   bool get canReconcileManaged {
     if (!c.valid ||
         c.acting ||
@@ -230,9 +234,11 @@ class ConversationControls extends ChangeNotifier {
       return false;
     }
     final capabilities = _queueCapabilities;
-    if (capabilities != null && capabilities.features.containsKey('reconcile')) {
+    if (capabilities == null || capabilities.features.isEmpty) return false;
+    if (capabilities.features.containsKey('reconcile')) {
       return capabilities.allows('reconcile');
     }
+    if (schedule != null) return false;
     return true;
   }
 

@@ -54,6 +54,7 @@ class _SlotTestClient extends FakeHostClient {
   }
 
   SessionCapabilities? capsOverride;
+  Future<SessionCapabilities> Function(String sessionId)? onCapabilities;
   ConversationCatalog? catalogOverride;
   List<Map<String, Object?>> queueItems = const [];
   bool queuePaused = false;
@@ -100,22 +101,24 @@ class _SlotTestClient extends FakeHostClient {
   Future<SessionCapabilities> sessionCapabilities(
     String sessionId, {
     String agent = 'codex',
-  }) async =>
-      capsOverride ??
-      SessionCapabilities.fromJson({
-        'sessionId': sessionId,
-        'executionMode': state.executionMode ?? 'claude-managed',
-        'status': state.status,
-        'queueActions': ['list', 'pause', 'resume', 'delete', 'update'],
-        'features': {
-          'queue-list': {'available': true},
-          'queue-pause': {'available': true},
-          'queue-resume': {'available': true},
-          'queue-delete': {'available': true},
-          'queue-update': {'available': true},
-          'reconcile': {'available': true},
-        },
-      });
+  }) async {
+    if (onCapabilities != null) return onCapabilities!(sessionId);
+    return capsOverride ??
+        SessionCapabilities.fromJson({
+          'sessionId': sessionId,
+          'executionMode': state.executionMode ?? 'claude-managed',
+          'status': state.status,
+          'queueActions': ['list', 'pause', 'resume', 'delete', 'update'],
+          'features': {
+            'queue-list': {'available': true},
+            'queue-pause': {'available': true},
+            'queue-resume': {'available': true},
+            'queue-delete': {'available': true},
+            'queue-update': {'available': true},
+            'reconcile': {'available': true},
+          },
+        });
+  }
 
   @override
   Future<SessionQueue> sessionQueue(
@@ -826,6 +829,218 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('slot-b-fork-continue')));
         expect(ended, 1);
         expect(forked, 1);
+      },
+    );
+
+    testWidgets(
+      'keeps 核对 disabled when capabilities are missing, belong to another session, or omit reconcile',
+      (tester) async {
+        final scheduleLive = LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          'schedule': {
+            'paused': true,
+            'revision': 2,
+            'requiresReconcile': true,
+          },
+        });
+
+        // 1. Capabilities belong to a different session.
+        await openSession(
+          tester,
+          live: scheduleLive,
+          capabilities: SessionCapabilities.fromJson({
+            'sessionId': 'other-session',
+            'executionMode': 'claude-managed',
+            'status': 'idle',
+            'features': {
+              'reconcile': {'available': true},
+            },
+          }),
+        );
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNull,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+
+        // 2. Capabilities match this session but omit the reconcile feature.
+        await openSession(
+          tester,
+          live: scheduleLive,
+          capabilities: SessionCapabilities.fromJson({
+            'sessionId': 'session-test',
+            'executionMode': 'claude-managed',
+            'status': 'idle',
+            'features': const <String, Object?>{},
+          }),
+        );
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNull,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+
+        // 3. Capabilities have not returned (null snapshot after read failure).
+        final session = SessionSummary.fromJson({
+          ...testSession().json,
+          'agent': 'claude-code',
+        });
+        late _SlotTestClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) {
+            client = _SlotTestClient(connection)
+              ..state = scheduleLive
+              ..onCapabilities = ((_) async => throw const ApiException('not_found'))
+              ..catalogOverride = ConversationCatalog.fromJson({
+                'sessions': [session.json],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://synthetic.example.test', name: 'Mac');
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [hostProvider.overrideWith((_) => host)],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              theme: buildAppTheme(Brightness.light),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'Slot A and Slot B action buttons meet 44x44pt hit targets and D6 disabled opacity (0.36 light / 0.32 dark)',
+      (tester) async {
+        for (final (brightness, expectedOpacity) in [
+          (Brightness.light, 0.36),
+          (Brightness.dark, 0.32),
+        ]) {
+          var topTapped = 0;
+          var bottomTapped = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('zh'),
+              theme: buildAppTheme(brightness),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Column(
+                  children: [
+                    SessionStatusSlot(
+                      data: SessionStatusSlotData(
+                        slotKey: const ValueKey('test-slot-a'),
+                        placement: SessionStatusPlacement.topBar,
+                        tone: SessionStatusTone.amber,
+                        icon: Icons.pause_circle_outline,
+                        title: '委派已暂停',
+                        actions: [
+                          SessionStatusAction(
+                            key: const ValueKey('slot-a-enabled'),
+                            label: '恢复',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: () => topTapped++,
+                          ),
+                          const SessionStatusAction(
+                            key: ValueKey('slot-a-disabled'),
+                            label: '恢复',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: null,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SessionStatusSlot(
+                      data: SessionStatusSlotData(
+                        slotKey: const ValueKey('test-slot-b'),
+                        placement: SessionStatusPlacement.composerDock,
+                        tone: SessionStatusTone.amber,
+                        icon: Icons.warning_amber_rounded,
+                        title: '结果未确认',
+                        actions: [
+                          SessionStatusAction(
+                            key: const ValueKey('slot-b-enabled'),
+                            label: '重试',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: () => bottomTapped++,
+                          ),
+                          const SessionStatusAction(
+                            key: ValueKey('slot-b-disabled'),
+                            label: '重试',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          for (final key in [
+            const ValueKey('slot-a-enabled'),
+            const ValueKey('slot-a-disabled'),
+            const ValueKey('slot-b-enabled'),
+            const ValueKey('slot-b-disabled'),
+          ]) {
+            final size = tester.getSize(find.byKey(key));
+            expect(size.width, greaterThanOrEqualTo(44), reason: '$key');
+            expect(size.height, greaterThanOrEqualTo(44), reason: '$key');
+          }
+
+          // Verify edges of the 44x44 hit targets are genuinely tappable.
+          final topRect = tester.getRect(
+            find.byKey(const ValueKey('slot-a-enabled')),
+          );
+          await tester.tapAt(Offset(topRect.center.dx, topRect.bottom - 2));
+          final bottomRect = tester.getRect(
+            find.byKey(const ValueKey('slot-b-enabled')),
+          );
+          await tester.tapAt(Offset(bottomRect.center.dx, bottomRect.top + 2));
+          expect(topTapped, 1);
+          expect(bottomTapped, 1);
+
+          // Verify D6 §2.4 disabled opacity per brightness.
+          for (final key in [
+            const ValueKey('slot-a-disabled'),
+            const ValueKey('slot-b-disabled'),
+          ]) {
+            final opacity = tester.widget<Opacity>(
+              find.descendant(
+                of: find.byKey(key),
+                matching: find.byType(Opacity),
+              ),
+            );
+            expect(opacity.opacity, expectedOpacity, reason: '$brightness $key');
+          }
+        }
       },
     );
 

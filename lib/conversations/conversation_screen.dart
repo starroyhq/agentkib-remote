@@ -1784,9 +1784,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                   _floatingControlGutter,
-                                  4,
+                                  2,
                                   _floatingControlGutter,
-                                  3,
+                                  1,
                                 ),
                                 child: SessionStatusSlot(data: composerSlot),
                               ),
