@@ -16,8 +16,7 @@ class _QueueClient extends FakeHostClient {
     identity = Access.fromJson({
       ...approvedAccess().json,
       'experimentalEnabled': true,
-      if (messageTextLimitBytes != null)
-        'messageTextLimitBytes': messageTextLimitBytes,
+      'messageTextLimitBytes': ?messageTextLimitBytes,
       'device': {
         ...approvedAccess().device!.json,
         'send': true,
