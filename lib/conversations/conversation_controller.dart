@@ -1368,8 +1368,14 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  bool fitsMessage(String text) => validMessage(
+    text,
+    access: host.access,
+    routeLimitBytes: live?.messageTextLimitBytes,
+  );
+
   bool validDraft(String text) =>
-      validMessage(text) &&
+      fitsMessage(text) &&
       invalidAttachmentIds.isEmpty &&
       references.length <= 5 &&
       (references.isEmpty ||
@@ -1387,12 +1393,12 @@ class ConversationController extends ChangeNotifier {
                       )
                       .length <=
                   8192 &&
-              validMessage(_messageWithReferences(text, resolvedReferences)));
+              fitsMessage(_messageWithReferences(text, resolvedReferences)));
   Future<List<ResolvedHistoryReference>> _resolve(
     List<HistoryReference> values,
     String text,
   ) async {
-    if (!validMessage(text) || values.length > 5) {
+    if (!fitsMessage(text) || values.length > 5) {
       throw const ApiException(
         'invalid_message',
         controlOutcome: 'not-dispatched',
@@ -1429,7 +1435,7 @@ class ConversationController extends ChangeNotifier {
         ).any((value) => value) ||
         utf8.encode(resolved.map((item) => item.content).join()).length >
             8192 ||
-        !validMessage(_messageWithReferences(text, resolved))) {
+        !fitsMessage(_messageWithReferences(text, resolved))) {
       throw const ApiException(
         'history_reference_limit',
         controlOutcome: 'not-dispatched',

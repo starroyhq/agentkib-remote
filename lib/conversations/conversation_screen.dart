@@ -1667,7 +1667,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   void _fillFix(String text) {
     if (!_canFillFix) return;
     final next = appendToDraft(composer.text, text);
-    if (!validMessage(next)) {
+    if (!controller.fitsMessage(next)) {
       showAppToast(
         context,
         context.strings.draftTooLong,
@@ -2195,7 +2195,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final showStop =
         !sendBusy &&
         (stopBusy ||
-            !sendable && (controller.canStop || running && !_hasDraftContent));
+            !sendable &&
+                (controller.canStop && controller.fitsMessage(composer.text) ||
+                    running && !_hasDraftContent));
     final plan = _plan;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),

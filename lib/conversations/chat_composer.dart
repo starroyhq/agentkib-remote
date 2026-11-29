@@ -296,7 +296,6 @@ class _ChatComposerState extends State<ChatComposer> {
                     ),
                     minLines: _expanded ? 2 : 1,
                     maxLines: 6,
-                    maxLength: 16000,
                     enabled: composer.enabled,
                     textInputAction: TextInputAction.newline,
                     decoration: InputDecoration(

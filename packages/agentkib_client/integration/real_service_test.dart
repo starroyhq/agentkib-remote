@@ -142,6 +142,8 @@ void main() {
   test(
     'real isolated WebAccessService: TLS pair, cookies, history, SSE, control receipt and revoke',
     () async {
+      final longMessage =
+          Platform.environment['AGENTKIB_TEST_LONG_MESSAGE'] == '1';
       final source = Platform.environment['AGENTKIB_SOURCE'];
       if (source == null || source.isEmpty) {
         fail(
@@ -195,6 +197,12 @@ void main() {
       expect(paired.experimentalEnabled, isTrue);
       expect(paired.device!.send, isTrue);
       expect(paired.device!.accessMode, 'full');
+      if (longMessage) {
+        expect(
+          paired.messageTextLimitBytes,
+          AgentKibRemoteContract.sessionMessageLimits['bytes'],
+        );
+      }
       expect(
         (await credentials.read(
           client.connection.storageKey,
@@ -239,7 +247,7 @@ void main() {
       await readyStream.future.timeout(const Duration(seconds: 5));
       final result = await client.send(
         ControlContext.from(paired, live),
-        text: 'Synthetic hello',
+        text: longMessage ? '简体中文' * 50000 : 'Synthetic hello',
       );
       expect(result.accepted, isTrue);
       expect(await client.pendingControls(), isEmpty);
@@ -254,7 +262,9 @@ void main() {
         await output.moveNext().timeout(const Duration(seconds: 5)),
         isTrue,
       );
-      expect(jsonObject(jsonDecode(output.current))['sendCount'], 1);
+      final stats = jsonObject(jsonDecode(output.current));
+      expect(stats['sendCount'], 1);
+      if (longMessage) expect(stats['longMessageMatched'], isTrue);
       process.stdin.writeln(
         jsonEncode({'operation': 'revoke', 'id': paired.device!.id}),
       );

@@ -2599,6 +2599,25 @@ class AgentKibClient {
     final generation = _identityGeneration;
     final sessionId = body['sessionId'] as String?,
         workspaceId = body['workspaceId'] as String?;
+    final message = kind == 'create' ? body['prompt'] : body['text'];
+    void validateMessage() {
+      if (message != null &&
+          (message is! String ||
+              !validMessage(
+                message,
+                access: _access,
+                routeLimitBytes: _live[sessionId]?.messageTextLimitBytes,
+              ))) {
+        throw ApiException(
+          'invalid_message',
+          controlOutcome: _outcomes['notDispatched'],
+        );
+      }
+    }
+
+    final access = _access;
+    final messageLimit = _live[sessionId]?.messageTextLimitBytes;
+    validateMessage();
     final nativeId = switch (kind) {
       'approve' => body['approvalId'],
       'answer' => body['questionId'],
@@ -2687,6 +2706,10 @@ class AgentKibClient {
           'control_not_ready',
           controlOutcome: _outcomes['notDispatched'],
         );
+      }
+      if (access != _access ||
+          messageLimit != _live[sessionId]?.messageTextLimitBytes) {
+        validateMessage();
       }
       final data = await _object(
         path,
@@ -2863,11 +2886,10 @@ class AgentKibClient {
       permission: _deviceCapabilities['send']!,
       checkHttpSend: checkHttpSend,
     );
-    if (!validMessage(text) ||
-        text.trim().isEmpty &&
-            attachmentIds.isEmpty &&
-            resourceIds.isEmpty &&
-            historyReferences.isEmpty) {
+    if (text.trim().isEmpty &&
+        attachmentIds.isEmpty &&
+        resourceIds.isEmpty &&
+        historyReferences.isEmpty) {
       throw ApiException(
         'invalid_message',
         controlOutcome: _outcomes['notDispatched'],

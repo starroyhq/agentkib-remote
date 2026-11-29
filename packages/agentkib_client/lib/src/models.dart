@@ -1,4 +1,5 @@
 import 'dart:convert' show base64Decode, utf8;
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'generated/remote_protocol.g.dart';
@@ -19,6 +20,7 @@ final _accessCapabilities =
 final _deviceCapabilities =
     AgentKibRemoteContract.remoteCapabilities['device'] as Map<String, String>;
 const _featureVersions = AgentKibRemoteContract.remoteFeatureVersions;
+const _messageLimits = AgentKibRemoteContract.sessionMessageLimits;
 const _notificationPolicyContract =
     AgentKibRemoteContract.remoteNotificationPolicyContract;
 
@@ -105,6 +107,9 @@ class HostInfo extends WireModel {
 }
 
 class Access extends WireModel {
+  /// Maximum UTF-8 message size supported by this host, when advertised.
+  int? get messageTextLimitBytes => _messageTextLimit(json);
+
   int? get readStateVersion =>
       optionalInt(_accessCapabilities['readStateVersion']!);
 
@@ -1310,6 +1315,9 @@ class LiveState extends WireModel {
   String? get cliVersion => optionalString('cliVersion');
   String? get activity => optionalString('activity');
 
+  /// A narrower limit for the active execution route, if any.
+  int? get messageTextLimitBytes => _messageTextLimit(json);
+
   /// Where the conversation runs: `agentkib`, `terminal`, or `external` when
   /// another client holds it, with the reason in [ownershipReason].
   String? get executionLocation => optionalString('executionLocation');
@@ -1575,6 +1583,7 @@ class ModelOption extends NamedOption {
 class ManagedOptions extends WireModel {
   ManagedOptions.fromJson(super.value);
   bool get available => flag('available');
+  int? get messageTextLimitBytes => _messageTextLimit(json);
   SessionCreationCapabilities? get create => switch (json['provider']) {
     {'create': final Map<Object?, Object?> create} =>
       SessionCreationCapabilities.fromJson(jsonObject(create)),
@@ -2047,5 +2056,24 @@ bool sameJson(Object? left, Object? right) {
   return left == right;
 }
 
-bool validMessage(String text) =>
-    text.length <= 16000 && utf8.encode(text).length <= 16384;
+int? _messageTextLimit(JsonMap json) =>
+    switch (json[_accessCapabilities['messageTextLimitBytes']]) {
+      final int bytes when bytes > 0 => bytes,
+      _ => null,
+    };
+
+/// The byte budget is negotiated with this host and can be narrowed by the
+/// current execution route. The original character limit applies on old hosts.
+bool validMessage(String text, {Access? access, int? routeLimitBytes}) {
+  final legacyBytes = _messageLimits['legacyBytes']!;
+  final maximum = _messageLimits['bytes']!;
+  final advertised = access != null && access.approved
+      ? access.messageTextLimitBytes ?? legacyBytes
+      : legacyBytes;
+  final route = routeLimitBytes ?? maximum;
+  final bytes = min(advertised, min(route, maximum));
+  return (bytes > legacyBytes ||
+          text.length <= _messageLimits['legacyCharacters']!) &&
+      text.length <= bytes &&
+      utf8.encode(text).length <= bytes;
+}

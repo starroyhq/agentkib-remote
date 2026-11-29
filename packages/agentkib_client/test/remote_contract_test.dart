@@ -12,6 +12,21 @@ void main() {
   const features = AgentKibRemoteContract.remoteFeatureVersions;
   const capabilities = AgentKibRemoteContract.remoteCapabilities;
 
+  test('shared message limit is optional on approved access', () {
+    final access = jsonObject(fixture['access']);
+    final old = Access.fromJson(jsonObject(access['approved']));
+    final current = Access.fromJson(
+      jsonObject(access['approvedWithMessageTextLimit']),
+    );
+    expect(old.messageTextLimitBytes, isNull);
+    expect(
+      current.messageTextLimitBytes,
+      AgentKibRemoteContract.sessionMessageLimits['bytes'],
+    );
+    expect(validMessage('简体中文' * 50000, access: old), isFalse);
+    expect(validMessage('简体中文' * 50000, access: current), isTrue);
+  });
+
   test(
     'shared info responses advertise separate discovery and conversation versions',
     () {
