@@ -622,12 +622,12 @@ void main() {
         receiptFlight.complete(ControlReceipt.fromJson(const {'found': false}));
         await tester.pumpAndSettle();
 
-        expect(find.text('Verification failed'), findsOneWidget);
+        expect(find.text('Outcome unconfirmed'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('uncertain-send-unlock')),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(find.text('Unlock input'), findsOneWidget);
+        expect(find.text('Unlock input'), findsNothing);
         expect(
           find.textContaining('will not be sent again automatically'),
           findsNothing,

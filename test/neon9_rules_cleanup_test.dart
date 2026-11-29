@@ -133,18 +133,16 @@ void main() {
     () {
       // Short action button labels, compact status words, and factual error
       // labels that legitimately contain the root verb/noun without prose.
-      const shortLabelsAndBadges = <String>{
+      const allowed = <String>{
         'refresh',
         'projectAgentRefresh',
         'reconcile',
-        'reconcileShort',
         'reconcileManaged',
         'reloadDraft',
         'workerReportVerifyNow',
         'projectAgentAssignReconcile',
         'statusVerify',
         'statusChecking',
-        'statusReconcileFailed',
         'projectAgentAssignOutcomeUnknown',
         'pendingRequests',
         'managedConfirmed',
@@ -158,20 +156,6 @@ void main() {
         'workerReportBadgeControlUnconfirmed',
         'workerReportBadgeInterruptedUnknown',
         'riskUnknownWorkspace',
-      };
-
-      // Account registration / login / password reset recovery flows are held
-      // separately for product sign-off and excluded from conversation cleanup.
-      const accountAuthExemptKeys = <String>{
-        'signupUnknown',
-        'loginUnknown',
-        'resetUnknown',
-        'accountRefreshSignInRequired',
-      };
-
-      final allowed = <String>{
-        ...shortLabelsAndBadges,
-        ...accountAuthExemptKeys,
       };
 
       final forbiddenByFile = <String, RegExp>{

@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'support/fakes.dart';
 import 'support/sheet_actions.dart';
@@ -43,6 +44,7 @@ class _Account extends AccountRepository {
     );
   }
   int generation = 1;
+  bool reauthRequired = false;
   final mutations = <(String, Json)>[];
   final reauths = <Map<String, String?>>[];
   Json Function(String path, Json body)? answer;
@@ -50,6 +52,9 @@ class _Account extends AccountRepository {
 
   @override
   int get identityGeneration => generation;
+
+  @override
+  bool get needsReauthentication => reauthRequired;
 
   /// Signs out elsewhere, ending this identity.
   void end() {
@@ -666,4 +671,55 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'expired account refresh shows concise status and routes Sign in again to auth screen',
+    (tester) async {
+      final account = _Account()..reauthRequired = true;
+      final zh = lookupAppLocalizations(const Locale('zh'));
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => const Scaffold(body: AccountScreen()),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [accountProvider.overrideWith((ref) => account)],
+          child: MaterialApp.router(
+            theme: buildAppTheme(Brightness.light),
+            locale: const Locale('zh'),
+            supportedLocales: appLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('account-reauth-banner')),
+        findsOneWidget,
+      );
+      expect(find.text(zh.accountRefreshSignInRequired), findsOneWidget);
+      expect(find.text('登录已失效'), findsOneWidget);
+      final button = find.byKey(const ValueKey('account-sign-in-again'));
+      expect(button, findsOneWidget);
+      expect(
+        find.descendant(of: button, matching: find.text('重新登录')),
+        findsOneWidget,
+      );
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(AccountAuthenticationScreen), findsOneWidget);
+      expect(find.byKey(const ValueKey('auth-password')), findsOneWidget);
+    },
+  );
 }

@@ -173,7 +173,7 @@ void main() {
     controller.suspend();
     await ready();
     expect(controller.hasUncertainSend, isTrue);
-    expect(controller.canSubmitDraft('send'), isFalse);
+    expect(controller.canSubmitDraft('send'), isTrue);
     expect(client.attachmentReads, 0);
     expect(client.sends, 1);
   }

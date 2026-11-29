@@ -520,8 +520,6 @@
   "statusWaiting": "Needs you",
   "statusVerify": "Unverified",
   "statusChecking": "Checking",
-  "statusReconcileFailed": "Verification failed",
-  "reconcileShort": "Reconcile",
   "statusIdle": "Idle",
   "awaitingApproval": "Awaiting approval",
   "awaitingAnswer": "Awaiting answer",
@@ -802,6 +800,8 @@
   "reset": "Reset password",
   "forgot": "Forgot password?",
   "backToLogin": "Back to sign in",
+  "goToSignIn": "Go to sign in",
+  "signInAgain": "Sign in again",
   "username": "Username",
   "usernameHint": "3–32 letters, numbers, underscores or hyphens",
   "passwordHint": "Use 12–256 characters and avoid common passwords",
@@ -825,9 +825,9 @@
   "rateError": "Too many attempts. Please try again later",
   "requestError": "Unable to complete the request. Check your connection and try again",
   "storageError": "Sign-in could not be saved securely. Unlock your device and sign in again",
-  "signupUnknown": "Registration may have completed. Sign in with the password you just set. If successful, generate new recovery codes in Security; do not submit registration again",
-  "resetUnknown": "The password may already have changed. Sign in with your new password; do not reuse the recovery code to reset it again",
-  "loginUnknown": "Sign-in could not be confirmed. Enter your username and password to start again. The verification code will not be sent again automatically",
+  "signupUnknown": "Sign-up outcome unconfirmed",
+  "resetUnknown": "Password may be reset",
+  "loginUnknown": "Sign-in outcome unconfirmed",
   "registrationCodesHint": "These codes are shown only once. Save them somewhere safe before continuing. They let you recover your account if you forget your password",
   "ended": "This connection has ended",
   "verifying": "Outcome unconfirmed",
@@ -1769,7 +1769,7 @@
   "loginVerificationExpired": "Verification expired. Enter your username and password again",
   "totpRejected": "The verification code is incorrect or was already used. Enter a new code",
   "accountRestoring": "Restoring sign-in…",
-  "accountRefreshSignInRequired": "The previous refresh could not be confirmed by this account service. Sign in again; paired computers stay saved.",
+  "accountRefreshSignInRequired": "Sign-in expired",
   "projectAgent": "Project Agent",
   "@projectAgent": {
     "description": "A Claude Code or Codex conversation that directs Codex or DeepSeek Harness workers (docs/development/ui-terminology.md)."
@@ -2063,7 +2063,6 @@
       }
     }
   },
-  "unlockInputAfterCheck": "Unlock input",
   "compactionBoundaryLabel": "Context compacted",
   "compactionTriggerAuto": "auto",
   "compactionTriggerManual": "manual",

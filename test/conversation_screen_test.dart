@@ -156,15 +156,15 @@ void main() {
       final verify = find.byKey(const ValueKey('conversation-verify'));
       expect(verify, findsOneWidget);
       expect(
-        find.descendant(of: verify, matching: find.text('Unverified')),
+        find.descendant(
+          of: verify,
+          matching: find.text('Outcome unconfirmed'),
+        ),
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: verify,
-          matching: find.byKey(const ValueKey('conversation-verify-reconcile')),
-        ),
-        findsOneWidget,
+        find.descendant(of: verify, matching: find.byType(InkWell)),
+        findsNothing,
       );
       expect(
         find.textContaining('will not be sent again automatically'),
@@ -179,6 +179,7 @@ void main() {
       );
       expect(composerAfter.top, closeTo(composerBefore.top, 0.5));
       expect(composerAfter.bottom, closeTo(composerBefore.bottom, 0.5));
+      // Under U118, unconfirmed outcome does not lock sending or controls.
       expect(
         tester
             .widget<ComposerCircleButton>(
@@ -189,7 +190,7 @@ void main() {
               ),
             )
             .onPressed,
-        isNull,
+        isNotNull,
       );
     },
   );

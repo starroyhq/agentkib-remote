@@ -23,6 +23,7 @@ class _OutcomeTestClient extends FakeHostClient {
   onSessionAction;
   Future<ControlReceipt> Function(String requestId)? onReceipt;
   Future<List<PendingControl>> Function()? onReconcilePending;
+  Future<ControlResult> Function()? onApprove;
   SessionCapabilities? testCapabilities;
   int receiptChecks = 0;
   int pendingReconciles = 0;
@@ -44,6 +45,24 @@ class _OutcomeTestClient extends FakeHostClient {
     if (action == 'steer' || action == 'queue-add') sends++;
     if (onSessionAction != null) return onSessionAction!(action, parameters);
     return ControlResult.fromJson({'accepted': true, 'requestId': 'req-alt'});
+  }
+
+  @override
+  Future<ControlResult> approve(
+    ControlContext context, {
+    required Approval approval,
+    String? decision,
+    Object? nativeDecision,
+    bool confirmExtendedScope = false,
+  }) async {
+    if (onApprove != null) return onApprove!();
+    return super.approve(
+      context,
+      approval: approval,
+      decision: decision,
+      nativeDecision: nativeDecision,
+      confirmExtendedScope: confirmExtendedScope,
+    );
   }
 
   @override
@@ -213,30 +232,18 @@ void main() {
   );
 
   testWidgets(
-    'Slot B checking -> unverified -> failed unlocks without replay or composer shift',
+    'U118: automatic checking -> outcome unconfirmed has no manual buttons and keeps sending unlocked without auto-replay',
     (tester) async {
       final firstReceipt = Completer<ControlReceipt>();
       final client = await openConversation(tester);
       client.onSend = () async {
-        client.pending = const [
-          PendingControl(
-            requestId: 'req-uncertain-1',
-            kind: 'send',
-            sessionId: 'session-test',
-          ),
-        ];
         throw const ApiException(
           'network_unknown',
           controlOutcome: 'unknown',
           requestId: 'req-uncertain-1',
         );
       };
-      var calls = 0;
-      client.onReceipt = (_) {
-        calls++;
-        if (calls == 1) return firstReceipt.future;
-        return Future.value(ControlReceipt.fromJson(const {'found': false}));
-      };
+      client.onReceipt = (_) => firstReceipt.future;
 
       final composerFinder = find.byKey(
         const ValueKey('conversation-composer-body'),
@@ -251,7 +258,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 350));
 
-      // Active auto-check (>=300ms): blue Slot B shows 核对中 with spinner, no buttons.
+      // Active auto-check (>=300ms): blue Slot B shows 核对中 with spinner, zero buttons.
       expect(client.sends, 1);
       expect(find.byType(VerifyCard), findsNothing);
       final slot = find.byKey(const ValueKey('conversation-verify'));
@@ -261,6 +268,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsOneWidget);
+      expect(find.descendant(of: slot, matching: find.byType(InkWell)), findsNothing);
       expect(find.textContaining('不会自动重发'), findsNothing);
       expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
       expect(
@@ -268,71 +276,33 @@ void main() {
         closeTo(before.bottom, 0.5),
       );
 
-      // Receipt still pending on host -> amber Slot B shows 待核对 + 核对 button.
-      firstReceipt.complete(
-        ControlReceipt.fromJson(const {
-          'found': true,
-          'requestId': 'req-uncertain-1',
-          'sessionId': 'session-test',
-          'operation': 'send',
-          'status': 'pending',
-        }),
-      );
+      // Auto-check cannot confirm -> amber Slot B shows 结果未确认 with zero buttons,
+      // never auto-replays, and leaves composer & send unlocked.
+      firstReceipt.complete(ControlReceipt.fromJson(const {'found': false}));
       await tester.pumpAndSettle();
 
+      expect(client.sends, 1);
       expect(
-        find.descendant(of: slot, matching: find.text('待核对')),
+        find.descendant(of: slot, matching: find.text('结果未确认')),
         findsOneWidget,
       );
+      expect(find.text('待核对'), findsNothing);
+      expect(find.text('核对失败'), findsNothing);
+      expect(find.text('核对'), findsNothing);
+      expect(find.text('解锁输入'), findsNothing);
       expect(
-        find.descendant(of: slot, matching: find.text('核对')),
-        findsOneWidget,
+        find.byKey(const ValueKey('conversation-verify-reconcile')),
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('uncertain-send-unlock')),
         findsNothing,
       );
+      expect(find.descendant(of: slot, matching: find.byType(InkWell)), findsNothing);
       expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
       expect(
         tester.getRect(composerFinder).bottom,
         closeTo(before.bottom, 0.5),
-      );
-
-      // Manual tap on 核对 clears host pending & receipt missing -> red Slot B 核对失败 + 核对 + 解锁输入.
-      client.pending = const [];
-      await tester.tap(
-        find.byKey(const ValueKey('conversation-verify-reconcile')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(client.sends, 1);
-      expect(client.receiptChecks, greaterThanOrEqualTo(2));
-      expect(client.pendingReconciles, greaterThanOrEqualTo(1));
-      expect(
-        find.descendant(of: slot, matching: find.text('核对失败')),
-        findsOneWidget,
-      );
-      final unlock = find.byKey(const ValueKey('uncertain-send-unlock'));
-      expect(unlock, findsOneWidget);
-      expect(
-        find.descendant(of: slot, matching: find.text('解锁输入')),
-        findsOneWidget,
-      );
-      expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
-      expect(
-        tester.getRect(composerFinder).bottom,
-        closeTo(before.bottom, 0.5),
-      );
-
-      // Tapping 解锁输入 clears guard without replaying and keeps draft.
-      await tester.tap(unlock);
-      await tester.pumpAndSettle();
-
-      expect(client.sends, 1);
-      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-      expect(
-        tester.widget<TextField>(find.byType(TextField)).controller!.text,
-        '请保留草稿',
       );
       expect(
         tester
@@ -342,10 +312,19 @@ void main() {
             .onPressed,
         isNotNull,
       );
-      expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
+
+      // User can immediately type and send a next message without unlocking first.
+      client.onSend = null;
+      await tester.enterText(find.byType(TextField), '继续发下一条');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+
+      expect(client.sends, 2);
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(
-        tester.getRect(composerFinder).bottom,
-        closeTo(before.bottom, 0.5),
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
       );
     },
   );
@@ -425,6 +404,52 @@ void main() {
   );
 
   testWidgets(
+    'approval checking state is automatic with no manual verify button',
+    (tester) async {
+      final receiptFlight = Completer<ControlReceipt>();
+      final client = await openConversation(
+        tester,
+        settle: false,
+        live: LiveState.fromJson({
+          'sessionId': 'session-test',
+          'revision': 3,
+          'status': 'running',
+          'turnId': 'turn-1',
+          'sendEnabled': false,
+          'stopEnabled': true,
+          'approvals': [
+            {
+              'requestId': 'appr-1',
+              'turnId': 'turn-1',
+              'method': 'item/commandExecution/requestApproval',
+              'supported': true,
+              'toolName': 'Shell',
+              'command': 'ls',
+              'availableDecisions': ['accept', 'decline'],
+            },
+          ],
+        }),
+      );
+      client.onApprove = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'req-appr-1',
+      );
+      client.onReceipt = (_) => receiptFlight.future;
+
+      await tester.tap(find.text('允许一次'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text('核对中'), findsOneWidget);
+      expect(find.byKey(const ValueKey('request-check')), findsNothing);
+      expect(find.text('核对结果'), findsNothing);
+      receiptFlight.complete(ControlReceipt.fromJson(const {'found': false}));
+    },
+  );
+
+  testWidgets(
     'OutcomeStatusSlot obeys U44 300ms spinner delay and U16 silent dimming',
     (tester) async {
       await tester.pumpWidget(
@@ -439,7 +464,7 @@ void main() {
                 actions: [
                   OutcomeStatusAction(
                     key: ValueKey('dimmed-action'),
-                    label: '核对',
+                    label: '重试',
                     onPressed: null,
                   ),
                 ],

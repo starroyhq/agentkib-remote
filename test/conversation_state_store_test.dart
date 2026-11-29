@@ -352,11 +352,7 @@ void main() {
         expect(restored.draftText, 'possibly submitted');
         expect(restored.hasUncertainSend, true);
         expect(restored.pending, hasLength(1));
-        expect(restored.canSubmitDraft(operation), false);
-        await expectLater(
-          restored.submitDraft(operation, restored.draftText),
-          throwsA(isA<ApiException>()),
-        );
+        expect(restored.canSubmitDraft(operation), true);
         expect(client.dispatched, hasLength(1));
       },
     );

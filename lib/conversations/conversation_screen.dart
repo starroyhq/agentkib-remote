@@ -862,8 +862,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// A connection or receipt failure is already represented by the
   /// connection strip or the passive receipt card.
   bool _recoveryCovers(Object error) {
-    if (!controller.connectionRestoring &&
-        controller.composerAvailability != ComposerAvailability.verifying) {
+    final verifying =
+        controller.pending.isNotEmpty ||
+        controller.hasUncertainSend ||
+        controller.hasUncertainInteraction;
+    if (!controller.connectionRestoring && !verifying) {
       return false;
     }
     if (error is ApiException) {
@@ -2095,7 +2098,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         .where(controller.questionChecking)
         .firstOrNull;
     if (verifying && checkingApproval == null && checkingQuestion == null) {
-      if (controller.acting) {
+      if (controller.reconciling) {
         return OutcomeStatusSlot(
           key: const ValueKey('conversation-verify'),
           tone: OutcomeStatusTone.blue,
@@ -2103,34 +2106,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           title: s.statusChecking,
         );
       }
-      final canUnlock = controller.canUnlockUncertainSend;
-      final canReconcile =
-          controller.valid && !controller.acting && !controller.connectionRestoring;
       return OutcomeStatusSlot(
         key: const ValueKey('conversation-verify'),
-        tone: canUnlock ? OutcomeStatusTone.red : OutcomeStatusTone.amber,
-        title: canUnlock ? s.statusReconcileFailed : s.statusVerify,
-        actions: [
-          OutcomeStatusAction(
-            key: const ValueKey('conversation-verify-reconcile'),
-            label: s.reconcileShort,
-            style: canUnlock
-                ? OutcomeStatusActionStyle.secondary
-                : OutcomeStatusActionStyle.primary,
-            onPressed: canReconcile
-                ? () => unawaited(_performControl(context, controller.reconcile))
-                : null,
-          ),
-          if (canUnlock)
-            OutcomeStatusAction(
-              key: const ValueKey('uncertain-send-unlock'),
-              label: s.unlockInputAfterCheck,
-              style: OutcomeStatusActionStyle.primary,
-              onPressed: controller.valid && !controller.acting
-                  ? controller.acknowledgeUncertainSend
-                  : null,
-            ),
-        ],
+        tone: OutcomeStatusTone.amber,
+        title: s.reasonControlOutcomeUnconfirmed,
       );
     }
     if (!verifying && controller.lastSendNotDispatched && !hasActiveRequests) {
@@ -2178,10 +2157,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
-    final verifying =
-        controller.pending.isNotEmpty ||
-        controller.hasUncertainSend ||
-        controller.hasUncertainInteraction;
     final approvals =
         live?.approvals.where(
           (request) => !controller.approvalResolved(request),
@@ -2194,9 +2169,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final checkingQuestion = questions
         .where(controller.questionChecking)
         .firstOrNull;
-    if (verifying && checkingApproval == null && checkingQuestion == null) {
-      return null;
-    }
     final approval =
         checkingApproval ??
         (checkingQuestion == null ? approvals.firstOrNull : null);

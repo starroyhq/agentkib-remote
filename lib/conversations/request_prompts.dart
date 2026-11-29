@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../core/strings.dart';
 import '../inbox/approval_sheet.dart';
 import '../ui/approval_card.dart';
-import '../ui/common.dart';
 import '../ui/question_card.dart';
 import '../ui/request_card.dart';
 import 'approval_choices.dart';
@@ -92,18 +91,11 @@ class ApprovalPrompt extends StatelessWidget {
               active && grant.available ? () => decide(grant) : null,
             ),
       ],
-      stateMessage: checkAutomatically && state == RequestCardState.checking
+      stateMessage: state == RequestCardState.checking
           ? s.statusChecking
           : null,
-      onCheck:
-          !checkAutomatically &&
-              state == RequestCardState.checking &&
-              !controller.acting
-          ? () => perform(context, controller.verifyInteraction)
-          : null,
-      onMoreOptions:
-          showRequest ||
-              checkAutomatically && state == RequestCardState.checking
+      onCheck: null,
+      onMoreOptions: showRequest || state == RequestCardState.checking
           ? null
           : () async {
               final choice = await showApprovalSheet(
@@ -319,15 +311,10 @@ class QuestionPrompt extends StatelessWidget {
                   state == RequestCardState.expired)
           ? showDetails
           : null,
-      stateMessage: checkAutomatically && state == RequestCardState.checking
+      stateMessage: state == RequestCardState.checking
           ? s.statusChecking
           : null,
-      onCheck:
-          !checkAutomatically &&
-              state == RequestCardState.checking &&
-              !controller.acting
-          ? () => perform(context, controller.verifyInteraction)
-          : null,
+      onCheck: null,
       footer: footer,
     );
   }

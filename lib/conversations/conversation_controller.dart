@@ -342,9 +342,10 @@ class ConversationController extends ChangeNotifier {
       _historyReloadEpoch = 0;
   Future<void>? _historyReloadFlight;
   Object? _referenceFlight;
+  bool _reconciling = false;
+  bool get reconciling => _reconciling;
   String _draftText = '';
   _SubmittedDraft? _uncertainSend;
-  bool _uncertainSendReceiptMissing = false;
   String? _lastNotDispatchedOperation;
   int draftAcknowledgement = 0;
   String? acknowledgedDraft;
@@ -361,26 +362,6 @@ class ConversationController extends ChangeNotifier {
 
   void clearNotDispatchedSend() {
     if (_lastNotDispatchedOperation == null) return;
-    _lastNotDispatchedOperation = null;
-    _changed();
-  }
-
-  /// True when an unconfirmed send cannot be resolved automatically (receipt
-  /// missing after lookup or no request ID) and no host pending controls remain,
-  /// allowing the user to explicitly unlock input after checking the transcript.
-  bool get canUnlockUncertainSend =>
-      valid &&
-      !acting &&
-      _uncertainSend != null &&
-      pending.isEmpty &&
-      (_uncertainSendReceiptMissing || _uncertainSend!.requestId == null);
-
-  /// Explicitly clears an unconfirmed send guard after the user checked the
-  /// conversation transcript. Never replays any request and keeps the draft.
-  void acknowledgeUncertainSend() {
-    if (!canUnlockUncertainSend) return;
-    _uncertainSend = null;
-    _uncertainSendReceiptMissing = false;
     _lastNotDispatchedOperation = null;
     _changed();
   }
@@ -403,9 +384,6 @@ class ConversationController extends ChangeNotifier {
       resourceIds.isNotEmpty;
   ComposerAvailability get composerAvailability {
     if (!valid) return ComposerAvailability.ended;
-    if (pending.isNotEmpty || hasUncertainSend || hasUncertainInteraction) {
-      return ComposerAvailability.verifying;
-    }
     if (loading) return ComposerAvailability.loading;
     if (!client.supportsControl) return ComposerAvailability.readOnlyProtocol;
     if (host.access?.experimentalEnabled != true) {
@@ -541,9 +519,6 @@ class ConversationController extends ChangeNotifier {
       client.routeState != ConnectionRouteState.recovering &&
       !acting &&
       !resolvingReferences &&
-      pending.isEmpty &&
-      !hasUncertainSend &&
-      !hasUncertainInteraction &&
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       live?.sessionId == session.id;
@@ -555,9 +530,6 @@ class ConversationController extends ChangeNotifier {
       host.isForeground &&
       !acting &&
       !resolvingReferences &&
-      pending.isEmpty &&
-      !hasUncertainSend &&
-      !hasUncertainInteraction &&
       host.access?.experimentalEnabled == true &&
       host.access?.device?.send == true &&
       AgentKibClient.controlledAgents.contains(session.agent) &&
@@ -588,8 +560,6 @@ class ConversationController extends ChangeNotifier {
       client.routeState != ConnectionRouteState.recovering &&
       !acting &&
       !resolvingReferences &&
-      pending.isEmpty &&
-      !hasUncertainSend &&
       host.access?.device?.attachments == true &&
       (_acceptsFiles || _acceptsImages) &&
       !hasUploadingDrafts;
@@ -667,8 +637,8 @@ class ConversationController extends ChangeNotifier {
     resolvedReferences = [];
     resourceIds = [];
     pending = [];
+    _reconciling = false;
     _uncertainSend = null;
-    _uncertainSendReceiptMissing = false;
     _lastNotDispatchedOperation = null;
     _interactionReceipt = null;
     _draftText = '';
@@ -1461,12 +1431,7 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<void> addReference(HistoryReference reference, {String? text}) async {
-    if (!valid ||
-        _suspended ||
-        acting ||
-        resolvingReferences ||
-        pending.isNotEmpty ||
-        hasUncertainSend) {
+    if (!valid || _suspended || acting || resolvingReferences) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',
@@ -1499,7 +1464,7 @@ class ConversationController extends ChangeNotifier {
   }
 
   void removeReference(HistoryReference reference) {
-    if (!valid || acting || hasUncertainSend) return;
+    if (!valid || acting) return;
     ++_referenceEpoch;
     references = references
         .where((value) => !sameJson(value.json, reference.json))
@@ -1577,6 +1542,7 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        _uncertainSend = null;
         final attachmentIds = draft.attachments
             .map((value) => value.id)
             .toList();
@@ -1621,7 +1587,6 @@ class ConversationController extends ChangeNotifier {
       } else {
         draft.requestId = result.requestId;
         _uncertainSend = draft;
-        _uncertainSendReceiptMissing = false;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
@@ -1648,7 +1613,6 @@ class ConversationController extends ChangeNotifier {
             .firstOrNull
             ?.requestId;
         _uncertainSend = draft;
-        _uncertainSendReceiptMissing = false;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
@@ -1676,8 +1640,8 @@ class ConversationController extends ChangeNotifier {
       return;
     }
     try {
-      // The POST is never replayed. Pending or unavailable receipts keep the
-      // existing send guard, and can be checked again when the stream is ready.
+      // The POST is never replayed. Pending or unavailable receipts stay
+      // visible passively and can be checked automatically on reconnect.
       await reconcile();
     } catch (e) {
       if (valid) _recordConnectionFailure(e);
@@ -1715,7 +1679,6 @@ class ConversationController extends ChangeNotifier {
     if (_draftText == draft.text) _draftText = '';
     draftAcknowledgement++;
     _uncertainSend = null;
-    _uncertainSendReceiptMissing = false;
     _lastNotDispatchedOperation = null;
     _changed();
   }
@@ -1727,7 +1690,6 @@ class ConversationController extends ChangeNotifier {
     final receipt = await client.receipt(requestId);
     if (_current(epoch) && identical(draft, _uncertainSend) && !receipt.found) {
       _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
-      _uncertainSendReceiptMissing = true;
       _changed();
     }
     if (!_current(epoch) ||
@@ -1738,7 +1700,6 @@ class ConversationController extends ChangeNotifier {
     }
     if (receipt.isLegacyPrepared) {
       _uncertainSend = null;
-      _uncertainSendReceiptMissing = false;
       return;
     }
     if (receipt.json['recovery'] != null ||
@@ -1751,7 +1712,6 @@ class ConversationController extends ChangeNotifier {
     } else if (receipt.status == 'not-dispatched') {
       _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
       _uncertainSend = null;
-      _uncertainSendReceiptMissing = false;
       _lastNotDispatchedOperation = draft.operation;
       _changed();
     }
@@ -1776,6 +1736,7 @@ class ConversationController extends ChangeNotifier {
     final epoch = _loadEpoch;
     final previousError = error;
     acting = true;
+    _reconciling = true;
     _changed();
     try {
       await _checkUncertainDraft();
@@ -1813,6 +1774,7 @@ class ConversationController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         acting = false;
+        _reconciling = false;
         _changed();
       }
     }
@@ -2083,7 +2045,7 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<void> removeAttachment(UploadedAttachment value) async {
-    if (!valid || acting || hasUncertainSend || pending.isNotEmpty) return;
+    if (!valid || acting) return;
     if (!invalidAttachmentIds.contains(value.id)) {
       await client.deleteAttachment(
         session.id,
@@ -2201,6 +2163,7 @@ class ConversationController extends ChangeNotifier {
       canControl &&
       approvalOffered(value) &&
       approvalPending(value) &&
+      !approvalChecking(value) &&
       !approvalResolved(value) &&
       !approvalExpired(value);
 
@@ -2208,6 +2171,7 @@ class ConversationController extends ChangeNotifier {
       canControl &&
       questionOffered(value) &&
       questionPending(value) &&
+      !questionChecking(value) &&
       !questionResolved(value) &&
       !questionExpired(value);
 

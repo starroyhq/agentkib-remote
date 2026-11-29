@@ -215,7 +215,12 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         ),
         if (account.needsReauthentication) ...[
           const SizedBox(height: 12),
-          Text(s.accountRefreshSignInRequired),
+          OutcomeBanner(
+            key: const ValueKey('account-reauth-banner'),
+            message: s.accountRefreshSignInRequired,
+            icon: Icons.help_outline,
+            tone: StatusTone.verify,
+          ),
           const SizedBox(height: 12),
           if (profile != null)
             LiquidGlassButton(
@@ -225,7 +230,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
                   ? null
                   : () => openAccountAuthentication(context),
               icon: Icons.login,
-              label: s.signIn,
+              label: s.signInAgain,
             ),
         ],
         const SizedBox(height: AppSpace.section),
