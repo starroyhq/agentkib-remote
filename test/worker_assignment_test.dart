@@ -387,36 +387,13 @@ void main() {
         () => client.assignProjectAgentWorkers('lead-1', ['w-ready-1']),
       ).called(1);
 
-      // 2. Unknown outcome -> shows 待核对 + 核对, locks confirm, reconciles via GET only.
-      when(
-        () => client.assignProjectAgentWorkers('lead-1', ['w-ready-1']),
-      ).thenAnswer(
-        (_) async => throw const ApiException(
-          'access_changed',
-          statusCode: 409,
-          controlOutcome: 'unknown',
-        ),
+      // 2. Unknown outcome -> U118: shows automatic checking/unconfirmed banner
+      // with zero manual verify buttons, never replays POST, and automatically
+      // reconciles via read-only GETs.
+      final reconcileCompleter = Completer<ProjectAgentStatus>();
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) => reconcileCompleter.future,
       );
-      await tester.tap(find.text('确认指派'));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const ValueKey('assign-workers-unknown')), findsOneWidget);
-      expect(find.text('待核对'), findsOneWidget);
-      expect(find.text('核对'), findsOneWidget);
-      final barWhileUnknown = tester.widget<LiquidGlassActionBar>(
-        find.byType(LiquidGlassActionBar),
-      );
-      expect(
-        barWhileUnknown.actions
-            .firstWhere((a) => a.id == 'assign-workers-confirm')
-            .onPressed,
-        isNull,
-      );
-      verify(
-        () => client.assignProjectAgentWorkers('lead-1', ['w-ready-1']),
-      ).called(1);
-
-      // Reconcile performs read-only GETs and updates state without replaying POST.
       final reconciledLead = {
         ..._leadBase,
         'workers': [
@@ -430,12 +407,6 @@ void main() {
           },
         ],
       };
-      when(() => client.projectAgent('lead-1')).thenAnswer(
-        (_) async => ProjectAgentStatus.fromJson({
-          'capable': true,
-          'lead': reconciledLead,
-        }),
-      );
       when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
         (_) async => _options(
           remaining: 1,
@@ -446,7 +417,35 @@ void main() {
           ],
         ),
       );
-      await tester.tap(find.byKey(const ValueKey('assign-workers-reconcile')));
+      when(
+        () => client.assignProjectAgentWorkers('lead-1', ['w-ready-1']),
+      ).thenAnswer(
+        (_) async => throw const ApiException(
+          'access_changed',
+          statusCode: 409,
+          controlOutcome: 'unknown',
+        ),
+      );
+      await tester.tap(find.text('确认指派'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('assign-workers-unknown')), findsOneWidget);
+      expect(find.text('核对中'), findsOneWidget);
+      expect(find.byKey(const ValueKey('assign-workers-reconcile')), findsNothing);
+      expect(find.text('核对'), findsNothing);
+      expect(find.text('待核对'), findsNothing);
+      verify(
+        () => client.assignProjectAgentWorkers('lead-1', ['w-ready-1']),
+      ).called(1);
+
+      // Automatic read-only reconcile finishes and clears the banner without replaying POST.
+      reconcileCompleter.complete(
+        ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': reconciledLead,
+        }),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('assign-workers-unknown')), findsNothing);

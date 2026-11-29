@@ -195,7 +195,8 @@ void main() {
     expect(find.text('1 需你处理'), findsOneWidget);
     expect(find.text('1 其他'), findsOneWidget);
     expect(find.text('等你审批'), findsOneWidget);
-    expect(find.text('重启待核对'), findsOneWidget);
+    expect(find.text('结果未确认'), findsOneWidget);
+    expect(find.text('重启结果未确认'), findsOneWidget);
     expect(
       find.text('部分较长的汇报已省略细节，完整记录在对应的 Worker 会话里。'),
       findsOneWidget,
@@ -221,10 +222,9 @@ void main() {
     expect(zh.workerReportBadgeUsageLimitUser, '使用上限 · 需处理');
     expect(zh.workerReportBadgeInterruptedContinued, '中断后已自动继续');
     expect(zh.workerReportBadgeInterruptedStopped, '中断后未继续');
-    expect(zh.workerReportBadgeInterruptedUnknown, '继续情况待核对');
+    expect(zh.workerReportBadgeInterruptedUnknown, '继续结果未确认');
     expect(zh.workerReportBadgeOfflineTemporary, '暂时离线');
     expect(zh.workerReportBadgeUserIntervention, '你已直接介入');
-    expect(zh.workerReportVerifyNow, '去核对');
     expect(zh.workerReportNeedsActionCount(2), '2 需你处理');
     expect(zh.workerReportOtherCount(1), '1 其他');
     expect(zh.workerReportInterruptedContinuedSuffix, isNot(contains('续跑')));
@@ -233,18 +233,15 @@ void main() {
 
     expect(zhHant.workerReportBadgeNeedsApproval, '等你核准');
     expect(zhHant.workerReportOpenSession, '檢視對話');
-    expect(zhHant.workerReportVerifyNow, '去核對');
     expect(zhHant.workerReportBadgeUsageLimit, '達到使用上限');
 
     expect(ja.workerReportBadgeStalled, '停止の可能性');
     expect(ja.workerReportOpenSession, '会話を開く');
-    expect(ja.workerReportVerifyNow, '確認する');
     expect(ja.workerReportBadgeUserIntervention, '直接操作しました');
 
     expect(en.workerReportBadgeNeedsApproval, 'Waiting for approval');
     expect(en.workerReportBadgeLongCommand, 'Long-running command');
     expect(en.workerReportOpenSession, 'View session');
-    expect(en.workerReportVerifyNow, 'Verify');
     expect(en.workerReportNeedsActionCount(1), '1 needs you');
   });
 

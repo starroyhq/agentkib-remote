@@ -136,40 +136,24 @@ void main() {
       const allowed = <String>{
         'refresh',
         'projectAgentRefresh',
-        'reconcile',
-        'reconcileManaged',
         'reloadDraft',
-        'workerReportVerifyNow',
-        'projectAgentAssignReconcile',
-        'statusVerify',
         'statusChecking',
-        'projectAgentAssignOutcomeUnknown',
-        'pendingRequests',
-        'managedConfirmed',
-        'managedUnconfirmed',
-        'uncertain',
-        'networkUnknown',
-        'responseUnknown',
-        'settingsUnknown',
         'homeSourceRefreshing',
-        'workerReportBadgeRestartUnknown',
-        'workerReportBadgeControlUnconfirmed',
-        'workerReportBadgeInterruptedUnknown',
         'riskUnknownWorkspace',
       };
 
       final forbiddenByFile = <String, RegExp>{
         'app_zh.arb': RegExp(
-          r'刷新|核对|重新加载|勿重复|不会自动重|不会再次尝试|请先确认最新状态|本次消息尚未发送|消息尚未发送|本次操作尚未执行',
+          r'刷新|核对|待核对|重新加载|勿重复|不会自动重|不会再次尝试|请先确认最新状态|本次消息尚未发送|消息尚未发送|本次操作尚未执行|解锁输入|重试核对|核对失败|核对不可用',
         ),
         'app_zh_Hant.arb': RegExp(
-          r'重新整理|重新載入|核對|勿重複|不會自動重|不會再次嘗試|請先確認最新狀態|訊息尚未傳送|本次操作尚未執行',
+          r'重新整理|重新載入|核對|待核對|勿重複|不會自動重|不會再次嘗試|請先確認最新狀態|訊息尚未傳送|本次操作尚未執行|解鎖輸入|重試核對|核對失敗|核對不可用',
         ),
         'app_ja.arb': RegExp(
-          r'更新してください|再読み込み|再送しないで|再送信しないで|自動で再送|自動再送信|結果を確認して|状態を確認して|確認してから|先に確認して|メッセージは送信されていません|この操作は実行されていません',
+          r'更新してください|再読み込み|再送しないで|再送信しないで|自動で再送|自動再送信|結果を確認して|状態を確認して|確認してから|先に確認して|メッセージは送信されていません|この操作は実行されていません|入力を解除|再照合|照合失敗',
         ),
         'app_en.arb': RegExp(
-          r'refresh|reload this form|do not (resend|resubmit|repeat|submit)|will not (be )?(re)?sen[td].*automatically|verify (the|its|this|before)|check the (latest|current|saved|conversation)|so (the message|it) was not sent|so nothing was done',
+          r'refresh|reload this form|do not (resend|resubmit|repeat|submit)|will not (be )?(re)?sen[td].*automatically|verify (the|its|this|before|result|execution|restart|control|continuation)|check the (latest|current|saved|conversation)|so (the message|it) was not sent|so nothing was done|unlock input|retry reconcile|verification failed|reconcile unavailable',
           caseSensitive: false,
         ),
       };

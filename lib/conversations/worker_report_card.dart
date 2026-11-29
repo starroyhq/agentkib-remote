@@ -1204,8 +1204,6 @@ class _OpenWorkerAction extends StatelessWidget {
     final colors = AppColors.of(context);
     final label = requiresUser
         ? s.workerReportHandleNow
-        : verify
-        ? s.workerReportVerifyNow
         : s.workerReportOpenSession;
     return TextButton(
       key: ValueKey(

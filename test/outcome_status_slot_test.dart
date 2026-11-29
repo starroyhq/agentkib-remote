@@ -270,6 +270,15 @@ void main() {
       expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsOneWidget);
       expect(find.descendant(of: slot, matching: find.byType(InkWell)), findsNothing);
       expect(find.textContaining('不会自动重发'), findsNothing);
+      // U118: even while automatic checking is in flight, composer and send stay unlocked.
+      expect(
+        tester
+            .widget<ComposerCircleButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNotNull,
+      );
       expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
       expect(
         tester.getRect(composerFinder).bottom,

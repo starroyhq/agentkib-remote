@@ -1000,6 +1000,7 @@ class ConversationController extends ChangeNotifier {
       client.supportsControl &&
       !loading &&
       !acting &&
+      !_reconciling &&
       !resolvingReferences;
 
   bool get _hasUnsettledControls =>
@@ -1732,10 +1733,9 @@ class ConversationController extends ChangeNotifier {
   Future<void> reconcile() => _reconcile(refreshState: true);
 
   Future<void> _reconcile({required bool refreshState}) async {
-    if (!valid || _suspended || acting || resolvingReferences) return;
+    if (!valid || _suspended || _reconciling || resolvingReferences) return;
     final epoch = _loadEpoch;
     final previousError = error;
-    acting = true;
     _reconciling = true;
     _changed();
     try {
@@ -1773,7 +1773,6 @@ class ConversationController extends ChangeNotifier {
       if (_current(epoch)) await _revalidateAttachments(epoch);
     } finally {
       if (!_disposed) {
-        acting = false;
         _reconciling = false;
         _changed();
       }

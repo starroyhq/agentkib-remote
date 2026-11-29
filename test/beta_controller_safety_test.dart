@@ -219,13 +219,13 @@ void main() {
         if (automatic) await _settle();
         expect(controller.pending, isEmpty);
         expect(controller.hasUncertainSend, isFalse);
-        expect(controller.acting, isTrue);
-        expect(controller.canSubmitDraft('send'), isFalse);
+        expect(controller.reconciling, isTrue);
+        expect(controller.acting, isFalse);
         expect(client.attachmentReads, 1);
         checked.complete([_attachment('ref-1', version: 'v2')]);
         await flight;
         await _settle();
-        expect(controller.acting, isFalse);
+        expect(controller.reconciling, isFalse);
         expect(controller.invalidAttachmentIds, {'ref-1'});
         expect(controller.canSubmitDraft('send'), isFalse);
         expect(

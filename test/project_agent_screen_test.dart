@@ -1137,7 +1137,7 @@ void main() {
       expect(find.text('工作区设置'), findsNothing);
       verify(() => client.manageProjectAgent('s', 'pause')).called(1);
 
-      // Unknown control outcome -> 结果待核对, never replays write, triggers read-only GET reconcile.
+      // Unknown control outcome -> 结果未确认, never replays write, triggers read-only GET reconcile.
       final readsBeforeUnknown = reads;
       when(() => client.manageProjectAgent('s', 'pause')).thenAnswer(
         (_) async => throw const ApiException(
@@ -1148,7 +1148,7 @@ void main() {
       await tester.tap(find.text('暂停委派'));
       await tester.pump();
       await tester.pump();
-      expect(find.text('结果待核对'), findsOneWidget);
+      expect(find.text('结果未确认'), findsOneWidget);
       expect(reads, greaterThan(readsBeforeUnknown));
       verify(() => client.manageProjectAgent('s', 'pause')).called(1);
       await tester.pumpWidget(const SizedBox.shrink());

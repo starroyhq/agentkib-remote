@@ -257,24 +257,23 @@ void main() {
     expect(pressed, isEmpty);
   });
 
-  testWidgets('an unknown outcome offers verification instead of decisions', (
+  testWidgets('U118: checking state shows automatic status without manual verify button or decisions', (
     tester,
   ) async {
     final pressed = <String>[];
-    var checks = 0;
     await pumpComponent(
       tester,
       ApprovalCard(
         approval: _approval(),
         decisions: _decisions(pressed),
         state: RequestCardState.checking,
-        onCheck: () => checks++,
       ),
     );
     expect(find.text('Allow once'), findsNothing);
     expect(find.text('Deny'), findsNothing);
-    await tester.tap(find.text('Verify result'));
-    expect(checks, 1);
+    expect(find.text('Checking'), findsOneWidget);
+    expect(find.byKey(const ValueKey('request-check')), findsNothing);
+    expect(find.byType(TextButton), findsNothing);
     expect(pressed, isEmpty);
   });
 

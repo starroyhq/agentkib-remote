@@ -787,7 +787,7 @@ void main() {
   );
 
   testWidgets(
-    'unknown create outcome locks send without auto-replay and keeps draft',
+    'U118: unknown create outcome shows unconfirmed status without manual verify or auto-replay and keeps input unlocked',
     (tester) async {
       final env = await _openNewSession(tester);
       env.client.createFailure = const ApiException(
@@ -803,7 +803,14 @@ void main() {
 
       expect(env.client.creates, hasLength(1));
       expect(find.byKey(const ValueKey('create-verify')), findsOneWidget);
-      expect(_sendEnabled(tester), isFalse);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('create-verify')),
+          matching: find.byType(TextButton),
+        ),
+        findsNothing,
+      );
+      expect(_sendEnabled(tester), isTrue);
       expect(
         tester
             .widget<TextField>(find.byKey(const ValueKey('create-message')))
