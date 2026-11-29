@@ -282,7 +282,8 @@ class ConversationController extends ChangeNotifier {
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
   final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
-  ({(String, Object, String) key, String id})? _interactionReceipt;
+  ({(String, Object, String) key, String id, bool unconfirmed})?
+  _interactionReceipt;
   bool get hasUncertainInteraction => _interactionReceipt != null;
   String? get interactionReceiptId => _interactionReceipt?.id;
   bool get interactionReceiptVisible =>
@@ -346,10 +347,18 @@ class ConversationController extends ChangeNotifier {
   bool get reconciling => _reconciling;
   String _draftText = '';
   _SubmittedDraft? _uncertainSend;
+  final _priorUncertainSends = <_SubmittedDraft>[];
   String? _lastNotDispatchedOperation;
   int draftAcknowledgement = 0;
   String? acknowledgedDraft;
   bool get hasUncertainSend => _uncertainSend != null;
+
+  /// Request IDs of prior uncertain sends retained for read-only receipt
+  /// reconciliation after the user submits a subsequent message.
+  List<String> get trackedUncertainSendRequestIds => [
+    ?_uncertainSend?.requestId,
+    for (final prior in _priorUncertainSends) ?prior.requestId,
+  ];
 
   /// True after an uncertain send receipt is confirmed `not-dispatched` so the
   /// Slot B bar can surface a short "Not sent" status and manual Retry action
@@ -1004,7 +1013,10 @@ class ConversationController extends ChangeNotifier {
       !resolvingReferences;
 
   bool get _hasUnsettledControls =>
-      pending.isNotEmpty || hasUncertainSend || hasUncertainInteraction;
+      pending.isNotEmpty ||
+      hasUncertainSend ||
+      _priorUncertainSends.isNotEmpty ||
+      hasUncertainInteraction;
 
   bool get _hasConnectedRefresh =>
       _controlRefresh ||
@@ -1354,7 +1366,7 @@ class ConversationController extends ChangeNotifier {
     if (_draftText != text) {
       _draftText = text;
       ++_referenceEpoch;
-      if (!hasDraft && _lastNotDispatchedOperation != null) {
+      if (_lastNotDispatchedOperation != null) {
         _lastNotDispatchedOperation = null;
         _changed();
       }
@@ -1517,9 +1529,21 @@ class ConversationController extends ChangeNotifier {
     final turnId = live?.turnId, revision = live?.revision;
     final epoch = _loadEpoch;
     final context = viaRelay ? null : controlContext;
+    final previousUncertain = _uncertainSend;
     if (viaRelay) relaySendFailure = null;
     _lastNotDispatchedOperation = null;
     var dispatched = false;
+    void archivePreviousUncertain() {
+      if (previousUncertain == null || identical(previousUncertain, draft)) {
+        return;
+      }
+      final prevId = previousUncertain.requestId;
+      if (prevId != null &&
+          !_priorUncertainSends.any((item) => item.requestId == prevId)) {
+        _priorUncertainSends.add(previousUncertain);
+      }
+    }
+
     try {
       final result = await _runOperation(() async {
         await _resolve(draft.references, text);
@@ -1543,7 +1567,6 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
-        _uncertainSend = null;
         final attachmentIds = draft.attachments
             .map((value) => value.id)
             .toList();
@@ -1584,8 +1607,10 @@ class ConversationController extends ChangeNotifier {
         );
       });
       if (result.accepted) {
+        archivePreviousUncertain();
         _acknowledge(draft);
       } else {
+        archivePreviousUncertain();
         draft.requestId = result.requestId;
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
@@ -1606,18 +1631,36 @@ class ConversationController extends ChangeNotifier {
       if (valid &&
           dispatched &&
           (e is! ApiException || e.controlOutcome != 'not-dispatched')) {
+        archivePreviousUncertain();
+        final knownIds = <String>{
+          ?previousUncertain?.requestId,
+          for (final prior in _priorUncertainSends) ?prior.requestId,
+        };
         draft.requestId = e is ApiException ? e.requestId : null;
         draft.requestId ??= pending
             .where(
-              (item) => item.kind == operation && item.sessionId == session.id,
+              (item) =>
+                  item.kind == operation &&
+                  item.sessionId == session.id &&
+                  !knownIds.contains(item.requestId),
             )
-            .firstOrNull
+            .lastOrNull
             ?.requestId;
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         if (watch && !connectionRestoring) _controlRefresh = true;
         _changed();
         if (viaRelay && connectionRestoring) unawaited(_checkRelayReceipt());
+      } else if (valid &&
+          e is ApiException &&
+          e.controlOutcome == 'not-dispatched') {
+        archivePreviousUncertain();
+        if (identical(_uncertainSend, previousUncertain)) {
+          _uncertainSend = null;
+        }
+        _lastNotDispatchedOperation = operation;
+        _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
+        _changed();
       }
       rethrow;
     } finally {
@@ -1685,36 +1728,64 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<void> _checkUncertainDraft() async {
-    final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
-    if (draft == null || requestId == null) return;
     final epoch = _loadEpoch;
-    final receipt = await client.receipt(requestId);
-    if (_current(epoch) && identical(draft, _uncertainSend) && !receipt.found) {
-      _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
-      _changed();
+    final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
+    if (draft != null && requestId != null) {
+      final receipt = await client.receipt(requestId);
+      if (_current(epoch) && identical(draft, _uncertainSend) && !receipt.found) {
+        _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
+        _changed();
+      } else if (_current(epoch) &&
+          identical(draft, _uncertainSend) &&
+          receipt.found &&
+          receipt.requestId == requestId) {
+        if (receipt.isLegacyPrepared) {
+          _uncertainSend = null;
+          _changed();
+        } else if (receipt.json['recovery'] == null &&
+            receipt.sessionId == session.id &&
+            receipt.operation == draft.operation) {
+          if (receipt.status == 'accepted') {
+            _acknowledge(draft);
+          } else if (receipt.status == 'not-dispatched') {
+            _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
+            _uncertainSend = null;
+            _lastNotDispatchedOperation = draft.operation;
+            _changed();
+          }
+        }
+      }
     }
-    if (!_current(epoch) ||
-        !identical(draft, _uncertainSend) ||
-        !receipt.found ||
-        receipt.requestId != requestId) {
-      return;
-    }
-    if (receipt.isLegacyPrepared) {
-      _uncertainSend = null;
-      return;
-    }
-    if (receipt.json['recovery'] != null ||
-        receipt.sessionId != session.id ||
-        receipt.operation != draft.operation) {
-      return;
-    }
-    if (receipt.status == 'accepted') {
-      _acknowledge(draft);
-    } else if (receipt.status == 'not-dispatched') {
-      _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
-      _uncertainSend = null;
-      _lastNotDispatchedOperation = draft.operation;
-      _changed();
+    for (final prior in List.of(_priorUncertainSends)) {
+      if (!_current(epoch)) return;
+      final priorId = prior.requestId;
+      if (priorId == null) {
+        _priorUncertainSends.remove(prior);
+        continue;
+      }
+      final receipt = await client.receipt(priorId);
+      if (!_current(epoch)) return;
+      if (!receipt.found) {
+        _recordDraftResult(prior, DiagnosticReceiptOutcome.notFound);
+        continue;
+      }
+      if (receipt.requestId != priorId) continue;
+      if (receipt.isLegacyPrepared) {
+        _priorUncertainSends.remove(prior);
+        continue;
+      }
+      if (receipt.json['recovery'] != null ||
+          receipt.sessionId != session.id ||
+          receipt.operation != prior.operation) {
+        continue;
+      }
+      if (receipt.status == 'accepted') {
+        _recordDraftResult(prior, DiagnosticReceiptOutcome.accepted);
+        _priorUncertainSends.remove(prior);
+      } else if (receipt.status == 'not-dispatched') {
+        _recordDraftResult(prior, DiagnosticReceiptOutcome.notDispatched);
+        _priorUncertainSends.remove(prior);
+      }
     }
   }
 
@@ -2129,6 +2200,14 @@ class ConversationController extends ChangeNotifier {
       _interactionReceipt?.key == ('approve', value.requestId, value.turnId);
   bool questionChecking(UserQuestionRequest value) =>
       _interactionReceipt?.key == ('answer', value.requestId, value.turnId);
+  bool approvalUnconfirmed(Approval value) =>
+      approvalChecking(value) &&
+      _interactionReceipt!.unconfirmed &&
+      !_reconciling;
+  bool questionUnconfirmed(UserQuestionRequest value) =>
+      questionChecking(value) &&
+      _interactionReceipt!.unconfirmed &&
+      !_reconciling;
 
   bool approvalSupported(Approval value) => hasInteractionContract
       ? approvalInteraction(value) != null
@@ -2191,7 +2270,11 @@ class ConversationController extends ChangeNotifier {
       if (valid && error.code == 'interaction_expired') {
         _expiredInteractions[key] = binding;
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
-        _interactionReceipt = (key: key, id: error.requestId!);
+        _interactionReceipt = (
+          key: key,
+          id: error.requestId!,
+          unconfirmed: false,
+        );
         if (watch && !connectionRestoring) _controlRefresh = true;
       }
       rethrow;
@@ -2207,27 +2290,53 @@ class ConversationController extends ChangeNotifier {
     final checking = _interactionReceipt;
     if (checking == null) return;
     final epoch = _loadEpoch;
-    final receipt = await client.receipt(checking.id);
-    if (!_current(epoch) ||
-        _interactionReceipt != checking ||
-        !receipt.found ||
-        receipt.requestId != checking.id) {
+    void markUnconfirmed() {
+      if (_current(epoch) &&
+          _interactionReceipt == checking &&
+          !checking.unconfirmed) {
+        _interactionReceipt = (
+          key: checking.key,
+          id: checking.id,
+          unconfirmed: true,
+        );
+        _changed();
+      }
+    }
+
+    final ControlReceipt receipt;
+    try {
+      receipt = await client.receipt(checking.id);
+    } catch (_) {
+      markUnconfirmed();
+      rethrow;
+    }
+    if (!_current(epoch) || _interactionReceipt != checking) {
+      return;
+    }
+    if (!receipt.found || receipt.requestId != checking.id) {
+      markUnconfirmed();
       return;
     }
     if (receipt.isLegacyPrepared) {
       _interactionReceipt = null;
+      _changed();
       return;
     }
     if (receipt.sessionId != session.id ||
         receipt.operation != checking.key.$1 ||
         receipt.json['recovery'] != null) {
+      markUnconfirmed();
       return;
     }
     if (receipt.status == 'accepted') {
       _finishedInteractions.add(checking.key);
       _interactionReceipt = null;
+      _changed();
     } else if (receipt.status == 'not-dispatched') {
       _interactionReceipt = null;
+      _changed();
+    } else {
+      markUnconfirmed();
     }
   }
 

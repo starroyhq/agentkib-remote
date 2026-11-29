@@ -21,6 +21,7 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/compaction_boundary.dart';
+import '../ui/duo_layout.dart';
 import '../ui/file_rows.dart';
 import '../ui/form_fields.dart';
 import '../ui/group.dart';
@@ -52,6 +53,7 @@ import 'photo_picking.dart';
 import 'policy_labels.dart';
 import 'queue_dock.dart';
 import 'sent_attachments.dart';
+import 'session_status_slot.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
 import 'worker_report_card.dart';
@@ -126,10 +128,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   final composer = TextEditingController();
   late final ScrollController scroll;
   final _viewport = GlobalKey();
+  final _topSlotKey = GlobalKey();
   final _footerKey = GlobalKey();
   final _footerControlsKey = GlobalKey();
-  double _footerHeight = 0, _footerControlsHeight = 0;
+  double _topSlotHeight = 0, _footerHeight = 0, _footerControlsHeight = 0;
   bool _footerMeasureScheduled = false;
+  bool _reconnecting = false, _resumingDelegation = false;
   final _messageKeys = <String, GlobalKey>{};
   bool _restoring = false, _adjustingScroll = false;
   bool _captureScheduled = false, _bottomScheduled = false;
@@ -194,6 +198,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _reading.addListener(_readChanged);
     _releaseReading = _reading.observe(widget.session.id);
     controls = ConversationControls(controller);
+    controls.addListener(_controlsChanged);
     scroll = ScrollController(
       initialScrollOffset: controller.readingPosition.followLatest
           ? 0
@@ -702,6 +707,84 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         : null;
   }
 
+  void _controlsChanged() {
+    if (!mounted) return;
+    _changeFrame ??= WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _changeFrame = null;
+      if (mounted) _applyChange();
+    });
+  }
+
+  bool _canResumeDelegation(SessionOrchestration? role) {
+    final device = controller.host.access?.device;
+    if (!controller.valid ||
+        controller.client.connection.isLan ||
+        !controller.canControl ||
+        device == null ||
+        device.accessMode != 'full' ||
+        !device.send ||
+        !device.manage ||
+        !device.advancedControl) {
+      return false;
+    }
+    if (role?.reason == 'approval-permission-required' && !device.approve) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _retryConnection() async {
+    if (_reconnecting || !controller.valid) return;
+    setState(() => _reconnecting = true);
+    try {
+      await controller.host.ensureConnected();
+      if (!mounted || !controller.valid) return;
+      await controller.resume(preserveLive: true);
+      if (mounted && controller.valid) {
+        unawaited(controls.load(capabilities: false));
+      }
+    } catch (_) {
+      // Host and controller keep their own connection errors; Slot A stays
+      // offline so the user can retry again without duplicating dialogs.
+    } finally {
+      if (mounted) setState(() => _reconnecting = false);
+    }
+  }
+
+  Future<void> _resumeDelegation() async {
+    final role = _catalogEntry()?.orchestration ?? widget.session.orchestration;
+    if (_resumingDelegation || !_canResumeDelegation(role)) return;
+    setState(() => _resumingDelegation = true);
+    try {
+      await controller.client.manageProjectAgent(widget.session.id, 'resume');
+      if (!mounted || !controller.valid) return;
+      unawaited(controller.host.refresh(background: true));
+    } catch (e) {
+      if (!mounted) return;
+      if (e is ApiException && e.outcomeUnknown) {
+        // Never auto-replay an unknown mutation; reconcile via read-only refresh.
+        unawaited(controller.host.refresh(background: true));
+      } else {
+        final message = context.strings.errorText(e);
+        await showPaneAwareAlert<void>(
+          context: context,
+          title: Text(context.strings.failed),
+          content: Text(message),
+          semanticLabel: message,
+          actions: [
+            LiquidGlassAlertAction<void>(
+              value: null,
+              label: context.strings.close,
+              cancel: true,
+            ),
+          ],
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resumingDelegation = false);
+    }
+  }
+
   void _changed() {
     if (!mounted) return;
     // The status lives in a lazy transcript now; keep usage fresh even while
@@ -835,6 +918,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Future<void> _resume() async {
     await controller.resume();
     if (!mounted || !controller.valid) return;
+    // Refresh queue and schedule state alongside live/capabilities on
+    // foreground return so passive Slot B states update automatically.
+    unawaited(controls.load(capabilities: false));
     // Lifecycle recovery refreshes the display without repeating a receipt
     // whose outcome was unknown.
     _clearReadingProof();
@@ -1382,6 +1468,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _captureReading();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_changed);
+    controls.removeListener(_controlsChanged);
     controls.dispose();
     stateStore.release(controller);
     composer.dispose();
@@ -1506,20 +1593,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _footerMeasureScheduled = false;
       if (!mounted || !controller.valid) return;
       final footer = _footerKey.currentContext?.findRenderObject();
-      final controls = _footerControlsKey.currentContext?.findRenderObject();
+      final controlsBox = _footerControlsKey.currentContext?.findRenderObject();
+      final topSlot = _topSlotKey.currentContext?.findRenderObject();
+      final nextTopHeight = topSlot is RenderBox && topSlot.hasSize
+          ? topSlot.size.height
+          : 0.0;
       if (footer is! RenderBox ||
-          controls is! RenderBox ||
+          controlsBox is! RenderBox ||
           !footer.hasSize ||
-          !controls.hasSize) {
+          !controlsBox.hasSize) {
+        if ((_topSlotHeight - nextTopHeight).abs() >= .5) {
+          setState(() => _topSlotHeight = nextTopHeight);
+        }
         return;
       }
-      if ((_footerHeight - footer.size.height).abs() < .5 &&
-          (_footerControlsHeight - controls.size.height).abs() < .5) {
+      if ((_topSlotHeight - nextTopHeight).abs() < .5 &&
+          (_footerHeight - footer.size.height).abs() < .5 &&
+          (_footerControlsHeight - controlsBox.size.height).abs() < .5) {
         return;
       }
       setState(() {
+        _topSlotHeight = nextTopHeight;
         _footerHeight = footer.size.height;
-        _footerControlsHeight = controls.size.height;
+        _footerControlsHeight = controlsBox.size.height;
       });
       _scheduleCapture();
       _scheduleReadCheck();
@@ -1551,17 +1647,71 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           0.0,
           constraints.maxHeight - _footerControlsHeight,
         );
+        final s = context.strings;
+        final locale = Localizations.localeOf(context);
+        final currentHost = controller.host.current;
+        final computerName = currentHost == null
+            ? null
+            : context.computerName(currentHost);
+        final orchestration =
+            _catalogEntry()?.orchestration ?? widget.session.orchestration;
+        final schedule = controls.schedule;
+        final scheduleRequiresReconcile =
+            schedule?.paused == true && schedule!.requiresReconcile;
         final requests = _requests(
           context,
           live,
           maxHeight: math.max(available * .45, available - 160),
+        );
+        final usageLimit = live?.status == 'idle' ? live?.usageLimit : null;
+        final usageLimitText = usageLimit == null
+            ? null
+            : usageLimitNotice(s, locale, usageLimit);
+        final usageLimitTakesPriority =
+            usageLimit != null &&
+            usageLimitText != null &&
+            (usageLimit.continueAt != null ||
+                schedule?.reason == 'usage-limit');
+        final topSlot = resolveTopStatusSlot(
+          strings: s,
+          valid: controller.valid,
+          offline: _showDisconnectDot,
+          reconnecting: _reconnecting,
+          computerName: computerName,
+          onRetryConnection: _retryConnection,
+          orchestration: orchestration,
+          canResumeDelegation: _canResumeDelegation(orchestration),
+          resumingDelegation: _resumingDelegation,
+          onResumeDelegation: _resumeDelegation,
         );
         final outcomeSlot = _outcomeStatusSlot(
           context,
           live,
           readOnly: readOnly,
           hasActiveRequests: requests != null,
+          suppressVerifyForScheduleSlot: scheduleRequiresReconcile,
         );
+        final composerSlot = outcomeSlot != null
+            ? null
+            : resolveComposerStatusSlot(
+                strings: s,
+                controller: controller,
+                controls: controls,
+                orchestration: orchestration,
+                hasActiveRequestCard: requests != null,
+                usageLimitTakesPriority: usageLimitTakesPriority,
+                onResumeSchedule: () =>
+                    unawaited(controls.resumeSchedule(context)),
+                onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+              );
+        final activeSlotB =
+            outcomeSlot ??
+            (composerSlot != null
+                ? SessionStatusSlot(data: composerSlot)
+                : null);
+        final scheduleHandledBySlot =
+            schedule?.paused == true &&
+            (schedule!.requiresReconcile || !usageLimitTakesPriority);
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1569,8 +1719,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               context,
               horizontalInset: transcriptInset,
               messagePaneWidth: messagePaneWidth,
-              hideVerifying: outcomeSlot != null,
+              hideVerifying: activeSlotB != null,
+              topInset: topSlot == null ? 8.0 : 8.0 + _topSlotHeight,
             ),
+            if (topSlot != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: NotificationListener<SizeChangedLayoutNotification>(
+                  onNotification: (_) {
+                    _scheduleFooterMeasure();
+                    return false;
+                  },
+                  child: SizeChangedLayoutNotifier(
+                    child: KeyedSubtree(
+                      key: _topSlotKey,
+                      child: SessionStatusSlot(data: topSlot),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               left: footerInset,
               right: footerInset,
@@ -1630,17 +1799,20 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               padding: const EdgeInsets.symmetric(
                                 horizontal: _floatingControlGutter,
                               ),
-                              child: QueueDock(controls: controls),
+                              child: QueueDock(
+                                controls: controls,
+                                scheduleHandledBySlot: scheduleHandledBySlot,
+                              ),
                             ),
-                            if (outcomeSlot != null)
+                            if (activeSlotB != null)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                   _floatingControlGutter,
-                                  4,
+                                  2,
                                   _floatingControlGutter,
-                                  3,
+                                  1,
                                 ),
-                                child: outcomeSlot,
+                                child: activeSlotB,
                               ),
                             AnimatedPadding(
                               duration: reduceMotionOf(context)
@@ -1891,6 +2063,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     required double horizontalInset,
     required double messagePaneWidth,
     bool hideVerifying = false,
+    double topInset = 8,
   }) {
     final s = context.strings;
     final files = controller.host.access?.device?.files == true;
@@ -1951,7 +2124,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             // to scroll fully above their current (possibly animated) height.
             padding: EdgeInsets.fromLTRB(
               horizontalInset,
-              8,
+              topInset,
               horizontalInset,
               _footerHeight + 16,
             ),
@@ -2072,19 +2245,22 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   );
 
   /// Compact single-line Slot B status bar docked directly above the composer
-  /// for send-outcome states (`待核对`, `未发送`). Never shifts the composer.
+  /// for send-outcome states (`核对中`, `结果未确认`, `未发送`). Never shifts the
+  /// composer.
   Widget? _outcomeStatusSlot(
     BuildContext context,
     LiveState? live, {
     required bool readOnly,
     required bool hasActiveRequests,
+    bool suppressVerifyForScheduleSlot = false,
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
     final verifying =
-        controller.pending.isNotEmpty ||
-        controller.hasUncertainSend ||
-        controller.hasUncertainInteraction;
+        !suppressVerifyForScheduleSlot &&
+        (controller.pending.isNotEmpty ||
+            controller.hasUncertainSend ||
+            controller.hasUncertainInteraction);
     final approvals =
         live?.approvals.where(
           (request) => !controller.approvalResolved(request),

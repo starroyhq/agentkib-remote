@@ -386,7 +386,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
               RequestCardState.pending => s.awaitingAnswer,
               RequestCardState.readOnly => s.readOnly,
               RequestCardState.expired => s.requestExpired,
-              RequestCardState.checking => s.statusVerify,
+              RequestCardState.checking =>
+                widget.controller.questionUnconfirmed(widget.request)
+                    ? s.outcomeUnconfirmed
+                    : s.statusChecking,
             },
           ),
         ),
@@ -407,7 +410,12 @@ class _QuestionSheetState extends State<_QuestionSheet> {
               text: s.staleRevision,
             )
           else
-            RequestCardNotice(state: state),
+            RequestCardNotice(
+              state: state,
+              message: widget.controller.questionUnconfirmed(widget.request)
+                  ? s.outcomeUnconfirmed
+                  : s.statusChecking,
+            ),
           const SizedBox(height: 16),
         ],
         for (final (index, q) in questions.indexed) ...[

@@ -55,12 +55,19 @@ class ApprovalPrompt extends StatelessWidget {
       if (context.mounted) await onDecide(choice);
     }
 
+    final unconfirmed =
+        state == RequestCardState.checking &&
+        controller.approvalUnconfirmed(approval);
     return ApprovalCard(
       approval: approval,
       agent: controller.session.agent,
       title: title,
       subtitle: interaction?.toolName ?? subtitle,
-      statusLabel: terminalOccupied ? s.terminalOccupied : null,
+      statusLabel: terminalOccupied
+          ? s.terminalOccupied
+          : state == RequestCardState.checking
+          ? (unconfirmed ? s.outcomeUnconfirmed : s.statusChecking)
+          : null,
       supported: !terminalOccupied && controller.approvalSupported(approval),
       showRequest: showRequest,
       state: state,
@@ -92,7 +99,7 @@ class ApprovalPrompt extends StatelessWidget {
             ),
       ],
       stateMessage: state == RequestCardState.checking
-          ? s.statusChecking
+          ? (unconfirmed ? s.outcomeUnconfirmed : s.statusChecking)
           : null,
       onCheck: null,
       onMoreOptions: showRequest || state == RequestCardState.checking
@@ -282,6 +289,9 @@ class QuestionPrompt extends StatelessWidget {
       }
     }
 
+    final unconfirmed =
+        state == RequestCardState.checking &&
+        controller.questionUnconfirmed(question);
     return QuestionCard(
       key: ValueKey((
         question.requestId,
@@ -293,7 +303,11 @@ class QuestionPrompt extends StatelessWidget {
       agent: controller.session.agent,
       title: title,
       subtitle: subtitle,
-      statusLabel: terminalOwned ? s.terminalOccupied : null,
+      statusLabel: terminalOwned
+          ? s.terminalOccupied
+          : state == RequestCardState.checking
+          ? (unconfirmed ? s.outcomeUnconfirmed : s.statusChecking)
+          : null,
       state: state,
       enabled: canAnswerNow,
       supported: answerable,
@@ -312,7 +326,7 @@ class QuestionPrompt extends StatelessWidget {
           ? showDetails
           : null,
       stateMessage: state == RequestCardState.checking
-          ? s.statusChecking
+          ? (unconfirmed ? s.outcomeUnconfirmed : s.statusChecking)
           : null,
       onCheck: null,
       footer: footer,

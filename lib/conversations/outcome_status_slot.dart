@@ -231,47 +231,72 @@ class _OutcomeStatusSlotState extends State<OutcomeStatusSlot> {
             actionWidgets.length >= 2 &&
             (constraints.maxWidth < 320 || scaledFont > 16);
         if (stackActions) {
-          return Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 8, 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                titleBlock,
-                const SizedBox(height: 2),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Wrap(
-                    spacing: 4,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: actionWidgets,
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.bg,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: palette.border, width: 1),
+            ),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 8, 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  titleBlock,
+                  const SizedBox(height: 2),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: actionWidgets,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         }
-        return ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
-          child: Padding(
-            padding: EdgeInsetsDirectional.fromSTEB(
-              12,
-              0,
-              actionWidgets.isEmpty ? 12 : 6,
-              0,
+        // Keep the visual pill height at 40 pt while expanding the transparent
+        // hit-testable container to 44 pt so every action meets D6 §2.3
+        // (>= 44x44 pt) without shifting visual spacing.
+        return Stack(
+          children: [
+            Positioned.fill(
+              top: 2,
+              bottom: 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: palette.bg,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: palette.border, width: 1),
+                ),
+              ),
             ),
-            child: Row(
-              children: [
-                Expanded(child: titleBlock),
-                if (actionWidgets.isNotEmpty) const SizedBox(width: 6),
-                for (var i = 0; i < actionWidgets.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 4),
-                  actionWidgets[i],
-                ],
-              ],
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  12,
+                  0,
+                  actionWidgets.isEmpty ? 12 : 6,
+                  0,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: titleBlock),
+                    if (actionWidgets.isNotEmpty) const SizedBox(width: 6),
+                    for (var i = 0; i < actionWidgets.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 4),
+                      actionWidgets[i],
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
         );
       },
     );
@@ -280,14 +305,7 @@ class _OutcomeStatusSlotState extends State<OutcomeStatusSlot> {
       container: true,
       liveRegion: true,
       label: widget.title,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: palette.bg,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(color: palette.border, width: 1),
-        ),
-        child: Material(type: MaterialType.transparency, child: content),
-      ),
+      child: Material(type: MaterialType.transparency, child: content),
     );
   }
 }
@@ -330,13 +348,19 @@ class _OutcomeActionButton extends StatelessWidget {
       ),
     );
 
+    // Maintain a >= 44x44 pt accessible tap region (D6 §2.3) around the
+    // compact 28 pt capsule while keeping disabled controls silently dimmed at
+    // 0.36 (light) / 0.32 (dark) (D6 §2.4 / U16).
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final disabledOpacity = dark ? 0.32 : 0.36;
+    final visual = enabled
+        ? capsule
+        : Opacity(opacity: disabledOpacity, child: capsule);
     final hitArea = ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 44, minHeight: 40),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-          child: enabled ? capsule : Opacity(opacity: 0.38, child: capsule),
-        ),
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+        child: Center(widthFactor: 1, heightFactor: 1, child: visual),
       ),
     );
 

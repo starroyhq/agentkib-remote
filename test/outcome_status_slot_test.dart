@@ -24,9 +24,13 @@ class _OutcomeTestClient extends FakeHostClient {
   Future<ControlReceipt> Function(String requestId)? onReceipt;
   Future<List<PendingControl>> Function()? onReconcilePending;
   Future<ControlResult> Function()? onApprove;
+  Future<ControlResult> Function()? onAnswer;
   SessionCapabilities? testCapabilities;
   int receiptChecks = 0;
   int pendingReconciles = 0;
+  int approves = 0;
+  int answers = 0;
+  final List<String> checkedReceiptIds = [];
 
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -55,6 +59,7 @@ class _OutcomeTestClient extends FakeHostClient {
     Object? nativeDecision,
     bool confirmExtendedScope = false,
   }) async {
+    approves++;
     if (onApprove != null) return onApprove!();
     return super.approve(
       context,
@@ -66,8 +71,26 @@ class _OutcomeTestClient extends FakeHostClient {
   }
 
   @override
+  Future<ControlResult> answer(
+    ControlContext context, {
+    required UserQuestionRequest question,
+    required Map<String, List<String>> answers,
+    Map<String, String>? answerNotes,
+  }) async {
+    this.answers++;
+    if (onAnswer != null) return onAnswer!();
+    return super.answer(
+      context,
+      question: question,
+      answers: answers,
+      answerNotes: answerNotes,
+    );
+  }
+
+  @override
   Future<ControlReceipt> receipt(String requestId) async {
     receiptChecks++;
+    checkedReceiptIds.add(requestId);
     if (onReceipt != null) return onReceipt!(requestId);
     return super.receipt(requestId);
   }
@@ -413,7 +436,156 @@ void main() {
   );
 
   testWidgets(
-    'approval checking state is automatic with no manual verify button',
+    'direct not-dispatched refusal shows 未发送 + 重试 immediately, keeps draft, clears on draft edit, and retries once manually',
+    (tester) async {
+      final client = await openConversation(tester);
+      client.onSend = () async {
+        throw const ApiException(
+          'busy',
+          controlOutcome: 'not-dispatched',
+          requestId: 'req-refused-1',
+        );
+      };
+
+      final composerFinder = find.byKey(
+        const ValueKey('conversation-composer-body'),
+      );
+
+      await tester.enterText(find.byType(TextField), '直接被拒绝的草稿');
+      await tester.pumpAndSettle();
+      final before = tester.getRect(composerFinder);
+
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+
+      // Immediate not-dispatched refusal -> muted Slot B 未发送 + 重试, never auto-replayed.
+      expect(client.sends, 1);
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+      final notSentSlot = find.byKey(
+        const ValueKey('conversation-not-dispatched'),
+      );
+      expect(notSentSlot, findsOneWidget);
+      expect(
+        find.descendant(of: notSentSlot, matching: find.text('未发送')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: notSentSlot, matching: find.text('重试')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '直接被拒绝的草稿',
+      );
+      expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
+      expect(
+        tester.getRect(composerFinder).bottom,
+        closeTo(before.bottom, 0.5),
+      );
+
+      // Rewriting the draft clears 未发送 immediately.
+      await tester.enterText(find.byType(TextField), '改写后的新草稿');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('conversation-not-dispatched')),
+        findsNothing,
+      );
+
+      // Trigger direct refusal again, then tap manual 重试 to send once.
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+      expect(client.sends, 2);
+      expect(
+        find.byKey(const ValueKey('conversation-not-dispatched')),
+        findsOneWidget,
+      );
+
+      client.onSend = null;
+      await tester.tap(
+        find.byKey(const ValueKey('conversation-not-dispatched-retry')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(client.sends, 3);
+      expect(
+        find.byKey(const ValueKey('conversation-not-dispatched')),
+        findsNothing,
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'sending a second message retains the prior uncertain requestId for read-only receipt checks without corrupting the new draft',
+    (tester) async {
+      final client = await openConversation(tester);
+      client.onSend = () async {
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: 'req-first-uncertain',
+        );
+      };
+      client.onReceipt = (_) async =>
+          ControlReceipt.fromJson(const {'found': false});
+
+      await tester.enterText(find.byType(TextField), '第一条不确定消息');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+
+      expect(client.sends, 1);
+      expect(find.text('结果未确认'), findsOneWidget);
+
+      // User writes and sends an independent 2nd message immediately.
+      client.onSend = null;
+      await tester.enterText(find.byType(TextField), '第二条独立消息');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+
+      expect(client.sends, 2);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+
+      // User starts typing a 3rd draft; background reconcile checks the 1st
+      // message's preserved requestId read-only and settles it without
+      // clearing the 3rd draft or replaying any send.
+      await tester.enterText(find.byType(TextField), '第三条新草稿');
+      await tester.pump();
+      client.checkedReceiptIds.clear();
+      client.onReceipt = (id) async => ControlReceipt.fromJson({
+        'found': true,
+        'requestId': id,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+
+      expect(client.checkedReceiptIds, contains('req-first-uncertain'));
+      expect(client.sends, 2);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '第三条新草稿',
+      );
+    },
+  );
+
+  testWidgets(
+    'approval card transitions from 核对中 to 结果未确认 on found: false while staying deduplicated with zero manual verify buttons',
     (tester) async {
       final receiptFlight = Completer<ControlReceipt>();
       final client = await openConversation(
@@ -451,54 +623,172 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      expect(find.text('核对中'), findsOneWidget);
+      expect(client.approves, 1);
+      expect(find.text('核对中'), findsWidgets);
       expect(find.byKey(const ValueKey('request-check')), findsNothing);
       expect(find.text('核对结果'), findsNothing);
+      expect(find.text('允许一次'), findsNothing);
+
+      // Receipt returns found: false -> transitions to terminal 结果未确认,
+      // keeps decision buttons hidden (deduplicated) and zero auto-replay.
       receiptFlight.complete(ControlReceipt.fromJson(const {'found': false}));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(client.approves, 1);
+      expect(find.text('结果未确认'), findsWidgets);
+      expect(find.text('核对中'), findsNothing);
+      expect(find.text('允许一次'), findsNothing);
+      expect(find.byKey(const ValueKey('request-check')), findsNothing);
+      expect(find.text('核对结果'), findsNothing);
     },
   );
 
   testWidgets(
-    'OutcomeStatusSlot obeys U44 300ms spinner delay and U16 silent dimming',
+    'question card transitions from 核对中 to 结果未确认 on found: false while staying deduplicated with zero manual verify buttons',
     (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: const Scaffold(
-            body: Center(
-              child: OutcomeStatusSlot(
-                tone: OutcomeStatusTone.blue,
-                title: '核对中',
-                busy: true,
-                actions: [
-                  OutcomeStatusAction(
-                    key: ValueKey('dimmed-action'),
-                    label: '重试',
-                    onPressed: null,
-                  ),
-                ],
+      final receiptFlight = Completer<ControlReceipt>();
+      final client = await openConversation(
+        tester,
+        settle: false,
+        live: LiveState.fromJson({
+          'sessionId': 'session-test',
+          'revision': 4,
+          'status': 'running',
+          'turnId': 'turn-q1',
+          'sendEnabled': false,
+          'stopEnabled': true,
+          'questions': [
+            {
+              'requestId': 'q-1',
+              'turnId': 'turn-q1',
+              'method': 'item/tool/requestUserInput',
+              'supported': true,
+              'questions': [
+                {
+                  'id': 'env',
+                  'header': 'Target',
+                  'question': 'Which environment?',
+                  'options': [
+                    {'label': 'Staging', 'description': 'Pre-prod'},
+                    {'label': 'Production', 'description': 'Live'},
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      client.onAnswer = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'req-q-1',
+      );
+      client.onReceipt = (_) => receiptFlight.future;
+
+      await tester.tap(find.text('Staging'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byKey(const ValueKey('question-submit')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(client.answers, 1);
+      expect(find.text('核对中'), findsWidgets);
+      expect(find.text('提交'), findsNothing);
+      expect(find.byKey(const ValueKey('request-check')), findsNothing);
+      expect(find.text('核对结果'), findsNothing);
+
+      // Receipt returns found: false -> transitions to terminal 结果未确认,
+      // keeps submit hidden (deduplicated) and never auto-replays.
+      receiptFlight.complete(ControlReceipt.fromJson(const {'found': false}));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(client.answers, 1);
+      expect(find.text('结果未确认'), findsWidgets);
+      expect(find.text('核对中'), findsNothing);
+      expect(find.text('提交'), findsNothing);
+      expect(find.byKey(const ValueKey('request-check')), findsNothing);
+      expect(find.text('核对结果'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'OutcomeStatusSlot obeys U44 300ms spinner delay, >=44x44pt hit targets, and D6 disabled opacity (0.36 light / 0.32 dark)',
+    (tester) async {
+      for (final (brightness, expectedOpacity) in [
+        (Brightness.light, 0.36),
+        (Brightness.dark, 0.32),
+      ]) {
+        var retried = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: Scaffold(
+              body: Center(
+                child: OutcomeStatusSlot(
+                  tone: OutcomeStatusTone.blue,
+                  title: '核对中',
+                  busy: true,
+                  actions: [
+                    OutcomeStatusAction(
+                      key: const ValueKey('enabled-action'),
+                      label: '重试',
+                      onPressed: () => retried++,
+                    ),
+                    const OutcomeStatusAction(
+                      key: ValueKey('dimmed-action'),
+                      label: '重试',
+                      onPressed: null,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      // Under 300ms: silent, no spinner.
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsNothing);
+        // Under 300ms: silent, no spinner.
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsNothing);
 
-      // At 300ms+: native spinner appears.
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsOneWidget);
+        // At 300ms+: native spinner appears.
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(
+          find.byKey(const ValueKey('outcome-slot-spinner')),
+          findsOneWidget,
+        );
 
-      // Disabled action stays in place silently dimmed (U16, no Tooltip).
-      final action = find.byKey(const ValueKey('dimmed-action'));
-      expect(action, findsOneWidget);
-      expect(find.byType(Tooltip), findsNothing);
-      final opacity = tester.widget<Opacity>(
-        find.descendant(of: action, matching: find.byType(Opacity)),
-      );
-      expect(opacity.opacity, closeTo(0.38, 0.01));
+        // Hit targets >= 44x44pt and edge-tappable.
+        for (final key in const [
+          ValueKey('enabled-action'),
+          ValueKey('dimmed-action'),
+        ]) {
+          final size = tester.getSize(find.byKey(key));
+          expect(size.width, greaterThanOrEqualTo(44), reason: '$brightness $key');
+          expect(size.height, greaterThanOrEqualTo(44), reason: '$brightness $key');
+        }
+        final enabledRect = tester.getRect(
+          find.byKey(const ValueKey('enabled-action')),
+        );
+        await tester.tapAt(Offset(enabledRect.center.dx, enabledRect.top + 2));
+        expect(retried, 1);
+
+        // Disabled action stays in place silently dimmed (U16, no Tooltip) with D6 opacity.
+        final action = find.byKey(const ValueKey('dimmed-action'));
+        expect(action, findsOneWidget);
+        expect(find.byType(Tooltip), findsNothing);
+        final opacity = tester.widget<Opacity>(
+          find.descendant(of: action, matching: find.byType(Opacity)),
+        );
+        expect(opacity.opacity, expectedOpacity, reason: '$brightness');
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
     },
   );
 }
