@@ -157,6 +157,7 @@ class ConversationState {
     this.streamText = '',
     this.historyCacheEpoch,
     this.settledBlocks = const {},
+    this.provedHistoryScopes = const {},
     this.resyncRequired,
     List<String> invalidatedDomains = const [],
     List<String> retiredEpochs = const [],
@@ -173,13 +174,26 @@ class ConversationState {
   final String streamText;
   final String? historyCacheEpoch;
   final Set<ConversationBlockIdentity> settledBlocks;
+  final Map<String, String> provedHistoryScopes;
   final List<String> invalidatedDomains, retiredEpochs;
   final bool ready;
 
   /// Record proved native rows from a history page that the caller accepted
   /// in this stream's current history generation.
-  ConversationState rememberNativeBlocks(List<ConversationItem> rows) {
+  ConversationState rememberNativeBlocks(
+    List<ConversationItem> rows, {
+    Map<String, String>? latestScopes,
+  }) {
     final next = rememberSettledBlocks(settledBlocks, rows);
+    if (latestScopes != null && !identical(latestScopes, provedHistoryScopes)) {
+      return copyWith(
+        settledBlocks: next,
+        provedHistoryScopes: latestScopes,
+        items: items
+            .where((item) => inProvedConversationScope(item, latestScopes))
+            .toList(),
+      );
+    }
     return identical(next, settledBlocks)
         ? this
         : copyWith(settledBlocks: next);
@@ -196,6 +210,7 @@ class ConversationState {
     String? streamText,
     String? historyCacheEpoch,
     Set<ConversationBlockIdentity>? settledBlocks,
+    Map<String, String>? provedHistoryScopes,
     String? resyncRequired,
     List<String>? invalidatedDomains,
     List<String>? retiredEpochs,
@@ -212,6 +227,7 @@ class ConversationState {
     streamText: streamText ?? this.streamText,
     historyCacheEpoch: historyCacheEpoch ?? this.historyCacheEpoch,
     settledBlocks: settledBlocks ?? this.settledBlocks,
+    provedHistoryScopes: provedHistoryScopes ?? this.provedHistoryScopes,
     resyncRequired: resyncRequired ?? this.resyncRequired,
     invalidatedDomains: invalidatedDomains ?? this.invalidatedDomains,
     retiredEpochs: retiredEpochs ?? this.retiredEpochs,
@@ -334,6 +350,9 @@ ConversationState reduceSessionEvent(
     final settled = sameHistory
         ? state.settledBlocks
         : const <ConversationBlockIdentity>{};
+    final provedScopes = sameHistory
+        ? state.provedHistoryScopes
+        : const <String, String>{};
     final removedIds = (payload['removedItemIds'] as List?) ?? const [];
     final removedTurns = (payload['removedTurnIds'] as List?) ?? const [];
     final authority = {
@@ -347,6 +366,7 @@ ConversationState reduceSessionEvent(
     };
     final incoming = ((payload['items'] as List?) ?? const [])
         .map((v) => ConversationItem.fromJson(jsonObject(v)))
+        .where((item) => inProvedConversationScope(item, provedScopes))
         .map((item) {
           final identity = item.blockIdentity;
           final old = authority[identity];
@@ -368,6 +388,7 @@ ConversationState reduceSessionEvent(
       streamText: live.streamText,
       historyCacheEpoch: cacheEpoch,
       settledBlocks: rememberSettledBlocks(settled, incoming),
+      provedHistoryScopes: provedScopes,
       retiredEpochs: retired.length > 16
           ? retired.sublist(retired.length - 16)
           : retired,
@@ -403,7 +424,8 @@ ConversationState reduceSessionEvent(
       if (item.activityOnly) {
         return next.copyWith(items: _withdrawPreview(state.items, item.id));
       }
-      if (item.ephemeral && state.settledBlocks.contains(item.blockIdentity)) {
+      if (!inProvedConversationScope(item, state.provedHistoryScopes) ||
+          item.ephemeral && state.settledBlocks.contains(item.blockIdentity)) {
         return next;
       }
       return next.copyWith(
@@ -425,7 +447,13 @@ ConversationState reduceSessionEvent(
       final text = payload['text'], offset = payload['offset'];
       final itemId = payload['itemId'] as String?;
       final identity = conversationBlockIdentity(payload['block_identity']);
-      if (identity != null && state.settledBlocks.contains(identity)) {
+      if (identity != null &&
+          (state.settledBlocks.contains(identity) ||
+              isForeignConversationPreview(
+                state.provedHistoryScopes,
+                payload['turnId'],
+                identity,
+              ))) {
         return next;
       }
       if (payload.containsKey('block_identity') &&

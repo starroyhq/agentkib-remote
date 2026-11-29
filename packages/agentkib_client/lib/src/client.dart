@@ -4145,8 +4145,9 @@ class AgentKibClient {
   /// The caller supplies the stream state under which it accepted the page.
   void rememberSessionHistoryBlocks(
     ConversationState source,
-    List<ConversationItem> rows,
-  ) {
+    List<ConversationItem> rows, {
+    Map<String, String>? latestScopes,
+  }) {
     if (_closed || _access?.approved != true || source.epoch == null) return;
     for (final watcher in _watchers) {
       final current = watcher.state;
@@ -4155,7 +4156,12 @@ class AgentKibClient {
           current.epoch == source.epoch &&
           current.historyCacheEpoch == source.historyCacheEpoch &&
           current.resyncRequired == null) {
-        watcher.state = current.rememberNativeBlocks(rows);
+        watcher.state = current.rememberNativeBlocks(
+          rows,
+          latestScopes: current.subscriptionId == source.subscriptionId
+              ? latestScopes
+              : null,
+        );
       }
     }
   }

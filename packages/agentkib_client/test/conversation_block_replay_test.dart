@@ -173,4 +173,133 @@ void main() {
     expect(state.items.single.id, 'preview');
     expect(state.settledBlocks, isEmpty);
   });
+
+  test(
+    'latest proof withdraws an older scope without dropping same-scope previews',
+    () {
+      const session = 'fixture-session';
+      const oldScope = 'synthetic_snapshot_001';
+      const newScope = 'synthetic_snapshot_002';
+      JsonMap row(String id, String scope, int index, {bool preview = false}) =>
+          {
+            'id': id,
+            'kind': 'agent-message',
+            'turn_id': 'fixture-turn',
+            'content': id,
+            'ephemeral': preview,
+            'block_identity': {
+              'scope': scope,
+              'message': 'synthetic_response_001',
+              'index': index,
+              'kind': 'text',
+            },
+          };
+      final oldPreview = row('old-preview', oldScope, 0, preview: true);
+      final newPreview = row('new-preview', newScope, 1, preview: true);
+      final oldNative = row('older-page-native', oldScope, 1);
+      final newNative = row('current-native', newScope, 0);
+      final history = ConversationHistory();
+      var state = ConversationState(sessionId: session);
+
+      void send(String type, int seq, JsonMap payload) {
+        final frame = envelope(
+          {'type': type, 'payload': payload},
+          session,
+          seq,
+        );
+        state = reduceSessionEvent(state, SessionStreamEvent.fromJson(frame));
+        expect(state.seq, seq);
+        expect(state.resyncRequired, isNull);
+        history.applyStream(
+          ConversationUpdate(
+            state: state,
+            event: HostEvent(type: 'session-event', data: frame),
+          ),
+        );
+      }
+
+      JsonMap snapshot(List<JsonMap> items) => {
+        'live': {'sessionId': session, 'status': 'running'},
+        'items': items,
+      };
+      ConversationEventPage page(JsonMap item) =>
+          ConversationEventPage.fromJson({
+            'events': [item],
+          });
+      Iterable<String> visible() => history.items.map((item) => item.id);
+
+      send('snapshot', 0, snapshot([oldPreview, newPreview]));
+      expect(visible(), ['old-preview', 'new-preview']);
+
+      final generation = history.generation;
+      final stale = history.beginLatestPageRead();
+      final current = history.beginLatestPageRead();
+      expect(
+        history.mergePage(
+          page(newNative),
+          generation: generation,
+          latestRead: current,
+        ),
+        isTrue,
+      );
+      state = state.rememberNativeBlocks(
+        page(newNative).events,
+        latestScopes: history.provedHistoryScopes,
+      );
+      expect(visible(), ['current-native', 'new-preview']);
+      expect(state.items.map((item) => item.id), ['new-preview']);
+
+      expect(
+        history.mergePage(
+          page(oldNative),
+          generation: generation,
+          latestRead: stale,
+        ),
+        isFalse,
+      );
+      expect(
+        history.mergePage(page(oldNative), older: true, generation: generation),
+        isTrue,
+      );
+      expect(history.provedHistoryScopes, {'fixture-turn': newScope});
+      expect(visible(), ['older-page-native', 'current-native', 'new-preview']);
+      final otherTurnPreview = {
+        ...row('next-turn-preview', oldScope, 2, preview: true),
+        'turn_id': 'fixture-next-turn',
+      };
+
+      send('text-delta', 1, {
+        'text': 'late content of the old preview',
+        'offset': 8,
+        'itemId': 'old-preview',
+        'turnId': 'fixture-turn',
+        'ephemeral': true,
+        'block_identity': oldPreview['block_identity'],
+      });
+      send('item-upsert', 2, oldPreview);
+      // A complete wire baseline can still arrive with evidence from the old
+      // scope. It has no authority over the more recent HTTP window.
+      send('snapshot', 3, snapshot([oldPreview, newPreview]));
+      expect(state.items.map((item) => item.id), ['new-preview']);
+      expect(visible(), ['older-page-native', 'current-native', 'new-preview']);
+      send('item-upsert', 4, otherTurnPreview);
+      expect(state.items.map((item) => item.id), [
+        'new-preview',
+        'next-turn-preview',
+      ]);
+      expect(visible(), [
+        'older-page-native',
+        'current-native',
+        'new-preview',
+        'next-turn-preview',
+      ]);
+
+      history.clear();
+      expect(
+        history.mergePage(page(oldNative), generation: generation),
+        isFalse,
+      );
+      expect(history.provedHistoryScopes, isEmpty);
+    },
+  );
 }

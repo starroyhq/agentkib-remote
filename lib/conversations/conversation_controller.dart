@@ -136,7 +136,11 @@ class ConversationController extends ChangeNotifier {
         !_suspended &&
         scope != null &&
         scope.historyCacheEpoch == history.historyCacheEpoch) {
-      client.rememberSessionHistoryBlocks(scope, rows);
+      client.rememberSessionHistoryBlocks(
+        scope,
+        rows,
+        latestScopes: history.provedHistoryScopes,
+      );
     }
   }
 
@@ -790,9 +794,14 @@ class ConversationController extends ChangeNotifier {
       await Future.wait<void>([
         if (loadHistory)
           () async {
+            final latestRead = history.beginLatestPageRead();
             final page = await client.events(session.id);
             if (!_current(epoch)) return;
-            history.mergePage(page, generation: pageEpoch);
+            history.mergePage(
+              page,
+              generation: pageEpoch,
+              latestRead: latestRead,
+            );
             _changed();
           }(),
         if (client.supportsControl)
@@ -877,9 +886,16 @@ class ConversationController extends ChangeNotifier {
   Future<ConversationEventPage?> readLatestForReceipt() async {
     if (!valid || _suspended || loading) return null;
     final epoch = _loadEpoch, pageEpoch = history.generation;
+    final latestRead = history.beginLatestPageRead();
     final page = await client.events(session.id);
-    if (!_current(epoch) || pageEpoch != history.generation) return null;
-    history.mergePage(page, generation: pageEpoch);
+    if (!_current(epoch) ||
+        !history.mergePage(
+          page,
+          generation: pageEpoch,
+          latestRead: latestRead,
+        )) {
+      return null;
+    }
     _changed();
     return page;
   }
@@ -1135,12 +1151,17 @@ class ConversationController extends ChangeNotifier {
     while (valid && !_suspended) {
       final epoch = _loadEpoch,
           request = _historyReloadEpoch,
-          pageEpoch = history.generation;
+          pageEpoch = history.generation,
+          latestRead = history.beginLatestPageRead();
       try {
         final page = await client.events(session.id);
         if (!_current(epoch)) return;
         if (request != _historyReloadEpoch) continue;
-        history.mergePage(page, generation: pageEpoch);
+        history.mergePage(
+          page,
+          generation: pageEpoch,
+          latestRead: latestRead,
+        );
         _changed();
       } catch (e) {
         if (_current(epoch) && request == _historyReloadEpoch) {
@@ -1316,14 +1337,23 @@ class ConversationController extends ChangeNotifier {
             rethrow;
           }
           restarted = true;
+          final latestRead = history.beginLatestPageRead();
           final latest = await client.events(session.id);
-          if (!_current(epoch) || history.generation != pageEpoch) return;
-          if (!latest.events.any((item) => shown.contains(item.id))) {
-            history.clear();
-            history.mergePage(latest);
+          if (!_current(epoch) ||
+              history.generation != pageEpoch ||
+              !history.isLatestPageRead(latestRead)) {
             return;
           }
-          history.restartPaging(latest, generation: pageEpoch);
+          if (!latest.events.any((item) => shown.contains(item.id))) {
+            history.clear();
+            history.mergePage(latest, latestRead: latestRead);
+            return;
+          }
+          history.restartPaging(
+            latest,
+            generation: pageEpoch,
+            latestRead: latestRead,
+          );
           cursor = history.nextCursor;
           _changed();
           continue;

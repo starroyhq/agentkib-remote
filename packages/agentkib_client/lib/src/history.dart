@@ -194,8 +194,9 @@ bool _retiresEphemeralItem(
 
 List<ConversationItem> mergeNativeCoverage(
   List<ConversationItem> history,
-  NativeHistoryCoverage coverage,
-) {
+  NativeHistoryCoverage coverage, {
+  Map<String, String> provedHistoryScopes = const {},
+}) {
   final excluded = {
     ...coverage.authoritativeTurnIds,
     ...coverage.removedTurnIds,
@@ -209,6 +210,7 @@ List<ConversationItem> mergeNativeCoverage(
         (v) =>
             !coverage.removedItemIds.contains(v.id) &&
             !excluded.contains(v.turnId) &&
+            inProvedConversationScope(v, provedHistoryScopes) &&
             !_retiresEphemeralItem(
               v,
               coverage.removedEphemeralItemIds,
@@ -235,6 +237,7 @@ List<ConversationItem> mergeNativeCoverage(
           .where((v) {
             if (coverage.removedItemIds.contains(v.id) ||
                 coverage.removedTurnIds.contains(v.turnId) ||
+                !inProvedConversationScope(v, provedHistoryScopes) ||
                 _retiresEphemeralItem(
                   v,
                   coverage.removedEphemeralItemIds,
@@ -341,6 +344,9 @@ class ConversationHistory {
   List<ConversationItem> _items = const [], _sourceItems = const [];
   NativeHistoryCoverage _coverage = NativeHistoryCoverage();
   String? _historyCacheEpoch;
+  Map<String, String> _provedHistoryScopes = const {};
+  (String, Object)? _streamWindow;
+  int _latestPageRead = 0;
   int _generation = 0;
   String? nextCursor;
 
@@ -351,12 +357,18 @@ class ConversationHistory {
   List<ConversationItem> get items => _items;
   int get generation => _generation;
   String? get historyCacheEpoch => _historyCacheEpoch;
+  Map<String, String> get provedHistoryScopes => _provedHistoryScopes;
+
+  int beginLatestPageRead() => ++_latestPageRead;
+  bool isLatestPageRead(int read) => read == _latestPageRead;
 
   void clear() {
     _generation++;
     _items = _sourceItems = const [];
     _coverage = NativeHistoryCoverage();
     _historyCacheEpoch = null;
+    _provedHistoryScopes = const {};
+    _streamWindow = null;
     nextCursor = null;
     _cursorPage = const [];
     warnings = const [];
@@ -382,10 +394,19 @@ class ConversationHistory {
     }
     final cacheEpoch = snapshot ? p['historyCacheEpoch'] as String? : null;
     final reset = cacheEpoch != null && cacheEpoch != _historyCacheEpoch;
+    final window = (event.runtimeBootId, event.epoch);
+    final scopeReset =
+        _provedHistoryScopes.isNotEmpty &&
+        _streamWindow != null &&
+        _streamWindow != window;
     if (reset) {
       clear();
       _historyCacheEpoch = cacheEpoch;
+    } else if (scopeReset) {
+      _provedHistoryScopes = const {};
+      _generation++;
     }
+    _streamWindow = window;
     final removedTurns = {
       ..._coverage.removedTurnIds,
       if (snapshot) ..._ids(p['removedTurnIds']),
@@ -445,8 +466,10 @@ class ConversationHistory {
           )
           .toList(),
       _coverage,
+      provedHistoryScopes: _provedHistoryScopes,
     );
     return reset ||
+        scopeReset ||
         event.type == 'invalidate' && _ids(p['domains']).contains('history');
   }
 
@@ -454,18 +477,36 @@ class ConversationHistory {
     ConversationEventPage page, {
     bool older = false,
     int? generation,
+    int? latestRead,
   }) {
     if (generation != null && generation != _generation) return false;
+    if (!older) {
+      final scopes = rememberProvedHistoryScopes(
+        _provedHistoryScopes,
+        page.events,
+      );
+      if (latestRead != null && !isLatestPageRead(latestRead)) {
+        // A superseded latest request must not re-establish a previous scope.
+        if (!identical(scopes, _provedHistoryScopes)) return false;
+      } else {
+        _provedHistoryScopes = scopes;
+      }
+    }
     final empty = _items.isEmpty;
     _items = mergeNativeCoverage(
       mergeOrderedHistory(
-        _items,
+        _items
+            .where(
+              (item) => inProvedConversationScope(item, _provedHistoryScopes),
+            )
+            .toList(),
         page.events,
         older: older,
         preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
         beforeItemIds: older ? _cursorPage : const [],
       ),
       _coverage,
+      provedHistoryScopes: _provedHistoryScopes,
     );
     if (older || empty || nextCursor == null) {
       nextCursor = page.nextCursor;
@@ -481,8 +522,14 @@ class ConversationHistory {
   /// Merges [latest], the newest page read just now, and pages on from its
   /// cursor: the computer keeps a cursor only for a while, so the one from an
   /// earlier read may be gone. Returns false when [generation] is stale.
-  bool restartPaging(ConversationEventPage latest, {required int generation}) {
-    if (!mergePage(latest, generation: generation)) return false;
+  bool restartPaging(
+    ConversationEventPage latest, {
+    required int generation,
+    int? latestRead,
+  }) {
+    if (!mergePage(latest, generation: generation, latestRead: latestRead)) {
+      return false;
+    }
     nextCursor = latest.nextCursor;
     _cursorPage = [for (final item in latest.events) item.id];
     return true;

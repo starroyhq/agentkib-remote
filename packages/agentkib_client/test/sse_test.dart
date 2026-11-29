@@ -170,6 +170,7 @@ void main() {
       await client.connect();
       final baseline = Completer<ConversationState>();
       final accepted = Completer<ConversationState>();
+      final otherScope = Completer<ConversationState>();
       final rejected = Completer<ConversationState>();
       final subscription = client.watchSession('s1').listen((update) {
         switch (update.event.sessionEvent?.seq) {
@@ -178,6 +179,8 @@ void main() {
           case 1:
             accepted.complete(update.state);
           case 2:
+            otherScope.complete(update.state);
+          case 3:
             rejected.complete(update.state);
         }
       });
@@ -207,6 +210,7 @@ void main() {
               'text': 'late preview fragment',
               'offset': 8,
               'itemId': 'temporary-wire-id',
+              'turnId': 'fixture-turn',
               'ephemeral': true,
               'block_identity': identity,
             }).json,
@@ -221,14 +225,30 @@ void main() {
       expect(next.resyncRequired, isNull);
       expect(next.items, isEmpty);
 
+      client.rememberSessionHistoryBlocks(
+        scope,
+        [authority(proof)],
+        latestScopes: {'fixture-turn': proof['scope']! as String},
+      );
+      latePreview(2, {...proof, 'scope': 'synthetic_snapshot_002'});
+      final foreign = await otherScope.future;
+      expect(foreign.seq, 2);
+      expect(foreign.resyncRequired, isNull);
+      expect(foreign.items, isEmpty);
+
       final otherBlock = {...proof, 'index': 1};
       client.rememberSessionHistoryBlocks(
         scope.copyWith(historyCacheEpoch: 'expired'),
         [authority(otherBlock)],
       );
-      latePreview(2, otherBlock);
+      client.rememberSessionHistoryBlocks(
+        scope.copyWith(subscriptionId: 'previous-subscription'),
+        const [],
+        latestScopes: {'fixture-turn': 'synthetic_snapshot_002'},
+      );
+      latePreview(3, otherBlock);
       final stale = await rejected.future;
-      expect(stale.seq, 1);
+      expect(stale.seq, 2);
       expect(stale.resyncRequired, 'text-offset-gap');
     },
   );

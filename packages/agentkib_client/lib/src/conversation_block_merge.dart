@@ -3,6 +3,54 @@ import 'models.dart';
 Object conversationMergeKey(ConversationItem item) =>
     item.blockIdentity ?? item.id;
 
+const _maxProvedHistoryTurns = 4096;
+
+Map<String, String> rememberProvedHistoryScopes(
+  Map<String, String> previous,
+  List<ConversationItem> rows,
+) {
+  final proved = <String, String?>{};
+  for (final item in rows) {
+    final turn = item.turnId;
+    final scope = item.blockIdentity?.scope;
+    if (item.ephemeral || turn == null || turn.isEmpty || scope == null) {
+      continue;
+    }
+    if (!proved.containsKey(turn)) {
+      proved[turn] = scope;
+    } else if (proved[turn] != scope) {
+      proved[turn] = null;
+    }
+  }
+  Map<String, String>? next;
+  for (final entry in proved.entries) {
+    final scope = entry.value;
+    if (scope == null || previous[entry.key] == scope) continue;
+    next ??= {...previous};
+    next.remove(entry.key);
+    next[entry.key] = scope;
+    if (next.length > _maxProvedHistoryTurns) next.remove(next.keys.first);
+  }
+  return next == null ? previous : Map.unmodifiable(next);
+}
+
+bool inProvedConversationScope(
+  ConversationItem item,
+  Map<String, String> scopes,
+) =>
+    scopes.isEmpty ||
+    !item.ephemeral ||
+    !isForeignConversationPreview(scopes, item.turnId, item.blockIdentity);
+
+bool isForeignConversationPreview(
+  Map<String, String> scopes,
+  Object? turn,
+  ConversationBlockIdentity? identity,
+) {
+  final scope = scopes[turn];
+  return scope != null && identity != null && scope != identity.scope;
+}
+
 bool hasSameProvenBlock(ConversationItem first, ConversationItem second) =>
     first.blockIdentity != null && first.blockIdentity == second.blockIdentity;
 
