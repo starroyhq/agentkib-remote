@@ -39,6 +39,7 @@ class _StateClient extends FakeHostClient {
   final activeStreams = <String>{};
   final states = <String, LiveState>{};
   final receipts = <String, ControlReceipt>{};
+  final checkedReceiptIds = <String>[];
   final dispatched =
       <({String operation, String sessionId, JsonMap parameters})>[];
   final deleted = <String>[];
@@ -174,9 +175,11 @@ class _StateClient extends FakeHostClient {
   }) => dispatch(action, context, parameters);
 
   @override
-  Future<ControlReceipt> receipt(String requestId) async =>
-      receipts[requestId] ??
-      ControlReceipt.fromJson({'found': false, 'requestId': requestId});
+  Future<ControlReceipt> receipt(String requestId) async {
+    checkedReceiptIds.add(requestId);
+    return receipts[requestId] ??
+        ControlReceipt.fromJson({'found': false, 'requestId': requestId});
+  }
 
   @override
   Future<List<UploadedAttachment>> attachments(String sessionId) async {
@@ -348,16 +351,22 @@ void main() {
         );
         store.release(controller);
         final restored = await open('one', running: operation != 'send');
+        await _settle();
         expect(identical(restored, controller), true);
         expect(restored.draftText, 'possibly submitted');
         expect(restored.hasUncertainSend, true);
-        expect(restored.pending, hasLength(1));
-        expect(restored.canSubmitDraft(operation), false);
+        expect(restored.pending.single.requestId, 'request-1');
+        expect(
+          restored.canSubmitDraft(operation, text: restored.draftText),
+          false,
+        );
         await expectLater(
           restored.submitDraft(operation, restored.draftText),
           throwsA(isA<ApiException>()),
         );
         expect(client.dispatched, hasLength(1));
+        expect(client.checkedReceiptIds, isNotEmpty);
+        expect(client.checkedReceiptIds, everyElement('request-1'));
       },
     );
   }

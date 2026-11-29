@@ -186,18 +186,11 @@ void main() {
     expect(find.text('Verify result'), findsNothing);
     expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
-    expect(
-      tester
-          .widget<ComposerCircleButton>(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is ComposerCircleButton &&
-                  widget.semanticLabel == 'Send',
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
+    final send = find.byKey(const ValueKey('composer-send'));
+    expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+    await tester.tap(send, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
   });
   testWidgets('revocation removes messages and composer immediately', (
     tester,

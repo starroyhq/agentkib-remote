@@ -556,6 +556,11 @@ void main() {
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
         expect(field.controller!.text, 'Keep this draft');
+        final send = find.byKey(const ValueKey('composer-send'));
+        expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+        await tester.tap(send, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(client.sends, 1);
         // No ambiguous "Continue" / "Retry" / "Resend" button.
         expect(
           find.descendant(of: verify, matching: find.text('Continue')),
