@@ -229,6 +229,20 @@ bool _retiresEphemeralItem(
       retiredFollowerToolIds.contains(item.id);
 }
 
+bool _provedHttpBeatsOverlay(
+  ConversationItem history,
+  ConversationItem overlay,
+  Map<String, String> provedHistoryScopes,
+) {
+  final scope = history.blockIdentity?.scope;
+  // A UUID can survive replacement even when its turn is rebound. Check the
+  // scope of the HTTP row that owns that UUID.
+  return !history.ephemeral &&
+      scope != null &&
+      provedHistoryScopes[history.turnId] == scope &&
+      overlay.blockIdentity?.scope != scope;
+}
+
 List<ConversationItem> mergeNativeCoverage(
   List<ConversationItem> history,
   NativeHistoryCoverage coverage, {
@@ -297,15 +311,9 @@ List<ConversationItem> mergeNativeCoverage(
             }
             final existing = loaded[v.id];
             final authority = proved[v.blockIdentity];
-            if (v.blockIdentity == null &&
-                existing != null &&
-                !existing.ephemeral &&
-                existing.blockIdentity != null &&
-                provedHistoryScopes[existing.turnId] ==
-                    existing.blockIdentity!.scope &&
-                visibleIds.contains(existing.id)) {
-              // A legacy overlay with no source evidence cannot replace a
-              // proved row in the newer history under the same wire ID.
+            if (existing != null &&
+                visibleIds.contains(existing.id) &&
+                _provedHttpBeatsOverlay(existing, v, provedHistoryScopes)) {
               return false;
             }
             if (v.ephemeral &&
@@ -491,13 +499,25 @@ class ConversationHistory {
     final withdrawn = _unprovedPreviewIds(event.type, p);
     // Match wire IDs here so a persisted HTTP tool remains available for
     // reconciliation when a full snapshot replaces stream previews.
-    final replacedIds = _sourceItems.map(sessionStreamItemWireId).toSet();
+    final replacedItems = {
+      if (replace && !preserve)
+        for (final item in _sourceItems) sessionStreamItemWireId(item): item,
+    };
     _sourceItems = update.state.items;
     final incomingPreviews = {
       if (replace)
         for (final item in _sourceItems)
           if (item.ephemeral && item.blockIdentity != null) item.blockIdentity!,
     };
+    bool preservesRowOnReplacement(ConversationItem item) {
+      if (!replace || preserve) return true;
+      if (item.ephemeral) return false;
+      final previous = replacedItems[item.id];
+      return previous == null ||
+          incomingPreviews.contains(item.blockIdentity) ||
+          _provedHttpBeatsOverlay(item, previous, _provedHistoryScopes);
+    }
+
     _coverage = NativeHistoryCoverage(
       items: _sourceItems,
       authoritativeTurnIds: snapshot
@@ -522,11 +542,7 @@ class ConversationHistory {
                   removedEphemeralItems,
                   retiredFollowerTools,
                 ) &&
-                (!replace ||
-                    preserve ||
-                    !v.ephemeral &&
-                        (!replacedIds.contains(v.id) ||
-                            incomingPreviews.contains(v.blockIdentity))),
+                preservesRowOnReplacement(v),
           )
           .toList(),
       _coverage,

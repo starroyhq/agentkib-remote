@@ -311,6 +311,13 @@ void main() {
         'new-preview',
         'next-turn-preview',
       ]);
+      send('item-upsert', 5, {...newNative, 'content': 'Confirmed amendment'});
+      expect(
+        history.items
+            .singleWhere((item) => item.id == 'current-native')
+            .content,
+        'Confirmed amendment',
+      );
 
       history.clear();
       expect(
