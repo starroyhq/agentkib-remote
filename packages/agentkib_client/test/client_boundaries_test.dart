@@ -152,7 +152,7 @@ void main() {
       await h.client.approve(ctx, approval: claude, decision: 'allow');
       expect(requestBody(h.requests.last)['decision'], 'allow');
       final acp = await setApproval({
-        'requestId': 'a',
+        'requestId': 'acp-a',
         'turnId': 'turn-1',
         'method': 'session/request_permission',
         'supported': true,
