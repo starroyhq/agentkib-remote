@@ -144,11 +144,13 @@ class InputField {
     this.initial = '',
     this.maxLength,
     this.lines = 1,
+    this.canConfirm,
   });
   final String key, label, initial;
   final bool secret, required, numeric;
   final int? maxLength;
   final int lines;
+  final bool Function(String text)? canConfirm;
 }
 
 Future<Map<String, String>?> inputDialog(
@@ -156,10 +158,16 @@ Future<Map<String, String>?> inputDialog(
   String title,
   List<InputField> fields, {
   String? message,
+  Listenable? validationChanges,
 }) => showAppSheet<Map<String, String>>(
   context,
   title: title,
-  builder: (_) => InputSheet(title: title, fields: fields, message: message),
+  builder: (_) => InputSheet(
+    title: title,
+    fields: fields,
+    message: message,
+    validationChanges: validationChanges,
+  ),
 );
 
 /// Plain text fields in a sheet. Public so callers can wrap it, for example in
@@ -170,10 +178,12 @@ class InputSheet extends StatefulWidget {
     required this.title,
     required this.fields,
     this.message,
+    this.validationChanges,
   });
   final String title;
   final List<InputField> fields;
   final String? message;
+  final Listenable? validationChanges;
   @override
   State<InputSheet> createState() => _InputSheetState();
 }
@@ -184,6 +194,16 @@ class _InputSheetState extends State<InputSheet> {
     for (final field in widget.fields)
       field.key: TextEditingController(text: field.initial),
   };
+  late final _validationChanges = Listenable.merge([
+    widget.validationChanges,
+    for (final field in widget.fields)
+      if (field.canConfirm != null) controllers[field.key],
+  ]);
+
+  bool get _canConfirm => widget.fields.every(
+    (field) => field.canConfirm?.call(controllers[field.key]!.text) ?? true,
+  );
+
   @override
   void dispose() {
     for (final controller in controllers.values) {
@@ -194,7 +214,12 @@ class _InputSheetState extends State<InputSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => AppSheetPage(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _validationChanges,
+    builder: (context, _) => _buildSheet(context),
+  );
+
+  Widget _buildSheet(BuildContext context) => AppSheetPage(
     title: widget.title,
     formKey: _form,
     actions: [
@@ -206,14 +231,16 @@ class _InputSheetState extends State<InputSheet> {
       LiquidGlassAction(
         id: 'input-confirm',
         label: context.strings.confirm,
-        onPressed: () {
-          if (_form.currentState!.validate()) {
-            Navigator.pop(context, {
-              for (final entry in controllers.entries)
-                entry.key: entry.value.text,
-            });
-          }
-        },
+        onPressed: _canConfirm
+            ? () {
+                if (_canConfirm && _form.currentState!.validate()) {
+                  Navigator.pop(context, {
+                    for (final entry in controllers.entries)
+                      entry.key: entry.value.text,
+                  });
+                }
+              }
+            : null,
       ),
     ],
     children: [

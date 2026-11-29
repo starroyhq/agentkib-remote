@@ -2179,10 +2179,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _hasDraftContent &&
         (controller.canSubmitDraft('send') ||
             alternatives.any(controller.canSubmitDraft));
-    // One button sends or stops. With something to send it sends, also while
-    // the agent runs; with nothing to send it stops a run, disabled when this
-    // device cannot stop it (the Codex app runs it, say); otherwise it is send,
-    // disabled. A send or stop under way shows progress on its own button.
+    // With a sendable draft the button sends, also while the agent runs.
+    // An unsendable draft still allows the current turn to be stopped.
+    // A send or stop under way shows progress on its own button.
     final live = controller.live;
     final running =
         live != null &&
@@ -2195,9 +2194,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final showStop =
         !sendBusy &&
         (stopBusy ||
-            !sendable &&
-                (controller.canStop && controller.fitsMessage(composer.text) ||
-                    running && !_hasDraftContent));
+            !sendable && (controller.canStop || running && !_hasDraftContent));
     final plan = _plan;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),

@@ -388,8 +388,14 @@ class ConversationControls extends ChangeNotifier {
         required: true,
         maxLength: action == 'rename' ? 200 : null,
         lines: action == 'rename' ? 1 : 4,
+        canConfirm: item == null
+            ? null
+            : (value) {
+                final text = value.trim();
+                return text.isNotEmpty && c.fitsMessage(text);
+              },
       ),
-    ]);
+    ], validationChanges: item == null ? null : c);
     if (!context.mounted ||
         values == null ||
         !c.valid ||
