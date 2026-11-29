@@ -367,6 +367,16 @@ void main() {
         expect(client.dispatched, hasLength(1));
         expect(client.checkedReceiptIds, isNotEmpty);
         expect(client.checkedReceiptIds, everyElement('request-1'));
+
+        client.unknown = false;
+        restored.updateDraft('independent new draft');
+        expect(restored.canSubmitDraft(operation), true);
+        await restored.submitDraft(operation, restored.draftText);
+        expect(client.dispatched.map((call) => call.parameters['text']), [
+          'possibly submitted',
+          'independent new draft',
+        ]);
+        expect(restored.pending.single.requestId, 'request-1');
       },
     );
   }

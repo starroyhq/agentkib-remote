@@ -8,7 +8,6 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart'
 import 'package:agentkib_remote/conversations/queue_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
-import 'package:agentkib_remote/ui/settings_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,6 +126,7 @@ void main() {
     when(() => controller.canControl).thenReturn(true);
     when(() => controller.valid).thenReturn(true);
     when(() => controller.acting).thenReturn(false);
+    when(() => controller.reconciling).thenReturn(false);
     when(() => controller.error).thenReturn(null);
     when(() => controller.pending).thenReturn([]);
     when(() => controller.capabilities).thenReturn(
@@ -243,7 +243,7 @@ void main() {
     );
   });
   testWidgets(
-    'managed reconciliation remains reachable while normal controls are uncertain',
+    'U118: advanced screen shows passive status without manual managed reconciliation button',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 1800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -251,10 +251,6 @@ void main() {
         'executionMode': 'codex-managed',
         'status': 'unknown',
       });
-      when(() => controller.canControl).thenReturn(false);
-      when(
-        () => controller.reconcileManaged(),
-      ).thenAnswer((_) async => ControlResult.fromJson({'reconciled': false}));
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -262,36 +258,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final reconcile = find.byKey(const ValueKey('managed-reconcile'));
-      await tester.ensureVisible(reconcile);
-      await tester.tap(reconcile);
-      await tester.pumpAndSettle();
-      verify(() => controller.reconcileManaged()).called(1);
-      verifyNever(() => controller.run(any()));
-      expect(
-        find.text(
-          'The computer cannot confirm the previous execution yet. Do not resend it',
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('managed-reconcile')), findsNothing);
+      expect(find.text('Verification failed'), findsNothing);
       expect(find.text('Execution state verified'), findsNothing);
-      when(
-        () => controller.reconcileManaged(),
-      ).thenAnswer((_) async => ControlResult.fromJson({'reconciled': true}));
-      await tester.ensureVisible(reconcile);
-      await tester.tap(reconcile);
-      await tester.pumpAndSettle();
-      expect(find.text('Execution state verified'), findsOneWidget);
-      access = Access.fromJson({
-        'status': 'approved',
-        'experimentalEnabled': true,
-        'device': {'manage': false},
-      });
-      controller.changes.notifyListeners();
-      await tester.pumpAndSettle();
-      expect(reconcile, findsOneWidget);
-      expect(tester.widget<SettingsRow>(reconcile).disabled, isTrue);
-      expect(tester.widget<SettingsRow>(reconcile).onTap, isNull);
+      verifyNever(() => controller.reconcileManaged());
+      verifyNever(() => controller.run(any()));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -495,12 +466,7 @@ void main() {
       live = live.merge({'revision': 2});
       controller.changes.notifyListeners();
       await tester.pump();
-      expect(
-        find.text(
-          'The conversation changed. Reload this form before submitting',
-        ),
-        findsWidgets,
-      );
+      expect(find.text('Conversation updated'), findsWidgets);
       expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -898,17 +864,21 @@ void main() {
 
       await tester.tap(allowed);
       await tester.pumpAndSettle();
-      final verifyCard = find.byKey(const ValueKey('queue-verify'));
-      expect(verifyCard, findsOneWidget);
-      expect(tester.widget<IconButton>(allowed).onPressed, isNull);
-      final check = find.descendant(
-        of: verifyCard,
-        matching: find.byType(OutlinedButton),
+      final verifyBanner = find.byKey(const ValueKey('queue-verify'));
+      expect(verifyBanner, findsOneWidget);
+      // U118: no manual verify button inside the queue banner; clears when
+      // automatic reconciliation clears pending entries.
+      expect(
+        find.descendant(
+          of: verifyBanner,
+          matching: find.byType(OutlinedButton),
+        ),
+        findsNothing,
       );
-      await tester.tap(check);
+      await controller.reconcile();
+      controller.changes.notifyListeners();
       await tester.pumpAndSettle();
-      expect(verifyCard, findsNothing);
-      verify(() => controller.reconcile()).called(1);
+      expect(verifyBanner, findsNothing);
       verify(
         () => client.sessionAction(
           'queue-steer',

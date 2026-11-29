@@ -176,6 +176,7 @@ void main() {
     expect(controller.draftText, 'Original draft');
     expect(controller.attachments.single.version, 'v1');
     expect(controller.canSubmitDraft('send', text: 'Original draft'), isFalse);
+    expect(controller.canSubmitDraft('send', text: 'Independent draft'), isTrue);
     expect(client.attachmentReads, 0);
     expect(client.sends, 1);
   }
@@ -221,13 +222,13 @@ void main() {
         if (automatic) await _settle();
         expect(controller.pending, isEmpty);
         expect(controller.hasUncertainSend, isFalse);
-        expect(controller.acting, isTrue);
-        expect(controller.canSubmitDraft('send'), isFalse);
+        expect(controller.reconciling, isTrue);
+        expect(controller.acting, isFalse);
         expect(client.attachmentReads, 1);
         checked.complete([_attachment('ref-1', version: 'v2')]);
         await flight;
         await _settle();
-        expect(controller.acting, isFalse);
+        expect(controller.reconciling, isFalse);
         expect(controller.invalidAttachmentIds, {'ref-1'});
         expect(controller.canSubmitDraft('send'), isFalse);
         expect(

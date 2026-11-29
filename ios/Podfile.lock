@@ -34,7 +34,7 @@ PODS:
     - DKImagePickerController/PhotoGallery
     - Flutter
   - Flutter (1.0.0)
-  - flutter_adaptive_liquid_glass (0.9.1):
+  - flutter_adaptive_liquid_glass (0.10.0):
     - Flutter
   - flutter_secure_storage_darwin (10.0.0):
     - Flutter
@@ -121,7 +121,7 @@ SPEC CHECKSUMS:
   DKPhotoGallery: b3834fecb755ee09a593d7c9e389d8b5d6deed60
   file_picker: a0560bc09d61de87f12d246fc47d2119e6ef37be
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
-  flutter_adaptive_liquid_glass: 09822e947d37f747336144df759ff3607e637c11
+  flutter_adaptive_liquid_glass: 0f3bd612de28de5d460afd133425d446e983e5da
   flutter_secure_storage_darwin: acdb3f316ed05a3e68f856e0353b133eec373a23
   image_picker_ios: e0ece4aa2a75771a7de3fa735d26d90817041326
   integration_test: 4a889634ef21a45d28d50d622cf412dc6d9f586e

@@ -151,47 +151,69 @@ void main() {
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
   });
 
-  testWidgets('uncertain send preserves the draft and shows a passive check', (
-    tester,
-  ) async {
-    await chat(tester);
-    client.onSend = () async {
-      client.pending = [
-        const PendingControl(
-          requestId: '6a44f107-15e7-41ab-a66d-f85bd9a84ace',
-          kind: 'send',
-          sessionId: 'session-test',
+  testWidgets(
+    'uncertain send preserves the draft and shows compact Slot B verify bar',
+    (tester) async {
+      await chat(tester);
+      client.onSend = () async {
+        client.pending = [
+          const PendingControl(
+            requestId: '6a44f107-15e7-41ab-a66d-f85bd9a84ace',
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException('network_unknown', controlOutcome: 'unknown');
+      };
+      await tester.enterText(find.byType(TextField), 'Only once');
+      await tester.pumpAndSettle();
+      final composerBefore = tester.getRect(
+        find.byKey(const ValueKey('conversation-composer-body')),
+      );
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Only once',
+      );
+      final verify = find.byKey(const ValueKey('conversation-verify'));
+      expect(verify, findsOneWidget);
+      expect(
+        find.descendant(
+          of: verify,
+          matching: find.text('Outcome unconfirmed'),
         ),
-      ];
-      throw const ApiException('network_unknown', controlOutcome: 'unknown');
-    };
-    await tester.enterText(find.byType(TextField), 'Only once');
-    await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
-    await tester.pumpAndSettle();
-    expect(client.sends, 1);
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
-      'Only once',
-    );
-    final verify = find.byKey(const ValueKey('conversation-verify'));
-    expect(verify, findsOneWidget);
-    expect(
-      find.descendant(
-        of: verify,
-        matching: find.textContaining('will not be sent again automatically'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Verify result'), findsNothing);
-    expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
-    expect(find.byType(SnackBar), findsNothing);
-    final send = find.byKey(const ValueKey('composer-send'));
-    expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
-    await tester.tap(send, warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(client.sends, 1);
-  });
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: verify, matching: find.byType(InkWell)),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('will not be sent again automatically'),
+        findsNothing,
+      );
+      expect(find.text('Verify result'), findsNothing);
+      expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      // Slot B expands upward without shifting the composer capsule.
+      final composerAfter = tester.getRect(
+        find.byKey(const ValueKey('conversation-composer-body')),
+      );
+      expect(composerAfter.top, closeTo(composerBefore.top, 0.5));
+      expect(composerAfter.bottom, closeTo(composerBefore.bottom, 0.5));
+      final send = find.byKey(const ValueKey('composer-send'));
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+      await tester.tap(send, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
+
+      await tester.enterText(find.byType(TextField), 'Independent new draft');
+      await tester.pump();
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
+    },
+  );
   testWidgets('revocation removes messages and composer immediately', (
     tester,
   ) async {
@@ -489,7 +511,7 @@ void main() {
     expect(
       find.descendant(
         of: tail,
-        matching: find.text('The request could not be completed'),
+        matching: find.text('Action not completed'),
       ),
       findsOneWidget,
     );

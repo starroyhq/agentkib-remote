@@ -182,10 +182,6 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
     listenable: controls,
     builder: (context, _) {
       final s = context.strings, colors = AppColors.of(context);
-      final managed = controls.managed;
-      final canManage =
-          c.host.access?.device?.manage == true &&
-          c.host.access?.experimentalEnabled == true;
       final capabilities = c.capabilities;
       final usage = widget.usage;
       usage?.observe(c);
@@ -239,21 +235,11 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                       ErrorNotice(controls.error!, retry: controls.load),
                     if (c.error != null) ErrorNotice(c.error!),
                     if (c.pending.isNotEmpty) ...[
-                      AppGroup(
-                        header: s.pendingRequests,
-                        footer: s.pendingHint,
-                        separatorIndent: SettingsRow.textInset,
-                        children: [
-                          SettingsRow(
-                            key: const ValueKey('pending-reconcile'),
-                            icon: Icons.help_outline,
-                            label: s.reconcile,
-                            chevron: false,
-                            onTap: c.acting
-                                ? null
-                                : () => perform(context, c.reconcile),
-                          ),
-                        ],
+                      OutcomeBanner(
+                        key: const ValueKey('pending-reconcile'),
+                        message: c.reconciling
+                            ? s.statusChecking
+                            : s.outcomeUnconfirmed,
                       ),
                       const SizedBox(height: AppSpace.section),
                     ],
@@ -295,36 +281,10 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                             chevron: false,
                             onTap: () => controls.handoverTerminal(context),
                           ),
-                        if (managed)
-                          SettingsRow(
-                            key: const ValueKey('managed-reconcile'),
-                            icon: Icons.sync,
-                            label: s.reconcileManaged,
-                            chevron: false,
-                            disabled: !canManage || c.acting,
-                            onTap: canManage && !c.acting
-                                ? () => controls.reconcileManaged(context)
-                                : null,
-                          ),
                         if (unavailable.isNotEmpty)
                           _UnavailableActions(entries: unavailable),
                       ],
                     ),
-                    if (managed &&
-                        canManage &&
-                        controls.managedReconciled != null) ...[
-                      const SizedBox(height: 12),
-                      controls.managedReconciled!
-                          ? InlineNotice(
-                              key: const ValueKey('managed-confirmed'),
-                              tone: NoticeTone.success,
-                              text: s.managedConfirmed,
-                            )
-                          : OutcomeBanner(
-                              key: const ValueKey('managed-unconfirmed'),
-                              message: s.managedUnconfirmed,
-                            ),
-                    ],
                     if (controls.has('inspect')) ...[
                       const SizedBox(height: AppSpace.section),
                       Align(

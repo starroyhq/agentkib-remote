@@ -298,7 +298,14 @@ void main() {
       await tester.pumpAndSettle();
       final item = find.byKey(const ValueKey('session-menu-read-state'));
       expect(item, findsOneWidget);
-      expect(tester.widget<InkWell>(item).onTap, isNull);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: item, matching: find.byType(InkWell)),
+            )
+            .onTap,
+        isNull,
+      );
       expect(client.markCalls, isEmpty);
     },
   );

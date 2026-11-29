@@ -1,3 +1,6 @@
+import 'dart:io' show zlib;
+import 'dart:typed_data';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
@@ -6,6 +9,7 @@ import 'package:agentkib_remote/conversations/policy_labels.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:agentkib_remote/ui/menu_icons.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -147,6 +151,44 @@ void main() {
     expect(isClaudeRiskyPermissionMode('acceptEdits'), isFalse);
   });
 
+  test('riskyMenuIconPng renders valid RGBA PNG tinted with amber waiting accent', () {
+    for (final expected in [AppColors.light.waiting.main, AppColors.dark.waiting.main]) {
+      final png = riskyMenuIconPng(expected);
+      expect(png.sublist(0, 8), const [137, 80, 78, 71, 13, 10, 26, 10]);
+      // Locate IDAT payload and inflate scanlines to verify exact amber RGB.
+      var offset = 8;
+      Uint8List? idat;
+      while (offset + 8 <= png.length) {
+        final len = ByteData.sublistView(png, offset, offset + 4).getUint32(0);
+        final type = String.fromCharCodes(png.sublist(offset + 4, offset + 8));
+        if (type == 'IDAT') {
+          idat = png.sublist(offset + 8, offset + 8 + len);
+          break;
+        }
+        offset += 12 + len;
+      }
+      expect(idat, isNotNull);
+      final raw = zlib.decode(idat!);
+      final expR = (expected.r * 255).round();
+      final expG = (expected.g * 255).round();
+      final expB = (expected.b * 255).round();
+      var paintedPixels = 0;
+      const stride = 1 + 66 * 4;
+      for (var y = 0; y < 66; y++) {
+        for (var x = 0; x < 66; x++) {
+          final p = y * stride + 1 + x * 4;
+          if (raw[p + 3] > 0) {
+            paintedPixels++;
+            expect(raw[p], expR);
+            expect(raw[p + 1], expG);
+            expect(raw[p + 2], expB);
+          }
+        }
+      }
+      expect(paintedPixels, greaterThan(100));
+    }
+  });
+
   for (final (locale, expectedLabel) in const [
     (Locale('zh'), '自动批准'),
     (Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '自動核准'),
@@ -218,8 +260,33 @@ void main() {
 
         final disabledLabel = find.text(expectedLabel);
         expect(disabledLabel, findsOneWidget);
-        final disabledText = tester.widget<Text>(disabledLabel);
-        expect(disabledText.style?.color, AppColors.light.textTertiary);
+        final disabledRow = find.byKey(const ValueKey('auto'));
+        expect(
+          tester
+              .widget<InkWell>(
+                find.descendant(
+                  of: disabledRow,
+                  matching: find.byType(InkWell),
+                ),
+              )
+              .onTap,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<Opacity>(
+                find.descendant(
+                  of: disabledRow,
+                  matching: find.byType(Opacity),
+                ),
+              )
+              .opacity,
+          lessThan(1),
+        );
+        expect(
+          find.descendant(of: disabledRow, matching: find.byType(Image)),
+          findsNothing,
+        );
         expect(find.byIcon(Icons.lock_outline), findsNothing);
         await tester.tap(disabledLabel);
         await tester.pumpAndSettle();
@@ -230,7 +297,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(client.savedParameters, isEmpty);
 
-        // 2) Available auto: amber risky accent, selectable, saves permissionMode: 'auto'.
+        // 2) Available auto: amber risky icon, selectable, saves permissionMode: 'auto'.
         client.currentSettings = _claudeSettings(autoAvailable: true);
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
@@ -238,8 +305,26 @@ void main() {
         await tester.pumpAndSettle();
         final enabledLabel = find.text(expectedLabel);
         expect(enabledLabel, findsOneWidget);
-        final enabledText = tester.widget<Text>(enabledLabel);
-        expect(enabledText.style?.color, AppColors.light.waiting.main);
+        final enabledRow = find.byKey(const ValueKey('auto'));
+        expect(
+          tester
+              .widget<InkWell>(
+                find.descendant(
+                  of: enabledRow,
+                  matching: find.byType(InkWell),
+                ),
+              )
+              .onTap,
+          isNotNull,
+        );
+        final riskyIcon = tester.widget<Image>(
+          find.descendant(of: enabledRow, matching: find.byType(Image)),
+        );
+        expect(riskyIcon.image, isA<MemoryImage>());
+        expect(
+          (riskyIcon.image as MemoryImage).bytes,
+          riskyMenuIconPng(AppColors.light.waiting.main),
+        );
         await tester.tap(enabledLabel);
         await tester.pumpAndSettle();
         expect(sheetActionEnabled(tester, 'settings-save'), isTrue);

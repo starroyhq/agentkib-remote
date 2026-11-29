@@ -525,7 +525,7 @@ void main() {
     );
 
     testWidgets(
-      'unconfirmed send states no auto-resend, keeps draft selectable, and explicit unlock never replays',
+      'unconfirmed send preserves the editable draft after reconnect without replay',
       (tester) async {
         await open(
           tester,
@@ -548,58 +548,56 @@ void main() {
         expect(
           find.descendant(
             of: verify,
-            matching: find.textContaining('will not be sent again automatically'),
+            matching: find.text('Outcome unconfirmed'),
           ),
           findsOneWidget,
         );
-        // Draft stays enabled & selectable in the composer.
+        expect(
+          find.descendant(
+            of: verify,
+            matching: find.textContaining('will not be sent again automatically'),
+          ),
+          findsNothing,
+        );
+        // The editor remains usable while the original payload is protected.
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
         expect(field.controller!.text, 'Keep this draft');
+        // No manual verify/unlock or ambiguous Continue/Retry button in Slot B.
+        expect(
+          find.descendant(of: verify, matching: find.byType(InkWell)),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('uncertain-send-unlock')),
+          findsNothing,
+        );
         final send = find.byKey(const ValueKey('composer-send'));
         expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
         await tester.tap(send, warnIfMissed: false);
         await tester.pumpAndSettle();
         expect(client.sends, 1);
-        // No ambiguous "Continue" / "Retry" / "Resend" button.
-        expect(
-          find.descendant(of: verify, matching: find.text('Continue')),
-          findsNothing,
-        );
-        expect(
-          find.descendant(of: verify, matching: find.text('Retry')),
-          findsNothing,
-        );
 
-        // Simulate reconnect receipt lookup returning found: false -> explicit
-        // non-replaying unlock button becomes available.
+        // Reconnect automatic check never replays the original send and keeps
+        // draft and send usable.
         client.disconnect();
         await tester.pumpAndSettle();
         client.ready();
         await tester.pumpAndSettle();
 
-        final unlock = find.byKey(const ValueKey('uncertain-send-unlock'));
-        expect(unlock, findsOneWidget);
-        expect(find.text('Checked, unlock input'), findsOneWidget);
         expect(client.sends, 1);
-
-        // Tapping unlock clears the guard without replaying and keeps the draft.
-        await tester.tap(unlock);
-        await tester.pumpAndSettle();
-        expect(client.sends, 1);
-        expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
           'Keep this draft',
         );
-        expect(
-          tester
-              .widget<ComposerCircleButton>(
-                find.byKey(const ValueKey('composer-send')),
-              )
-              .onPressed,
-          isNotNull,
-        );
+        expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+        client.onSend = null;
+        await tester.enterText(find.byType(TextField), 'Send a new draft');
+        await tester.pump();
+        expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+        expect(client.sends, 2);
       },
     );
 

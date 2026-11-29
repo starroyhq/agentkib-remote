@@ -257,7 +257,7 @@ void main() {
         }
       }
 
-      // Result phase precedence: unknown outcome always yields reconcileOnly.
+      // Result phase precedence: unknown outcome yields reconcileOnly with no manual verify button (U118).
       final unknownOutcome = resolveReasonCode(
         const ApiException(
           'runtime_read_timeout',
@@ -268,7 +268,7 @@ void main() {
       );
       expect(unknownOutcome.outcomeUnknown, isTrue);
       expect(unknownOutcome.retry, ReasonRetryClass.reconcileOnly);
-      expect(unknownOutcome.action, ReasonActionKind.reconcile);
+      expect(unknownOutcome.action, ReasonActionKind.none);
 
       // HTTP 504 outcome_unknown with reason=runtime_read_timeout on GET read.
       final readTimeout = resolveReasonCode(

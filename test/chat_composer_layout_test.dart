@@ -211,9 +211,20 @@ void main() {
       }
 
       expectPublishedSurface(expanded: false);
+      // 0.10.0 planar fallback uses an opaque fill without BackdropFilter.
       expect(
         find.descendant(of: surface, matching: find.byType(BackdropFilter)),
-        findsWidgets,
+        findsNothing,
+      );
+      expect(
+        find
+            .descendant(of: surface, matching: find.byType(DecoratedBox))
+            .evaluate()
+            .where((element) {
+              final decoration = (element.widget as DecoratedBox).decoration;
+              return decoration is BoxDecoration && decoration.color?.a == 1;
+            }),
+        isNotEmpty,
       );
       await tester.tap(field);
       await tester.pumpAndSettle();

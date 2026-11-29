@@ -398,7 +398,7 @@ String? reasonActionLabel(ReasonActionKind action, AppLocalizations s) =>
       ReasonActionKind.refresh => s.projectAgentRefresh,
       ReasonActionKind.retry => s.retry,
       ReasonActionKind.searchAgain => s.searchAgain,
-      ReasonActionKind.reconcile => s.reconcile,
+      ReasonActionKind.reconcile => null,
       ReasonActionKind.reconnect => s.retryConnection,
     };
 
@@ -447,7 +447,7 @@ ResolvedReason resolveReasonCode(
       code: code,
       phrase: dict['_outcome_unknown']!,
       retry: ReasonRetryClass.reconcileOnly,
-      action: ReasonActionKind.reconcile,
+      action: ReasonActionKind.none,
       outcomeUnknown: true,
     );
   }
@@ -491,7 +491,7 @@ ResolvedReason resolveReasonCode(
       action: switch (retry) {
         ReasonRetryClass.afterRefresh => ReasonActionKind.refresh,
         ReasonRetryClass.afterBackoff => ReasonActionKind.retry,
-        ReasonRetryClass.reconcileOnly => ReasonActionKind.reconcile,
+        ReasonRetryClass.reconcileOnly ||
         ReasonRetryClass.never ||
         ReasonRetryClass.afterUserAction ||
         ReasonRetryClass.unclassified => ReasonActionKind.none,
@@ -517,7 +517,7 @@ ReasonActionKind _actionFor(
   ReasonScope scope,
 ) {
   if (retry == ReasonRetryClass.reconcileOnly) {
-    return ReasonActionKind.reconcile;
+    return ReasonActionKind.none;
   }
   if (retry == ReasonRetryClass.never) {
     return ReasonActionKind.none;
@@ -539,6 +539,6 @@ ReasonActionKind _actionFor(
     ReasonRetryClass.afterUserAction => ReasonActionKind.none,
     ReasonRetryClass.unclassified => ReasonActionKind.none,
     ReasonRetryClass.never => ReasonActionKind.none,
-    ReasonRetryClass.reconcileOnly => ReasonActionKind.reconcile,
+    ReasonRetryClass.reconcileOnly => ReasonActionKind.none,
   };
 }

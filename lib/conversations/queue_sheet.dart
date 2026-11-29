@@ -13,7 +13,6 @@ import '../ui/group.dart';
 import '../ui/queue_item_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
-import '../ui/verify_card.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 
@@ -244,14 +243,11 @@ class _QueueSheetState extends State<_QueueSheet> {
             if (verifying)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: VerifyCard(
+                child: OutcomeBanner(
                   key: const ValueKey('queue-verify'),
-                  onVerify: c.acting
-                      ? null
-                      : () async {
-                          await perform(context, c.reconcile);
-                          if (context.mounted) await controls.load();
-                        },
+                  message: c.reconciling
+                      ? s.statusChecking
+                      : s.outcomeUnconfirmed,
                 ),
               ),
             if (paused)

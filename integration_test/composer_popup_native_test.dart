@@ -5,7 +5,6 @@ import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
-import 'package:agentkib_remote/ui/popover_menu.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -48,16 +47,14 @@ void main() {
                       enabled: true,
                       attachments: const [],
                       onChanged: (_) {},
-                      onAdd: (anchor) => showPopoverMenu<String>(
-                        context,
+                      onAdd: (anchor) => showLiquidGlassMenu<String>(
+                        context: context,
                         anchorContext: anchor,
-                        preserveEditorFocus: true,
-                        sections: const [
-                          [
-                            PopoverMenuItem(value: 'file', label: 'File'),
-                            PopoverMenuItem(value: 'photo', label: 'Photo'),
-                            PopoverMenuItem(value: 'camera', label: 'Camera'),
-                          ],
+                        fitContent: true,
+                        items: const [
+                          LiquidGlassMenuItem(value: 'file', label: 'File'),
+                          LiquidGlassMenuItem(value: 'photo', label: 'Photo'),
+                          LiquidGlassMenuItem(value: 'camera', label: 'Camera'),
                         ],
                       ),
                       model: 'Synthetic model',
@@ -139,23 +136,10 @@ void main() {
       }
 
       await capture('before');
-      // This rendering probe invokes the composer's callback; it does not
-      // claim to exercise a UIKit button gesture.
-      tester.widget<ChatComposer>(find.byType(ChatComposer)).onAdd!(
-        tester.element(find.byKey(const ValueKey('composer-actions'))),
-      );
-      await tester.pumpAndSettle();
-      await capture('attachments');
-      await tester.tap(find.text('File'));
-      await tester.pumpAndSettle();
+      // Native UIKit menus from showLiquidGlassMenu keep the editor focused.
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await tester.pumpAndSettle();
       await capture('settings');
-      await tester.tap(find.byType(AppPickerRow<String>));
-      await tester.pumpAndSettle();
-      await capture('models');
-      await tester.tap(find.text('Model two'));
-      await tester.pumpAndSettle();
       Navigator.of(tester.element(find.text('Synthetic settings'))).pop();
       await tester.pumpAndSettle();
       await capture('closed');

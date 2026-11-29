@@ -59,11 +59,11 @@ class VerifyCard extends StatelessWidget {
         ),
       ],
     );
-    final button = _showAction
+    final button = _showAction && actionLabel != null
         ? OutlinedButton(
             key: actionKey,
             onPressed: onVerify,
-            child: Text(actionLabel ?? s.reconcile),
+            child: Text(actionLabel!),
           )
         : null;
     return Card(

@@ -226,7 +226,10 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                 },
                 label: switch (state) {
                   RequestCardState.pending => s.awaitingApproval,
-                  RequestCardState.checking => s.statusVerify,
+                  RequestCardState.checking =>
+                    widget.controller.approvalUnconfirmed(approval)
+                        ? s.outcomeUnconfirmed
+                        : s.statusChecking,
                   RequestCardState.expired => s.requestExpired,
                   RequestCardState.readOnly => s.readOnly,
                 },
@@ -292,7 +295,9 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
                   : Icons.lock_outline,
               text: state == RequestCardState.expired
                   ? s.staleRevision
-                  : s.pendingHint,
+                  : widget.controller.approvalUnconfirmed(approval)
+                  ? s.outcomeUnconfirmed
+                  : s.statusChecking,
             ),
             const SizedBox(height: 10),
           ],

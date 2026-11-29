@@ -125,7 +125,20 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('diff-source')));
     await tester.pumpAndSettle();
-    expect(find.text('Changes not yet staged'), findsOneWidget);
+    // File source menu shows names and selection state only, with no U68 captions.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('source-worktree')),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Changes not yet staged'), findsNothing);
+    expect(find.textContaining('git add'), findsNothing);
+    expect(
+      find.text('Enter a full commit SHA to see its changes'),
+      findsNothing,
+    );
     await tester.tap(find.byKey(const ValueKey('source-staged')));
     await tester.pumpAndSettle();
     expect(requests.last, ('staged', null));
@@ -135,6 +148,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('source-commit')));
     await tester.pumpAndSettle();
+    // The commit SHA input dialog keeps its own input hint.
+    expect(
+      find.text('Enter a full commit SHA to see its changes'),
+      findsOneWidget,
+    );
     final sha = 'a' * 40;
     await tester.enterText(find.byType(TextFormField), sha);
     await tester.tap(find.text('Confirm'));

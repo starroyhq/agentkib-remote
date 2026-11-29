@@ -151,7 +151,7 @@ String? commandFeatureKey(Object? action) => switch (action) {
 
 /// 输入框正上方浮出的 `/` 命令菜单。调用方只在草稿形如 `/` 加名字时渲染它；
 /// 这里把 [matchSlashCommands] 的结果铺成可点的行（等宽 `/name`、灰色参数提示、
-/// 描述行，风格同 popover_menu 的行）；目录未知且无匹配时显示空态提示。
+/// 描述行）；目录未知且无匹配时显示空态提示。
 class SlashCommandMenu extends StatelessWidget {
   const SlashCommandMenu({
     super.key,

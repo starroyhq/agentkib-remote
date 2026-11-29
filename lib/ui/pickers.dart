@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'app_theme.dart';
-import 'editor_popup.dart';
-import 'popover_menu.dart';
+import 'menu_icons.dart';
 import 'tokens.dart';
 
 /// A form field that picks one of several values from a glass menu.
@@ -151,15 +150,22 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
         width: constraints.maxWidth.isFinite
             ? constraints.maxWidth.clamp(200, 420)
             : 300,
-        riskyValues: riskyChoices,
         items: [
           for (final entry in choices.entries)
-            LiquidGlassMenuItem<T>(
-              value: entry.key,
-              label: entry.value,
-              enabled: !disabledChoices.contains(entry.key),
-              selected: entry.key == value,
-            ),
+            () {
+              final enabled = !disabledChoices.contains(entry.key);
+              final showRisky = enabled && riskyChoices.contains(entry.key);
+              return LiquidGlassMenuItem<T>(
+                value: entry.key,
+                label: entry.value,
+                icon: showRisky ? Icons.warning_amber_rounded : null,
+                iconPng: showRisky
+                    ? riskyMenuIconPng(colors.waiting.main)
+                    : null,
+                enabled: enabled,
+                selected: entry.key == value,
+              );
+            }(),
         ],
         builder: (context, open) => Semantics(
           button: true,
@@ -229,8 +235,8 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
   }
 }
 
-/// Only editor accessory menus opt out of route autofocus. Normal form
-/// pickers keep the package's keyboard navigation and focus behavior.
+/// Opens an adaptive native menu (or planar fallback on older systems) without
+/// disrupting active text focus.
 class _PickerMenu<T extends Object> extends StatefulWidget {
   const _PickerMenu({
     required this.semanticLabel,
@@ -239,7 +245,6 @@ class _PickerMenu<T extends Object> extends StatefulWidget {
     required this.width,
     required this.items,
     required this.builder,
-    this.riskyValues = const {},
   });
 
   final String semanticLabel;
@@ -248,7 +253,6 @@ class _PickerMenu<T extends Object> extends StatefulWidget {
   final double width;
   final List<LiquidGlassMenuItem<T>> items;
   final Widget Function(BuildContext, VoidCallback?) builder;
-  final Set<T> riskyValues;
 
   @override
   State<_PickerMenu<T>> createState() => _PickerMenuState<T>();
@@ -261,23 +265,13 @@ class _PickerMenuState<T extends Object> extends State<_PickerMenu<T>> {
     if (_opening || !widget.enabled || widget.items.isEmpty) return;
     setState(() => _opening = true);
     try {
-      final selected = await showPopoverMenu<T>(
-        context,
+      final selected = await showLiquidGlassMenu<T>(
+        context: context,
         anchorContext: context,
         semanticLabel: widget.semanticLabel,
         width: widget.width,
-        sections: [
-          [
-            for (final item in widget.items)
-              PopoverMenuItem<T>(
-                value: item.value,
-                label: item.label,
-                enabled: item.enabled,
-                risky: widget.riskyValues.contains(item.value),
-                selected: item.selected,
-              ),
-          ],
-        ],
+        fitContent: true,
+        items: widget.items,
       );
       if (mounted && selected != null && widget.enabled) {
         widget.onSelected?.call(selected);
@@ -288,20 +282,8 @@ class _PickerMenuState<T extends Object> extends State<_PickerMenu<T>> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!EditorPopupScope.preservesFocusOf(context) &&
-        widget.riskyValues.isEmpty) {
-      return LiquidGlassMenuButton<T>(
-        semanticLabel: widget.semanticLabel,
-        enabled: widget.enabled,
-        onSelected: widget.onSelected,
-        width: widget.width,
-        items: widget.items,
-        builder: widget.builder,
-      );
-    }
-    return widget.builder(context, widget.enabled && !_opening ? _open : null);
-  }
+  Widget build(BuildContext context) =>
+      widget.builder(context, widget.enabled && !_opening ? _open : null);
 }
 
 extension on AppPickerRow {

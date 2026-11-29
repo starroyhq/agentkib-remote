@@ -119,9 +119,8 @@ class InboxItems extends StatelessWidget {
       (entry) => !represented.contains(entry.requestId),
     )) {
       cards.add(
-        VerifyCard(
-          key: const ValueKey('inbox-verify'),
-          onVerify: () => perform(context, inbox.verify),
+        const VerifyCard.passive(
+          key: ValueKey('inbox-verify'),
         ),
       );
     }

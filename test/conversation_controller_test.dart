@@ -134,7 +134,7 @@ void main() {
     ]);
     await initializing;
     expect(controller.pending.single.requestId, 'unknown');
-    expect(controller.canSend, false);
+    expect(controller.canSend, true);
     expect(client.reconciliations, 1);
   });
   test(
@@ -237,7 +237,7 @@ void main() {
       expect(controller.draftText, '保留这段草稿');
     },
   );
-  test('unknown send is not resent and keeps pending guard', () async {
+  test('unknown send is not auto-resent and keeps sending unlocked', () async {
     await controller.initialize();
     client.ready();
     await Future<void>.delayed(Duration.zero);
@@ -253,8 +253,8 @@ void main() {
     };
     await expectLater(controller.send('once'), throwsA(isA<ApiException>()));
     expect(controller.pending, hasLength(1));
-    expect(controller.canSend, false);
-    await expectLater(controller.send('once'), throwsA(isA<ApiException>()));
+    expect(controller.hasUncertainSend, isTrue);
+    expect(controller.canSend, true);
     expect(client.sends, 1);
   });
   test('simultaneous sends dispatch only once', () async {
@@ -430,7 +430,7 @@ void main() {
       await expectLater(controller.send(draft), throwsA(isA<ApiException>()));
       await settle();
       expect(controller.hasUncertainSend, isTrue);
-      expect(controller.canSend, isFalse);
+      expect(controller.canSend, isTrue);
       expect(controller.draftText, draft);
 
       client.receiptValue = ControlReceipt.fromJson({
@@ -565,7 +565,7 @@ void main() {
       await settle();
       await settle();
       expect(controller.hasUncertainSend, isTrue);
-      expect(controller.canSend, isFalse);
+      expect(controller.canSend, isTrue);
       expect(controller.draftText, draft);
     }
     expect(client.receiptReads, [requestId, requestId]);
@@ -953,7 +953,7 @@ void main() {
       });
       await controller.reconcile();
       expect(controller.hasUncertainSend, true);
-      expect(controller.canSend, false);
+      expect(controller.canSend, true);
       expect(controller.draftAcknowledgement, 0);
     },
   );
@@ -1134,7 +1134,7 @@ void main() {
         ),
       ];
       await ready();
-      expect(controller.canControl, false);
+      expect(controller.canControl, true);
       client.managedResult = ControlResult.fromJson({
         'accepted': true,
         'reconciled': false,
