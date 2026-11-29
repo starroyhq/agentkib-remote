@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show HttpDate;
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:http/testing.dart';
@@ -89,6 +90,7 @@ void main() {
     (500, 'request_failed', 'approved'),
     (500, 'runtime_unavailable', 'approved'),
     (503, 'request_failed', 'approved'),
+    (503, 'runtime_unavailable', 'approved'),
   ]) {
     test('access never retries $status $code', () async {
       var calls = 0;
@@ -97,7 +99,11 @@ void main() {
         httpClient: MockClient((request) async {
           expect((request.method, endpoint(request)), ('GET', 'access'));
           if (calls++ == 0) return response(fixture('access'));
-          return response({'error': code}, status: status);
+          return response(
+            {'error': code},
+            status: status,
+            headers: {'retry-after': '1'},
+          );
         }),
       );
       addTearDown(client.close);
@@ -109,36 +115,38 @@ void main() {
     });
   }
 
-  test('logout fences an access retry', () async {
-    final unavailable = Completer<void>();
+  test('logout fences a cold connection already in startup backoff', () async {
+    final retryDelayRead = Completer<void>();
+    final now = DateTime.utc(2026, 11, 29);
     var accessCalls = 0;
     final client = AgentKibClient(
       connection: connection,
+      now: () {
+        if (!retryDelayRead.isCompleted) retryDelayRead.complete();
+        return now;
+      },
       httpClient: MockClient((request) async {
-        if ((request.method, endpoint(request)) == ('POST', 'logout')) {
-          return response({});
-        }
         expect((request.method, endpoint(request)), ('GET', 'access'));
-        if (accessCalls++ == 0) return response(fixture('access'));
-        unavailable.complete();
+        accessCalls++;
         return response(
           {'error': 'runtime_unavailable'},
           status: 503,
-          headers: {'retry-after': '1'},
+          headers: {
+            'retry-after': HttpDate.format(now.add(const Duration(seconds: 1))),
+          },
         );
       }),
     );
     addTearDown(client.close);
 
-    await client.connect();
     final checked = expectLater(
-      client.access(),
+      client.connect(),
       throwsA(apiError('stale_response')),
     );
-    await unavailable.future;
+    await retryDelayRead.future;
     await client.logout();
     await checked;
-    expect(accessCalls, 2);
+    expect(accessCalls, 1);
     expect(client.accessState?.status, 'ended');
   });
 }
