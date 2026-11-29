@@ -205,7 +205,7 @@ _PartPresentation _presentPart(AppLocalizations s, WorkerReportPart part) {
         'accepted' => (
           status: AppStatus.completed,
           badge: s.workerReportBadgeRestartAccepted,
-          detail: s.workerReportRestartAcceptedDetail,
+          detail: null,
           hint: null,
         ),
         'not-dispatched' => (
@@ -314,7 +314,7 @@ _PartPresentation _presentPart(AppLocalizations s, WorkerReportPart part) {
         badge: s.workerReportBadgeDeferredRefused,
         detail: reason == null
             ? s.workerReportDeferredRefusedDetail
-            : '${s.workerReportDeferredRefusedDetail} $reason',
+            : '${s.workerReportDeferredRefusedDetail} · $reason',
         hint: null,
       );
 

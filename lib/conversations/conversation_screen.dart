@@ -31,8 +31,8 @@ import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
 import '../ui/turn_cards.dart';
-import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
+import 'outcome_status_slot.dart';
 import 'chat_composer.dart';
 import 'composer_attachments.dart';
 import 'conversation_controls.dart';
@@ -1553,6 +1553,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           live,
           maxHeight: math.max(available * .45, available - 160),
         );
+        final outcomeSlot = _outcomeStatusSlot(
+          context,
+          live,
+          readOnly: readOnly,
+          hasActiveRequests: requests != null,
+        );
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1560,6 +1566,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               context,
               horizontalInset: transcriptInset,
               messagePaneWidth: messagePaneWidth,
+              hideVerifying: outcomeSlot != null,
             ),
             Positioned(
               left: footerInset,
@@ -1622,6 +1629,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ),
                               child: QueueDock(controls: controls),
                             ),
+                            if (outcomeSlot != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  _floatingControlGutter,
+                                  4,
+                                  _floatingControlGutter,
+                                  3,
+                                ),
+                                child: outcomeSlot,
+                              ),
                             AnimatedPadding(
                               duration: reduceMotionOf(context)
                                   ? Duration.zero
@@ -1870,6 +1887,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     BuildContext context, {
     required double horizontalInset,
     required double messagePaneWidth,
+    bool hideVerifying = false,
   }) {
     final s = context.strings;
     final files = controller.host.access?.device?.files == true;
@@ -1953,6 +1971,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
                       onOpenRequests: _openRequests,
+                      hideVerifying: hideVerifying,
                     ),
                   ],
                 );
@@ -2049,10 +2068,109 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ),
   );
 
-  /// What needs the person before the next message, above the composer: an
-  /// operation to verify, else the first approval or question. The full
-  /// list stays a tap away on the status strip. Up to [maxHeight] high; a
-  /// taller card scrolls.
+  /// Compact single-line Slot B status bar docked directly above the composer
+  /// for send-outcome states (`待核对`, `未发送`). Never shifts the composer.
+  Widget? _outcomeStatusSlot(
+    BuildContext context,
+    LiveState? live, {
+    required bool readOnly,
+    required bool hasActiveRequests,
+  }) {
+    if (controller.connectionRestoring) return null;
+    final s = context.strings;
+    final verifying =
+        controller.pending.isNotEmpty ||
+        controller.hasUncertainSend ||
+        controller.hasUncertainInteraction;
+    final approvals =
+        live?.approvals.where(
+          (request) => !controller.approvalResolved(request),
+        ) ??
+        const <Approval>[];
+    final questions = activeLiveQuestions(controller);
+    final checkingApproval = approvals
+        .where(controller.approvalChecking)
+        .firstOrNull;
+    final checkingQuestion = questions
+        .where(controller.questionChecking)
+        .firstOrNull;
+    if (verifying && checkingApproval == null && checkingQuestion == null) {
+      if (controller.acting) {
+        return OutcomeStatusSlot(
+          key: const ValueKey('conversation-verify'),
+          tone: OutcomeStatusTone.blue,
+          busy: true,
+          title: s.statusChecking,
+        );
+      }
+      final canUnlock = controller.canUnlockUncertainSend;
+      final canReconcile =
+          controller.valid && !controller.acting && !controller.connectionRestoring;
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-verify'),
+        tone: canUnlock ? OutcomeStatusTone.red : OutcomeStatusTone.amber,
+        title: canUnlock ? s.statusReconcileFailed : s.statusVerify,
+        actions: [
+          OutcomeStatusAction(
+            key: const ValueKey('conversation-verify-reconcile'),
+            label: s.reconcileShort,
+            style: canUnlock
+                ? OutcomeStatusActionStyle.secondary
+                : OutcomeStatusActionStyle.primary,
+            onPressed: canReconcile
+                ? () => unawaited(_performControl(context, controller.reconcile))
+                : null,
+          ),
+          if (canUnlock)
+            OutcomeStatusAction(
+              key: const ValueKey('uncertain-send-unlock'),
+              label: s.unlockInputAfterCheck,
+              style: OutcomeStatusActionStyle.primary,
+              onPressed: controller.valid && !controller.acting
+                  ? controller.acknowledgeUncertainSend
+                  : null,
+            ),
+        ],
+      );
+    }
+    if (!verifying && controller.lastSendNotDispatched && !hasActiveRequests) {
+      final alternatives = [
+        for (final op in ['steer', 'queue-add'])
+          if (controller.capabilities?.features.containsKey(op) == true) op,
+      ];
+      final canRetry =
+          !readOnly &&
+          controller.valid &&
+          !controller.acting &&
+          !controller.hasUploadingDrafts &&
+          !controller.hasFailedDraftUploads &&
+          controller.validDraft(composer.text) &&
+          _hasDraftContent &&
+          (controller.canSubmitDraft('send') ||
+              alternatives.any(controller.canSubmitDraft));
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-not-dispatched'),
+        tone: OutcomeStatusTone.muted,
+        title: s.diagnosticNotDispatched,
+        actions: [
+          OutcomeStatusAction(
+            key: const ValueKey('conversation-not-dispatched-retry'),
+            label: s.retry,
+            style: OutcomeStatusActionStyle.secondary,
+            onPressed: canRetry
+                ? () => unawaited(_sendingWhile(_sendPressed(context)))
+                : null,
+          ),
+        ],
+      );
+    }
+    return null;
+  }
+
+  /// What needs the person before the next message, above the composer: the
+  /// first approval or question. Send verification lives in Slot B
+  /// ([_outcomeStatusSlot]) so it never reserves multi-line card space or
+  /// pushes the composer. Up to [maxHeight] high; a taller card scrolls.
   Widget? _requests(
     BuildContext context,
     LiveState? live, {
@@ -2076,32 +2194,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final checkingQuestion = questions
         .where(controller.questionChecking)
         .firstOrNull;
+    if (verifying && checkingApproval == null && checkingQuestion == null) {
+      return null;
+    }
     final approval =
         checkingApproval ??
         (checkingQuestion == null ? approvals.firstOrNull : null);
     final question = checkingQuestion ?? questions.firstOrNull;
     final count = approvals.length + questions.length;
-    final Widget? card =
-        verifying && checkingApproval == null && checkingQuestion == null
-        ? controller.canUnlockUncertainSend
-              ? VerifyCard(
-                  key: const ValueKey('conversation-verify'),
-                  title: s.uncertainSendTitle,
-                  message: s.uncertainSendUnresolved,
-                  actionLabel: s.unlockInputAfterCheck,
-                  actionKey: const ValueKey('uncertain-send-unlock'),
-                  onVerify: controller.acknowledgeUncertainSend,
-                )
-              : VerifyCard.passive(
-                  key: const ValueKey('conversation-verify'),
-                  title: controller.hasUncertainSend
-                      ? s.uncertainSendTitle
-                      : null,
-                  message: controller.hasUncertainSend
-                      ? s.uncertainSendChecking
-                      : s.conversationCheckingResult,
-                )
-        : approval != null
+    final Widget? card = approval != null
         ? ApprovalPrompt(
             key: ValueKey(('approval', approval.requestId)),
             controller: controller,
@@ -2153,10 +2254,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             card,
-            if (count > 1 &&
-                (!verifying ||
-                    checkingApproval != null ||
-                    checkingQuestion != null))
+            if (count > 1)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton(

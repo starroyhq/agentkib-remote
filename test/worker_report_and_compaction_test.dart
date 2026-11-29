@@ -598,14 +598,20 @@ void main() {
         await tester.enterText(find.byType(TextField), 'Pending draft');
         await tester.pump();
         await tester.tap(find.byKey(const ValueKey('composer-send')));
-        await tester.pumpAndSettle();
+        // Receipt lookup stays in flight on `receiptFlight`; pump past the
+        // Slot B U44 delay without waiting for the active spinner to settle.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 350));
 
-        expect(find.text('Unverified'), findsOneWidget);
+        expect(find.text('Checking'), findsOneWidget);
         expect(find.text('Draft kept'), findsNothing);
         expect(
-          find.text(
-            'Checking delivery automatically. It will not be sent again automatically',
-          ),
+          find.textContaining('will not be sent again automatically'),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('outcome-slot-spinner')),
           findsOneWidget,
         );
 
@@ -616,11 +622,15 @@ void main() {
         receiptFlight.complete(ControlReceipt.fromJson(const {'found': false}));
         await tester.pumpAndSettle();
 
+        expect(find.text('Verification failed'), findsOneWidget);
         expect(
-          find.text(
-            'Could not confirm delivery. It will not be sent again automatically',
-          ),
+          find.byKey(const ValueKey('uncertain-send-unlock')),
           findsOneWidget,
+        );
+        expect(find.text('Unlock input'), findsOneWidget);
+        expect(
+          find.textContaining('will not be sent again automatically'),
+          findsNothing,
         );
         expect(find.text('Draft kept'), findsNothing);
       },

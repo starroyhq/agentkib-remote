@@ -546,11 +546,15 @@ void main() {
         final verify = find.byKey(const ValueKey('conversation-verify'));
         expect(verify, findsOneWidget);
         expect(
+          find.descendant(of: verify, matching: find.text('Verification failed')),
+          findsOneWidget,
+        );
+        expect(
           find.descendant(
             of: verify,
             matching: find.textContaining('will not be sent again automatically'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         // Draft stays enabled & selectable in the composer.
         final field = tester.widget<TextField>(find.byType(TextField));
@@ -567,7 +571,7 @@ void main() {
         );
 
         // Simulate reconnect receipt lookup returning found: false -> explicit
-        // non-replaying unlock button becomes available.
+        // non-replaying unlock button becomes available in Slot B.
         client.disconnect();
         await tester.pumpAndSettle();
         client.ready();
@@ -575,7 +579,7 @@ void main() {
 
         final unlock = find.byKey(const ValueKey('uncertain-send-unlock'));
         expect(unlock, findsOneWidget);
-        expect(find.text('Checked, unlock input'), findsOneWidget);
+        expect(find.text('Unlock input'), findsOneWidget);
         expect(client.sends, 1);
 
         // Tapping unlock clears the guard without replaying and keeps the draft.

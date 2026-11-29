@@ -93,7 +93,7 @@ class ApprovalPrompt extends StatelessWidget {
             ),
       ],
       stateMessage: checkAutomatically && state == RequestCardState.checking
-          ? s.conversationCheckingResult
+          ? s.statusChecking
           : null,
       onCheck:
           !checkAutomatically &&
@@ -320,7 +320,7 @@ class QuestionPrompt extends StatelessWidget {
           ? showDetails
           : null,
       stateMessage: checkAutomatically && state == RequestCardState.checking
-          ? s.conversationCheckingResult
+          ? s.statusChecking
           : null,
       onCheck:
           !checkAutomatically &&

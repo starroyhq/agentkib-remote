@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/conversation_connection_gate.dart';
@@ -124,6 +127,106 @@ void main() {
       expect(s.settingsUnknown, isNot(contains('刷新')));
     }
   });
+
+  test(
+    'all ARB localization files reject explanatory refresh/verify/reload/no-resend prose',
+    () {
+      // Short action button labels, compact status words, and factual error
+      // labels that legitimately contain the root verb/noun without prose.
+      const shortLabelsAndBadges = <String>{
+        'refresh',
+        'projectAgentRefresh',
+        'reconcile',
+        'reconcileShort',
+        'reconcileManaged',
+        'reloadDraft',
+        'workerReportVerifyNow',
+        'projectAgentAssignReconcile',
+        'statusVerify',
+        'statusChecking',
+        'statusReconcileFailed',
+        'projectAgentAssignOutcomeUnknown',
+        'pendingRequests',
+        'managedConfirmed',
+        'managedUnconfirmed',
+        'uncertain',
+        'networkUnknown',
+        'responseUnknown',
+        'settingsUnknown',
+        'homeSourceRefreshing',
+        'workerReportBadgeRestartUnknown',
+        'workerReportBadgeControlUnconfirmed',
+        'workerReportBadgeInterruptedUnknown',
+        'riskUnknownWorkspace',
+      };
+
+      // Account registration / login / password reset recovery flows are held
+      // separately for product sign-off and excluded from conversation cleanup.
+      const accountAuthExemptKeys = <String>{
+        'signupUnknown',
+        'loginUnknown',
+        'resetUnknown',
+        'accountRefreshSignInRequired',
+      };
+
+      final allowed = <String>{
+        ...shortLabelsAndBadges,
+        ...accountAuthExemptKeys,
+      };
+
+      final forbiddenByFile = <String, RegExp>{
+        'app_zh.arb': RegExp(
+          r'刷新|核对|重新加载|勿重复|不会自动重|不会再次尝试|请先确认最新状态|本次消息尚未发送|消息尚未发送|本次操作尚未执行',
+        ),
+        'app_zh_Hant.arb': RegExp(
+          r'重新整理|重新載入|核對|勿重複|不會自動重|不會再次嘗試|請先確認最新狀態|訊息尚未傳送|本次操作尚未執行',
+        ),
+        'app_ja.arb': RegExp(
+          r'更新してください|再読み込み|再送しないで|再送信しないで|自動で再送|自動再送信|結果を確認して|状態を確認して|確認してから|先に確認して|メッセージは送信されていません|この操作は実行されていません',
+        ),
+        'app_en.arb': RegExp(
+          r'refresh|reload this form|do not (resend|resubmit|repeat|submit)|will not (be )?(re)?sen[td].*automatically|verify (the|its|this|before)|check the (latest|current|saved|conversation)|so (the message|it) was not sent|so nothing was done',
+          caseSensitive: false,
+        ),
+      };
+
+      final arbFiles = Directory('lib/l10n')
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.arb'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      expect(
+        arbFiles.map((f) => f.uri.pathSegments.last).toSet(),
+        equals(forbiddenByFile.keys.toSet()),
+      );
+
+      final violations = <String>[];
+
+      for (final file in arbFiles) {
+        final name = file.uri.pathSegments.last;
+        final pattern = forbiddenByFile[name]!;
+        final decoded =
+            jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+        for (final entry in decoded.entries) {
+          if (entry.key.startsWith('@') || entry.value is! String) continue;
+          final text = entry.value! as String;
+          if (!pattern.hasMatch(text)) continue;
+          if (!allowed.contains(entry.key)) {
+            violations.add('$name:${entry.key} => $text');
+          }
+        }
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Unexpected explanatory refresh/verify/reload/no-resend copy in ARB '
+            'files:\n${violations.join('\n')}',
+      );
+    },
+  );
 
   testWidgets('ConversationConnectionGate uses LiquidGlassButton for offline actions', (
     tester,

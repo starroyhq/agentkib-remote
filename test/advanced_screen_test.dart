@@ -268,12 +268,7 @@ void main() {
       await tester.pumpAndSettle();
       verify(() => controller.reconcileManaged()).called(1);
       verifyNever(() => controller.run(any()));
-      expect(
-        find.text(
-          'The computer cannot confirm the previous execution yet. Do not resend it',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Verification failed'), findsOneWidget);
       expect(find.text('Execution state verified'), findsNothing);
       when(
         () => controller.reconcileManaged(),
@@ -495,12 +490,7 @@ void main() {
       live = live.merge({'revision': 2});
       controller.changes.notifyListeners();
       await tester.pump();
-      expect(
-        find.text(
-          'The conversation changed. Reload this form before submitting',
-        ),
-        findsWidgets,
-      );
+      expect(find.text('Conversation updated'), findsWidgets);
       expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

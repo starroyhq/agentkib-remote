@@ -345,9 +345,25 @@ class ConversationController extends ChangeNotifier {
   String _draftText = '';
   _SubmittedDraft? _uncertainSend;
   bool _uncertainSendReceiptMissing = false;
+  String? _lastNotDispatchedOperation;
   int draftAcknowledgement = 0;
   String? acknowledgedDraft;
   bool get hasUncertainSend => _uncertainSend != null;
+
+  /// True after an uncertain send receipt is confirmed `not-dispatched` so the
+  /// Slot B bar can surface a short "Not sent" status and manual Retry action
+  /// without ever replaying automatically.
+  bool get lastSendNotDispatched => _lastNotDispatchedOperation != null;
+
+  /// The draft operation (`send`, `steer`, or `queue-add`) whose receipt was
+  /// confirmed `not-dispatched`, if any.
+  String? get lastNotDispatchedOperation => _lastNotDispatchedOperation;
+
+  void clearNotDispatchedSend() {
+    if (_lastNotDispatchedOperation == null) return;
+    _lastNotDispatchedOperation = null;
+    _changed();
+  }
 
   /// True when an unconfirmed send cannot be resolved automatically (receipt
   /// missing after lookup or no request ID) and no host pending controls remain,
@@ -365,6 +381,7 @@ class ConversationController extends ChangeNotifier {
     if (!canUnlockUncertainSend) return;
     _uncertainSend = null;
     _uncertainSendReceiptMissing = false;
+    _lastNotDispatchedOperation = null;
     _changed();
   }
   String get draftText => _draftText;
@@ -652,6 +669,7 @@ class ConversationController extends ChangeNotifier {
     pending = [];
     _uncertainSend = null;
     _uncertainSendReceiptMissing = false;
+    _lastNotDispatchedOperation = null;
     _interactionReceipt = null;
     _draftText = '';
     acknowledgedDraft = null;
@@ -1365,6 +1383,10 @@ class ConversationController extends ChangeNotifier {
     if (_draftText != text) {
       _draftText = text;
       ++_referenceEpoch;
+      if (!hasDraft && _lastNotDispatchedOperation != null) {
+        _lastNotDispatchedOperation = null;
+        _changed();
+      }
     }
   }
 
@@ -1530,6 +1552,7 @@ class ConversationController extends ChangeNotifier {
     final epoch = _loadEpoch;
     final context = viaRelay ? null : controlContext;
     if (viaRelay) relaySendFailure = null;
+    _lastNotDispatchedOperation = null;
     var dispatched = false;
     try {
       final result = await _runOperation(() async {
@@ -1693,6 +1716,7 @@ class ConversationController extends ChangeNotifier {
     draftAcknowledgement++;
     _uncertainSend = null;
     _uncertainSendReceiptMissing = false;
+    _lastNotDispatchedOperation = null;
     _changed();
   }
 
@@ -1728,6 +1752,8 @@ class ConversationController extends ChangeNotifier {
       _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
       _uncertainSend = null;
       _uncertainSendReceiptMissing = false;
+      _lastNotDispatchedOperation = draft.operation;
+      _changed();
     }
   }
 

@@ -178,10 +178,12 @@ class ConversationStatusStrip extends StatefulWidget {
     super.key,
     required this.controller,
     this.onOpenRequests,
+    this.hideVerifying = false,
   });
   final ConversationController controller;
 
   final VoidCallback? onOpenRequests;
+  final bool hideVerifying;
 
   /// How long a disconnection lasts before the header shows a quiet status dot
   /// (aligned with desktop `#378`: silent under 2s, amber dot after 2s).
@@ -352,13 +354,10 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
                 null,
               )
             : null,
-      ComposerAvailability.verifying => (
-        StatusTone.verify,
-        s.statusVerify,
-        null,
-        null,
-        null,
-      ),
+      ComposerAvailability.verifying =>
+        widget.hideVerifying
+            ? null
+            : (StatusTone.verify, s.statusVerify, null, null, null),
       _ when live?.approvals.isNotEmpty == true => (
         StatusTone.waiting,
         s.composerAwaitingApproval,
