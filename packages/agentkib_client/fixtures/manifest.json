@@ -13,7 +13,7 @@
     {
       "fixture": "conversation-block-replay.json",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/conversation-block-replay.json"],
-      "sourceBlob": "a2442c4218a4eaeca696a799af4506ad6a35c759",
+      "sourceBlob": "9a49500f992010aa567c7d65f7535982b15a02c9",
       "status": "Byte-for-byte synthetic AgentKib replay fixture. Dart runs all wire cases offline. The desktop tests consume the native sparse transcript recipe."
     },
     {
