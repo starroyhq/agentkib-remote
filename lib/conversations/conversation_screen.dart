@@ -3352,33 +3352,89 @@ class MessageCard extends StatelessWidget {
       ),
     );
     if (!user) return message;
-    final receipt = conversation?.messageReceiptPhase(item);
+    final receiptDeadline = conversation?.messageReceiptDeadline(item);
     return Stack(
       children: [
         message,
-        if (receipt != null)
+        if (receiptDeadline != null)
           PositionedDirectional(
             end: 0,
             bottom: 0,
             // Use the row's existing bottom gap so settling never shifts history.
             height: receiptSpace,
-            child: IgnorePointer(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerEnd,
-                child: Text(
-                  key: ValueKey('message-receipt:${item.id}'),
-                  receipt == MessageReceiptPhase.checking
-                      ? context.strings.statusChecking
-                      : context.strings.reasonControlOutcomeUnconfirmed,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
+            child: _MessageReceiptStatus(
+              key: ValueKey(receiptDeadline),
+              messageId: item.id,
+              deadline: receiptDeadline,
             ),
           ),
       ],
+    );
+  }
+}
+
+class _MessageReceiptStatus extends StatefulWidget {
+  const _MessageReceiptStatus({
+    super.key,
+    required this.messageId,
+    required this.deadline,
+  });
+
+  final String messageId;
+  final DateTime deadline;
+
+  @override
+  State<_MessageReceiptStatus> createState() => _MessageReceiptStatusState();
+}
+
+class _MessageReceiptStatusState extends State<_MessageReceiptStatus> {
+  late final Timer _reveal;
+  Timer? _grace;
+  bool _visible = false;
+  bool _unconfirmed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal = Timer(const Duration(milliseconds: 300), () {
+      setState(() => _visible = true);
+    });
+    final remaining = widget.deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      _unconfirmed = true;
+    } else {
+      _grace = Timer(remaining, () => setState(() => _unconfirmed = true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _reveal.cancel();
+    _grace?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return IgnorePointer(
+      child: Semantics(
+        liveRegion: true,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            key: ValueKey('message-receipt:${widget.messageId}'),
+            _unconfirmed
+                ? context.strings.reasonControlOutcomeUnconfirmed
+                : context.strings.statusChecking,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

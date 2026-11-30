@@ -78,8 +78,6 @@ class ConversationReadingPosition {
   }
 }
 
-enum MessageReceiptPhase { checking, unconfirmed }
-
 /// A page can never regain an authorization once its original identity ended.
 class ConversationController extends ChangeNotifier {
   /// With [loadHistory] false the controller reads only the live state and
@@ -400,7 +398,7 @@ class ConversationController extends ChangeNotifier {
     for (final prior in _priorUncertainSends) ?prior.requestId,
   ];
 
-  MessageReceiptPhase? messageReceiptPhase(ConversationItem item) {
+  DateTime? messageReceiptDeadline(ConversationItem item) {
     if (!valid || item.kind != 'user-message') return null;
     final current = _uncertainSend;
     final draft = current?.nativeMessageId == item.id
@@ -408,10 +406,7 @@ class ConversationController extends ChangeNotifier {
         : _priorUncertainSends
               .where((draft) => draft.nativeMessageId == item.id)
               .firstOrNull;
-    if (draft == null) return null;
-    return draft.checkingReceipt
-        ? MessageReceiptPhase.checking
-        : MessageReceiptPhase.unconfirmed;
+    return draft?.messageReceiptDeadline;
   }
 
   /// True after an uncertain send receipt is confirmed `not-dispatched` so the
@@ -1726,6 +1721,12 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        if (bindsNativeMessage) {
+          // Match the desktop/Web receipt grace period, counted from dispatch.
+          draft.messageReceiptDeadline = DateTime.now().add(
+            const Duration(minutes: 2),
+          );
+        }
         final attachmentIds = draft.attachments
             .map((value) => value.id)
             .toList();
@@ -1918,7 +1919,7 @@ class ConversationController extends ChangeNotifier {
     final epoch = _loadEpoch;
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
     if (draft != null && requestId != null) {
-      final receipt = await _readDraftReceipt(draft, requestId);
+      final receipt = await client.receipt(requestId);
       if (_current(epoch) &&
           identical(draft, _uncertainSend) &&
           !receipt.found) {
@@ -1965,10 +1966,10 @@ class ConversationController extends ChangeNotifier {
       if (!_current(epoch)) return;
       final priorId = prior.requestId;
       if (priorId == null) {
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
         continue;
       }
-      final receipt = await _readDraftReceipt(prior, priorId);
+      final receipt = await client.receipt(priorId);
       if (!_current(epoch)) return;
       if (!receipt.found) {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.notFound);
@@ -1976,7 +1977,7 @@ class ConversationController extends ChangeNotifier {
       }
       if (receipt.requestId != priorId) continue;
       if (receipt.isLegacyPrepared) {
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
         continue;
       }
       if (receipt.json['recovery'] != null ||
@@ -1986,27 +1987,16 @@ class ConversationController extends ChangeNotifier {
       }
       if (receipt.status == 'accepted') {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.accepted);
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
       } else if (receipt.status == 'not-dispatched') {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.notDispatched);
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
       }
     }
   }
 
-  Future<ControlReceipt> _readDraftReceipt(
-    _SubmittedDraft draft,
-    String requestId,
-  ) async {
-    if (draft.nativeMessageId == null) return client.receipt(requestId);
-    draft.checkingReceipt = true;
-    _changed();
-    try {
-      return await client.receipt(requestId);
-    } finally {
-      draft.checkingReceipt = false;
-      _changed();
-    }
+  void _retirePriorSend(_SubmittedDraft draft) {
+    if (_priorUncertainSends.remove(draft)) _changed();
   }
 
   void _recordDraftResult(
@@ -2727,7 +2717,7 @@ class _SubmittedDraft {
   final bool viaRelay;
   String? requestId;
   String? nativeMessageId;
-  bool checkingReceipt = false;
+  DateTime? messageReceiptDeadline;
 }
 
 bool _validReference(HistoryReference value) =>
