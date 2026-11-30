@@ -294,8 +294,14 @@ class PushController extends ChangeNotifier {
     final startToken = live ? state.activityStartToken : null;
     final reportKey = state.reportKey;
     // iOS hands tokens over shortly after launch; the registration stands
-    // until they come, as removing it would make computers back off.
-    if ((alertToken == null && startToken == null) || reportKey == null) return;
+    // until they come, as removing it would make computers back off. A
+    // registration replaces the relay's whole entry, so the alert token also
+    // waits for a start token that is still pending.
+    if ((alertToken == null && startToken == null) ||
+        reportKey == null ||
+        (live && startToken == null && state.activityStartTokenPending)) {
+      return;
+    }
     final fingerprint = [
       account,
       state.environment,

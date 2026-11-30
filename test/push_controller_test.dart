@@ -99,7 +99,12 @@ Access _access({
   'push': ?push,
 });
 
-PushDeviceState _tokens({String? alert, String? start}) => PushDeviceState(
+PushDeviceState _tokens({
+  String? alert,
+  String? start,
+  bool pending = false,
+  bool liveEnabled = true,
+}) => PushDeviceState(
   permission: 'granted',
   environment: 'production',
   bundleId: 'ai.agentkib.remote',
@@ -107,8 +112,9 @@ PushDeviceState _tokens({String? alert, String? start}) => PushDeviceState(
   reportKey: 'r',
   alertToken: alert,
   activityStartToken: start,
+  activityStartTokenPending: pending,
   liveActivitiesSupported: true,
-  liveActivitiesEnabled: true,
+  liveActivitiesEnabled: liveEnabled,
 );
 
 class Harness {
@@ -446,76 +452,168 @@ void main() {
     },
   );
 
-  test(
-    'a start token issued while the alert-only registration is in flight '
-    'is registered after it, whichever way the first one ends',
-    () async {
-      for (final firstSucceeds in [true, false]) {
+  group('a cold start holds the registration while the start token is '
+      'pending', () {
+    for (final (name, settled, expected) in [
+      (
+        'the stream delivers after three seconds',
+        _tokens(alert: 'aa', start: 'bb'),
+        ('aa', 'bb'),
+      ),
+      (
+        'no stream, the synchronous value after five seconds',
+        _tokens(alert: 'aa', start: 'cc'),
+        ('aa', 'cc'),
+      ),
+      (
+        'no stream and no synchronous value after five seconds',
+        _tokens(alert: 'aa'),
+        ('aa', null),
+      ),
+    ]) {
+      test(name, () async {
         final h = Harness();
         await h.preferences.initialize();
-        h.platform.state_ = _tokens(alert: 'aa');
-        final firstResponse = Completer<String>();
-        h.registerStarted = Completer<void>();
-        h.registerResponse = firstResponse;
-        final start = h.controller.start();
-        await h.registerStarted!.future;
+        h.platform.state_ = _tokens(alert: 'aa', pending: true);
+        h.connected = h.computer();
+        await h.controller.start();
+        await h.controller.sync();
+        expect(h.registered, isEmpty);
+        expect(h.unregistered, 0);
+        expect(h.controller.error, isNull);
         expect(h.controller.registrationConfirmed, isFalse);
-        h.platform.state_ = _tokens(alert: 'aa', start: 'bb');
+        // Waiting is not a failure: the subscription still follows.
+        expect(h.subscriptions, hasLength(1));
+
+        h.clock = h.clock.add(const Duration(seconds: 5));
+        h.platform.state_ = settled;
         h.platform.events_.add(const PushTokensChanged());
         await pumpEventQueue();
-        if (firstSucceeds) {
-          firstResponse.complete(_registration);
-        } else {
-          firstResponse.completeError(
-            const AccountException('push_unavailable', status: 503),
-          );
-        }
-        await start;
+        await h.controller.sync();
         expect(
           h.registered.map(
             (value) => (value.alertToken, value.activityStartToken),
           ),
-          [('aa', null), ('aa', 'bb')],
-          reason: 'first succeeds: $firstSucceeds',
+          [expected],
         );
         expect(h.controller.registrationConfirmed, isTrue);
-        expect(h.controller.error, isNull);
-        await h.controller.sync();
-        expect(h.registered, hasLength(2));
         h.controller.dispose();
-      }
-    },
-  );
+      });
+    }
 
-  test(
-    'returning after six hours without a relay confirmation registers the '
-    'same tokens again, and not before',
-    () async {
+    test('an app taken away while waiting registers nothing', () async {
       final h = Harness();
       await h.preferences.initialize();
+      h.platform.state_ = _tokens(alert: 'aa', pending: true);
       await h.controller.start();
-      expect(h.registered, hasLength(1));
-      h.clock = h.clock.add(const Duration(hours: 5, minutes: 59));
+      h.controller.dispose();
+      h.platform.state_ = _tokens(alert: 'aa', start: 'bb');
+      h.platform.events_.add(const PushTokensChanged());
+      await pumpEventQueue();
       await h.controller.sync();
-      h.connected = h.computer();
-      await h.controller.sync();
-      expect(h.registered, hasLength(1));
+      expect(h.registered, isEmpty);
+    });
 
-      h.clock = h.clock.add(const Duration(minutes: 1));
-      await h.controller.sync();
-      expect(h.registered, hasLength(2));
+    test('without Live Activities there is nothing to wait for', () async {
+      // iOS before 17.2 and older builds do not report the field.
       expect(
-        (h.registered.last.alertToken, h.registered.last.activityStartToken),
-        ('aa', 'bb'),
+        PushDeviceState.fromMap({
+          'permission': 'granted',
+          'environment': 'production',
+          'bundleId': 'ai.agentkib.remote',
+        })!.activityStartTokenPending,
+        isFalse,
+      );
+      final h = Harness();
+      await h.preferences.initialize();
+      await h.preferences.update(pushLiveActivity: false);
+      h.platform.state_ = _tokens(alert: 'aa', pending: true);
+      await h.controller.start();
+      expect(
+        h.registered.map(
+          (value) => (value.alertToken, value.activityStartToken),
+        ),
+        [('aa', null)],
+      );
+
+      final off = Harness();
+      await off.preferences.initialize();
+      off.platform.state_ = _tokens(
+        alert: 'aa',
+        pending: true,
+        liveEnabled: false,
+      );
+      await off.controller.start();
+      expect(off.registered.single.alertToken, 'aa');
+      h.controller.dispose();
+      off.controller.dispose();
+    });
+  });
+
+  test('a start token issued while the alert-only registration is in flight '
+      'is registered after it, whichever way the first one ends', () async {
+    for (final firstSucceeds in [true, false]) {
+      final h = Harness();
+      await h.preferences.initialize();
+      h.platform.state_ = _tokens(alert: 'aa');
+      final firstResponse = Completer<String>();
+      h.registerStarted = Completer<void>();
+      h.registerResponse = firstResponse;
+      final start = h.controller.start();
+      await h.registerStarted!.future;
+      expect(h.controller.registrationConfirmed, isFalse);
+      h.platform.state_ = _tokens(alert: 'aa', start: 'bb');
+      h.platform.events_.add(const PushTokensChanged());
+      await pumpEventQueue();
+      if (firstSucceeds) {
+        firstResponse.complete(_registration);
+      } else {
+        firstResponse.completeError(
+          const AccountException('push_unavailable', status: 503),
+        );
+      }
+      await start;
+      expect(
+        h.registered.map(
+          (value) => (value.alertToken, value.activityStartToken),
+        ),
+        [('aa', null), ('aa', 'bb')],
+        reason: 'first succeeds: $firstSucceeds',
       );
       expect(h.controller.registrationConfirmed, isTrue);
-      // The new confirmation starts the next six hours.
-      h.clock = h.clock.add(const Duration(hours: 1));
+      expect(h.controller.error, isNull);
       await h.controller.sync();
       expect(h.registered, hasLength(2));
       h.controller.dispose();
-    },
-  );
+    }
+  });
+
+  test('returning after six hours without a relay confirmation registers the '
+      'same tokens again, and not before', () async {
+    final h = Harness();
+    await h.preferences.initialize();
+    await h.controller.start();
+    expect(h.registered, hasLength(1));
+    h.clock = h.clock.add(const Duration(hours: 5, minutes: 59));
+    await h.controller.sync();
+    h.connected = h.computer();
+    await h.controller.sync();
+    expect(h.registered, hasLength(1));
+
+    h.clock = h.clock.add(const Duration(minutes: 1));
+    await h.controller.sync();
+    expect(h.registered, hasLength(2));
+    expect(
+      (h.registered.last.alertToken, h.registered.last.activityStartToken),
+      ('aa', 'bb'),
+    );
+    expect(h.controller.registrationConfirmed, isTrue);
+    // The new confirmation starts the next six hours.
+    h.clock = h.clock.add(const Duration(hours: 1));
+    await h.controller.sync();
+    expect(h.registered, hasLength(2));
+    h.controller.dispose();
+  });
 
   test(
     'a refused renewal is not repeated on every return to the foreground',

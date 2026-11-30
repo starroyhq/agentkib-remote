@@ -15,6 +15,7 @@ class PushDeviceState {
     this.reportKey,
     this.alertToken,
     this.activityStartToken,
+    this.activityStartTokenPending = false,
     this.approvalActions = false,
     this.liveActivitiesSupported = false,
     this.liveActivitiesEnabled = false,
@@ -39,6 +40,7 @@ class PushDeviceState {
       reportKey: text('reportKey'),
       alertToken: text('alertToken'),
       activityStartToken: text('activityStartToken'),
+      activityStartTokenPending: value['activityStartTokenPending'] == true,
       approvalActions: value['approvalActions'] == true,
       liveActivitiesSupported: value['liveActivitiesSupported'] == true,
       liveActivitiesEnabled: value['liveActivitiesEnabled'] == true,
@@ -57,6 +59,10 @@ class PushDeviceState {
   final String? reportKey;
   final String? alertToken;
   final String? activityStartToken;
+
+  /// iOS has not settled the start token yet: the update stream has not
+  /// delivered and its bounded wait has not ended.
+  final bool activityStartTokenPending;
   final bool approvalActions;
 
   /// Computers start Live Activities by push, which needs iOS 17.2.

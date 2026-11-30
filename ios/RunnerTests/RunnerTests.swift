@@ -67,6 +67,7 @@ final class ActivityStartTokenTests: XCTestCase {
     XCTAssertNil(bridge.reportedActivityStartToken)
     bridge.receiveActivityStartToken("02", sequence: 1)
     XCTAssertEqual(bridge.reportedActivityStartToken, "02")
+    XCTAssertFalse(bridge.activityStartTokenPending)
     bridge.finishActivityStartTokenWait()
     XCTAssertEqual(bridge.reportedActivityStartToken, "02")
     drainMainQueue()
@@ -92,19 +93,26 @@ final class ActivityStartTokenTests: XCTestCase {
   }
 
   func testTheSynchronousValueCoversAStreamThatNeverDelivers() {
-    var nativeToken: Data?
-    let bridge = makeBridge { nativeToken }
+    let bridge = makeBridge { Data([0x01]) }
+    XCTAssertNil(bridge.reportedActivityStartToken)
+    XCTAssertTrue(bridge.activityStartTokenPending)
+    bridge.finishActivityStartTokenWait()
+    bridge.finishActivityStartTokenWait()
+    XCTAssertEqual(bridge.reportedActivityStartToken, "01")
+    XCTAssertFalse(bridge.activityStartTokenPending)
+    drainMainQueue()
+    XCTAssertEqual(announced, 1)
+  }
+
+  func testTheEndOfTheWaitIsAnnouncedWhenNoTokenCame() {
+    let bridge = makeBridge { nil }
+    XCTAssertTrue(bridge.activityStartTokenPending)
     bridge.finishActivityStartTokenWait()
     XCTAssertNil(bridge.reportedActivityStartToken)
+    XCTAssertFalse(bridge.activityStartTokenPending)
     drainMainQueue()
-    XCTAssertEqual(announced, 0)
-
-    nativeToken = Data([0x01])
-    let fallback = makeBridge { nativeToken }
-    XCTAssertNil(fallback.reportedActivityStartToken)
-    fallback.finishActivityStartTokenWait()
-    fallback.finishActivityStartTokenWait()
-    XCTAssertEqual(fallback.reportedActivityStartToken, "01")
+    XCTAssertEqual(announced, 1)
+    bridge.finishActivityStartTokenWait()
     drainMainQueue()
     XCTAssertEqual(announced, 1)
   }

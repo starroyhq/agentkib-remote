@@ -62,11 +62,16 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     if token != previous { emit(["type": "tokens"]) }
   }
 
+  /// Neither a stream event nor the end of the wait has settled the start token yet.
+  var activityStartTokenPending: Bool {
+    streamedActivityStartToken == nil && !activityStartTokenWaitElapsed
+  }
+
   func finishActivityStartTokenWait() {
-    guard !activityStartTokenWaitElapsed else { return }
-    let previous = reportedActivityStartToken
+    let pending = activityStartTokenPending
     activityStartTokenWaitElapsed = true
-    if reportedActivityStartToken != previous { emit(["type": "tokens"]) }
+    // Flutter holds the registration while the token is pending, also when none comes.
+    if pending { emit(["type": "tokens"]) }
   }
 
   func start() {
@@ -185,8 +190,12 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         // Computers start Live Activities by push, which needs iOS 17.2.
         if #available(iOS 17.2, *) {
           value["liveActivitiesSupported"] = true
-          value["liveActivitiesEnabled"] = ActivityAuthorizationInfo().areActivitiesEnabled
+          let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
+          value["liveActivitiesEnabled"] = enabled
           if let token = self.reportedActivityStartToken { value["activityStartToken"] = token }
+          // Registering without it would replace a start token the relay still holds.
+          value["activityStartTokenPending"] =
+            enabled && self.started && self.activityStartTokenPending
         }
         result(value)
       }
