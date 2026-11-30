@@ -6,9 +6,9 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
-import 'package:agentkib_remote/ui/popover_menu.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -503,14 +503,16 @@ void main() {
           key: {'available': true},
       },
     );
+    InkWell menuInkWell(String id) => tester.widget<InkWell>(
+      find.descendant(
+        of: find.byKey(ValueKey(id)),
+        matching: find.byType(InkWell),
+      ),
+    );
     await tester.tap(find.byKey(const ValueKey('conversation-controls')));
     await tester.pumpAndSettle();
     for (final id in ['menu-rename', 'menu-archive', 'menu-fork']) {
-      expect(
-        tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap,
-        isNull,
-        reason: id,
-      );
+      expect(menuInkWell(id).onTap, isNull, reason: id);
     }
     expect(find.text('Turn this on in AgentKib on the computer'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
@@ -518,16 +520,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('composer-attach')));
     await tester.pumpAndSettle();
     for (final id in ['add-file', 'add-photo', 'add-camera']) {
-      expect(
-        tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap,
-        isNull,
-        reason: id,
-      );
+      expect(menuInkWell(id).onTap, isNull, reason: id);
     }
-    expect(
-      tester.widget<InkWell>(find.byKey(const ValueKey('add-history'))).onTap,
-      isNotNull,
-    );
+    expect(menuInkWell('add-history').onTap, isNotNull);
     expect(tester.takeException(), isNull);
   });
 
@@ -545,7 +540,12 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('composer-attach')));
       await tester.pumpAndSettle();
-      InkWell item(String id) => tester.widget(find.byKey(ValueKey(id)));
+      InkWell item(String id) => tester.widget<InkWell>(
+        find.descendant(
+          of: find.byKey(ValueKey(id)),
+          matching: find.byType(InkWell),
+        ),
+      );
       expect(item('add-file').onTap, isNotNull);
       expect(item('add-photo').onTap, isNull);
       expect(item('add-camera').onTap, isNull);
@@ -598,7 +598,7 @@ void main() {
     expect(toolDuration(zh, 72000), '1 分 12 秒');
   });
 
-  testWidgets('a menu shows each reason once below its section', (
+  testWidgets('a native menu keeps disabled items silent and unselectable', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -608,25 +608,22 @@ void main() {
           body: Center(
             child: Builder(
               builder: (anchor) => TextButton(
-                onPressed: () => showPopoverMenu<int>(
-                  anchor,
+                onPressed: () => showLiquidGlassMenu<int>(
+                  context: anchor,
                   anchorContext: anchor,
-                  sections: [
-                    [
-                      const PopoverMenuItem(value: 1, label: 'Open'),
-                      const PopoverMenuItem(
-                        value: 2,
-                        label: 'Fork',
-                        enabled: false,
-                        reason: 'Not granted',
-                      ),
-                      const PopoverMenuItem(
-                        value: 3,
-                        label: 'Take over',
-                        enabled: false,
-                        reason: 'Not granted',
-                      ),
-                    ],
+                  fitContent: true,
+                  items: const [
+                    LiquidGlassMenuItem(value: 1, label: 'Open'),
+                    LiquidGlassMenuItem(
+                      value: 2,
+                      label: 'Fork',
+                      enabled: false,
+                    ),
+                    LiquidGlassMenuItem(
+                      value: 3,
+                      label: 'Take over',
+                      enabled: false,
+                    ),
                   ],
                 ),
                 child: const Text('More'),
@@ -638,7 +635,6 @@ void main() {
     );
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
-    expect(find.text('Not granted'), findsNothing);
     await tester.tap(find.text('Fork'));
     await tester.pumpAndSettle();
     expect(find.text('Fork'), findsOneWidget);

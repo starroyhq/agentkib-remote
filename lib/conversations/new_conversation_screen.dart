@@ -21,7 +21,7 @@ import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
-import '../ui/popover_menu.dart';
+import '../ui/menu_icons.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'chat_composer.dart';
@@ -457,32 +457,31 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
   Future<void> _addImages(BuildContext anchor) async {
     final s = context.strings;
     final selectedAgent = _agent;
-    final choice = await showPopoverMenu<String>(
-      context,
+    final choice = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.addImages,
-      sections: [
-        [
-          PopoverMenuItem(
-            id: 'create-photo',
-            value: 'photo',
-            label: s.photo,
-            icon: Icons.image_outlined,
-          ),
-          PopoverMenuItem(
-            id: 'create-camera',
-            value: 'camera',
-            label: s.takePhoto,
-            icon: Icons.photo_camera_outlined,
-          ),
-        ],
+      fitContent: true,
+      items: [
+        LiquidGlassMenuItem(
+          value: 'create-photo',
+          label: s.photo,
+          icon: Icons.image_outlined,
+          sfSymbol: 'photo',
+        ),
+        LiquidGlassMenuItem(
+          value: 'create-camera',
+          label: s.takePhoto,
+          icon: Icons.photo_camera_outlined,
+          sfSymbol: 'camera',
+        ),
       ],
     );
     if (!mounted || selectedAgent != _agent || choice == null) return;
     final picked = await perform(context, () async {
       final photos = await pickPhotos(
         ImagePicker(),
-        camera: choice == 'camera',
+        camera: choice == 'create-camera',
         limit: _maxImages - _images.length,
       );
       final result = <_PickedImage>[];
@@ -517,33 +516,37 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     required String? current,
   }) async {
     final s = context.strings;
-    final chosen = await showPopoverMenu<String>(
-      context,
+    final colors = AppColors.of(context);
+    final chosen = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.permission,
-      sections: [
-        [
-          PopoverMenuItem<String>(
-            id: 'create-permission:',
-            value: '',
-            label: s.inherit,
-            selected: current == null || current.isEmpty,
-          ),
-          for (final entry in entries)
-            PopoverMenuItem<String>(
-              id: 'create-permission:${entry.option.id}',
-              value: entry.option.id,
+      fitContent: true,
+      items: [
+        LiquidGlassMenuItem<String>(
+          value: 'create-permission:',
+          label: s.inherit,
+          selected: current == null || current.isEmpty,
+        ),
+        for (final entry in entries)
+          () {
+            final showRisky =
+                entry.enabled && _isRiskyPermission(_agent, entry.option.id);
+            return LiquidGlassMenuItem<String>(
+              value: 'create-permission:${entry.option.id}',
               label: entry.name,
+              icon: showRisky ? Icons.warning_amber_rounded : null,
+              iconPng: showRisky ? riskyMenuIconPng(colors.waiting.main) : null,
               enabled: entry.enabled,
-              risky: _isRiskyPermission(_agent, entry.option.id),
               selected: current == entry.option.id,
-            ),
-        ],
+            );
+          }(),
       ],
     );
     if (!mounted || chosen == null) return;
+    final next = chosen.substring('create-permission:'.length);
     setState(() {
-      _permission = chosen.isEmpty ? null : chosen;
+      _permission = next.isEmpty ? null : next;
       _permissionUserChosen = true;
       _submitError = null;
     });
@@ -557,48 +560,54 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     required List<String> efforts,
   }) async {
     final s = context.strings;
-    final modelItems = <PopoverMenuItem<String>>[
-      PopoverMenuItem<String>(
-        id: 'create-model:',
-        value: 'model:',
+    final modelItems = <LiquidGlassMenuItem<String>>[
+      LiquidGlassMenuItem<String>(
+        value: 'create-model:',
         label: s.inherit,
         selected: effectiveModel == null,
       ),
       for (final item in options.models)
-        PopoverMenuItem<String>(
-          id: 'create-model:${item.id}',
-          value: 'model:${item.id}',
+        LiquidGlassMenuItem<String>(
+          value: 'create-model:${item.id}',
           label: item.name,
           selected: effectiveModel == item.id,
         ),
     ];
     final effortItems = efforts.isEmpty
-        ? const <PopoverMenuItem<String>>[]
-        : <PopoverMenuItem<String>>[
-            PopoverMenuItem<String>(
-              id: 'create-effort:',
-              value: 'effort:',
+        ? const <LiquidGlassMenuItem<String>>[]
+        : <LiquidGlassMenuItem<String>>[
+            LiquidGlassMenuItem<String>(
+              value: 'create-effort:',
               label: '${s.effort}: ${s.inherit}',
               selected: effectiveEffort == null,
             ),
             for (final level in efforts)
-              PopoverMenuItem<String>(
-                id: 'create-effort:$level',
-                value: 'effort:$level',
+              LiquidGlassMenuItem<String>(
+                value: 'create-effort:$level',
                 label: '${s.effort}: ${s.effortLabel(level)}',
                 selected: effectiveEffort == level,
               ),
           ];
-    final chosen = await showPopoverMenu<String>(
-      context,
+    final chosen = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.model,
-      sections: [modelItems, if (effortItems.isNotEmpty) effortItems],
+      fitContent: true,
+      items: [
+        ...modelItems,
+        if (effortItems.isNotEmpty)
+          LiquidGlassMenuItem<String>(
+            value: 'section:effort',
+            label: '',
+            displayInline: true,
+            children: effortItems,
+          ),
+      ],
     );
     if (!mounted || chosen == null) return;
     setState(() {
-      if (chosen.startsWith('model:')) {
-        final next = chosen.substring('model:'.length);
+      if (chosen.startsWith('create-model:')) {
+        final next = chosen.substring('create-model:'.length);
         _model = next.isEmpty ? null : next;
         final nextEfforts = _model == null
             ? const <String>[]
@@ -610,8 +619,8 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         if (_effort != null && !nextEfforts.contains(_effort)) {
           _effort = null;
         }
-      } else if (chosen.startsWith('effort:')) {
-        final next = chosen.substring('effort:'.length);
+      } else if (chosen.startsWith('create-effort:')) {
+        final next = chosen.substring('create-effort:'.length);
         _effort = next.isEmpty ? null : next;
       }
       _submitError = null;

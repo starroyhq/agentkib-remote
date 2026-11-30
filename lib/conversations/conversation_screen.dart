@@ -21,12 +21,12 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/compaction_boundary.dart';
+import '../ui/duo_layout.dart';
 import '../ui/file_rows.dart';
 import '../ui/form_fields.dart';
 import '../ui/group.dart';
 import '../ui/markdown.dart';
 import '../ui/agent_identity.dart';
-import '../ui/popover_menu.dart';
 import '../ui/question_card.dart';
 import '../ui/status_tag.dart';
 import '../ui/toast.dart';
@@ -53,6 +53,7 @@ import 'photo_picking.dart';
 import 'policy_labels.dart';
 import 'queue_dock.dart';
 import 'sent_attachments.dart';
+import 'session_status_slot.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
 import 'worker_report_card.dart';
@@ -127,10 +128,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   final composer = TextEditingController();
   late final ScrollController scroll;
   final _viewport = GlobalKey();
+  final _topSlotKey = GlobalKey();
   final _footerKey = GlobalKey();
   final _footerControlsKey = GlobalKey();
-  double _footerHeight = 0, _footerControlsHeight = 0;
+  double _topSlotHeight = 0, _footerHeight = 0, _footerControlsHeight = 0;
   bool _footerMeasureScheduled = false;
+  bool _reconnecting = false, _resumingDelegation = false;
   final _messageKeys = <String, GlobalKey>{};
   bool _restoring = false, _adjustingScroll = false;
   bool _captureScheduled = false, _bottomScheduled = false;
@@ -195,6 +198,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _reading.addListener(_readChanged);
     _releaseReading = _reading.observe(widget.session.id);
     controls = ConversationControls(controller);
+    controls.addListener(_controlsChanged);
     scroll = ScrollController(
       initialScrollOffset: controller.readingPosition.followLatest
           ? 0
@@ -703,6 +707,84 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         : null;
   }
 
+  void _controlsChanged() {
+    if (!mounted) return;
+    _changeFrame ??= WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _changeFrame = null;
+      if (mounted) _applyChange();
+    });
+  }
+
+  bool _canResumeDelegation(SessionOrchestration? role) {
+    final device = controller.host.access?.device;
+    if (!controller.valid ||
+        controller.client.connection.isLan ||
+        !controller.canControl ||
+        device == null ||
+        device.accessMode != 'full' ||
+        !device.send ||
+        !device.manage ||
+        !device.advancedControl) {
+      return false;
+    }
+    if (role?.reason == 'approval-permission-required' && !device.approve) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _retryConnection() async {
+    if (_reconnecting || !controller.valid) return;
+    setState(() => _reconnecting = true);
+    try {
+      await controller.host.ensureConnected();
+      if (!mounted || !controller.valid) return;
+      await controller.resume(preserveLive: true);
+      if (mounted && controller.valid) {
+        unawaited(controls.load(capabilities: false));
+      }
+    } catch (_) {
+      // Host and controller keep their own connection errors; Slot A stays
+      // offline so the user can retry again without duplicating dialogs.
+    } finally {
+      if (mounted) setState(() => _reconnecting = false);
+    }
+  }
+
+  Future<void> _resumeDelegation() async {
+    final role = _catalogEntry()?.orchestration ?? widget.session.orchestration;
+    if (_resumingDelegation || !_canResumeDelegation(role)) return;
+    setState(() => _resumingDelegation = true);
+    try {
+      await controller.client.manageProjectAgent(widget.session.id, 'resume');
+      if (!mounted || !controller.valid) return;
+      unawaited(controller.host.refresh(background: true));
+    } catch (e) {
+      if (!mounted) return;
+      if (e is ApiException && e.outcomeUnknown) {
+        // Never auto-replay an unknown mutation; reconcile via read-only refresh.
+        unawaited(controller.host.refresh(background: true));
+      } else {
+        final message = context.strings.errorText(e);
+        await showPaneAwareAlert<void>(
+          context: context,
+          title: Text(context.strings.failed),
+          content: Text(message),
+          semanticLabel: message,
+          actions: [
+            LiquidGlassAlertAction<void>(
+              value: null,
+              label: context.strings.close,
+              cancel: true,
+            ),
+          ],
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resumingDelegation = false);
+    }
+  }
+
   void _changed() {
     if (!mounted) return;
     // The status lives in a lazy transcript now; keep usage fresh even while
@@ -836,6 +918,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Future<void> _resume() async {
     await controller.resume();
     if (!mounted || !controller.valid) return;
+    // Refresh queue and schedule state alongside live/capabilities on
+    // foreground return so passive Slot B states update automatically.
+    unawaited(controls.load(capabilities: false));
     // Lifecycle recovery refreshes the display without repeating a receipt
     // whose outcome was unknown.
     _clearReadingProof();
@@ -1054,78 +1139,86 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final plan = _plan;
     final resources = controller.capabilities?.allows('resources') == true;
     final history = controller.host.access?.historySearch == true;
-    final choice = await showPopoverMenu<String>(
-      context,
+    final choice = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.attach,
-      preserveEditorFocus: true,
-      sections: [
-        [
-          PopoverMenuItem(
-            id: 'add-file',
-            value: 'file',
-            label: s.pickFile,
-            icon: Icons.insert_drive_file_outlined,
-            enabled: controller.canUploadFiles,
-          ),
-          PopoverMenuItem(
-            id: 'add-photo',
-            value: 'photo',
-            label: s.photo,
-            icon: Icons.image_outlined,
-            enabled: controller.canUploadImages,
-          ),
-          PopoverMenuItem(
-            id: 'add-camera',
-            value: 'camera',
-            label: s.takePhoto,
-            icon: Icons.photo_camera_outlined,
-            enabled: controller.canUploadImages,
-          ),
-        ],
-        [
-          PopoverMenuItem(
-            id: 'add-resources',
-            value: 'resources',
-            label: s.workspaceResources,
-            icon: Icons.account_tree_outlined,
-            enabled: resources && controller.canControl,
-          ),
-          PopoverMenuItem(
-            id: 'add-history',
-            value: 'history',
-            label: s.referenceHistory,
-            icon: Icons.history,
-            enabled: history && controller.valid,
-          ),
-        ],
-        [
-          PopoverMenuItem(
-            id: 'add-plan',
-            value: 'plan',
-            label: s.planChip,
-            icon: Icons.rule_outlined,
-            enabled: plan.available,
-            selected: plan.on,
-          ),
-          PopoverMenuItem(
-            id: 'add-goal',
-            value: 'goal',
-            label: s.goals,
-            icon: Icons.track_changes,
-            enabled: _canOpenGoal,
-          ),
-        ],
+      fitContent: true,
+      items: [
+        LiquidGlassMenuItem(
+          value: 'add-file',
+          label: s.pickFile,
+          icon: Icons.insert_drive_file_outlined,
+          sfSymbol: 'doc',
+          enabled: controller.canUploadFiles,
+        ),
+        LiquidGlassMenuItem(
+          value: 'add-photo',
+          label: s.photo,
+          icon: Icons.image_outlined,
+          sfSymbol: 'photo',
+          enabled: controller.canUploadImages,
+        ),
+        LiquidGlassMenuItem(
+          value: 'add-camera',
+          label: s.takePhoto,
+          icon: Icons.photo_camera_outlined,
+          sfSymbol: 'camera',
+          enabled: controller.canUploadImages,
+        ),
+        LiquidGlassMenuItem(
+          value: 'section:context',
+          label: '',
+          displayInline: true,
+          children: [
+            LiquidGlassMenuItem(
+              value: 'add-resources',
+              label: s.workspaceResources,
+              icon: Icons.account_tree_outlined,
+              sfSymbol: 'folder',
+              enabled: resources && controller.canControl,
+            ),
+            LiquidGlassMenuItem(
+              value: 'add-history',
+              label: s.referenceHistory,
+              icon: Icons.history,
+              sfSymbol: 'clock.arrow.circlepath',
+              enabled: history && controller.valid,
+            ),
+          ],
+        ),
+        LiquidGlassMenuItem(
+          value: 'section:modes',
+          label: '',
+          displayInline: true,
+          children: [
+            LiquidGlassMenuItem(
+              value: 'add-plan',
+              label: s.planChip,
+              icon: Icons.rule_outlined,
+              sfSymbol: 'checklist',
+              enabled: plan.available,
+              selected: plan.on,
+            ),
+            LiquidGlassMenuItem(
+              value: 'add-goal',
+              label: s.goals,
+              icon: Icons.track_changes,
+              sfSymbol: 'target',
+              enabled: _canOpenGoal,
+            ),
+          ],
+        ),
       ],
     );
     if (!mounted || !controller.valid || choice == null) return;
     switch (choice) {
-      case 'plan':
+      case 'add-plan':
         if (_plan.available && _plan.on == plan.on) await _setPlan(!plan.on);
-      case 'goal':
+      case 'add-goal':
         if (!_canOpenGoal || !mounted) return;
         await controls.openGoal(context);
-      case 'file':
+      case 'add-file':
         if (!controller.canUploadFiles) return;
         final result = await perform(
           context,
@@ -1187,11 +1280,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             );
           }
         }
-      case 'photo' || 'camera':
+      case 'add-photo' || 'add-camera':
         if (!controller.canUploadImages) return;
         final photos = await perform(
           context,
-          () => pickPhotos(ImagePicker(), camera: choice == 'camera'),
+          () => pickPhotos(ImagePicker(), camera: choice == 'add-camera'),
         );
         if (!mounted || !controller.valid || photos == null) return;
         // One upload runs at a time; failed photos remain on the strip to retry.
@@ -1211,9 +1304,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           );
           if (!uploaded) return;
         }
-      case 'resources':
+      case 'add-resources':
         await _resources();
-      case 'history':
+      case 'add-history':
         await _history();
     }
   }
@@ -1372,6 +1465,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _captureReading();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_changed);
+    controls.removeListener(_controlsChanged);
     controls.dispose();
     stateStore.release(controller);
     composer.dispose();
@@ -1496,20 +1590,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _footerMeasureScheduled = false;
       if (!mounted || !controller.valid) return;
       final footer = _footerKey.currentContext?.findRenderObject();
-      final controls = _footerControlsKey.currentContext?.findRenderObject();
+      final controlsBox = _footerControlsKey.currentContext?.findRenderObject();
+      final topSlot = _topSlotKey.currentContext?.findRenderObject();
+      final nextTopHeight = topSlot is RenderBox && topSlot.hasSize
+          ? topSlot.size.height
+          : 0.0;
       if (footer is! RenderBox ||
-          controls is! RenderBox ||
+          controlsBox is! RenderBox ||
           !footer.hasSize ||
-          !controls.hasSize) {
+          !controlsBox.hasSize) {
+        if ((_topSlotHeight - nextTopHeight).abs() >= .5) {
+          setState(() => _topSlotHeight = nextTopHeight);
+        }
         return;
       }
-      if ((_footerHeight - footer.size.height).abs() < .5 &&
-          (_footerControlsHeight - controls.size.height).abs() < .5) {
+      if ((_topSlotHeight - nextTopHeight).abs() < .5 &&
+          (_footerHeight - footer.size.height).abs() < .5 &&
+          (_footerControlsHeight - controlsBox.size.height).abs() < .5) {
         return;
       }
       setState(() {
+        _topSlotHeight = nextTopHeight;
         _footerHeight = footer.size.height;
-        _footerControlsHeight = controls.size.height;
+        _footerControlsHeight = controlsBox.size.height;
       });
       _scheduleCapture();
       _scheduleReadCheck();
@@ -1541,11 +1644,58 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           0.0,
           constraints.maxHeight - _footerControlsHeight,
         );
+        final s = context.strings;
+        final locale = Localizations.localeOf(context);
+        final currentHost = controller.host.current;
+        final computerName = currentHost == null
+            ? null
+            : context.computerName(currentHost);
+        final orchestration =
+            _catalogEntry()?.orchestration ?? widget.session.orchestration;
+        final schedule = controls.schedule;
+        final scheduleRequiresReconcile =
+            schedule?.paused == true && schedule!.requiresReconcile;
         final requests = _requests(
           context,
           live,
           maxHeight: math.max(available * .45, available - 160),
+          suppressVerifyForScheduleSlot: scheduleRequiresReconcile,
         );
+        final usageLimit = live?.status == 'idle' ? live?.usageLimit : null;
+        final usageLimitText = usageLimit == null
+            ? null
+            : usageLimitNotice(s, locale, usageLimit);
+        final usageLimitTakesPriority =
+            usageLimit != null &&
+            usageLimitText != null &&
+            (usageLimit.continueAt != null ||
+                schedule?.reason == 'usage-limit');
+        final topSlot = resolveTopStatusSlot(
+          strings: s,
+          valid: controller.valid,
+          offline: _showDisconnectDot,
+          reconnecting: _reconnecting,
+          computerName: computerName,
+          onRetryConnection: _retryConnection,
+          orchestration: orchestration,
+          canResumeDelegation: _canResumeDelegation(orchestration),
+          resumingDelegation: _resumingDelegation,
+          onResumeDelegation: _resumeDelegation,
+        );
+        final composerSlot = resolveComposerStatusSlot(
+          strings: s,
+          controller: controller,
+          controls: controls,
+          orchestration: orchestration,
+          hasActiveRequestCard: requests != null,
+          usageLimitTakesPriority: usageLimitTakesPriority,
+          onReconcile: () => unawaited(controls.reconcileManaged(context)),
+          onResumeSchedule: () => unawaited(controls.resumeSchedule(context)),
+          onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+        );
+        final scheduleHandledBySlot =
+            schedule?.paused == true &&
+            (schedule!.requiresReconcile || !usageLimitTakesPriority);
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1553,7 +1703,26 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               context,
               horizontalInset: transcriptInset,
               messagePaneWidth: messagePaneWidth,
+              topInset: topSlot == null ? 8.0 : 8.0 + _topSlotHeight,
             ),
+            if (topSlot != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: NotificationListener<SizeChangedLayoutNotification>(
+                  onNotification: (_) {
+                    _scheduleFooterMeasure();
+                    return false;
+                  },
+                  child: SizeChangedLayoutNotifier(
+                    child: KeyedSubtree(
+                      key: _topSlotKey,
+                      child: SessionStatusSlot(data: topSlot),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               left: footerInset,
               right: footerInset,
@@ -1613,8 +1782,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               padding: const EdgeInsets.symmetric(
                                 horizontal: _floatingControlGutter,
                               ),
-                              child: QueueDock(controls: controls),
+                              child: QueueDock(
+                                controls: controls,
+                                scheduleHandledBySlot: scheduleHandledBySlot,
+                              ),
                             ),
+                            if (composerSlot != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  _floatingControlGutter,
+                                  2,
+                                  _floatingControlGutter,
+                                  1,
+                                ),
+                                child: SessionStatusSlot(data: composerSlot),
+                              ),
                             AnimatedPadding(
                               duration: reduceMotionOf(context)
                                   ? Duration.zero
@@ -1863,6 +2045,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     BuildContext context, {
     required double horizontalInset,
     required double messagePaneWidth,
+    double topInset = 8,
   }) {
     final s = context.strings;
     final files = controller.host.access?.device?.files == true;
@@ -1923,7 +2106,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             // to scroll fully above their current (possibly animated) height.
             padding: EdgeInsets.fromLTRB(
               horizontalInset,
-              8,
+              topInset,
               horizontalInset,
               _footerHeight + 16,
             ),
@@ -2050,13 +2233,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     BuildContext context,
     LiveState? live, {
     required double maxHeight,
+    bool suppressVerifyForScheduleSlot = false,
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
     final verifying =
-        controller.pending.isNotEmpty ||
-        controller.hasUncertainSend ||
-        controller.hasUncertainInteraction;
+        !suppressVerifyForScheduleSlot &&
+        (controller.pending.isNotEmpty ||
+            controller.hasUncertainSend ||
+            controller.hasUncertainInteraction);
     final approvals =
         live?.approvals.where(
           (request) => !controller.approvalResolved(request),
@@ -2473,51 +2658,60 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       controller.live?.revision,
       controller.live?.turnId,
     );
-    final op = await showPopoverMenu<String>(
-      context,
+    final draftItems = <LiquidGlassMenuItem<String>>[
+      if (features.containsKey('steer'))
+        LiquidGlassMenuItem(
+          value: 'composer-steer',
+          label: s.steer,
+          icon: Icons.subdirectory_arrow_right,
+          sfSymbol: 'arrow.turn.down.right',
+          enabled: ready('steer'),
+        ),
+      if (features.containsKey('queue-add'))
+        LiquidGlassMenuItem(
+          value: 'composer-queue-add',
+          label: s.queueAdd,
+          subtitle: queued == null || queued == 0 ? null : '$queued',
+          icon: Icons.playlist_add,
+          sfSymbol: 'text.badge.plus',
+          enabled: ready('queue-add'),
+        ),
+    ];
+    final stopItem = LiquidGlassMenuItem(
+      value: 'composer-stop-turn',
+      label: s.stop,
+      icon: Icons.stop,
+      sfSymbol: 'stop.fill',
+    );
+    final op = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.draftActions,
-      sections: [
-        [
-          if (features.containsKey('steer'))
-            PopoverMenuItem(
-              id: 'composer-steer',
-              value: 'steer',
-              label: s.steer,
-              icon: Icons.subdirectory_arrow_right,
-              enabled: ready('steer'),
-            ),
-          if (features.containsKey('queue-add'))
-            PopoverMenuItem(
-              id: 'composer-queue-add',
-              value: 'queue-add',
-              label: s.queueAdd,
-              icon: Icons.playlist_add,
-              trailing: queued == null || queued == 0 ? null : '$queued',
-              enabled: ready('queue-add'),
-            ),
-        ],
+      fitContent: true,
+      items: [
+        ...draftItems,
         if (controller.canStop)
-          [
-            PopoverMenuItem(
-              id: 'composer-stop-turn',
-              value: 'stop',
-              label: s.stop,
-              icon: Icons.stop,
-            ),
-          ],
+          if (draftItems.isNotEmpty)
+            LiquidGlassMenuItem(
+              value: 'section:stop',
+              label: '',
+              displayInline: true,
+              children: [stopItem],
+            )
+          else
+            stopItem,
       ],
     );
     if (op == null) {
       _draftMenuSnapshot = null;
       return;
     }
-    if (op == 'stop') {
+    if (op == 'composer-stop-turn') {
       _draftMenuSnapshot = null;
       if (controller.canStop) await _stop();
       return;
     }
-    await _submitAlternative(op);
+    await _submitAlternative(op == 'composer-steer' ? 'steer' : 'queue-add');
   }
 
   /// 在普通发送前处理 `/` 命令：为无参命令打开 AgentKib 对应控制面板，

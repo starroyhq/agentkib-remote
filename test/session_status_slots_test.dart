@@ -1,0 +1,1084 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_status.dart';
+import 'package:agentkib_remote/conversations/session_status_slot.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+class _SlotTestClient extends FakeHostClient {
+  _SlotTestClient(super.connection) {
+    identity = Access.fromJson({
+      ...approvedAccess().json,
+      'experimentalEnabled': true,
+      'device': {
+        ...approvedAccess().device!.json,
+        'accessMode': 'full',
+        'send': true,
+        'approve': true,
+        'manage': true,
+        'advancedControl': true,
+        'settings': true,
+      },
+    });
+    state = LiveState.fromJson({
+      ...idleLive(12).json,
+      'executionMode': 'claude-managed',
+      'sendEnabled': true,
+    });
+    page = ConversationEventPage.fromJson({
+      'events': [
+        {
+          'id': 'u1',
+          'kind': 'user-message',
+          'turn_id': 'turn-1',
+          'content': 'Check the deployment queue',
+        },
+        {
+          'id': 'a1',
+          'kind': 'agent-message',
+          'turn_id': 'turn-1',
+          'content': 'Ready to continue.',
+        },
+      ],
+    });
+  }
+
+  SessionCapabilities? capsOverride;
+  Future<SessionCapabilities> Function(String sessionId)? onCapabilities;
+  ConversationCatalog? catalogOverride;
+  List<Map<String, Object?>> queueItems = const [];
+  bool queuePaused = false;
+  Future<ControlResult> Function()? onReconcile;
+  Future<ProjectAgentStatus> Function(String sessionId, String operation)?
+  onManageProjectAgent;
+  final List<(String action, int expectedRevision, Map<String, Object?> params)>
+  dispatched = [];
+  int reconcileCalls = 0;
+  final List<String> projectAgentOps = [];
+
+  @override
+  Future<ConversationCatalog> catalog() async =>
+      catalogOverride ?? super.catalog();
+
+  @override
+  Future<SessionSettings> sessionSettings(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionSettings.fromJson({
+    'sessionId': sessionId,
+    'revision': state.revision,
+    'available': true,
+    'current': {'modelId': 'claude-sonnet', 'effort': 'medium'},
+    'options': {
+      'models': [
+        {'id': 'claude-sonnet', 'name': 'Claude Sonnet'},
+      ],
+      'policies': <Object?>[],
+      'permissionModes': <Object?>[],
+    },
+  });
+
+  @override
+  Future<ConversationReadState> readState(String sessionId) async =>
+      ConversationReadState.fromJson({
+        'sessionId': sessionId,
+        'status': 'read',
+        'version': 'v1',
+        'canAcknowledge': true,
+      });
+
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    if (onCapabilities != null) return onCapabilities!(sessionId);
+    return capsOverride ??
+        SessionCapabilities.fromJson({
+          'sessionId': sessionId,
+          'executionMode': state.executionMode ?? 'claude-managed',
+          'status': state.status,
+          'queueActions': ['list', 'pause', 'resume', 'delete', 'update'],
+          'features': {
+            'queue-list': {'available': true},
+            'queue-pause': {'available': true},
+            'queue-resume': {'available': true},
+            'queue-delete': {'available': true},
+            'queue-update': {'available': true},
+            'reconcile': {'available': true},
+          },
+        });
+  }
+
+  @override
+  Future<SessionQueue> sessionQueue(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionQueue.fromJson({
+    'sessionId': sessionId,
+    'paused': queuePaused,
+    'data': queueItems,
+  });
+
+  @override
+  Future<ControlResult> sessionAction(
+    String action,
+    ControlContext context, {
+    String agent = 'codex',
+    JsonMap parameters = const {},
+  }) async {
+    dispatched.add((
+      action,
+      context.expectedRevision,
+      Map<String, Object?>.of(parameters),
+    ));
+    if (action == 'queue-resume') {
+      queuePaused = false;
+      state = state.merge({'schedule': null, 'revision': state.revision + 1});
+    }
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': 'req-${dispatched.length}',
+      'live': state.json,
+    });
+  }
+
+  @override
+  Future<ControlResult> managedAction(
+    String action, {
+    String agent = 'codex',
+    String? sessionId,
+    String? workspaceId,
+    String? policyId,
+    String? model,
+    String? effort,
+    String? permissionMode,
+    String? agentPreset,
+    String? name,
+    String? prompt,
+    int? expectedRevision,
+  }) async {
+    if (action == 'reconcile') {
+      reconcileCalls++;
+      if (onReconcile != null) return onReconcile!();
+      state = state.merge({'schedule': null, 'revision': state.revision + 1});
+      return ControlResult.fromJson({
+        'accepted': true,
+        'reconciled': true,
+        'live': state.json,
+      });
+    }
+    return super.managedAction(
+      action,
+      agent: agent,
+      sessionId: sessionId,
+      workspaceId: workspaceId,
+      policyId: policyId,
+      model: model,
+      effort: effort,
+      permissionMode: permissionMode,
+      agentPreset: agentPreset,
+      name: name,
+      prompt: prompt,
+      expectedRevision: expectedRevision,
+    );
+  }
+
+  @override
+  Future<ProjectAgentStatus> manageProjectAgent(
+    String sessionId,
+    String operation, {
+    Map<String, Object?>? scope,
+    String? worker,
+    WorkerRoleInput? role,
+    bool clearRole = false,
+  }) async {
+    projectAgentOps.add(operation);
+    if (onManageProjectAgent != null) {
+      return onManageProjectAgent!(sessionId, operation);
+    }
+    return ProjectAgentStatus.fromJson({'capable': true});
+  }
+}
+
+void main() {
+  Future<({HostRepository host, _SlotTestClient client})> openSession(
+    WidgetTester tester, {
+    String agent = 'claude-code',
+    LiveState? live,
+    SessionCapabilities? capabilities,
+    List<Map<String, Object?>> queueItems = const [],
+    bool queuePaused = false,
+    Map<String, Object?>? orchestration,
+    Map<String, Object?>? deviceOverrides,
+    List<PendingControl> pending = const [],
+    Locale locale = const Locale('zh'),
+    Brightness brightness = Brightness.light,
+    Size size = const Size(393, 852),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final session = SessionSummary.fromJson({
+      ...testSession().json,
+      'agent': agent,
+      'orchestration': ?orchestration,
+    });
+
+    late _SlotTestClient client;
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) {
+        client = _SlotTestClient(connection)
+          ..queueItems = queueItems
+          ..queuePaused = queuePaused
+          ..pending = pending
+          ..catalogOverride = ConversationCatalog.fromJson({
+            'sessions': [session.json],
+          });
+        if (live != null) client.state = live;
+        if (capabilities != null) client.capsOverride = capabilities;
+        if (deviceOverrides != null) {
+          final currentIdentity = client.identity!;
+          client.identity = Access.fromJson({
+            ...currentIdentity.json,
+            'device': {
+              ...currentIdentity.device!.json,
+              ...deviceOverrides,
+            },
+          });
+        }
+        return client;
+      },
+    );
+    await host.connect('https://synthetic.example.test', name: 'MacBook Pro');
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [hostProvider.overrideWith((_) => host)],
+        child: MaterialApp(
+          locale: locale,
+          theme: buildAppTheme(brightness),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: ConversationScreen(session: session),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    client.ready();
+    await tester.pumpAndSettle();
+    return (host: host, client: client);
+  }
+
+  group('Slot B — reconcile & #514 schedule states', () {
+    testWidgets(
+      'shows 结果未确认 [队列] + 核对, merges pending reconcile, keeps manual send unlocked, honors U44 300ms spinner and non-dead-end 核对失败',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {
+              'paused': true,
+              'reason': 'previous-turn-unconfirmed',
+              'revision': 5,
+              'requiresReconcile': true,
+            },
+          }),
+          pending: const [
+            PendingControl(
+              requestId: 'req-pending-1',
+              kind: 'queue-resume',
+              sessionId: 'session-test',
+            ),
+          ],
+        );
+
+        // Single merged Slot B reconcile bar (no duplicate VerifyCard).
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsOneWidget);
+        expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+        expect(find.text('结果未确认'), findsOneWidget);
+        expect(find.text('队列'), findsOneWidget);
+        expect(find.text('核对'), findsOneWidget);
+
+        // Composer remains usable when idle/sendEnabled (does not lock typing).
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.enabled, isTrue);
+
+        // Start a slow reconcile that fails (reconciled: false): <300ms silent,
+        // >=300ms shows 核对中 + native LiquidGlassActivityIndicator.
+        final completer = Completer<ControlResult>();
+        env.client.onReconcile = () => completer.future;
+
+        await tester.tap(find.byKey(const ValueKey('slot-b-reconcile')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const ValueKey('status-slot-spinner')), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byKey(const ValueKey('status-slot-spinner')), findsOneWidget);
+        expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+        expect(find.text('核对中'), findsOneWidget);
+
+        completer.complete(
+          ControlResult.fromJson({'accepted': true, 'reconciled': false}),
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+        expect(env.client.reconcileCalls, 1);
+        // Transitions to 核对失败 with non-dead-end 重试核对 button.
+        expect(find.text('核对失败'), findsOneWidget);
+        expect(find.text('重试核对'), findsOneWidget);
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNotNull,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'dims 核对 silently (U16) when host marks features.reconcile unavailable',
+      (tester) async {
+        await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {
+              'paused': true,
+              'revision': 2,
+              'requiresReconcile': true,
+            },
+          }),
+          capabilities: SessionCapabilities.fromJson({
+            'sessionId': 'session-test',
+            'executionMode': 'claude-managed',
+            'status': 'idle',
+            'features': {
+              'reconcile': {'available': false},
+            },
+          }),
+        );
+
+        expect(find.text('结果未确认'), findsOneWidget);
+        final btn = tester.widget<InkWell>(
+          find.byKey(const ValueKey('slot-b-reconcile')),
+        );
+        expect(btn.onTap, isNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'shows 排队已暂停 + [2 条待发] + 恢复, submits queue-resume with live.revision, keeps manual send unlocked, and avoids duplicate paused bar in QueueDock',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {
+              'paused': true,
+              'reason': 'manual-pause',
+              'revision': 4,
+            },
+          }),
+          queuePaused: true,
+          queueItems: const [
+            {'id': 'q1', 'text': 'Follow-up A', 'status': 'pending'},
+            {'id': 'q2', 'text': 'Follow-up B', 'status': 'pending'},
+          ],
+        );
+
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsOneWidget);
+        expect(find.text('排队已暂停'), findsOneWidget);
+        expect(find.text('2 条待发'), findsOneWidget);
+        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsOneWidget);
+        // QueueDock still lets user inspect items, without duplicate paused resume button.
+        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+
+        // Composer remains unlocked for manual send.
+        await tester.enterText(find.byType(TextField), 'Send right now');
+        await tester.pump();
+        expect(
+          tester
+              .widget<ComposerCircleButton>(
+                find.byKey(const ValueKey('composer-send')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+
+        // Tapping 恢复 dispatches queue-resume with live.revision (12), NOT schedule.revision (4).
+        await tester.tap(find.byKey(const ValueKey('slot-b-queue-resume')));
+        await tester.pumpAndSettle();
+        expect(env.client.dispatched.single.$1, 'queue-resume');
+        expect(env.client.dispatched.single.$2, 12);
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'dims 恢复 silently (U16) when queue-resume capability is unavailable, and yields to UsageLimitNotice when auto-continue is armed',
+      (tester) async {
+        await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {'paused': true, 'reason': 'manual-pause', 'revision': 3},
+          }),
+          capabilities: SessionCapabilities.fromJson({
+            'sessionId': 'session-test',
+            'executionMode': 'claude-managed',
+            'status': 'idle',
+            'queueActions': ['list', 'resume'],
+            'features': {
+              'queue-list': {'available': true},
+              'queue-resume': {'available': false},
+            },
+          }),
+        );
+
+        expect(find.text('排队已暂停'), findsOneWidget);
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-queue-resume')))
+              .onTap,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'yields 排队已暂停 to UsageLimitNotice when automatic continuation is scheduled',
+      (tester) async {
+        final future = DateTime.now()
+            .add(const Duration(hours: 2))
+            .millisecondsSinceEpoch;
+        await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'usageLimit': {
+              'agent': 'claude-code',
+              'kind': 'five-hour',
+              'resetsAt': future,
+              'continueAt': future,
+            },
+            'schedule': {
+              'paused': true,
+              'reason': 'usage-limit',
+              'revision': 3,
+            },
+          }),
+        );
+
+        expect(find.byKey(const ValueKey('usage-limit-notice')), findsOneWidget);
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+      },
+    );
+  });
+
+  group('Slot A — delegation paused & computer offline', () {
+    testWidgets(
+      'shows 委派已暂停 + [2 条汇报] + 恢复 in Slot A without locking manual send, and resumes on tap',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          orchestration: {
+            'role': 'lead',
+            'paused': true,
+            'reason': 'auto-turn-limit',
+            'reports': 2,
+          },
+        );
+
+        expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
+        expect(find.text('委派已暂停'), findsOneWidget);
+        expect(find.text('2 条汇报'), findsOneWidget);
+        final resumeBtn = find.byKey(
+          const ValueKey('slot-a-delegation-resume'),
+        );
+        expect(resumeBtn, findsOneWidget);
+
+        // Manual composer send stays unlocked.
+        await tester.enterText(find.byType(TextField), 'Direct message');
+        await tester.pump();
+        expect(
+          tester
+              .widget<ComposerCircleButton>(
+                find.byKey(const ValueKey('composer-send')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+
+        await tester.tap(resumeBtn);
+        await tester.pumpAndSettle();
+        expect(env.client.projectAgentOps, ['resume']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'dims 委派已暂停 恢复 silently (U16) when device lacks manage permission',
+      (tester) async {
+        await openSession(
+          tester,
+          orchestration: {
+            'role': 'lead',
+            'paused': true,
+            'reason': 'auto-turn-limit',
+            'reports': 1,
+          },
+          deviceOverrides: {'manage': false},
+        );
+
+        expect(find.text('委派已暂停'), findsOneWidget);
+        expect(
+          tester
+              .widget<InkWell>(
+                find.byKey(const ValueKey('slot-a-delegation-resume')),
+              )
+              .onTap,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      '电脑离线 + 重试连接 supersedes 委派已暂停 in Slot A while preserving transcript and draft',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          orchestration: {
+            'role': 'lead',
+            'paused': true,
+            'reason': 'auto-turn-limit',
+            'reports': 3,
+          },
+        );
+
+        await tester.enterText(find.byType(TextField), 'Unsent important draft');
+        await tester.pump();
+        expect(find.text('委派已暂停'), findsOneWidget);
+
+        env.client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: 'session-test',
+              live: env.client.state,
+              ready: false,
+            ),
+            connected: false,
+            event: const HostEvent(type: 'disconnected'),
+          ),
+        );
+        await tester.pump(ConversationStatusStrip.settleDelay);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
+        expect(find.text('MacBook Pro 离线'), findsOneWidget);
+        expect(find.text('重试连接'), findsOneWidget);
+        // Only one row in Slot A: 委派已暂停 is superseded while offline.
+        expect(find.text('委派已暂停'), findsNothing);
+        // Cached transcript & draft remain intact.
+        expect(find.text('Ready to continue.'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'Unsent important draft',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Slot B — mobile U35 occupied states & #504 dual-button layout', () {
+    testWidgets(
+      'terminal Claude occupied shows only 接管 (no persistent 刷新, never 交回终端 / 连接终端 / 终端未连接)',
+      (tester) async {
+        await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-follower',
+            'executionLocation': 'terminal',
+            'sendEnabled': false,
+            'terminalHandover': {'remoteAvailable': true},
+          }),
+        );
+
+        final slotB = find.byKey(const ValueKey('session-status-slot-b'));
+        expect(slotB, findsOneWidget);
+        expect(find.text('占用中'), findsOneWidget);
+        // Only one action button in occupied state: 接管 (no persistent 刷新).
+        expect(
+          find.descendant(of: slotB, matching: find.byType(InkWell)),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('slot-b-takeover')), findsOneWidget);
+        expect(find.text('接管'), findsOneWidget);
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-takeover')))
+              .onTap,
+          isNotNull,
+        );
+        expect(find.byKey(const ValueKey('slot-b-refresh')), findsNothing);
+        expect(find.text('刷新'), findsNothing);
+        // U35 mobile rule: desktop-only actions never appear.
+        expect(find.textContaining('交回终端'), findsNothing);
+        expect(find.textContaining('连接终端'), findsNothing);
+        expect(find.textContaining('终端未连接'), findsNothing);
+        expect(find.textContaining('回电脑'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'terminal Claude occupied keeps 接管 silently dimmed (U16) when terminalHandoverReady is false and still has only one action',
+      (tester) async {
+        await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-follower',
+            'executionLocation': 'terminal',
+            'sendEnabled': false,
+            'terminalHandover': {'remoteAvailable': false},
+          }),
+        );
+
+        final slotB = find.byKey(const ValueKey('session-status-slot-b'));
+        expect(slotB, findsOneWidget);
+        expect(find.text('占用中'), findsOneWidget);
+        expect(
+          find.descendant(of: slotB, matching: find.byType(InkWell)),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('slot-b-refresh')), findsNothing);
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-takeover')))
+              .onTap,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'occupied state automatically re-reads live state on foreground resume and on stream reconnect',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-follower',
+            'executionLocation': 'terminal',
+            'sendEnabled': false,
+            'terminalHandover': {'remoteAvailable': true},
+          }),
+        );
+        expect(find.text('占用中'), findsOneWidget);
+        final readsBeforeReconnect = env.client.liveReads;
+
+        // 1. Stream disconnect -> reconnect re-reads live state automatically.
+        env.client.state = LiveState.fromJson({
+          ...idleLive(13).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+        });
+        env.client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: 'session-test',
+              live: env.client.state,
+              ready: false,
+            ),
+            connected: false,
+            event: const HostEvent(type: 'disconnected'),
+          ),
+        );
+        await tester.pump();
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(env.client.liveReads, greaterThan(readsBeforeReconnect));
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+
+        // 2. Put session back in occupied state, then background -> foreground
+        //    resume automatically re-reads live state and clears 占用中.
+        env.client.state = LiveState.fromJson({
+          ...idleLive(14).json,
+          'executionMode': 'claude-follower',
+          'executionLocation': 'terminal',
+          'sendEnabled': false,
+          'terminalHandover': {'remoteAvailable': false},
+        });
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(find.text('占用中'), findsOneWidget);
+
+        final readsBeforeForeground = env.client.liveReads;
+        env.client.state = LiveState.fromJson({
+          ...idleLive(15).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+        });
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(env.client.liveReads, greaterThan(readsBeforeForeground));
+        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'reconcileEscape 2-button layout (结束进程 + 另开分叉继续) renders cleanly in Light/Dark at 320px and 1.5x text scale without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var ended = 0;
+        var forked = 0;
+        for (final brightness in Brightness.values) {
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('zh'),
+              theme: buildAppTheme(brightness),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) {
+                    final s = AppLocalizations.of(context);
+                    return Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: SessionStatusSlot(
+                        data: SessionStatusSlotData.reconcileEscape(
+                          strings: s,
+                          scopePill: s.statusSlotScopeQueue,
+                          onEndProcess: () => ended++,
+                          onForkContinue: () => forked++,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('核对失败'), findsOneWidget);
+          expect(find.text('结束进程'), findsOneWidget);
+          expect(find.text('另开分叉继续'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+
+        await tester.tap(find.byKey(const ValueKey('slot-b-end-process')));
+        await tester.tap(find.byKey(const ValueKey('slot-b-fork-continue')));
+        expect(ended, 1);
+        expect(forked, 1);
+      },
+    );
+
+    testWidgets(
+      'keeps 核对 disabled when capabilities are missing, belong to another session, or omit reconcile',
+      (tester) async {
+        final scheduleLive = LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          'schedule': {
+            'paused': true,
+            'revision': 2,
+            'requiresReconcile': true,
+          },
+        });
+
+        // 1. Capabilities belong to a different session.
+        await openSession(
+          tester,
+          live: scheduleLive,
+          capabilities: SessionCapabilities.fromJson({
+            'sessionId': 'other-session',
+            'executionMode': 'claude-managed',
+            'status': 'idle',
+            'features': {
+              'reconcile': {'available': true},
+            },
+          }),
+        );
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNull,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+
+        // 2. Capabilities match this session but omit the reconcile feature.
+        await openSession(
+          tester,
+          live: scheduleLive,
+          capabilities: SessionCapabilities.fromJson({
+            'sessionId': 'session-test',
+            'executionMode': 'claude-managed',
+            'status': 'idle',
+            'features': const <String, Object?>{},
+          }),
+        );
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNull,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+
+        // 3. Capabilities have not returned (null snapshot after read failure).
+        final session = SessionSummary.fromJson({
+          ...testSession().json,
+          'agent': 'claude-code',
+        });
+        late _SlotTestClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) {
+            client = _SlotTestClient(connection)
+              ..state = scheduleLive
+              ..onCapabilities = ((_) async => throw const ApiException('not_found'))
+              ..catalogOverride = ConversationCatalog.fromJson({
+                'sessions': [session.json],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://synthetic.example.test', name: 'Mac');
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [hostProvider.overrideWith((_) => host)],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              theme: buildAppTheme(Brightness.light),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
+              .onTap,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'Slot A and Slot B action buttons meet 44x44pt hit targets and D6 disabled opacity (0.36 light / 0.32 dark)',
+      (tester) async {
+        for (final (brightness, expectedOpacity) in [
+          (Brightness.light, 0.36),
+          (Brightness.dark, 0.32),
+        ]) {
+          var topTapped = 0;
+          var bottomTapped = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('zh'),
+              theme: buildAppTheme(brightness),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Column(
+                  children: [
+                    SessionStatusSlot(
+                      data: SessionStatusSlotData(
+                        slotKey: const ValueKey('test-slot-a'),
+                        placement: SessionStatusPlacement.topBar,
+                        tone: SessionStatusTone.amber,
+                        icon: Icons.pause_circle_outline,
+                        title: '委派已暂停',
+                        actions: [
+                          SessionStatusAction(
+                            key: const ValueKey('slot-a-enabled'),
+                            label: '恢复',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: () => topTapped++,
+                          ),
+                          const SessionStatusAction(
+                            key: ValueKey('slot-a-disabled'),
+                            label: '恢复',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: null,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SessionStatusSlot(
+                      data: SessionStatusSlotData(
+                        slotKey: const ValueKey('test-slot-b'),
+                        placement: SessionStatusPlacement.composerDock,
+                        tone: SessionStatusTone.amber,
+                        icon: Icons.warning_amber_rounded,
+                        title: '结果未确认',
+                        actions: [
+                          SessionStatusAction(
+                            key: const ValueKey('slot-b-enabled'),
+                            label: '重试',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: () => bottomTapped++,
+                          ),
+                          const SessionStatusAction(
+                            key: ValueKey('slot-b-disabled'),
+                            label: '重试',
+                            style: SessionStatusActionStyle.primary,
+                            onPressed: null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          for (final key in [
+            const ValueKey('slot-a-enabled'),
+            const ValueKey('slot-a-disabled'),
+            const ValueKey('slot-b-enabled'),
+            const ValueKey('slot-b-disabled'),
+          ]) {
+            final size = tester.getSize(find.byKey(key));
+            expect(size.width, greaterThanOrEqualTo(44), reason: '$key');
+            expect(size.height, greaterThanOrEqualTo(44), reason: '$key');
+          }
+
+          // Verify edges of the 44x44 hit targets are genuinely tappable.
+          final topRect = tester.getRect(
+            find.byKey(const ValueKey('slot-a-enabled')),
+          );
+          await tester.tapAt(Offset(topRect.center.dx, topRect.bottom - 2));
+          final bottomRect = tester.getRect(
+            find.byKey(const ValueKey('slot-b-enabled')),
+          );
+          await tester.tapAt(Offset(bottomRect.center.dx, bottomRect.top + 2));
+          expect(topTapped, 1);
+          expect(bottomTapped, 1);
+
+          // Verify D6 §2.4 disabled opacity per brightness.
+          for (final key in [
+            const ValueKey('slot-a-disabled'),
+            const ValueKey('slot-b-disabled'),
+          ]) {
+            final opacity = tester.widget<Opacity>(
+              find.descendant(
+                of: find.byKey(key),
+                matching: find.byType(Opacity),
+              ),
+            );
+            expect(opacity.opacity, expectedOpacity, reason: '$brightness $key');
+          }
+        }
+      },
+    );
+
+    test('all 4 locales provide non-empty status slot strings', () {
+      for (final locale in AppLocalizations.supportedLocales) {
+        final s = lookupAppLocalizations(locale);
+        for (final value in [
+          s.statusSlotOutcomeUnconfirmed,
+          s.statusSlotReconcile,
+          s.statusSlotReconciling,
+          s.statusSlotReconcileFailed,
+          s.statusSlotReconcileUnavailable,
+          s.statusSlotRetryReconcile,
+          s.statusSlotEndProcess,
+          s.statusSlotForkContinue,
+          s.statusSlotScopeQueue,
+          s.statusSlotQueuePaused,
+          s.statusSlotPendingQueueCount(2),
+          s.statusSlotPendingReportsCount(2),
+          s.statusSlotResuming,
+          s.statusSlotComputerOffline,
+          s.statusSlotComputerOfflineNamed('MacBook Pro'),
+          s.statusSlotReconnecting,
+          s.statusSlotOccupied,
+          s.statusSlotTakeOver,
+          s.statusSlotNotConnected,
+          s.statusSlotViewOnly,
+          s.statusSlotWaitingAuth,
+          s.statusSlotIncompatibleVersion,
+          s.statusSlotRePair,
+        ]) {
+          expect(value.trim(), isNotEmpty, reason: 'Empty in $locale');
+          expect(value, isNot(contains('回电脑')));
+          expect(value, isNot(contains('交回终端')));
+          expect(value, isNot(contains('连接终端')));
+          expect(value, isNot(contains('终端未连接')));
+        }
+      }
+    });
+  });
+}

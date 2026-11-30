@@ -13,7 +13,6 @@ import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
-import '../ui/popover_menu.dart';
 import '../ui/tokens.dart';
 import 'history_controller.dart';
 import 'history_widgets.dart';
@@ -153,32 +152,36 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
     final value = record;
     if (value == null) return;
     final s = context.strings;
-    final choice = await showPopoverMenu<HistoryLocation>(
-      context,
+    final choice = await showLiquidGlassMenu<String>(
+      context: context,
       anchorContext: anchor,
       semanticLabel: s.nearbyRecords,
       width: 240,
-      sections: [
-        [
-          if (value.before case final before?)
-            PopoverMenuItem(
-              id: 'record-before',
-              value: before,
-              label: s.before,
-              icon: Icons.arrow_upward,
-            ),
-          if (value.after case final after?)
-            PopoverMenuItem(
-              id: 'record-after',
-              value: after,
-              label: s.after,
-              icon: Icons.arrow_downward,
-            ),
-        ],
+      fitContent: true,
+      items: [
+        if (value.before != null)
+          LiquidGlassMenuItem(
+            value: 'record-before',
+            label: s.before,
+            icon: Icons.arrow_upward,
+            sfSymbol: 'arrow.up',
+          ),
+        if (value.after != null)
+          LiquidGlassMenuItem(
+            value: 'record-after',
+            label: s.after,
+            icon: Icons.arrow_downward,
+            sfSymbol: 'arrow.down',
+          ),
       ],
     );
-    if (choice != null && mounted && history.current) {
-      _locate(choice, result: false);
+    final target = switch (choice) {
+      'record-before' => value.before,
+      'record-after' => value.after,
+      _ => null,
+    };
+    if (target != null && mounted && history.current) {
+      _locate(target, result: false);
     }
   }
 

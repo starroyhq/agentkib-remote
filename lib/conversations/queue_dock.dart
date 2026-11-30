@@ -22,10 +22,17 @@ class QueueDock extends StatefulWidget {
     super.key,
     required this.controls,
     this.initiallyExpanded = false,
+    this.scheduleHandledBySlot = false,
   });
 
   final ConversationControls controls;
   final bool initiallyExpanded;
+
+  /// When true, the session status slot below the dock already surfaces the
+  /// host's paused/reconcile schedule state and primary action, so an empty
+  /// paused dock hides completely and a non-empty dock avoids repeating the
+  /// paused banner or duplicate resume action.
+  final bool scheduleHandledBySlot;
 
   @override
   State<QueueDock> createState() => _QueueDockState();
@@ -79,11 +86,12 @@ class _QueueDockState extends State<QueueDock> {
     final q = controls.queue;
     final items = q?.items ?? const <QueueItem>[];
     final paused = q?.paused == true || q?.requiresResume == true;
+    final showPausedInDock = paused && !widget.scheduleHandledBySlot;
     final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
     if (!c.valid ||
         !controls.queueReadable ||
         q == null ||
-        (items.isEmpty && !paused && !verifying)) {
+        (items.isEmpty && !showPausedInDock && !verifying)) {
       return const SizedBox.shrink();
     }
     final s = context.strings, colors = AppColors.of(context);
@@ -93,7 +101,7 @@ class _QueueDockState extends State<QueueDock> {
     final stale = !fresh && !controls.loading && controls.error == null;
     final canExpand = items.isNotEmpty || verifying || stale;
     final expanded = _expanded && canExpand;
-    final title = paused
+    final title = showPausedInDock
         ? (items.isEmpty
               ? s.queueDockPaused
               : s.queueDockPausedCount(items.length))
@@ -103,7 +111,7 @@ class _QueueDockState extends State<QueueDock> {
         : colors.running.main;
 
     Widget? stateAction;
-    if (paused && controls.queueOffers('resume')) {
+    if (showPausedInDock && controls.queueOffers('resume')) {
       stateAction = _DockStateButton(
         key: const ValueKey('queue-dock-resume'),
         label: s.resume,

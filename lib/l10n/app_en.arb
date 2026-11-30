@@ -1058,8 +1058,6 @@
       }
     }
   },
-  "worktreeHint": "Changes not yet staged",
-  "stagedHint": "Added with git add, waiting to be committed",
   "chooseCommit": "Specific commit…",
   "commitHint": "Enter a full commit SHA to see its changes",
   "commitLabel": "Commit {sha}",
@@ -2339,5 +2337,52 @@
     }
   },
   "queueDockExpand": "Expand queue",
-  "queueDockCollapse": "Collapse queue"
+  "queueDockCollapse": "Collapse queue",
+  "statusSlotOutcomeUnconfirmed": "Outcome unconfirmed",
+  "statusSlotReconcile": "Check",
+  "statusSlotReconciling": "Checking",
+  "statusSlotReconcileFailed": "Check failed",
+  "statusSlotReconcileUnavailable": "Check unavailable",
+  "statusSlotRetryReconcile": "Retry check",
+  "statusSlotEndProcess": "End process",
+  "statusSlotForkContinue": "Fork to continue",
+  "statusSlotScopeQueue": "Queue",
+  "statusSlotScopeSettings": "Settings",
+  "statusSlotScopeSend": "Send",
+  "statusSlotScopeApproval": "Approval",
+  "statusSlotQueuePaused": "Queue paused",
+  "statusSlotPendingQueueCount": "{count} queued",
+  "@statusSlotPendingQueueCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusSlotPendingReportsCount": "{count, plural, =1{1 report} other{{count} reports}}",
+  "@statusSlotPendingReportsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusSlotResuming": "Resuming",
+  "statusSlotComputerOffline": "Computer offline",
+  "statusSlotComputerOfflineNamed": "{name} offline",
+  "@statusSlotComputerOfflineNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusSlotReconnecting": "Reconnecting",
+  "statusSlotOccupied": "Occupied",
+  "statusSlotTakeOver": "Take over",
+  "statusSlotNotConnected": "Not connected",
+  "statusSlotViewOnly": "View only",
+  "statusSlotWaitingAuth": "Awaiting authorization",
+  "statusSlotIncompatibleVersion": "Incompatible version",
+  "statusSlotRePair": "Pair again"
 }
