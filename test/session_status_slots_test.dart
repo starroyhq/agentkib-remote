@@ -11,7 +11,6 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -299,7 +298,7 @@ void main() {
 
   group('Slot B — reconcile & #514 schedule states', () {
     testWidgets(
-      'U118: shows passive 结果未确认 [队列] with zero manual buttons, merges pending reconcile, keeps manual send unlocked, and honors U44 300ms spinner during automatic checking',
+      'U140: reconciles a queue control in the background without taking Slot B',
       (tester) async {
         final env = await openSession(
           tester,
@@ -323,14 +322,11 @@ void main() {
           ],
         );
 
-        // Single merged Slot B bar (no duplicate OutcomeStatusSlot and no manual 核对 button).
         final slotB = find.byKey(const ValueKey('session-status-slot-b'));
-        expect(slotB, findsOneWidget);
+        expect(slotB, findsNothing);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.byKey(const ValueKey('slot-b-reconcile')), findsNothing);
-        expect(find.descendant(of: slotB, matching: find.byType(InkWell)), findsNothing);
-        expect(find.text('结果未确认'), findsOneWidget);
-        expect(find.text('队列'), findsOneWidget);
+        expect(find.text('结果未确认'), findsNothing);
         expect(find.text('核对'), findsNothing);
         expect(find.text('重试核对'), findsNothing);
         expect(find.text('核对失败'), findsNothing);
@@ -339,10 +335,14 @@ void main() {
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
 
-        // Trigger automatic background reconciliation via stream reconnect:
-        // <300ms silent, >=300ms shows blue 核对中 + native LiquidGlassActivityIndicator, still zero buttons.
+        // Hold the reconnection's automatic receipt lookup across the old
+        // display delay to verify it cannot open a passive composer slot.
         final pendingFlight = Completer<List<PendingControl>>();
-        env.client.onReconcilePending = () => pendingFlight.future;
+        final lookupStarted = Completer<void>();
+        env.client.onReconcilePending = () {
+          if (!lookupStarted.isCompleted) lookupStarted.complete();
+          return pendingFlight.future;
+        };
 
         env.client.updates.add(
           ConversationUpdate(
@@ -358,27 +358,30 @@ void main() {
         await tester.pump();
         env.client.ready();
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 10));
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 360));
+        expect(lookupStarted.isCompleted, isTrue);
+        expect(slotB, findsNothing);
         expect(find.byKey(const ValueKey('status-slot-spinner')), findsNothing);
-        expect(find.byType(CircularProgressIndicator), findsNothing);
-
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(find.byKey(const ValueKey('status-slot-spinner')), findsOneWidget);
-        expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
-        expect(find.text('核对中'), findsOneWidget);
-        expect(find.descendant(of: slotB, matching: find.byType(InkWell)), findsNothing);
+        expect(find.text('核对中'), findsNothing);
 
         pendingFlight.complete(env.client.pending);
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
-        // Returns to passive amber 结果未确认 [队列] with zero manual buttons.
-        expect(find.text('结果未确认'), findsOneWidget);
-        expect(find.text('队列'), findsOneWidget);
+        expect(slotB, findsNothing);
+        expect(find.text('结果未确认'), findsNothing);
         expect(find.text('核对'), findsNothing);
         expect(find.text('核对失败'), findsNothing);
-        expect(find.descendant(of: slotB, matching: find.byType(InkWell)), findsNothing);
+        expect(env.client.dispatched, isEmpty);
+        await tester.enterText(find.byType(TextField), 'Independent message');
+        await tester.pump();
+        expect(
+          tester
+              .widget<ComposerCircleButton>(
+                find.byKey(const ValueKey('composer-send')),
+              )
+              .onPressed,
+          isNotNull,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -796,7 +799,7 @@ void main() {
                       child: SessionStatusSlot(
                         data: SessionStatusSlotData.occupiedProcessEscape(
                           strings: s,
-                          scopePill: s.statusSlotScopeQueue,
+                          scopePill: s.queue,
                           onEndProcess: () => ended++,
                           onForkContinue: () => forked++,
                         ),
@@ -1011,7 +1014,7 @@ void main() {
                         placement: SessionStatusPlacement.composerDock,
                         tone: SessionStatusTone.amber,
                         icon: Icons.warning_amber_rounded,
-                        title: '结果未确认',
+                        title: '未发送',
                         actions: [
                           SessionStatusAction(
                             key: const ValueKey('slot-b-enabled'),
@@ -1080,10 +1083,8 @@ void main() {
         final s = lookupAppLocalizations(locale);
         for (final value in [
           s.statusChecking,
-          s.statusSlotOutcomeUnconfirmed,
           s.statusSlotEndProcess,
           s.statusSlotForkContinue,
-          s.statusSlotScopeQueue,
           s.statusSlotQueuePaused,
           s.statusSlotPendingQueueCount(2),
           s.statusSlotPendingReportsCount(2),

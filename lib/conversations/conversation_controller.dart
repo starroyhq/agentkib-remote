@@ -398,6 +398,17 @@ class ConversationController extends ChangeNotifier {
     for (final prior in _priorUncertainSends) ?prior.requestId,
   ];
 
+  DateTime? messageReceiptDeadline(ConversationItem item) {
+    if (!valid || item.kind != 'user-message') return null;
+    final current = _uncertainSend;
+    final draft = current?.nativeMessageId == item.id
+        ? current
+        : _priorUncertainSends
+              .where((draft) => draft.nativeMessageId == item.id)
+              .firstOrNull;
+    return draft?.messageReceiptDeadline;
+  }
+
   /// True after an uncertain send receipt is confirmed `not-dispatched` so the
   /// Slot B bar can surface a short "Not sent" status and manual Retry action
   /// without ever replaying automatically.
@@ -1649,6 +1660,13 @@ class ConversationController extends ChangeNotifier {
       );
     }
     final viaRelay = operation == 'send' && canSendViaRelaySnapshot;
+    // The managed Claude runner uses the host request UUID for the native
+    // user-message ID. Other routes do not promise that identity.
+    final bindsNativeMessage =
+        !viaRelay &&
+        session.agent == 'claude-code' &&
+        live?.executionMode == 'claude-managed' &&
+        (operation == 'send' || operation == 'steer');
     final draft = _SubmittedDraft(
       operation,
       text,
@@ -1703,6 +1721,12 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        if (bindsNativeMessage) {
+          // Match the desktop/Web receipt grace period, counted from dispatch.
+          draft.messageReceiptDeadline = DateTime.now().add(
+            const Duration(minutes: 2),
+          );
+        }
         final attachmentIds = draft.attachments
             .map((value) => value.id)
             .toList();
@@ -1748,6 +1772,7 @@ class ConversationController extends ChangeNotifier {
       } else {
         archivePreviousUncertain();
         draft.requestId = result.requestId;
+        if (bindsNativeMessage) draft.nativeMessageId = result.requestId;
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
         if (watch && !connectionRestoring) _controlRefresh = true;
@@ -1773,6 +1798,9 @@ class ConversationController extends ChangeNotifier {
           for (final prior in _priorUncertainSends) ?prior.requestId,
         };
         draft.requestId = e is ApiException ? e.requestId : null;
+        if (bindsNativeMessage) draft.nativeMessageId = draft.requestId;
+        // The stored fallback is useful for reading a receipt, but does not
+        // identify a native message we can label.
         draft.requestId ??= pending
             .where(
               (item) =>
@@ -1892,7 +1920,9 @@ class ConversationController extends ChangeNotifier {
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
     if (draft != null && requestId != null) {
       final receipt = await client.receipt(requestId);
-      if (_current(epoch) && identical(draft, _uncertainSend) && !receipt.found) {
+      if (_current(epoch) &&
+          identical(draft, _uncertainSend) &&
+          !receipt.found) {
         _recordDraftResult(draft, DiagnosticReceiptOutcome.notFound);
         _changed();
       } else if (_current(epoch) &&
@@ -1936,7 +1966,7 @@ class ConversationController extends ChangeNotifier {
       if (!_current(epoch)) return;
       final priorId = prior.requestId;
       if (priorId == null) {
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
         continue;
       }
       final receipt = await client.receipt(priorId);
@@ -1947,7 +1977,7 @@ class ConversationController extends ChangeNotifier {
       }
       if (receipt.requestId != priorId) continue;
       if (receipt.isLegacyPrepared) {
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
         continue;
       }
       if (receipt.json['recovery'] != null ||
@@ -1957,12 +1987,16 @@ class ConversationController extends ChangeNotifier {
       }
       if (receipt.status == 'accepted') {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.accepted);
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
       } else if (receipt.status == 'not-dispatched') {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.notDispatched);
-        _priorUncertainSends.remove(prior);
+        _retirePriorSend(prior);
       }
     }
+  }
+
+  void _retirePriorSend(_SubmittedDraft draft) {
+    if (_priorUncertainSends.remove(draft)) _changed();
   }
 
   void _recordDraftResult(
@@ -2682,6 +2716,8 @@ class _SubmittedDraft {
   ];
   final bool viaRelay;
   String? requestId;
+  String? nativeMessageId;
+  DateTime? messageReceiptDeadline;
 }
 
 bool _validReference(HistoryReference value) =>

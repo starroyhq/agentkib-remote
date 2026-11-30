@@ -160,8 +160,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
-  Timer? _hostReconciliationTimer;
-  bool _showHostReconciliation = false;
   (int, int?, String?)? _draftMenuSnapshot;
 
   /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
@@ -217,7 +215,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final resuming = controller.suspended;
     controller.addListener(_changed);
     _observeConnection();
-    _observeHostReconciliation();
     composer.addListener(() => controller.updateDraft(composer.text));
     scroll.addListener(() {
       if (!scroll.hasClients) return;
@@ -695,27 +692,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     });
   }
 
-  HostReconciliationPhase? get _hostReconciliationPhase =>
-      controller.valid && !controller.connectionRestoring
-      ? HostReconciliationPhase.fromLive(controller.live, controller.session.id)
-      : null;
-
-  void _observeHostReconciliation() {
-    if (_hostReconciliationPhase?.active != true) {
-      _hostReconciliationTimer?.cancel();
-      _hostReconciliationTimer = null;
-      _showHostReconciliation = false;
-      return;
-    }
-    if (_showHostReconciliation) return;
-    _hostReconciliationTimer ??= Timer(const Duration(milliseconds: 300), () {
-      _hostReconciliationTimer = null;
-      if (mounted && _hostReconciliationPhase?.active == true) {
-        setState(() => _showHostReconciliation = true);
-      }
-    });
-  }
-
   bool _canResumeDelegation(SessionOrchestration? role) {
     final device = controller.host.access?.device;
     if (!controller.valid ||
@@ -792,7 +768,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // its tail is outside the viewport.
     _usage.observe(controller);
     _observeConnection();
-    _observeHostReconciliation();
     if (!controller.valid) {
       // Identity loss must remove the private body immediately, even when a
       // burst of text already queued a frame for this screen.
@@ -1458,7 +1433,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   @override
   void dispose() {
     _disconnectTimer?.cancel();
-    _hostReconciliationTimer?.cancel();
     _cancelReadingRetryTimer();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
@@ -1658,8 +1632,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         final orchestration =
             _catalogEntry()?.orchestration ?? widget.session.orchestration;
         final schedule = controls.schedule;
-        final scheduleRequiresReconcile =
-            schedule?.paused == true && schedule!.requiresReconcile;
         final requests = _requests(
           context,
           live,
@@ -1686,12 +1658,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           resumingDelegation: _resumingDelegation,
           onResumeDelegation: _resumeDelegation,
         );
-        final outcomeSlot = _outcomeStatusSlot(
+        final outcomeSlot = _notSentSlot(
           context,
-          live,
           readOnly: readOnly,
           hasActiveRequests: requests != null,
-          suppressVerifyForScheduleSlot: scheduleRequiresReconcile,
         );
         final composerSlot = outcomeSlot != null
             ? null
@@ -1721,7 +1691,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               context,
               horizontalInset: transcriptInset,
               messagePaneWidth: messagePaneWidth,
-              hideVerifying: activeSlotB != null,
               topInset: topSlot == null ? 8.0 : 8.0 + _topSlotHeight,
             ),
             if (topSlot != null)
@@ -1992,7 +1961,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     BuildContext context, {
     required double horizontalInset,
     required double messagePaneWidth,
-    bool hideVerifying = false,
     double topInset = 8,
   }) {
     final s = context.strings;
@@ -2077,7 +2045,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
                       onOpenRequests: _openRequests,
-                      hideVerifying: hideVerifying,
                     ),
                   ],
                 );
@@ -2174,30 +2141,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ),
   );
 
-  /// Compact single-line Slot B status bar docked directly above the composer
-  /// for send-outcome states (`核对中`, `结果未确认`, `未发送`). Never shifts the
-  /// composer.
-  Widget? _outcomeStatusSlot(
-    BuildContext context,
-    LiveState? live, {
+  /// Slot B keeps retry available for a draft proven not to have been sent.
+  Widget? _notSentSlot(
+    BuildContext context, {
     required bool readOnly,
     required bool hasActiveRequests,
-    bool suppressVerifyForScheduleSlot = false,
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
-    final approvals =
-        live?.approvals.where(
-          (request) => !controller.approvalResolved(request),
-        ) ??
-        const <Approval>[];
-    final questions = activeLiveQuestions(controller);
-    final checkingApproval = approvals
-        .where(controller.approvalChecking)
-        .firstOrNull;
-    final checkingQuestion = questions
-        .where(controller.questionChecking)
-        .firstOrNull;
     if (controller.lastSendNotDispatched &&
         !controller.hasUncertainSend &&
         !hasActiveRequests) {
@@ -2231,45 +2182,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         ],
       );
     }
-    final hostPhase = _hostReconciliationPhase;
-    if (hostPhase?.active == true) {
-      if (!_showHostReconciliation) return null;
-      final checking = hostPhase == HostReconciliationPhase.reconciling;
-      return OutcomeStatusSlot(
-        key: const ValueKey('conversation-verify'),
-        tone: checking ? OutcomeStatusTone.blue : OutcomeStatusTone.amber,
-        title: checking ? s.statusChecking : s.reasonControlOutcomeUnconfirmed,
-        busy: checking,
-        spinnerDelay: Duration.zero,
-      );
-    }
-    final verifying =
-        !suppressVerifyForScheduleSlot &&
-        (controller.pending.isNotEmpty ||
-            controller.hasUncertainSend ||
-            controller.hasUncertainInteraction);
-    if (verifying && checkingApproval == null && checkingQuestion == null) {
-      if (controller.reconciling) {
-        return OutcomeStatusSlot(
-          key: const ValueKey('conversation-verify'),
-          tone: OutcomeStatusTone.blue,
-          busy: true,
-          title: s.statusChecking,
-        );
-      }
-      return OutcomeStatusSlot(
-        key: const ValueKey('conversation-verify'),
-        tone: OutcomeStatusTone.amber,
-        title: s.reasonControlOutcomeUnconfirmed,
-      );
-    }
     return null;
   }
 
-  /// What needs the person before the next message, above the composer: the
-  /// first approval or question. Send verification lives in Slot B
-  /// ([_outcomeStatusSlot]) so it never reserves multi-line card space or
-  /// pushes the composer. Up to [maxHeight] high; a taller card scrolls.
+  /// The first approval or question above the composer. A taller card scrolls.
   Widget? _requests(
     BuildContext context,
     LiveState? live, {
@@ -3313,8 +3229,9 @@ class MessageCard extends StatelessWidget {
     if (!bubble && images.isEmpty && sentAttachments.isEmpty) {
       return const SizedBox.shrink();
     }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? 14 : 16),
+    const receiptSpace = 14.0;
+    final message = Padding(
+      padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? receiptSpace : 16),
       child: Align(
         alignment: user ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
@@ -3430,6 +3347,91 @@ class MessageCard extends StatelessWidget {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+    if (!user) return message;
+    final receiptDeadline = conversation?.messageReceiptDeadline(item);
+    return Stack(
+      children: [
+        message,
+        if (receiptDeadline != null)
+          PositionedDirectional(
+            end: 0,
+            bottom: 0,
+            // Use the row's existing bottom gap so settling never shifts history.
+            height: receiptSpace,
+            child: _MessageReceiptStatus(
+              key: ValueKey(receiptDeadline),
+              messageId: item.id,
+              deadline: receiptDeadline,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _MessageReceiptStatus extends StatefulWidget {
+  const _MessageReceiptStatus({
+    super.key,
+    required this.messageId,
+    required this.deadline,
+  });
+
+  final String messageId;
+  final DateTime deadline;
+
+  @override
+  State<_MessageReceiptStatus> createState() => _MessageReceiptStatusState();
+}
+
+class _MessageReceiptStatusState extends State<_MessageReceiptStatus> {
+  late final Timer _reveal;
+  Timer? _grace;
+  bool _visible = false;
+  bool _unconfirmed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal = Timer(const Duration(milliseconds: 300), () {
+      setState(() => _visible = true);
+    });
+    final remaining = widget.deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      _unconfirmed = true;
+    } else {
+      _grace = Timer(remaining, () => setState(() => _unconfirmed = true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _reveal.cancel();
+    _grace?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return IgnorePointer(
+      child: Semantics(
+        liveRegion: true,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            key: ValueKey('message-receipt:${widget.messageId}'),
+            _unconfirmed
+                ? context.strings.reasonControlOutcomeUnconfirmed
+                : context.strings.statusChecking,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ),

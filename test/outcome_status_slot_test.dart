@@ -35,6 +35,49 @@ class _OutcomeTestClient extends FakeHostClient {
   int answers = 0;
   final List<String> checkedReceiptIds = [];
 
+  void publishMessages(List<JsonMap> items) {
+    final event = SessionStreamEvent.fromJson({
+      'protocolVersion': 2,
+      'subscriptionId': 'subscription',
+      'sessionId': 'session-test',
+      'runtimeBootId': 'boot-test',
+      'epoch': 'epoch',
+      'seq': 0,
+      'cursor': 'cursor',
+      'type': 'snapshot',
+      'payload': {'live': state.json, 'items': items},
+    });
+    updates.add(
+      ConversationUpdate(
+        state: reduceSessionEvent(
+          ConversationState(
+            sessionId: 'session-test',
+            subscriptionId: 'subscription',
+            ready: true,
+          ),
+          event,
+        ),
+        event: HostEvent(type: 'session-event', data: event.json),
+      ),
+    );
+  }
+
+  void controlChanged() {
+    updates.add(
+      ConversationUpdate(
+        state: ConversationState(
+          sessionId: 'session-test',
+          live: state,
+          ready: true,
+        ),
+        event: const HostEvent(
+          type: 'control-changed',
+          data: {'sessionId': 'session-test'},
+        ),
+      ),
+    );
+  }
+
   @override
   Future<SessionCapabilities> sessionCapabilities(
     String sessionId, {
@@ -206,11 +249,8 @@ void main() {
     return client;
   }
 
-  for (final (phase, title) in [
-    ('reconciling', '核对中'),
-    ('unconfirmed', '结果未确认'),
-  ]) {
-    testWidgets('host phase $phase is shown after 300 ms on cold open', (
+  for (final phase in ['reconciling', 'unconfirmed']) {
+    testWidgets('host phase $phase without a message does not use Slot B', (
       tester,
     ) async {
       final live = idleLive().merge({
@@ -221,31 +261,12 @@ void main() {
         tester,
         live: live,
         agent: 'claude-code',
-        settle: false,
-        frameDelay: Duration.zero,
       );
-      final slot = find.byKey(const ValueKey('conversation-verify'));
       final composer = find.byKey(const ValueKey('conversation-composer-body'));
-      final composeY = tester.getTopLeft(composer).dy;
-      await tester.pump(const Duration(milliseconds: 299));
-      expect(slot, findsNothing);
-      await tester.pump(const Duration(milliseconds: 1));
-      expect(
-        find.descendant(of: slot, matching: find.text(title)),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('outcome-slot-spinner')),
-        phase == 'reconciling' ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.descendant(of: slot, matching: find.byType(InkWell)),
-        findsNothing,
-      );
-      expect(tester.getTopLeft(composer).dy, closeTo(composeY, 0.5));
 
       await tester.enterText(find.byType(TextField), 'Independent message');
-      await tester.pump();
+      await tester.pumpAndSettle();
+      final composeY = tester.getTopLeft(composer).dy;
       expect(
         tester
             .widget<ComposerCircleButton>(
@@ -256,37 +277,22 @@ void main() {
       );
       expect(client.receiptChecks, 0);
 
-      final next = phase == 'reconciling'
-          ? ('unconfirmed', '结果未确认')
-          : ('reconciling', '核对中');
+      final next = phase == 'reconciling' ? 'unconfirmed' : 'reconciling';
       client.state = live.merge({
         'revision': 2,
-        'reconciliation': {'phase': next.$1},
+        'reconciliation': {'phase': next},
       });
       client.ready();
-      await tester.pump();
-      await tester.pump();
-      expect(
-        find.descendant(of: slot, matching: find.text(next.$2)),
-        findsOneWidget,
-      );
-
-      // The explicit clear wins even while a legacy hint is still present.
-      client.state = live.merge({
-        'revision': 3,
-        'reason': 'control-outcome-unconfirmed',
-        'reconciliation': null,
-      });
-      client.ready();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(slot, findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(find.text('结果未确认'), findsNothing);
       expect(find.text('核对中'), findsNothing);
+      expect(tester.getTopLeft(composer).dy, closeTo(composeY, 0.5));
     });
   }
 
-  testWidgets('host phase absent preserves legacy outcome status', (
+  testWidgets('legacy outcome hint without a message also stays silent', (
     tester,
   ) async {
     await openConversation(
@@ -297,10 +303,54 @@ void main() {
       }),
       agent: 'claude-code',
     );
-    expect(find.text('结果未确认'), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+    expect(find.text('结果未确认'), findsNothing);
   });
 
-  testWidgets('host phase yields to retry for the current unsent draft', (
+  testWidgets(
+    'a verified running Claude turn ignores host-only receipt phases',
+    (tester) async {
+      final live = idleLive().merge({
+        'executionMode': 'claude-managed',
+        'status': 'running',
+        'turnId': 't1',
+        'sendEnabled': false,
+        'stopEnabled': true,
+        'reason': 'control-outcome-unconfirmed',
+      });
+      final client = await openConversation(
+        tester,
+        live: live,
+        agent: 'claude-code',
+        settle: false,
+      );
+      expect(find.text('正在工作…'), findsOneWidget);
+      expect(find.text('结果未确认'), findsNothing);
+      for (final (index, phase) in [
+        'reconciling',
+        'unconfirmed',
+        null,
+      ].indexed) {
+        client.state = live.merge({
+          'revision': 2 + index,
+          'reconciliation': phase == null ? null : {'phase': phase},
+        });
+        client.ready();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.text('正在工作…'), findsOneWidget);
+        expect(find.text('结果未确认'), findsNothing);
+        expect(find.text('核对中'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
+        expect(client.receiptChecks, 0);
+      }
+    },
+  );
+
+  testWidgets('host phase does not hide retry for the current unsent draft', (
     tester,
   ) async {
     final client = await openConversation(
@@ -310,14 +360,8 @@ void main() {
         'reconciliation': {'phase': 'unconfirmed'},
       }),
       agent: 'claude-code',
-      settle: false,
     );
-    await tester.pump(const Duration(milliseconds: 350));
-    final slot = find.byKey(const ValueKey('conversation-verify'));
-    expect(
-      find.descendant(of: slot, matching: find.text('结果未确认')),
-      findsOneWidget,
-    );
+    expect(find.text('结果未确认'), findsNothing);
     client.onSend = () async {
       throw const ApiException('busy', controlOutcome: 'not-dispatched');
     };
@@ -326,7 +370,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('composer-send')));
     await tester.pumpAndSettle();
     expect(client.sends, 1);
-    expect(slot, findsNothing);
+    expect(find.text('结果未确认'), findsNothing);
     expect(find.text('未发送'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('conversation-not-dispatched-retry')),
@@ -387,8 +431,136 @@ void main() {
     },
   );
 
+  testWidgets('receipt status follows only the exact native Claude message', (
+    tester,
+  ) async {
+    const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const otherId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const content = 'Same text on two messages';
+    final client = await openConversation(
+      tester,
+      locale: const Locale('en'),
+      agent: 'claude-code',
+      live: idleLive().merge({'executionMode': 'claude-managed'}),
+    );
+    final firstReceipt = Completer<ControlReceipt>();
+    client.onReceipt = (_) => firstReceipt.future;
+    client.onSend = () async {
+      client.publishMessages([
+        {
+          'id': otherId,
+          'turn_id': otherId,
+          'kind': 'user-message',
+          'content': content,
+        },
+        {
+          'id': requestId,
+          'turn_id': requestId,
+          'kind': 'user-message',
+          'content': content,
+        },
+      ]);
+      throw const ApiException(
+        'request_timeout',
+        controlOutcome: 'unknown',
+        requestId: requestId,
+      );
+    };
+
+    final composer = find.byKey(const ValueKey('conversation-composer-body'));
+    final slot = find.byKey(const ValueKey('session-status-slot-b'));
+    final badge = find.byKey(const ValueKey('message-receipt:$requestId'));
+    final bubble = find.byKey(const ValueKey('user-message-bubble:$requestId'));
+    final unrelatedBadge = find.byKey(
+      const ValueKey('message-receipt:$otherId'),
+    );
+    await tester.enterText(find.byType(TextField), content);
+    await tester.pumpAndSettle();
+    final composerBefore = tester.getRect(composer);
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(client.checkedReceiptIds, [requestId]);
+    expect(
+      find.byKey(const ValueKey('user-message-bubble:$otherId')),
+      findsOneWidget,
+    );
+    expect(bubble, findsOneWidget);
+    expect(unrelatedBadge, findsNothing);
+    expect(badge, findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<Text>(badge).data, 'Checking');
+    expect(slot, findsNothing);
+    final bubbleBefore = tester.getRect(bubble);
+    expect(tester.getRect(composer), composerBefore);
+
+    firstReceipt.complete(
+      ControlReceipt.fromJson({'found': false, 'requestId': requestId}),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(badge).data, 'Checking');
+    await tester.pump(const Duration(minutes: 2));
+    expect(tester.widget<Text>(badge).data, 'Outcome unconfirmed');
+    expect(unrelatedBadge, findsNothing);
+    expect(tester.getRect(bubble), bubbleBefore);
+    expect(tester.getRect(composer), composerBefore);
+    expect(slot, findsNothing);
+
+    // A later successful send archives the first receipt. Its label must
+    // still clear before any unrelated checks have finished.
+    client.onSend = null;
+    await tester.enterText(find.byType(TextField), 'Send a different message');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.pumpAndSettle();
+    expect(client.sends, 2);
+    expect(tester.widget<Text>(badge).data, 'Outcome unconfirmed');
+
+    client.state = client.state.merge({
+      'revision': 2,
+      'reconciliation': {'phase': 'unconfirmed'},
+    });
+    client.ready();
+    await tester.pump();
+    expect(tester.widget<Text>(badge).data, 'Outcome unconfirmed');
+
+    final settled = Completer<ControlReceipt>();
+    final pendingStarted = Completer<void>();
+    final pending = Completer<List<PendingControl>>();
+    client.onReconcilePending = () {
+      if (!pendingStarted.isCompleted) pendingStarted.complete();
+      return pending.future;
+    };
+    client.onReceipt = (_) => settled.future;
+    client.controlChanged();
+    await tester.pump();
+    expect(tester.widget<Text>(badge).data, 'Outcome unconfirmed');
+    settled.complete(
+      ControlReceipt.fromJson({
+        'found': true,
+        'requestId': requestId,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      }),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(client.checkedReceiptIds, [requestId, requestId]);
+    expect(pendingStarted.isCompleted, isTrue);
+    expect(badge, findsNothing);
+    expect(unrelatedBadge, findsNothing);
+    expect(tester.getRect(bubble), bubbleBefore);
+    expect(tester.getRect(composer), composerBefore);
+    expect(client.sends, 2);
+    pending.complete([]);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(badge, findsNothing);
+  });
+
   testWidgets(
-    'U118: Slot B protects the original draft and allows a different draft without replay',
+    'U140: an unbound receipt leaves Slot B silent and preserves the original draft fence',
     (tester) async {
       final firstReceipt = Completer<ControlReceipt>();
       final client = await openConversation(tester);
@@ -417,17 +589,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 350));
 
-      // Active auto-check (>=300ms): blue Slot B shows 核对中 with spinner, zero buttons.
       expect(client.sends, 1);
       expect(find.byType(VerifyCard), findsNothing);
-      final slot = find.byKey(const ValueKey('conversation-verify'));
-      expect(slot, findsOneWidget);
-      expect(
-        find.descendant(of: slot, matching: find.text('核对中')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsOneWidget);
-      expect(find.descendant(of: slot, matching: find.byType(InkWell)), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+      expect(find.text('核对中'), findsNothing);
+      expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsNothing);
       expect(find.textContaining('不会自动重发'), findsNothing);
       expect(tester.widget<TextField>(field).enabled, isTrue);
       expect(tester.widget<TextField>(field).controller!.text, original);
@@ -446,15 +612,11 @@ void main() {
       await tester.pump();
       expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
 
-      // The result remains unconfirmed with no manual action in Slot B.
       firstReceipt.complete(ControlReceipt.fromJson(const {'found': false}));
       await tester.pumpAndSettle();
 
       expect(client.sends, 1);
-      expect(
-        find.descendant(of: slot, matching: find.text('结果未确认')),
-        findsOneWidget,
-      );
+      expect(find.text('结果未确认'), findsNothing);
       expect(find.text('待核对'), findsNothing);
       expect(find.text('核对失败'), findsNothing);
       expect(find.text('核对'), findsNothing);
@@ -463,11 +625,7 @@ void main() {
         find.byKey(const ValueKey('conversation-verify-reconcile')),
         findsNothing,
       );
-      expect(
-        find.byKey(const ValueKey('uncertain-send-unlock')),
-        findsNothing,
-      );
-      expect(find.descendant(of: slot, matching: find.byType(InkWell)), findsNothing);
+      expect(find.byKey(const ValueKey('uncertain-send-unlock')), findsNothing);
       expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
       expect(
         tester.getRect(composerFinder).bottom,
@@ -673,7 +831,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(client.sends, 1);
-      expect(find.text('结果未确认'), findsOneWidget);
+      expect(find.text('结果未确认'), findsNothing);
 
       // User writes and sends an independent 2nd message immediately.
       client.onSend = null;
@@ -890,7 +1048,10 @@ void main() {
 
         // Under 300ms: silent, no spinner.
         await tester.pump(const Duration(milliseconds: 200));
-        expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('outcome-slot-spinner')),
+          findsNothing,
+        );
 
         // At 300ms+: native spinner appears.
         await tester.pump(const Duration(milliseconds: 150));
@@ -905,8 +1066,16 @@ void main() {
           ValueKey('dimmed-action'),
         ]) {
           final size = tester.getSize(find.byKey(key));
-          expect(size.width, greaterThanOrEqualTo(44), reason: '$brightness $key');
-          expect(size.height, greaterThanOrEqualTo(44), reason: '$brightness $key');
+          expect(
+            size.width,
+            greaterThanOrEqualTo(44),
+            reason: '$brightness $key',
+          );
+          expect(
+            size.height,
+            greaterThanOrEqualTo(44),
+            reason: '$brightness $key',
+          );
         }
         final enabledRect = tester.getRect(
           find.byKey(const ValueKey('enabled-action')),
@@ -930,7 +1099,7 @@ void main() {
   );
 
   testWidgets(
-    'confirmed not-dispatched for draft B takes priority over prior unsettled A in Slot B while A keeps reading its original receipt ID',
+    'draft B exposes retry while prior draft A keeps reading its original receipt ID',
     (tester) async {
       final client = await openConversation(tester);
       client.onSend = () async {
@@ -950,15 +1119,15 @@ void main() {
       client.onReceipt = (_) async =>
           ControlReceipt.fromJson(const {'found': false});
 
-      // 1. Draft A drops -> receipt returns found: false -> Slot B shows 结果未确认.
+      // Draft A keeps its receipt ID without creating a composer status.
       await tester.enterText(find.byType(TextField), '草稿 A 未知结果');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
 
       expect(client.sends, 1);
-      expect(find.byKey(const ValueKey('conversation-verify')), findsOneWidget);
-      expect(find.text('结果未确认'), findsOneWidget);
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+      expect(find.text('结果未确认'), findsNothing);
 
       // 2. User edits draft to B and sends -> B explicitly receives not-dispatched
       //    while A's pending entry still remains unsettled.
@@ -975,7 +1144,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(client.sends, 2);
-      // B's confirmed 未发送 + 重试 takes priority over A's 结果未确认.
+      // B alone has an actionable composer status.
       final notSentSlot = find.byKey(
         const ValueKey('conversation-not-dispatched'),
       );
@@ -1254,7 +1423,9 @@ void main() {
         requestId: 'req-q-a',
       );
       await expectLater(
-        controller.answer(questionA, const {'q1': ['Yes']}),
+        controller.answer(questionA, const {
+          'q1': ['Yes'],
+        }),
         throwsA(isA<ApiException>()),
       );
       await controller.reconcile();
@@ -1267,7 +1438,9 @@ void main() {
         requestId: 'req-q-b',
       );
       await expectLater(
-        controller.answer(questionB, const {'q2': ['No']}),
+        controller.answer(questionB, const {
+          'q2': ['No'],
+        }),
         throwsA(isA<ApiException>()),
       );
       await controller.reconcile();
@@ -1275,12 +1448,18 @@ void main() {
       expect(controller.questionChecking(questionA), isTrue);
       expect(controller.questionUnconfirmed(questionA), isTrue);
       expect(controller.questionCurrent(questionA), isFalse);
-      expect(questionCardState(controller, questionA), RequestCardState.checking);
+      expect(
+        questionCardState(controller, questionA),
+        RequestCardState.checking,
+      );
 
       expect(controller.questionChecking(questionB), isTrue);
       expect(controller.questionUnconfirmed(questionB), isTrue);
       expect(controller.questionCurrent(questionB), isFalse);
-      expect(questionCardState(controller, questionB), RequestCardState.checking);
+      expect(
+        questionCardState(controller, questionB),
+        RequestCardState.checking,
+      );
 
       expect(
         controller.visibleInteractionReceiptIds,
@@ -1289,7 +1468,9 @@ void main() {
 
       final answersBefore = client.answers;
       expect(
-        () => controller.answer(questionA, const {'q1': ['Yes']}),
+        () => controller.answer(questionA, const {
+          'q1': ['Yes'],
+        }),
         throwsA(
           isA<ApiException>().having(
             (e) => e.controlOutcome,

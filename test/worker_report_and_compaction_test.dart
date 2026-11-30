@@ -49,9 +49,11 @@ class _ReportClient extends FakeHostClient {
   });
 
   Completer<ControlReceipt>? pendingReceipt;
+  final receiptRequests = <String>[];
 
   @override
   Future<ControlReceipt> receipt(String requestId) async {
+    receiptRequests.add(requestId);
     if (pendingReceipt != null) return pendingReceipt!.future;
     return ControlReceipt.fromJson(const {'found': false});
   }
@@ -552,7 +554,7 @@ void main() {
 
   group('PR #55 polish & terminology cleanup', () {
     testWidgets(
-      'terminal approval uses amber bar with concise non-duplicative text and no draftKept on unconfirmed send',
+      'terminal approval keeps its notice while an unbound send receipt stays silent',
       (tester) async {
         await openConversation(
           tester,
@@ -598,13 +600,14 @@ void main() {
         await tester.enterText(find.byType(TextField), 'Pending draft');
         await tester.pump();
         await tester.tap(find.byKey(const ValueKey('composer-send')));
-        // Receipt lookup stays in flight on `receiptFlight`; pump past the
-        // Slot B U44 delay without waiting for the active spinner to settle.
+        // Keep the receipt lookup in flight beyond the old slot delay.
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
         await tester.pump(const Duration(milliseconds: 350));
 
-        expect(find.text('Checking'), findsOneWidget);
+        expect(client.receiptRequests, contains('req-missing'));
+        expect(client.sends, 1);
+        expect(find.text('Checking'), findsNothing);
         expect(find.text('Draft kept'), findsNothing);
         expect(
           find.textContaining('will not be sent again automatically'),
@@ -612,7 +615,7 @@ void main() {
         );
         expect(
           find.byKey(const ValueKey('outcome-slot-spinner')),
-          findsOneWidget,
+          findsNothing,
         );
 
         client.disconnect();
@@ -622,7 +625,12 @@ void main() {
         receiptFlight.complete(ControlReceipt.fromJson(const {'found': false}));
         await tester.pumpAndSettle();
 
-        expect(find.text('Outcome unconfirmed'), findsOneWidget);
+        expect(find.text('Outcome unconfirmed'), findsNothing);
+        expect(client.sends, 1);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'Pending draft',
+        );
         expect(
           find.byKey(const ValueKey('uncertain-send-unlock')),
           findsNothing,

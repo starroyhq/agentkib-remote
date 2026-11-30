@@ -586,39 +586,7 @@ const _externalOccupiedReasons = {
   'owner-opened-elsewhere',
 };
 
-const _unconfirmedOutcomeReasons = {
-  'control-outcome-unconfirmed',
-  'reconcile-required',
-  'turn-outcome-unknown',
-};
-
-enum HostReconciliationPhase {
-  inactive,
-  reconciling,
-  unconfirmed;
-
-  bool get active => this != inactive;
-
-  /// A missing field falls back to the status used by older hosts.
-  /// Explicit null clears the host's reconciliation status.
-  static HostReconciliationPhase? fromLive(LiveState? live, String sessionId) {
-    if (live == null || live.sessionId != sessionId) return null;
-    return switch (live.json['reconciliation']) {
-      {'phase': 'reconciling'} => reconciling,
-      {'phase': 'unconfirmed'} => unconfirmed,
-      null when live.json.containsKey('reconciliation') => inactive,
-      _ => null,
-    };
-  }
-}
-
-/// Resolves Slot B (above-composer dock bar) with strict single-row priority:
-/// 1. Automatic outcome checking / unconfirmed (`核对中` / `结果未确认 [队列]`,
-///    zero manual verify buttons, never locks composer per U118)
-/// 2. Session unavailable / ownership (`占用中`, `未连接`, `仅可查看`,
-///    `版本不兼容` — mobile U35 compliant, never `交回终端` / `连接终端`)
-/// 3. Queue paused (`排队已暂停` + optional count pill + 2-char `恢复`,
-///    yielding to `UsageLimitNotice` auto-continue when scheduled)
+/// Slot B shows session availability and a paused queue with its resume action.
 SessionStatusSlotData? resolveComposerStatusSlot({
   required AppLocalizations strings,
   required ConversationController controller,
@@ -631,60 +599,11 @@ SessionStatusSlotData? resolveComposerStatusSlot({
 }) {
   if (!controller.valid) return null;
   final live = controller.live;
-  final hostPhase = HostReconciliationPhase.fromLive(
-    live,
-    controller.session.id,
-  );
   final schedule = controls.schedule;
-  final scheduleRequiresReconcile =
-      hostPhase?.active != true &&
-      schedule?.paused == true &&
-      schedule!.requiresReconcile;
   final schedulePaused =
       schedule?.paused == true && !schedule!.requiresReconcile;
-  final liveUnconfirmed =
-      hostPhase == null && _unconfirmedOutcomeReasons.contains(live?.reason);
-  final needsReconcile = scheduleRequiresReconcile || liveUnconfirmed;
-  final scopePill = scheduleRequiresReconcile
-      ? strings.statusSlotScopeQueue
-      : null;
+  if (controller.loading || hasActiveRequestCard) return null;
 
-  // Priority 1: Automatic reconciliation in progress (no manual buttons, U118).
-  if ((hostPhase == null && controls.reconcilingManaged) ||
-      (needsReconcile && controller.reconciling)) {
-    return SessionStatusSlotData(
-      slotKey: const ValueKey('session-status-slot-b'),
-      placement: SessionStatusPlacement.composerDock,
-      tone: SessionStatusTone.blue,
-      icon: Icons.sync,
-      title: strings.statusChecking,
-      busyTitle: strings.statusChecking,
-      pill: scopePill,
-      busy: true,
-    );
-  }
-
-  if (controller.loading) return null;
-
-  if (needsReconcile) {
-    return SessionStatusSlotData(
-      slotKey: const ValueKey('session-status-slot-b'),
-      placement: SessionStatusPlacement.composerDock,
-      tone: SessionStatusTone.amber,
-      icon: Icons.warning_amber_rounded,
-      title: strings.statusSlotOutcomeUnconfirmed,
-      pill: scopePill,
-    );
-  }
-
-  // Do not stack Slot B beneath an open approval, question, or passive verify
-  // card.
-  if (hasActiveRequestCard) return null;
-
-  // Priority 2: Mobile-safe session unavailable / ownership states (U35).
-  // No persistent manual "Refresh" button lives in Slot B: occupancy and
-  // disconnected states refresh automatically on foreground resume, stream
-  // reconnect, and host state pushes.
   final availability = controller.composerAvailability;
   if (controls.terminalClaude &&
       !controller.canSend &&
@@ -767,8 +686,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     }
   }
 
-  // Priority 3: Queue paused (PR #514), yielding to UsageLimitNotice when an
-  // automatic continue is already scheduled.
+  // An automatic continuation takes the place of the resume action.
   if (schedulePaused && !usageLimitTakesPriority) {
     final pendingCount = controls.pendingQueue.length;
     final reports = orchestration != null && orchestration.isLead
