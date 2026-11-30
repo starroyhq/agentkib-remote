@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_controls.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/session_status_slot.dart';
@@ -59,12 +61,19 @@ class _SlotTestClient extends FakeHostClient {
   List<Map<String, Object?>> queueItems = const [];
   bool queuePaused = false;
   Future<ControlResult> Function()? onReconcile;
+  Future<List<PendingControl>> Function()? onReconcilePending;
   Future<ProjectAgentStatus> Function(String sessionId, String operation)?
   onManageProjectAgent;
   final List<(String action, int expectedRevision, Map<String, Object?> params)>
   dispatched = [];
   int reconcileCalls = 0;
   final List<String> projectAgentOps = [];
+
+  @override
+  Future<List<PendingControl>> reconcilePending() async {
+    if (onReconcilePending != null) return onReconcilePending!();
+    return super.reconcilePending();
+  }
 
   @override
   Future<ConversationCatalog> catalog() async =>
@@ -290,7 +299,7 @@ void main() {
 
   group('Slot B — reconcile & #514 schedule states', () {
     testWidgets(
-      'shows 结果未确认 [队列] + 核对, merges pending reconcile, keeps manual send unlocked, honors U44 300ms spinner and non-dead-end 核对失败',
+      'U118: shows passive 结果未确认 [队列] with zero manual buttons, merges pending reconcile, keeps manual send unlocked, and honors U44 300ms spinner during automatic checking',
       (tester) async {
         final env = await openSession(
           tester,
@@ -314,24 +323,42 @@ void main() {
           ],
         );
 
-        // Single merged Slot B reconcile bar (no duplicate VerifyCard).
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsOneWidget);
+        // Single merged Slot B bar (no duplicate OutcomeStatusSlot and no manual 核对 button).
+        final slotB = find.byKey(const ValueKey('session-status-slot-b'));
+        expect(slotB, findsOneWidget);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+        expect(find.byKey(const ValueKey('slot-b-reconcile')), findsNothing);
+        expect(find.descendant(of: slotB, matching: find.byType(InkWell)), findsNothing);
         expect(find.text('结果未确认'), findsOneWidget);
         expect(find.text('队列'), findsOneWidget);
-        expect(find.text('核对'), findsOneWidget);
+        expect(find.text('核对'), findsNothing);
+        expect(find.text('重试核对'), findsNothing);
+        expect(find.text('核对失败'), findsNothing);
 
         // Composer remains usable when idle/sendEnabled (does not lock typing).
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
 
-        // Start a slow reconcile that fails (reconciled: false): <300ms silent,
-        // >=300ms shows 核对中 + native LiquidGlassActivityIndicator.
-        final completer = Completer<ControlResult>();
-        env.client.onReconcile = () => completer.future;
+        // Trigger automatic background reconciliation via stream reconnect:
+        // <300ms silent, >=300ms shows blue 核对中 + native LiquidGlassActivityIndicator, still zero buttons.
+        final pendingFlight = Completer<List<PendingControl>>();
+        env.client.onReconcilePending = () => pendingFlight.future;
 
-        await tester.tap(find.byKey(const ValueKey('slot-b-reconcile')));
+        env.client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: 'session-test',
+              live: env.client.state,
+              ready: false,
+            ),
+            connected: false,
+            event: const HostEvent(type: 'disconnected'),
+          ),
+        );
         await tester.pump();
+        env.client.ready();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byKey(const ValueKey('status-slot-spinner')), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -340,56 +367,18 @@ void main() {
         expect(find.byKey(const ValueKey('status-slot-spinner')), findsOneWidget);
         expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
         expect(find.text('核对中'), findsOneWidget);
+        expect(find.descendant(of: slotB, matching: find.byType(InkWell)), findsNothing);
 
-        completer.complete(
-          ControlResult.fromJson({'accepted': true, 'reconciled': false}),
-        );
+        pendingFlight.complete(env.client.pending);
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
-        expect(env.client.reconcileCalls, 1);
-        // Transitions to 核对失败 with non-dead-end 重试核对 button.
-        expect(find.text('核对失败'), findsOneWidget);
-        expect(find.text('重试核对'), findsOneWidget);
-        expect(
-          tester
-              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
-              .onTap,
-          isNotNull,
-        );
-        expect(tester.takeException(), isNull);
-      },
-    );
 
-    testWidgets(
-      'dims 核对 silently (U16) when host marks features.reconcile unavailable',
-      (tester) async {
-        await openSession(
-          tester,
-          live: LiveState.fromJson({
-            ...idleLive(12).json,
-            'executionMode': 'claude-managed',
-            'sendEnabled': true,
-            'schedule': {
-              'paused': true,
-              'revision': 2,
-              'requiresReconcile': true,
-            },
-          }),
-          capabilities: SessionCapabilities.fromJson({
-            'sessionId': 'session-test',
-            'executionMode': 'claude-managed',
-            'status': 'idle',
-            'features': {
-              'reconcile': {'available': false},
-            },
-          }),
-        );
-
+        // Returns to passive amber 结果未确认 [队列] with zero manual buttons.
         expect(find.text('结果未确认'), findsOneWidget);
-        final btn = tester.widget<InkWell>(
-          find.byKey(const ValueKey('slot-b-reconcile')),
-        );
-        expect(btn.onTap, isNull);
+        expect(find.text('队列'), findsOneWidget);
+        expect(find.text('核对'), findsNothing);
+        expect(find.text('核对失败'), findsNothing);
+        expect(find.descendant(of: slotB, matching: find.byType(InkWell)), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -776,7 +765,7 @@ void main() {
     );
 
     testWidgets(
-      'reconcileEscape 2-button layout (结束进程 + 另开分叉继续) renders cleanly in Light/Dark at 320px and 1.5x text scale without overflow',
+      'occupiedProcessEscape 2-button layout (结束进程 + 另开分叉继续) renders cleanly in Light/Dark at 320px and 1.5x text scale without overflow',
       (tester) async {
         tester.view.physicalSize = const Size(320, 640);
         tester.view.devicePixelRatio = 1;
@@ -805,7 +794,7 @@ void main() {
                     return Padding(
                       padding: const EdgeInsets.all(12),
                       child: SessionStatusSlot(
-                        data: SessionStatusSlotData.reconcileEscape(
+                        data: SessionStatusSlotData.occupiedProcessEscape(
                           strings: s,
                           scopePill: s.statusSlotScopeQueue,
                           onEndProcess: () => ended++,
@@ -819,7 +808,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.text('核对失败'), findsOneWidget);
+          expect(find.text('占用中'), findsOneWidget);
           expect(find.text('结束进程'), findsOneWidget);
           expect(find.text('另开分叉继续'), findsOneWidget);
           expect(tester.takeException(), isNull);
@@ -832,9 +821,9 @@ void main() {
       },
     );
 
-    testWidgets(
-      'keeps 核对 disabled when capabilities are missing, belong to another session, or omit reconcile',
-      (tester) async {
+    test(
+      'canReconcileManaged denies missing, cross-session, unavailable, or undeclared #514 capabilities while allowing declared reconcile',
+      () async {
         final scheduleLive = LiveState.fromJson({
           ...idleLive(12).json,
           'executionMode': 'claude-managed',
@@ -845,89 +834,131 @@ void main() {
             'requiresReconcile': true,
           },
         });
-
-        // 1. Capabilities belong to a different session.
-        await openSession(
-          tester,
-          live: scheduleLive,
-          capabilities: SessionCapabilities.fromJson({
-            'sessionId': 'other-session',
-            'executionMode': 'claude-managed',
-            'status': 'idle',
-            'features': {
-              'reconcile': {'available': true},
-            },
-          }),
-        );
-        expect(
-          tester
-              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
-              .onTap,
-          isNull,
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-
-        // 2. Capabilities match this session but omit the reconcile feature.
-        await openSession(
-          tester,
-          live: scheduleLive,
-          capabilities: SessionCapabilities.fromJson({
-            'sessionId': 'session-test',
-            'executionMode': 'claude-managed',
-            'status': 'idle',
-            'features': const <String, Object?>{},
-          }),
-        );
-        expect(
-          tester
-              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
-              .onTap,
-          isNull,
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-
-        // 3. Capabilities have not returned (null snapshot after read failure).
         final session = SessionSummary.fromJson({
           ...testSession().json,
           'agent': 'claude-code',
         });
-        late _SlotTestClient client;
-        final host = HostRepository(
-          MemorySecrets(),
-          clientFactory: (connection, _, _) {
-            client = _SlotTestClient(connection)
-              ..state = scheduleLive
-              ..onCapabilities = ((_) async => throw const ApiException('not_found'))
-              ..catalogOverride = ConversationCatalog.fromJson({
-                'sessions': [session.json],
-              });
-            return client;
-          },
-        );
-        await host.connect('https://synthetic.example.test', name: 'Mac');
-        await tester.pumpWidget(
-          ProviderScope(
-            key: UniqueKey(),
-            overrides: [hostProvider.overrideWith((_) => host)],
-            child: MaterialApp(
-              locale: const Locale('zh'),
-              theme: buildAppTheme(Brightness.light),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: ConversationScreen(session: session),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        client.ready();
-        await tester.pumpAndSettle();
+
+        Future<bool> checkCanReconcile({
+          required LiveState live,
+          SessionCapabilities? capabilities,
+          bool failCapabilities = false,
+        }) async {
+          late _SlotTestClient client;
+          final host = HostRepository(
+            MemorySecrets(),
+            clientFactory: (connection, _, _) {
+              client = _SlotTestClient(connection)
+                ..state = live
+                ..capsOverride = capabilities
+                ..catalogOverride = ConversationCatalog.fromJson({
+                  'sessions': [session.json],
+                });
+              if (failCapabilities) {
+                client.onCapabilities = (_) async =>
+                    throw const ApiException('not_found');
+              }
+              return client;
+            },
+          );
+          await host.connect('https://synthetic.example.test', name: 'Mac');
+          final controller = ConversationController(
+            host,
+            session,
+            watch: false,
+          );
+          final controls = ConversationControls(controller);
+          addTearDown(() {
+            controls.dispose();
+            controller.dispose();
+            host.dispose();
+          });
+          await controller.initialize();
+          return controls.canReconcileManaged;
+        }
+
+        // 1. Capabilities belong to a different session -> false.
         expect(
-          tester
-              .widget<InkWell>(find.byKey(const ValueKey('slot-b-reconcile')))
-              .onTap,
-          isNull,
+          await checkCanReconcile(
+            live: scheduleLive,
+            capabilities: SessionCapabilities.fromJson({
+              'sessionId': 'other-session',
+              'executionMode': 'claude-managed',
+              'status': 'idle',
+              'features': {
+                'reconcile': {'available': true},
+              },
+            }),
+          ),
+          isFalse,
+        );
+
+        // 2. Matching session but empty features -> false.
+        expect(
+          await checkCanReconcile(
+            live: scheduleLive,
+            capabilities: SessionCapabilities.fromJson({
+              'sessionId': 'session-test',
+              'executionMode': 'claude-managed',
+              'status': 'idle',
+              'features': const <String, Object?>{},
+            }),
+          ),
+          isFalse,
+        );
+
+        // 3. Matching session with #514 schedule omitting reconcile -> false.
+        expect(
+          await checkCanReconcile(
+            live: scheduleLive,
+            capabilities: SessionCapabilities.fromJson({
+              'sessionId': 'session-test',
+              'executionMode': 'claude-managed',
+              'status': 'idle',
+              'features': {
+                'send': {'available': true},
+              },
+            }),
+          ),
+          isFalse,
+        );
+
+        // 4. Null capabilities snapshot after read failure -> false.
+        expect(
+          await checkCanReconcile(live: scheduleLive, failCapabilities: true),
+          isFalse,
+        );
+
+        // 5. Explicitly unavailable reconcile -> false.
+        expect(
+          await checkCanReconcile(
+            live: scheduleLive,
+            capabilities: SessionCapabilities.fromJson({
+              'sessionId': 'session-test',
+              'executionMode': 'claude-managed',
+              'status': 'idle',
+              'features': {
+                'reconcile': {'available': false},
+              },
+            }),
+          ),
+          isFalse,
+        );
+
+        // 6. Explicitly available reconcile for this session -> true.
+        expect(
+          await checkCanReconcile(
+            live: scheduleLive,
+            capabilities: SessionCapabilities.fromJson({
+              'sessionId': 'session-test',
+              'executionMode': 'claude-managed',
+              'status': 'idle',
+              'features': {
+                'reconcile': {'available': true},
+              },
+            }),
+          ),
+          isTrue,
         );
       },
     );
@@ -1048,12 +1079,8 @@ void main() {
       for (final locale in AppLocalizations.supportedLocales) {
         final s = lookupAppLocalizations(locale);
         for (final value in [
+          s.statusChecking,
           s.statusSlotOutcomeUnconfirmed,
-          s.statusSlotReconcile,
-          s.statusSlotReconciling,
-          s.statusSlotReconcileFailed,
-          s.statusSlotReconcileUnavailable,
-          s.statusSlotRetryReconcile,
           s.statusSlotEndProcess,
           s.statusSlotForkContinue,
           s.statusSlotScopeQueue,

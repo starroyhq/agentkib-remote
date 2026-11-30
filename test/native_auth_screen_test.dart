@@ -363,18 +363,30 @@ void main() {
     await _tap(tester, 'submit');
     expect(repository.needsLoginVerification, isFalse);
     expect(_key('totp'), findsNothing);
+    expect(_key('submit'), findsNothing);
+    expect(_key('password'), findsNothing);
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(find.text(en.loginUnknown), findsOneWidget);
+    expect(find.text(en.signInAgain), findsOneWidget);
+    expect(_key('sign-in-again'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    expect(calls, 2);
+    expect(repository.profile, isNull);
+
+    // Tapping "Sign in again" returns cleanly to the password step with empty
+    // secrets and no verification-code resubmit path.
+    await _tap(tester, 'sign-in-again');
+    expect(_key('totp'), findsNothing);
     expect(_key('password'), findsOneWidget);
     expect(
       tester.widget<TextFormField>(_key('password')).controller!.text,
       isEmpty,
     );
     expect(
-      find.text(lookupAppLocalizations(const Locale('en')).loginUnknown),
-      findsOneWidget,
+      tester.widget<TextFormField>(_key('username')).controller!.text,
+      'native_user',
     );
-    await tester.pump(const Duration(seconds: 10));
     expect(calls, 2);
-    expect(repository.profile, isNull);
   });
 
   testWidgets('expired TOTP returns to the first step and clears the code', (
@@ -600,7 +612,14 @@ void main() {
         if (mode == 'reset') await _enter(tester, 'recovery', 'r' * 43);
         await _tap(tester, 'submit');
         expect(calls, 1);
-        // The way back shows right below the result, not past the bottom.
+        final en = lookupAppLocalizations(const Locale('en'));
+        // Safe-path screen removes the submit button and form completely so
+        // signup or recovery-code reset cannot be resubmitted.
+        expect(_key('submit'), findsNothing);
+        expect(_key('password'), findsNothing);
+        expect(_key('confirm-password'), findsNothing);
+        expect(_key('recovery'), findsNothing);
+        expect(find.text(en.goToSignIn), findsOneWidget);
         expect(
           tester.getRect(_key('mode-login')).bottom,
           lessThanOrEqualTo(
@@ -608,26 +627,21 @@ void main() {
           ),
         );
         expect(
-          tester.widget<LiquidGlassButton>(_key('submit')).onPressed,
-          isNull,
-        );
-        expect(
-          tester.widget<TextFormField>(_key('password')).controller!.text,
-          isEmpty,
-        );
-        expect(
           find.descendant(
             of: find.byType(OutcomeBanner),
             matching: find.text(
-              mode == 'signup'
-                  ? lookupAppLocalizations(const Locale('en')).signupUnknown
-                  : lookupAppLocalizations(const Locale('en')).resetUnknown,
+              mode == 'signup' ? en.signupUnknown : en.resetUnknown,
             ),
           ),
           findsOneWidget,
         );
         await _tap(tester, 'mode-login');
         expect(_key('confirm-password'), findsNothing);
+        expect(_key('password'), findsOneWidget);
+        expect(
+          tester.widget<TextFormField>(_key('password')).controller!.text,
+          isEmpty,
+        );
         expect(
           tester.widget<TextFormField>(_key('username')).controller!.text,
           'native_user',

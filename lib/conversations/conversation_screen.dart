@@ -32,8 +32,8 @@ import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
 import '../ui/turn_cards.dart';
-import '../ui/verify_card.dart';
 import 'conversation_controller.dart';
+import 'outcome_status_slot.dart';
 import 'chat_composer.dart';
 import 'composer_attachments.dart';
 import 'conversation_controls.dart';
@@ -160,6 +160,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
+  Timer? _hostReconciliationTimer;
+  bool _showHostReconciliation = false;
   (int, int?, String?)? _draftMenuSnapshot;
 
   /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
@@ -219,6 +221,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final resuming = controller.suspended;
     controller.addListener(_changed);
     _observeConnection();
+    _observeHostReconciliation();
     composer.addListener(() => controller.updateDraft(composer.text));
     scroll.addListener(() {
       if (!scroll.hasClients) return;
@@ -715,6 +718,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     });
   }
 
+  HostReconciliationPhase? get _hostReconciliationPhase =>
+      controller.valid && !controller.connectionRestoring
+      ? HostReconciliationPhase.fromLive(controller.live, controller.session.id)
+      : null;
+
+  void _observeHostReconciliation() {
+    if (_hostReconciliationPhase?.active != true) {
+      _hostReconciliationTimer?.cancel();
+      _hostReconciliationTimer = null;
+      _showHostReconciliation = false;
+      return;
+    }
+    if (_showHostReconciliation) return;
+    _hostReconciliationTimer ??= Timer(const Duration(milliseconds: 300), () {
+      _hostReconciliationTimer = null;
+      if (mounted && _hostReconciliationPhase?.active == true) {
+        setState(() => _showHostReconciliation = true);
+      }
+    });
+  }
+
   bool _canResumeDelegation(SessionOrchestration? role) {
     final device = controller.host.access?.device;
     if (!controller.valid ||
@@ -791,6 +815,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // its tail is outside the viewport.
     _usage.observe(controller);
     _observeConnection();
+    _observeHostReconciliation();
     if (!controller.valid) {
       // Identity loss must remove the private body immediately, even when a
       // burst of text already queued a frame for this screen.
@@ -948,8 +973,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// A connection or receipt failure is already represented by the
   /// connection strip or the passive receipt card.
   bool _recoveryCovers(Object error) {
-    if (!controller.connectionRestoring &&
-        controller.composerAvailability != ComposerAvailability.verifying) {
+    final verifying =
+        controller.pending.isNotEmpty ||
+        controller.hasUncertainSend ||
+        controller.hasUncertainInteraction;
+    if (!controller.connectionRestoring && !verifying) {
       return false;
     }
     if (error is ApiException) {
@@ -1454,6 +1482,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   @override
   void dispose() {
     _disconnectTimer?.cancel();
+    _hostReconciliationTimer?.cancel();
     _cancelReadingRetryTimer();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
@@ -1659,7 +1688,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           context,
           live,
           maxHeight: math.max(available * .45, available - 160),
-          suppressVerifyForScheduleSlot: scheduleRequiresReconcile,
         );
         final usageLimit = live?.status == 'idle' ? live?.usageLimit : null;
         final usageLimitText = usageLimit == null
@@ -1682,17 +1710,31 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           resumingDelegation: _resumingDelegation,
           onResumeDelegation: _resumeDelegation,
         );
-        final composerSlot = resolveComposerStatusSlot(
-          strings: s,
-          controller: controller,
-          controls: controls,
-          orchestration: orchestration,
-          hasActiveRequestCard: requests != null,
-          usageLimitTakesPriority: usageLimitTakesPriority,
-          onReconcile: () => unawaited(controls.reconcileManaged(context)),
-          onResumeSchedule: () => unawaited(controls.resumeSchedule(context)),
-          onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+        final outcomeSlot = _outcomeStatusSlot(
+          context,
+          live,
+          readOnly: readOnly,
+          hasActiveRequests: requests != null,
+          suppressVerifyForScheduleSlot: scheduleRequiresReconcile,
         );
+        final composerSlot = outcomeSlot != null
+            ? null
+            : resolveComposerStatusSlot(
+                strings: s,
+                controller: controller,
+                controls: controls,
+                orchestration: orchestration,
+                hasActiveRequestCard: requests != null,
+                usageLimitTakesPriority: usageLimitTakesPriority,
+                onResumeSchedule: () =>
+                    unawaited(controls.resumeSchedule(context)),
+                onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+              );
+        final activeSlotB =
+            outcomeSlot ??
+            (composerSlot != null
+                ? SessionStatusSlot(data: composerSlot)
+                : null);
         final scheduleHandledBySlot =
             schedule?.paused == true &&
             (schedule!.requiresReconcile || !usageLimitTakesPriority);
@@ -1703,6 +1745,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               context,
               horizontalInset: transcriptInset,
               messagePaneWidth: messagePaneWidth,
+              hideVerifying: activeSlotB != null,
               topInset: topSlot == null ? 8.0 : 8.0 + _topSlotHeight,
             ),
             if (topSlot != null)
@@ -1787,7 +1830,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                 scheduleHandledBySlot: scheduleHandledBySlot,
                               ),
                             ),
-                            if (composerSlot != null)
+                            if (activeSlotB != null)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                   _floatingControlGutter,
@@ -1795,7 +1838,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                   _floatingControlGutter,
                                   1,
                                 ),
-                                child: SessionStatusSlot(data: composerSlot),
+                                child: activeSlotB,
                               ),
                             AnimatedPadding(
                               duration: reduceMotionOf(context)
@@ -2045,6 +2088,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     BuildContext context, {
     required double horizontalInset,
     required double messagePaneWidth,
+    bool hideVerifying = false,
     double topInset = 8,
   }) {
     final s = context.strings;
@@ -2129,6 +2173,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
                       onOpenRequests: _openRequests,
+                      hideVerifying: hideVerifying,
                     ),
                   ],
                 );
@@ -2225,23 +2270,109 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     ),
   );
 
-  /// What needs the person before the next message, above the composer: an
-  /// operation to verify, else the first approval or question. The full
-  /// list stays a tap away on the status strip. Up to [maxHeight] high; a
-  /// taller card scrolls.
-  Widget? _requests(
+  /// Compact single-line Slot B status bar docked directly above the composer
+  /// for send-outcome states (`核对中`, `结果未确认`, `未发送`). Never shifts the
+  /// composer.
+  Widget? _outcomeStatusSlot(
     BuildContext context,
     LiveState? live, {
-    required double maxHeight,
+    required bool readOnly,
+    required bool hasActiveRequests,
     bool suppressVerifyForScheduleSlot = false,
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
+    final approvals =
+        live?.approvals.where(
+          (request) => !controller.approvalResolved(request),
+        ) ??
+        const <Approval>[];
+    final questions = activeLiveQuestions(controller);
+    final checkingApproval = approvals
+        .where(controller.approvalChecking)
+        .firstOrNull;
+    final checkingQuestion = questions
+        .where(controller.questionChecking)
+        .firstOrNull;
+    if (controller.lastSendNotDispatched &&
+        !controller.hasUncertainSend &&
+        !hasActiveRequests) {
+      final alternatives = [
+        for (final op in ['steer', 'queue-add'])
+          if (controller.capabilities?.features.containsKey(op) == true) op,
+      ];
+      final canRetry =
+          !readOnly &&
+          controller.valid &&
+          !controller.acting &&
+          !controller.hasUploadingDrafts &&
+          !controller.hasFailedDraftUploads &&
+          controller.validDraft(composer.text) &&
+          _hasDraftContent &&
+          (controller.canSubmitDraft('send') ||
+              alternatives.any(controller.canSubmitDraft));
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-not-dispatched'),
+        tone: OutcomeStatusTone.muted,
+        title: s.diagnosticNotDispatched,
+        actions: [
+          OutcomeStatusAction(
+            key: const ValueKey('conversation-not-dispatched-retry'),
+            label: s.retry,
+            style: OutcomeStatusActionStyle.secondary,
+            onPressed: canRetry
+                ? () => unawaited(_sendingWhile(_sendPressed(context)))
+                : null,
+          ),
+        ],
+      );
+    }
+    final hostPhase = _hostReconciliationPhase;
+    if (hostPhase?.active == true) {
+      if (!_showHostReconciliation) return null;
+      final checking = hostPhase == HostReconciliationPhase.reconciling;
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-verify'),
+        tone: checking ? OutcomeStatusTone.blue : OutcomeStatusTone.amber,
+        title: checking ? s.statusChecking : s.reasonControlOutcomeUnconfirmed,
+        busy: checking,
+        spinnerDelay: Duration.zero,
+      );
+    }
     final verifying =
         !suppressVerifyForScheduleSlot &&
         (controller.pending.isNotEmpty ||
             controller.hasUncertainSend ||
             controller.hasUncertainInteraction);
+    if (verifying && checkingApproval == null && checkingQuestion == null) {
+      if (controller.reconciling) {
+        return OutcomeStatusSlot(
+          key: const ValueKey('conversation-verify'),
+          tone: OutcomeStatusTone.blue,
+          busy: true,
+          title: s.statusChecking,
+        );
+      }
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-verify'),
+        tone: OutcomeStatusTone.amber,
+        title: s.reasonControlOutcomeUnconfirmed,
+      );
+    }
+    return null;
+  }
+
+  /// What needs the person before the next message, above the composer: the
+  /// first approval or question. Send verification lives in Slot B
+  /// ([_outcomeStatusSlot]) so it never reserves multi-line card space or
+  /// pushes the composer. Up to [maxHeight] high; a taller card scrolls.
+  Widget? _requests(
+    BuildContext context,
+    LiveState? live, {
+    required double maxHeight,
+  }) {
+    if (controller.connectionRestoring) return null;
+    final s = context.strings;
     final approvals =
         live?.approvals.where(
           (request) => !controller.approvalResolved(request),
@@ -2259,27 +2390,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (checkingQuestion == null ? approvals.firstOrNull : null);
     final question = checkingQuestion ?? questions.firstOrNull;
     final count = approvals.length + questions.length;
-    final Widget? card =
-        verifying && checkingApproval == null && checkingQuestion == null
-        ? controller.canUnlockUncertainSend
-              ? VerifyCard(
-                  key: const ValueKey('conversation-verify'),
-                  title: s.uncertainSendTitle,
-                  message: s.uncertainSendUnresolved,
-                  actionLabel: s.unlockInputAfterCheck,
-                  actionKey: const ValueKey('uncertain-send-unlock'),
-                  onVerify: controller.acknowledgeUncertainSend,
-                )
-              : VerifyCard.passive(
-                  key: const ValueKey('conversation-verify'),
-                  title: controller.hasUncertainSend
-                      ? s.uncertainSendTitle
-                      : null,
-                  message: controller.hasUncertainSend
-                      ? s.uncertainSendChecking
-                      : s.conversationCheckingResult,
-                )
-        : approval != null
+    final Widget? card = approval != null
         ? ApprovalPrompt(
             key: ValueKey(('approval', approval.requestId)),
             controller: controller,
@@ -2331,10 +2442,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             card,
-            if (count > 1 &&
-                (!verifying ||
-                    checkingApproval != null ||
-                    checkingQuestion != null))
+            if (count > 1)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton(

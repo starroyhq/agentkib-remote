@@ -299,23 +299,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text('The last message’s outcome is unknown'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.textContaining('will not be sent again automatically'),
+        findsNothing,
+      );
+      final verify = find.byKey(const ValueKey('conversation-verify'));
+      expect(verify, findsOneWidget);
+      expect(
+        find.descendant(
+          of: verify,
+          matching: find.text('Outcome unconfirmed'),
+        ),
         findsOneWidget,
       );
-      expect(inStrip('Unverified'), findsOneWidget);
+      expect(inStrip('Unverified'), findsNothing);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
       await tester.enterText(find.byType(TextField), 'Only once, edited');
       await tester.pump();
+      // Under U118, unconfirmed outcome never auto-replays and does not lock
+      // sending the next message.
       expect(
         tester
             .widget<ComposerCircleButton>(
               find.byKey(const ValueKey('composer-send')),
             )
             .onPressed,
-        isNull,
+        isNotNull,
       );
       expect(client.sends, 1);
       expect(tester.takeException(), isNull);

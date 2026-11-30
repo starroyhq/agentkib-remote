@@ -9,8 +9,8 @@
   "scopeSessionHint": "This grants permission for this session",
   "scopePersistentHint": "This saves a persistent permission on the computer",
   "accepted": "Accepted by computer",
-  "pendingRequests": "Operations awaiting verification",
-  "pendingHint": "Pending verification",
+  "pendingRequests": "Outcome unconfirmed",
+  "pendingHint": "Outcome unconfirmed",
   "unsupported": "This computer does not support this operation",
   "handoffHint": "Confirm that the desktop conversation is ready to transfer control. Other clients must stop sending new turns",
   "uploading": "Uploading…",
@@ -20,7 +20,7 @@
   "jumpLatest": "Latest message",
   "operationUnavailable": "This operation is currently unavailable",
   "permissionDeniedError": "Permission was not granted by the computer",
-  "staleRevision": "The conversation changed. Try again",
+  "staleRevision": "Conversation updated",
   "hostChanged": "Computer disconnected or changed. Return to the conversation list",
   "computers": "Computers",
   "sessions": "Conversations",
@@ -100,11 +100,11 @@
   "@attachmentTooLarge": {
     "description": "Error attachment_too_large: one attachment is over the computer's limit."
   },
-  "attachmentsTooLarge": "This message's attachments add up to more than 100 MB, so it was not sent. Remove some of them",
+  "attachmentsTooLarge": "Attachments exceed 100 MB total",
   "@attachmentsTooLarge": {
     "description": "Error attachments_too_large: one message's attachments together are over the limit."
   },
-  "claudeImagesTooLarge": "Claude Code takes images of up to 4 MB each and 12 MB per message, so the message was not sent. Remove some images or use smaller ones",
+  "claudeImagesTooLarge": "Claude Code accepts images up to 4 MB each and 12 MB total",
   "@claudeImagesTooLarge": {
     "description": "Error claude_images_too_large."
   },
@@ -155,31 +155,30 @@
   "failed": "Failed",
   "pending": "Pending",
   "unknown": "Unknown",
-  "uncertain": "The outcome is unknown. Check the latest status before making another change",
-  "requestFailed": "The request could not be completed. Check the status and try again",
-  "conversationRequestFailed": "The request could not be completed",
-  "conversationCheckingResult": "Checking result; will not be sent again automatically",
+  "uncertain": "Outcome unconfirmed",
+  "requestFailed": "Action not completed",
+  "conversationRequestFailed": "Action not completed",
   "secureStorageUnavailable": "Secure storage is unavailable. Unlock your device and try again; saved credentials may not have been cleared",
-  "networkUnknown": "Connection interrupted. The operation may have reached the computer; verify its result",
-  "responseUnknown": "The response could not be verified. Check the current state",
+  "networkUnknown": "Outcome unconfirmed",
+  "responseUnknown": "Outcome unconfirmed",
   "authenticationRequired": "Please sign in again",
   "invalidCallback": "The sign-in callback could not be verified",
   "reauthenticationRequired": "Verify your identity to continue",
-  "outcomeUnconfirmed": "Verify the pending operation first",
+  "outcomeUnconfirmed": "Outcome unconfirmed",
   "requestInProgress": "An operation is in progress",
-  "modelImagesUnsupported": "The current model does not take images, so the message was not sent. Switch to a model that does, or remove the images",
-  "attachmentInvalid": "The agent does not accept this image's format, dimensions or size, so the message was not sent",
-  "attachmentChanged": "An attachment changed or can no longer be read, so the message was not sent. Remove it and add it again",
-  "goalChanged": "The goal changed elsewhere, so nothing was done. Check the current goal and try again",
+  "modelImagesUnsupported": "Current model does not support images",
+  "attachmentInvalid": "Image format, dimensions, or size is not accepted",
+  "attachmentChanged": "Attachment changed or cannot be read",
+  "goalChanged": "Goal changed elsewhere",
   "goalActionUnavailable": "The goal's current state does not allow this",
   "goalRoundsExhausted": "The goal has used all its rounds and cannot continue",
   "goalTokenBudgetUnavailable": "This agent limits a goal by rounds and takes no token budget",
   "dshGoalUnavailable": "DeepSeek Harness's goal cannot be read right now. Try again shortly",
   "dshPermissionsUnavailable": "DeepSeek Harness's permission presets cannot be read right now. Try again shortly",
-  "dshCommandWindowOnly": "This command is unavailable here. The message was not sent",
-  "dshCommandAttachments": "DeepSeek Harness commands take no attachments, so the message was not sent. Remove the attachments and send again",
-  "dshCommandFullAccess": "This command needs full access, so the message was not sent",
-  "dshCommandUnavailable": "DeepSeek Harness no longer has this command, so the message was not sent",
+  "dshCommandWindowOnly": "This command is unavailable here",
+  "dshCommandAttachments": "DeepSeek Harness commands do not accept attachments",
+  "dshCommandFullAccess": "This command requires full access",
+  "dshCommandUnavailable": "DeepSeek Harness no longer has this command",
   "dshCommandFailed": "DeepSeek Harness did not complete this; the conversation shows why",
   "dshStartFailed": "DeepSeek Harness unavailable",
   "@dshStartFailed": {
@@ -229,7 +228,7 @@
   "@reasonClaudeModelUnsupported": {
     "description": "Why the computer will not take this now: reason `claude-model-unsupported`."
   },
-  "reasonClaudeOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Claude Code. It remains view only. Try again later",
+  "reasonClaudeOwnerCheckUnavailable": "Could not verify session ownership",
   "@reasonClaudeOwnerCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `claude-owner-check-unavailable`."
   },
@@ -261,7 +260,7 @@
   "@reasonCodexOwnerChanged": {
     "description": "Why the computer will not take this now: reason `codex-owner-changed`."
   },
-  "reasonCodexOwnerCheckUnavailable": "Could not confirm whether this conversation is in use in Codex. It remains view only. Try again later",
+  "reasonCodexOwnerCheckUnavailable": "Could not verify session ownership",
   "@reasonCodexOwnerCheckUnavailable": {
     "description": "Why the computer will not take this now: reason `codex-owner-check-unavailable`."
   },
@@ -269,7 +268,7 @@
   "@reasonCodexProtocolIncompatible": {
     "description": "Why the computer will not take this now: reason `codex-protocol-incompatible`."
   },
-  "reasonCodexSandboxMismatch": "Codex returned a writable scope that differs from the conversation's folder. The operation was stopped. Check the conversation state, then retry",
+  "reasonCodexSandboxMismatch": "Writable scope does not match session folder",
   "@reasonCodexSandboxMismatch": {
     "description": "Why the computer will not take this now: reason `codex-sandbox-mismatch`."
   },
@@ -293,7 +292,7 @@
   "@reasonCodexSessionDirectoryUnverified": {
     "description": "Why the computer will not take this now: reason `codex-session-directory-unverified`."
   },
-  "reasonCodexWorkspaceMismatch": "Codex returned a working directory that differs from the conversation's folder. The operation was stopped. Check the conversation state, then retry",
+  "reasonCodexWorkspaceMismatch": "Working directory does not match session folder",
   "@reasonCodexWorkspaceMismatch": {
     "description": "Why the computer will not take this now: reason `codex-workspace-mismatch`."
   },
@@ -305,7 +304,7 @@
   "@reasonControlDisabled": {
     "description": "Why the computer will not take this now: reason `control-disabled`."
   },
-  "reasonControlOutcomeUnconfirmed": "The previous outcome is unconfirmed. Check the saved request's status; do not resubmit. It will not be sent again automatically",
+  "reasonControlOutcomeUnconfirmed": "Outcome unconfirmed",
   "@reasonControlOutcomeUnconfirmed": {
     "description": "Why the computer will not take this now: reason `control-outcome-unconfirmed`."
   },
@@ -337,7 +336,7 @@
   "@reasonNativeOperationNotIntegrated": {
     "description": "Why the computer will not take this now: reason `native-operation-not-integrated`."
   },
-  "reasonNativeSessionUnconfirmed": "This conversation's identity could not be confirmed. Wait a moment and try again",
+  "reasonNativeSessionUnconfirmed": "Could not verify session identity",
   "@reasonNativeSessionUnconfirmed": {
     "description": "Why the computer will not take this now: reason `native-session-unconfirmed`."
   },
@@ -345,7 +344,7 @@
   "@reasonNoActiveTurn": {
     "description": "Why the computer will not take this now: reason `no-active-turn`."
   },
-  "reasonRecoveryRequired": "This conversation cannot continue yet. Wait a moment and try again",
+  "reasonRecoveryRequired": "Cannot continue session right now",
   "@reasonRecoveryRequired": {
     "description": "Why the computer will not take this now: reason `recovery-required`."
   },
@@ -394,7 +393,7 @@
   "@reasonSessionNotArchived": {
     "description": "Why the computer will not take this now: reason `session-not-archived`."
   },
-  "reasonSessionReleased": "The background process ended. Wait for the conversation to reconnect and try again",
+  "reasonSessionReleased": "Background process ended",
   "@reasonSessionReleased": {
     "description": "Why the computer will not take this now: reason `session-released`."
   },
@@ -402,7 +401,7 @@
   "@reasonSessionRequiresRunningTurn": {
     "description": "Why the computer will not take this now: reason `session-requires-running-turn`."
   },
-  "reasonSessionStateUnavailable": "Conversation state is unavailable. Try again later",
+  "reasonSessionStateUnavailable": "Session state unavailable",
   "@reasonSessionStateUnavailable": {
     "description": "Why the computer will not take this now: reason `session-state-unavailable`."
   },
@@ -414,11 +413,11 @@
   "@reasonUnsupportedCodexCliVersion": {
     "description": "Why the computer will not take this now: reason `unsupported-codex-cli-version`."
   },
-  "reasonUnsupportedEffort": "The current model does not support the selected reasoning effort. This message was not sent. Adjust the next-turn model or reasoning effort before sending again",
+  "reasonUnsupportedEffort": "Current model does not support the selected reasoning effort",
   "@reasonUnsupportedEffort": {
     "description": "Why the computer will not take this now: reason `unsupported-effort`."
   },
-  "reasonUnsupportedModel": "The current model is not in the model list verified on the computer running AgentKib. This message was not sent. Change the next-turn model before sending again",
+  "reasonUnsupportedModel": "Current model is not in the verified model list",
   "@reasonUnsupportedModel": {
     "description": "Why the computer will not take this now: reason `unsupported-model`."
   },
@@ -485,7 +484,6 @@
   "download": "Download / Share",
   "details": "Details",
   "readOnly": "Read only",
-  "reconcile": "Verify result",
   "adopt": "Take control",
   "release": "Release control",
   "rename": "Rename",
@@ -519,7 +517,8 @@
   "today": "Today",
   "yesterday": "Yesterday",
   "statusWaiting": "Needs you",
-  "statusVerify": "Unverified",
+  "statusVerify": "Outcome unconfirmed",
+  "statusChecking": "Checking",
   "statusIdle": "Idle",
   "awaitingApproval": "Awaiting approval",
   "awaitingAnswer": "Awaiting answer",
@@ -706,21 +705,18 @@
   "externalControl": "The original client controls execution",
   "handoffConfirm": "I have ended the current turn, handled approvals and background commands, and closed the original execution client",
   "inspect": "Inspect state",
-  "reconcileManaged": "Verify execution state",
-  "managedConfirmed": "Execution state verified",
-  "managedUnconfirmed": "The computer cannot confirm the previous execution yet. Do not resend it",
   "advancedDiagnostics": "Computer capabilities",
   "unavailableFeatures": "Unavailable operations",
-  "staleDraft": "The conversation changed. Reload this form before submitting",
+  "staleDraft": "Conversation updated",
   "reloadDraft": "Reload form",
   "settingsPending": "The computer has accepted the settings; application is pending",
-  "settingsUnknown": "The applied settings are not confirmed. Check the latest settings before changing again",
+  "settingsUnknown": "Outcome unconfirmed",
   "restoreDefaults": "Restore computer defaults",
   "mode": "Collaboration mode",
   "policy": "Execution policy",
   "serviceTier": "Service tier",
-  "queuePaused": "The queue is paused. Resume it to continue",
-  "queueRecovery": "The queue will not continue automatically. Verify it, then resume",
+  "queuePaused": "Queue paused",
+  "queueRecovery": "Queue paused",
   "queueAttachments": "With attachments",
   "moveUp": "Move up",
   "addQueue": "Add to queue",
@@ -800,6 +796,8 @@
   "reset": "Reset password",
   "forgot": "Forgot password?",
   "backToLogin": "Back to sign in",
+  "goToSignIn": "Go to sign in",
+  "signInAgain": "Sign in again",
   "username": "Username",
   "usernameHint": "3–32 letters, numbers, underscores or hyphens",
   "passwordHint": "Use 12–256 characters and avoid common passwords",
@@ -823,12 +821,12 @@
   "rateError": "Too many attempts. Please try again later",
   "requestError": "Unable to complete the request. Check your connection and try again",
   "storageError": "Sign-in could not be saved securely. Unlock your device and sign in again",
-  "signupUnknown": "Registration may have completed. Sign in with the password you just set. If successful, generate new recovery codes in Security; do not submit registration again",
-  "resetUnknown": "The password may already have changed. Sign in with your new password; do not reuse the recovery code to reset it again",
-  "loginUnknown": "Sign-in could not be confirmed. Enter your username and password to start again. The verification code will not be sent again automatically",
+  "signupUnknown": "Sign-up unconfirmed",
+  "resetUnknown": "Password may be reset",
+  "loginUnknown": "Sign-in unconfirmed",
   "registrationCodesHint": "These codes are shown only once. Save them somewhere safe before continuing. They let you recover your account if you forget your password",
   "ended": "This connection has ended",
-  "verifying": "Verify the previous result before sending again",
+  "verifying": "Outcome unconfirmed",
   "loading": "Loading conversation…",
   "reconnecting": "Restoring connection… You can keep editing your draft",
   "submitting": "Submitting operation…",
@@ -936,7 +934,6 @@
   "takePhoto": "Take photo",
   "workspaceResources": "Workspace resources",
   "referenceHistory": "Reference history",
-  "uncertainSendTitle": "The last message’s outcome is unknown",
   "effortNone": "None",
   "effortOff": "Off",
   "effortMinimal": "Minimal",
@@ -1389,17 +1386,17 @@
   "slashCodexStop": "Stop background terminals",
   "slashCodexArchive": "Archive the session",
   "slashCodexDiff": "Show files and diffs",
-  "cmdClaudeClear": "/clear moves Claude Code to a new session that AgentKib cannot follow. This message was not sent. For an empty context, start a new session; this one is kept. To free up context, use /compact or Compact context under Context usage.",
-  "cmdClaudeBackground": "/loop and /batch start background work that AgentKib cannot supervise. This message was not sent. Add follow-up messages to Queued messages, or use a persistent goal.",
-  "cmdClaudeGoal": "Claude Code's /goal keeps working without AgentKib knowing. This message was not sent. Use AgentKib's persistent goal instead.",
-  "cmdClaudeRename": "/rename changes only the name in Claude Code, not the one in AgentKib. This message was not sent. Rename the session in AgentKib instead.",
-  "cmdClaudeSettings": "/model and /effort with an argument change only the running process, which AgentKib cannot keep. This message was not sent. Change the model or reasoning effort in Next-turn settings.",
+  "cmdClaudeClear": "/clear moves Claude Code to a new session that AgentKib cannot follow. Start a new session for empty context, or use /compact.",
+  "cmdClaudeBackground": "/loop and /batch start background work AgentKib cannot supervise. Use Queued messages or a persistent goal instead.",
+  "cmdClaudeGoal": "Claude Code's /goal keeps working without AgentKib knowing. Use AgentKib's persistent goal instead.",
+  "cmdClaudeRename": "/rename changes only the name in Claude Code, not in AgentKib.",
+  "cmdClaudeSettings": "/model and /effort with arguments affect only the running process. Change them in Next-turn settings.",
   "cmdClaudeOwnerOnly": "Command unavailable on this device",
   "cmdClaudeEffortUnsupported": "Next-turn reasoning effort can be only low, medium, high, xhigh, or max, and only a level the selected model supports. Next-turn settings were not changed; choose a level in Next-turn settings.",
   "cmdCodexAgentkib": "Action currently unavailable",
-  "cmdCodexArguments": "In AgentKib this command takes no argument. This message was not sent. Send it without the argument.",
-  "cmdCodexNew": "/new and /clear move the Codex terminal to a new conversation. For an empty context, start a new session in AgentKib; this one is kept. This message was not sent.",
-  "cmdCodexReview": "/review takes one branch, tag or commit, such as /review main, or nothing to review the uncommitted changes. This message was not sent.",
+  "cmdCodexArguments": "In AgentKib this command takes no arguments.",
+  "cmdCodexNew": "/new and /clear move the Codex terminal to a new conversation. Start a new session in AgentKib for empty context.",
+  "cmdCodexReview": "/review takes one branch, tag, or commit (for example, /review main), or nothing to review uncommitted changes.",
   "cmdCodexTerminal": "Command unavailable on this device",
   "reviewUncommitted": "Review the uncommitted changes (staged, unstaged and untracked files) without changing anything. Use `git status` and `git diff` (including `git diff --staged`) to see them, read untracked files directly, and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
   "reviewBase": "Review the changes on the current branch against `{base}` without changing anything. Find where the branch diverged with `git merge-base HEAD {base}`, then inspect `git diff <merge base>`, which includes uncommitted changes (read untracked files directly), and read the surrounding code where needed. Report only issues worth fixing, most severe first: for each, give the file and line, when it goes wrong and why, and a suggested fix. Follow the conventions in the repository's instructions, such as AGENTS.md. If nothing is worth fixing, say so.",
@@ -1768,7 +1765,7 @@
   "loginVerificationExpired": "Verification expired. Enter your username and password again",
   "totpRejected": "The verification code is incorrect or was already used. Enter a new code",
   "accountRestoring": "Restoring sign-in…",
-  "accountRefreshSignInRequired": "The previous refresh could not be confirmed by this account service. Sign in again; paired computers stay saved.",
+  "accountRefreshSignInRequired": "Sign-in expired",
   "projectAgent": "Project Agent",
   "@projectAgent": {
     "description": "A Claude Code or Codex conversation that directs Codex or DeepSeek Harness workers (docs/development/ui-terminology.md)."
@@ -2062,9 +2059,6 @@
       }
     }
   },
-  "uncertainSendChecking": "Checking delivery automatically. It will not be sent again automatically",
-  "uncertainSendUnresolved": "Could not confirm delivery. It will not be sent again automatically",
-  "unlockInputAfterCheck": "Checked, unlock input",
   "compactionBoundaryLabel": "Context compacted",
   "compactionTriggerAuto": "auto",
   "compactionTriggerManual": "manual",
@@ -2121,7 +2115,6 @@
   },
   "workerReportOpenSession": "View session",
   "workerReportHandleNow": "Handle",
-  "workerReportVerifyNow": "Verify",
   "workerReportExpandReply": "Show full reply",
   "workerReportCollapseReply": "Show less",
   "workerReportShowMoreBatch": "Show {count} more reports",
@@ -2173,13 +2166,12 @@
     }
   },
   "workerReportBadgeRestartAccepted": "Restart started",
-  "workerReportRestartAcceptedDetail": "Restart started. Check the Worker before sending new work.",
   "workerReportBadgeRestartRefused": "Restart refused",
   "workerReportRestartRefusedDetail": "Restart request was refused",
-  "workerReportBadgeRestartUnknown": "Verify restart",
-  "workerReportRestartUnknownDetail": "Could not confirm whether restart succeeded. Verify before retrying.",
-  "workerReportBadgeControlUnconfirmed": "Verify control",
-  "workerReportControlUnconfirmedDetail": "Has an unconfirmed control outcome. Verify this session first.",
+  "workerReportBadgeRestartUnknown": "Outcome unconfirmed",
+  "workerReportRestartUnknownDetail": "Restart unconfirmed",
+  "workerReportBadgeControlUnconfirmed": "Outcome unconfirmed",
+  "workerReportControlUnconfirmedDetail": "Outcome unconfirmed",
   "workerReportBadgeOfflineUser": "Offline · Action needed",
   "workerReportBadgeOfflineTemporary": "Temporarily offline",
   "workerReportOfflineDetail": "Offline for {duration}",
@@ -2215,7 +2207,7 @@
   "workerReportUsageLimitUnscheduled": "No automatic continuation time is currently available",
   "workerReportBadgeInterruptedContinued": "Continued after interruption",
   "workerReportBadgeInterruptedStopped": "Stopped after interruption",
-  "workerReportBadgeInterruptedUnknown": "Verify continuation",
+  "workerReportBadgeInterruptedUnknown": "Continuation unconfirmed",
   "workerReportInterruptedByQuit": "Interrupted when AgentKib quit",
   "workerReportInterruptedByUpgrade": "Interrupted by an AgentKib upgrade",
   "workerReportInterruptedContinuedSuffix": "Continuation started in the same session",
@@ -2225,7 +2217,7 @@
   "workerReportDeferredSentDetail": "Waiting message was delivered",
   "workerReportDeferredInterveningDetail": "Waiting message was delivered after other external turns ran.",
   "workerReportBadgeDeferredRefused": "Queued message refused",
-  "workerReportDeferredRefusedDetail": "Waiting message could not be delivered",
+  "workerReportDeferredRefusedDetail": "Not sent",
   "workerReportBadgeUserIntervention": "You intervened directly",
   "workerReportUserInterventionSend": "You sent a message directly to this Worker",
   "workerReportUserInterventionStop": "You stopped this Worker’s turn directly",
@@ -2311,8 +2303,7 @@
   },
   "projectAgentAssignEmpty": "No other sessions in this project",
   "projectAgentWorkerAssigned": "Assigned",
-  "projectAgentAssignOutcomeUnknown": "Pending verification",
-  "projectAgentAssignReconcile": "Verify",
+  "projectAgentAssignOutcomeUnknown": "Outcome unconfirmed",
   "searchAgain": "Search again",
   "markAsRead": "Mark as read",
   "markAsUnread": "Mark as unread",
@@ -2339,11 +2330,6 @@
   "queueDockExpand": "Expand queue",
   "queueDockCollapse": "Collapse queue",
   "statusSlotOutcomeUnconfirmed": "Outcome unconfirmed",
-  "statusSlotReconcile": "Check",
-  "statusSlotReconciling": "Checking",
-  "statusSlotReconcileFailed": "Check failed",
-  "statusSlotReconcileUnavailable": "Check unavailable",
-  "statusSlotRetryReconcile": "Retry check",
   "statusSlotEndProcess": "End process",
   "statusSlotForkContinue": "Fork to continue",
   "statusSlotScopeQueue": "Queue",

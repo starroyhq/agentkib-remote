@@ -62,12 +62,11 @@ class SessionStatusSlotData {
     this.semanticLabel,
   }) : assert(actions.length <= 2, 'Status slots hold at most two actions');
 
-  /// Ready-to-bind Slot B factory for reconcile failure / unavailable states
-  /// with dual escape-hatch actions (`结束进程` + `另开分叉继续`, prepared for
-  /// backend PR #504).
-  factory SessionStatusSlotData.reconcileEscape({
+  /// Ready-to-bind Slot B factory for physically stuck owned background
+  /// processes (`占用中 [后台进程]`, prepared for backend PR #504) with dual
+  /// escape-hatch actions (`结束进程` + `另开分叉继续`).
+  factory SessionStatusSlotData.occupiedProcessEscape({
     required AppLocalizations strings,
-    bool unavailable = false,
     String? scopePill,
     VoidCallback? onEndProcess,
     VoidCallback? onForkContinue,
@@ -76,9 +75,7 @@ class SessionStatusSlotData {
     placement: SessionStatusPlacement.composerDock,
     tone: SessionStatusTone.red,
     icon: Icons.error_outline,
-    title: unavailable
-        ? strings.statusSlotReconcileUnavailable
-        : strings.statusSlotReconcileFailed,
+    title: strings.statusSlotOccupied,
     pill: scopePill,
     actions: [
       SessionStatusAction(
@@ -595,9 +592,29 @@ const _unconfirmedOutcomeReasons = {
   'turn-outcome-unknown',
 };
 
+enum HostReconciliationPhase {
+  inactive,
+  reconciling,
+  unconfirmed;
+
+  bool get active => this != inactive;
+
+  /// A missing field falls back to the status used by older hosts.
+  /// Explicit null clears the host's reconciliation status.
+  static HostReconciliationPhase? fromLive(LiveState? live, String sessionId) {
+    if (live == null || live.sessionId != sessionId) return null;
+    return switch (live.json['reconciliation']) {
+      {'phase': 'reconciling'} => reconciling,
+      {'phase': 'unconfirmed'} => unconfirmed,
+      null when live.json.containsKey('reconciliation') => inactive,
+      _ => null,
+    };
+  }
+}
+
 /// Resolves Slot B (above-composer dock bar) with strict single-row priority:
-/// 1. Reconcile (`核对中` / `核对失败` / `结果未确认 [队列] + 核对`, merging turn
-///    & queue reconcile into one bar)
+/// 1. Automatic outcome checking / unconfirmed (`核对中` / `结果未确认 [队列]`,
+///    zero manual verify buttons, never locks composer per U118)
 /// 2. Session unavailable / ownership (`占用中`, `未连接`, `仅可查看`,
 ///    `版本不兼容` — mobile U35 compliant, never `交回终端` / `连接终端`)
 /// 3. Queue paused (`排队已暂停` + optional count pill + 2-char `恢复`,
@@ -609,58 +626,45 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   SessionOrchestration? orchestration,
   required bool hasActiveRequestCard,
   required bool usageLimitTakesPriority,
-  required VoidCallback onReconcile,
   required VoidCallback onResumeSchedule,
   required VoidCallback onTakeOver,
 }) {
   if (!controller.valid) return null;
   final live = controller.live;
+  final hostPhase = HostReconciliationPhase.fromLive(
+    live,
+    controller.session.id,
+  );
   final schedule = controls.schedule;
   final scheduleRequiresReconcile =
-      schedule?.paused == true && schedule!.requiresReconcile;
+      hostPhase?.active != true &&
+      schedule?.paused == true &&
+      schedule!.requiresReconcile;
   final schedulePaused =
       schedule?.paused == true && !schedule!.requiresReconcile;
-  final liveUnconfirmed = _unconfirmedOutcomeReasons.contains(live?.reason);
+  final liveUnconfirmed =
+      hostPhase == null && _unconfirmedOutcomeReasons.contains(live?.reason);
   final needsReconcile = scheduleRequiresReconcile || liveUnconfirmed;
   final scopePill = scheduleRequiresReconcile
       ? strings.statusSlotScopeQueue
       : null;
 
-  // Priority 1: Reconcile in progress stays visible even while post-reconcile
-  // initialize() reloads live/history state, preventing slot flicker.
-  if (controls.reconcilingManaged) {
+  // Priority 1: Automatic reconciliation in progress (no manual buttons, U118).
+  if ((hostPhase == null && controls.reconcilingManaged) ||
+      (needsReconcile && controller.reconciling)) {
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-b'),
       placement: SessionStatusPlacement.composerDock,
       tone: SessionStatusTone.blue,
       icon: Icons.sync,
-      title: strings.statusSlotReconciling,
-      busyTitle: strings.statusSlotReconciling,
+      title: strings.statusChecking,
+      busyTitle: strings.statusChecking,
       pill: scopePill,
       busy: true,
     );
   }
 
   if (controller.loading) return null;
-
-  if (needsReconcile && controls.managedReconciled == false) {
-    return SessionStatusSlotData(
-      slotKey: const ValueKey('session-status-slot-b'),
-      placement: SessionStatusPlacement.composerDock,
-      tone: SessionStatusTone.red,
-      icon: Icons.error_outline,
-      title: strings.statusSlotReconcileFailed,
-      pill: scopePill,
-      actions: [
-        SessionStatusAction(
-          key: const ValueKey('slot-b-reconcile'),
-          label: strings.statusSlotRetryReconcile,
-          style: SessionStatusActionStyle.primary,
-          onPressed: controls.canReconcileManaged ? onReconcile : null,
-        ),
-      ],
-    );
-  }
 
   if (needsReconcile) {
     return SessionStatusSlotData(
@@ -670,14 +674,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
       icon: Icons.warning_amber_rounded,
       title: strings.statusSlotOutcomeUnconfirmed,
       pill: scopePill,
-      actions: [
-        SessionStatusAction(
-          key: const ValueKey('slot-b-reconcile'),
-          label: strings.statusSlotReconcile,
-          style: SessionStatusActionStyle.primary,
-          onPressed: controls.canReconcileManaged ? onReconcile : null,
-        ),
-      ],
     );
   }
 

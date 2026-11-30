@@ -228,13 +228,14 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
         unawaited(_loadOptions());
         return;
       }
-      // Outcome is unknown: lock submission, show pending verification, and
-      // never replay the POST automatically.
+      // Outcome is unknown: show unconfirmed status, run automatic read-only
+      // reconciliation in the background, and never replay the POST.
       setState(() {
         _submitting = false;
         _submitFailure = null;
         _outcomeUnknown = true;
       });
+      unawaited(_reconcile());
     }
   }
 
@@ -321,11 +322,10 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     final effectiveRemaining = options == null
         ? 0
         : (options.remaining - validSelected.length).clamp(0, options.remaining);
-    final busy = _submitting || _reconciling;
+    final busy = _submitting;
     final canConfirm =
         widget.mayAssign &&
         !busy &&
-        !_outcomeUnknown &&
         validSelected.isNotEmpty &&
         options != null &&
         options.capable &&
@@ -390,10 +390,9 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
           const SizedBox(height: 16),
           if (_outcomeUnknown) ...[
             _UnknownOutcomeBanner(
-              label: s.projectAgentAssignOutcomeUnknown,
-              actionLabel: s.projectAgentAssignReconcile,
-              busy: _reconciling,
-              onReconcile: () => unawaited(_reconcile()),
+              label: _reconciling
+                  ? s.statusChecking
+                  : s.projectAgentAssignOutcomeUnknown,
             ),
             const SizedBox(height: 12),
           ],
@@ -416,17 +415,15 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
           if (_loadFailure case final failure?) ...[
             ProjectAgentFailureBanner(
               failure: failure,
-              recoveryAction: TextButton(
-                key: const ValueKey('assign-workers-retry'),
-                onPressed: busy || _loading
-                    ? null
-                    : () => unawaited(_outcomeUnknown ? _reconcile() : _loadOptions()),
-                child: Text(
-                  _outcomeUnknown
-                      ? s.projectAgentAssignReconcile
-                      : s.projectAgentRefresh,
-                ),
-              ),
+              recoveryAction: _outcomeUnknown
+                  ? null
+                  : TextButton(
+                      key: const ValueKey('assign-workers-retry'),
+                      onPressed: busy || _loading
+                          ? null
+                          : () => unawaited(_loadOptions()),
+                      child: Text(s.projectAgentRefresh),
+                    ),
             ),
             const SizedBox(height: 12),
           ],
@@ -693,17 +690,9 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
 }
 
 class _UnknownOutcomeBanner extends StatelessWidget {
-  const _UnknownOutcomeBanner({
-    required this.label,
-    required this.actionLabel,
-    required this.busy,
-    required this.onReconcile,
-  });
+  const _UnknownOutcomeBanner({required this.label});
 
   final String label;
-  final String actionLabel;
-  final bool busy;
-  final VoidCallback onReconcile;
 
   @override
   Widget build(BuildContext context) {
@@ -737,12 +726,6 @@ class _UnknownOutcomeBanner extends StatelessWidget {
                   color: colors.verify.text,
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            TextButton(
-              key: const ValueKey('assign-workers-reconcile'),
-              onPressed: busy ? null : onReconcile,
-              child: Text(actionLabel),
             ),
           ],
         ),

@@ -112,16 +112,14 @@ class InboxItems extends StatelessWidget {
     }
     final represented = <String>{
       for (final controller in inbox.sessions)
-        if (controller.interactionReceiptVisible)
-          controller.interactionReceiptId!,
+        ...controller.visibleInteractionReceiptIds,
     };
     if (inbox.host.pending.any(
       (entry) => !represented.contains(entry.requestId),
     )) {
       cards.add(
-        VerifyCard(
-          key: const ValueKey('inbox-verify'),
-          onVerify: () => perform(context, inbox.verify),
+        const VerifyCard.passive(
+          key: ValueKey('inbox-verify'),
         ),
       );
     }

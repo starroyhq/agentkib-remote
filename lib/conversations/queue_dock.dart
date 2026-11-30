@@ -4,11 +4,9 @@ import 'package:flutter/scheduler.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
-import '../ui/common.dart';
 import '../ui/form_fields.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
-import '../ui/verify_card.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 
@@ -182,16 +180,11 @@ class _QueueDockState extends State<QueueDock> {
                         if (verifying)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-                            child: VerifyCard(
+                            child: OutcomeBanner(
                               key: const ValueKey('queue-verify'),
-                              onVerify: c.acting
-                                  ? null
-                                  : () async {
-                                      await perform(context, c.reconcile);
-                                      if (context.mounted) {
-                                        await controls.load();
-                                      }
-                                    },
+                              message: c.reconciling
+                                  ? s.statusChecking
+                                  : s.outcomeUnconfirmed,
                             ),
                           ),
                         if (stale)

@@ -120,17 +120,8 @@ class RequestCardNotice extends StatelessWidget {
         icon: Icons.schedule,
         text: message ?? s.staleRevision,
       ),
-      RequestCardState.checking => Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          OutcomeBanner(message: message ?? s.pendingHint),
-          if (onCheck != null)
-            TextButton(
-              key: const ValueKey('request-check'),
-              onPressed: onCheck,
-              child: Text(s.reconcile),
-            ),
-        ],
+      RequestCardState.checking => OutcomeBanner(
+        message: message ?? s.statusChecking,
       ),
     };
   }

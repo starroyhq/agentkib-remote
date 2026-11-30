@@ -243,8 +243,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }) {
     final s = context.strings;
     return switch (failure.recovery) {
-      ProjectAgentRecoveryKind.refresh ||
-      ProjectAgentRecoveryKind.reconcile => TextButton(
+      ProjectAgentRecoveryKind.refresh => TextButton(
         key: const ValueKey('project-agent-recovery-refresh'),
         onPressed: _busy
             ? null
@@ -254,6 +253,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               },
         child: Text(s.projectAgentRefresh),
       ),
+      ProjectAgentRecoveryKind.reconcile => null,
       ProjectAgentRecoveryKind.retry => TextButton(
         key: const ValueKey('project-agent-recovery-refresh'),
         onPressed: _busy

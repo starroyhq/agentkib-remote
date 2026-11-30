@@ -633,10 +633,11 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     required String? rememberPermission,
     required String? rememberPreset,
   }) async {
-    if (_submitting || _outcomeUnknown) return;
+    if (_submitting) return;
     setState(() {
       _submitting = true;
       _submitError = null;
+      _outcomeUnknown = false;
     });
     try {
       if (!_owns(host) || !canCreateConversation(host)) {
@@ -852,7 +853,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
             (snapshot.error! as ApiException).code == 'invalid_agent');
     final ownsHost = _owns(host);
     final hostReady = ownsHost && canCreateConversation(host);
-    final canChoose = !_submitting && !_outcomeUnknown && hostReady;
+    final canChoose = !_submitting && hostReady;
     final available =
         canChoose &&
         !reading &&
@@ -1036,10 +1037,6 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         key: const ValueKey('create-verify'),
         tone: StatusTone.verify,
         text: s.uncertain,
-        actionLabel: s.reconcile,
-        onAction: identical(host.client, _client)
-            ? () => perform(context, host.reconcile)
-            : null,
       );
     } else if (_submitError case final error?) {
       statusLine = _NewSessionStatusLine(

@@ -340,10 +340,12 @@ class _AccountAuthenticationScreenState
           _error = error;
         }
         if (error is AccountException && error.uncertain) {
-          // Explicitly abandon one-time factors; never offer a retry that can
-          // silently replay a consumed recovery code or duplicate registration.
+          // Explicitly abandon one-time factors and return only a safe-path
+          // action; never offer resubmitting signup, reset, or verification.
           _clearSecrets();
-          _unknown = mode != _AuthMode.signIn;
+          _clearVerification();
+          unawaited(_repository.cancelAuthentication());
+          _unknown = true;
           _notice = switch (mode) {
             _AuthMode.signUp => (s) => s.signupUnknown,
             _AuthMode.reset => (s) => s.resetUnknown,
@@ -439,8 +441,10 @@ class _AccountAuthenticationScreenState
                               )
                             : _config == null
                             ? _unavailable(s)
+                            : _unknown
+                            ? _unknownOutcome(s)
                             : _credentials(s),
-                        if (!_loading && _mode == _AuthMode.signIn)
+                        if (!_loading && !_unknown && _mode == _AuthMode.signIn)
                           Padding(
                             padding: const EdgeInsets.only(top: 24),
                             child: Center(child: _scanEntry(s)),
@@ -495,6 +499,33 @@ class _AccountAuthenticationScreenState
         ErrorNotice(error, message: s.authErrorText(error)),
         const SizedBox(height: 16),
         LiquidGlassButton(onPressed: _loadConfig, label: s.retry),
+      ],
+    );
+  }
+
+  /// Safe-path screen shown when signup, password reset, or sign-in returns an
+  /// unconfirmed outcome: short status word + one safe-path button only, with
+  /// no form or button to resubmit registration, recovery codes, or TOTP.
+  Widget _unknownOutcome(AppLocalizations s) {
+    final isSignIn = _mode == _AuthMode.signIn;
+    return Column(
+      key: _messageKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading(_title(s), null),
+        if (_notice != null)
+          OutcomeBanner(
+            message: _notice!(s),
+            icon: Icons.help_outline,
+            tone: StatusTone.verify,
+          ),
+        const SizedBox(height: 20),
+        LiquidGlassButton(
+          key: ValueKey(isSignIn ? 'auth-sign-in-again' : 'auth-mode-login'),
+          prominent: true,
+          onPressed: _submitting ? null : () => _changeMode(_AuthMode.signIn),
+          label: isSignIn ? s.signInAgain : s.goToSignIn,
+        ),
       ],
     );
   }

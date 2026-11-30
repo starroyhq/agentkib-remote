@@ -423,11 +423,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     padding: EdgeInsets.symmetric(vertical: 8),
                   ),
                 if (live && host.pending.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: VerifyCard(
-                      key: const ValueKey('catalog-verify'),
-                      onVerify: () => perform(context, host.reconcile),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: VerifyCard.passive(
+                      key: ValueKey('catalog-verify'),
                     ),
                   ),
                 if (live) ?_catalogSourceNotice(context, host, catalog),
