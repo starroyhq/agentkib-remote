@@ -441,7 +441,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
-    'an open settings draft becomes unsendable after live state changes',
+    'an open settings draft waits for matching settings and keeps unsent edits',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -467,6 +467,32 @@ void main() {
       controller.changes.notifyListeners();
       await tester.pump();
       expect(find.text('Conversation updated'), findsWidgets);
+      expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
+      expect(find.text('Reload form'), findsNothing);
+      when(() => controller.settings).thenReturn(
+        SessionSettings.fromJson({...settings().json, 'revision': 2}),
+      );
+      controller.changes.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Conversation updated'), findsNothing);
+      expect(find.text('Model Two'), findsOneWidget);
+      expect(sheetActionEnabled(tester, 'settings-save'), isTrue);
+
+      // The device lost write access to its edited fields. Keep them visible,
+      // but exclude them from a new save.
+      when(() => controller.settings).thenReturn(
+        SessionSettings.fromJson({
+          ...settings().json,
+          'revision': 2,
+          'writable': {
+            'model': {'available': false},
+            'effort': {'available': false},
+          },
+        }),
+      );
+      controller.changes.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Model Two'), findsOneWidget);
       expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

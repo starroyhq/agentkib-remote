@@ -160,6 +160,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
+  Timer? _hostReconciliationTimer;
+  bool _showHostReconciliation = false;
   (int, int?, String?)? _draftMenuSnapshot;
 
   /// `/` 菜单：主动关掉菜单的那条草稿，草稿再变化即重新打开（对应 web 端的
@@ -219,6 +221,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final resuming = controller.suspended;
     controller.addListener(_changed);
     _observeConnection();
+    _observeHostReconciliation();
     composer.addListener(() => controller.updateDraft(composer.text));
     scroll.addListener(() {
       if (!scroll.hasClients) return;
@@ -715,6 +718,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     });
   }
 
+  HostReconciliationPhase? get _hostReconciliationPhase =>
+      controller.valid && !controller.connectionRestoring
+      ? HostReconciliationPhase.fromLive(controller.live, controller.session.id)
+      : null;
+
+  void _observeHostReconciliation() {
+    if (_hostReconciliationPhase?.active != true) {
+      _hostReconciliationTimer?.cancel();
+      _hostReconciliationTimer = null;
+      _showHostReconciliation = false;
+      return;
+    }
+    if (_showHostReconciliation) return;
+    _hostReconciliationTimer ??= Timer(const Duration(milliseconds: 300), () {
+      _hostReconciliationTimer = null;
+      if (mounted && _hostReconciliationPhase?.active == true) {
+        setState(() => _showHostReconciliation = true);
+      }
+    });
+  }
+
   bool _canResumeDelegation(SessionOrchestration? role) {
     final device = controller.host.access?.device;
     if (!controller.valid ||
@@ -791,6 +815,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // its tail is outside the viewport.
     _usage.observe(controller);
     _observeConnection();
+    _observeHostReconciliation();
     if (!controller.valid) {
       // Identity loss must remove the private body immediately, even when a
       // burst of text already queued a frame for this screen.
@@ -1457,6 +1482,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   @override
   void dispose() {
     _disconnectTimer?.cancel();
+    _hostReconciliationTimer?.cancel();
     _cancelReadingRetryTimer();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
@@ -2256,11 +2282,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
-    final verifying =
-        !suppressVerifyForScheduleSlot &&
-        (controller.pending.isNotEmpty ||
-            controller.hasUncertainSend ||
-            controller.hasUncertainInteraction);
     final approvals =
         live?.approvals.where(
           (request) => !controller.approvalResolved(request),
@@ -2306,6 +2327,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         ],
       );
     }
+    final hostPhase = _hostReconciliationPhase;
+    if (hostPhase?.active == true) {
+      if (!_showHostReconciliation) return null;
+      final checking = hostPhase == HostReconciliationPhase.reconciling;
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-verify'),
+        tone: checking ? OutcomeStatusTone.blue : OutcomeStatusTone.amber,
+        title: checking ? s.statusChecking : s.reasonControlOutcomeUnconfirmed,
+        busy: checking,
+        spinnerDelay: Duration.zero,
+      );
+    }
+    final verifying =
+        !suppressVerifyForScheduleSlot &&
+        (controller.pending.isNotEmpty ||
+            controller.hasUncertainSend ||
+            controller.hasUncertainInteraction);
     if (verifying && checkingApproval == null && checkingQuestion == null) {
       if (controller.reconciling) {
         return OutcomeStatusSlot(

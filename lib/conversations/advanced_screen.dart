@@ -57,8 +57,8 @@ Future<void> showSessionSettings(
   if (c.valid) await c.refreshSettings();
 }
 
-/// Every control is evaluated again immediately before dispatch. Read models
-/// carry their own revision; live updates never silently rebase edited forms.
+/// Every control is evaluated again immediately before dispatch. Forms may
+/// follow a new settings read, which carries its own revision.
 bool advancedActionAvailable(
   ConversationController controller,
   String action, {
@@ -465,39 +465,74 @@ class AdvancedSettingsDraft {
     return reported == null || reported.available;
   }
 
+  /// Uses the latest host values and keeps edits for fields still in the draft.
+  AdvancedSettingsDraft follow(
+    SessionSettings next, {
+    Set<String> submitted = const {},
+  }) {
+    final updated = AdvancedSettingsDraft(
+      next,
+      claude: claude,
+      devin: devin,
+      antigravity: antigravity,
+    );
+    updated.edited.addAll(edited.difference(submitted));
+    if (updated.edited.contains('model')) updated.model = model;
+    if (updated.edited.contains('effort')) updated.effort = effort;
+    if (updated.edited.contains('mode')) updated.mode = mode;
+    if (updated.edited.contains('policy')) updated.policy = policy;
+    if (updated.edited.contains('serviceTier')) updated.tier = tier;
+    if (updated.edited.contains('permissionMode')) {
+      updated.permission = permission;
+    }
+    return updated;
+  }
+
+  bool _offered(List<NamedOption> options, String id) =>
+      id.isNotEmpty &&
+      options.any((option) => option.id == id && option.available);
+
   JsonMap parameters() => {
-    if (edited.contains('model') && writable('model') && model.isNotEmpty)
+    if (edited.contains('model') &&
+        writable('model') &&
+        _offered(settings.options.models, model))
       'model': model,
     if (edited.contains('effort') &&
         writable('effort') &&
-        (claude || effort.isNotEmpty))
+        (claude && effort.isEmpty ||
+            modelOption?.available == true &&
+                modelOption!.efforts.contains(effort)))
       'effort': effort.isEmpty ? null : effort,
     if (!claude &&
         !devin &&
         !antigravity &&
         edited.contains('mode') &&
         writable('mode') &&
-        mode.isNotEmpty)
+        _offered(settings.options.collaborationModes, mode))
       'mode': mode,
     if (!claude &&
         !devin &&
         !antigravity &&
         edited.contains('policy') &&
         writable('policy') &&
-        policy.isNotEmpty)
+        _offered(settings.options.policies, policy))
       'policyId': policy,
     if (!claude &&
         !devin &&
         !antigravity &&
         edited.contains('serviceTier') &&
         writable('serviceTier') &&
-        tier.isNotEmpty)
+        _offered(settings.options.serviceTiers, tier) &&
+        (modelOption?.serviceTierIds.isNotEmpty != true ||
+            modelOption!.serviceTierIds.contains(tier)))
       'serviceTierId': tier,
     if (edited.contains('permissionMode') &&
         writable('permissionMode') &&
         (claude && _claudePermissionSelectable(permission) ||
-            devin && devinPermissions.contains(permission) ||
-            antigravity && antigravityPermissions.contains(permission)))
+            (devin && devinPermissions.contains(permission) ||
+                    antigravity &&
+                        antigravityPermissions.contains(permission)) &&
+                _offered(settings.options.permissionModes, permission)))
       'permissionMode': permission,
   };
 }
@@ -528,21 +563,41 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   bool loading = false;
   bool _showBusy = false;
   Timer? _busyTimer;
+  SessionSettings? _followedSettings;
   Object? error;
 
   @override
   void initState() {
     super.initState();
-    c.addListener(_syncBusy);
+    c.addListener(_followSettings);
+    _followSettings();
     if (widget.refresh) _refresh();
-    _syncBusy();
   }
 
   @override
   void dispose() {
     _busyTimer?.cancel();
-    c.removeListener(_syncBusy);
+    c.removeListener(_followSettings);
     super.dispose();
+  }
+
+  void _followSettings() {
+    if (!mounted) return;
+    final next = c.settings;
+    if (c.valid &&
+        next != null &&
+        next.sessionId == c.session.id &&
+        next.revision == c.live?.revision &&
+        !identical(next, _followedSettings)) {
+      _followedSettings = next;
+      if (!identical(next, draft.settings)) {
+        setState(() => draft = draft.follow(next));
+      }
+    }
+    if (c.valid && !loading && draft.settings.revision != c.live?.revision) {
+      c.calibrateSettingsForForm();
+    }
+    _syncBusy();
   }
 
   void _syncBusy() {
@@ -560,32 +615,28 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     });
   }
 
-  /// Replaces the settings shown first with a fresh read, unless the person
-  /// has already changed a field. Fields stay locked until it settles, so a
-  /// save never uses a list the computer is still replacing.
+  /// Refreshes cached settings on opening. Claude can prepare its model list.
   Future<void> _refresh() async {
     loading = true;
     _syncBusy();
+    final previous = c.settings;
     try {
       final next = await _readFresh();
-      if (!mounted || !c.valid || next.sessionId != c.session.id) return;
-      c.host.rememberSessionSettings(next);
-      if (draft.edited.isEmpty) {
-        setState(
-          () => draft = AdvancedSettingsDraft(
-            next,
-            claude: draft.claude,
-            devin: draft.devin,
-            antigravity: draft.antigravity,
-          ),
-        );
+      if (!mounted ||
+          !c.valid ||
+          next.sessionId != c.session.id ||
+          next.revision != c.live?.revision ||
+          !identical(c.settings, previous)) {
+        return;
       }
+      c.host.rememberSessionSettings(next);
+      setState(() => draft = draft.follow(next));
     } catch (_) {
-      // The settings already shown stay; "Reload form" reads them again.
+      // Keep the last read while the controller follows the session.
     } finally {
       if (mounted) {
         setState(() => loading = false);
-        _syncBusy();
+        _followSettings();
       }
     }
   }
@@ -608,37 +659,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return c.client.sessionSettings(c.session.id, agent: c.session.agent);
   }
 
-  Future<void> _reload() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
-    _syncBusy();
-    try {
-      final settings = await c.client.sessionSettings(
-        c.session.id,
-        agent: c.session.agent,
-      );
-      if (mounted && c.valid) {
-        setState(
-          () => draft = AdvancedSettingsDraft(
-            settings,
-            claude: draft.claude,
-            devin: draft.devin,
-            antigravity: draft.antigravity,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted && c.valid) setState(() => error = e);
-    } finally {
-      if (mounted) {
-        setState(() => loading = false);
-        _syncBusy();
-      }
-    }
-  }
-
   Future<void> _save({bool restore = false}) async {
     final settings = draft.settings;
     if (!advancedActionAvailable(
@@ -652,6 +672,17 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         ? <String, Object?>{'restoreDefaults': true}
         : draft.parameters();
     if (params.isEmpty || restore && !draft.writable('restoreDefaults')) return;
+    final submitted = restore
+        ? draft.edited.toSet()
+        : {
+            for (final key in params.keys)
+              switch (key) {
+                'policyId' => 'policy',
+                'serviceTierId' => 'serviceTier',
+                _ => key,
+              },
+          };
+    var unknown = false;
     if (mounted) setState(() => error = null);
     final result = await perform(
       context,
@@ -670,10 +701,26 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         );
       }),
       onError: (e, _) {
+        unknown = e is ApiException && e.outcomeUnknown;
         if (mounted) setState(() => error = e);
       },
     );
-    if (mounted && c.valid && result != null) await _reload();
+    if (!mounted || !c.valid || result == null && !unknown) return;
+    setState(() {
+      draft = draft.follow(draft.settings, submitted: submitted);
+      loading = result != null;
+    });
+    if (result != null) {
+      _syncBusy();
+      try {
+        await c.refreshSettings();
+      } finally {
+        if (mounted) {
+          setState(() => loading = false);
+          _followSettings();
+        }
+      }
+    }
   }
 
   bool get _editable =>
@@ -722,13 +769,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     key: ValueKey('$field:${draft.settings.revision}:$value'),
     label: label,
     value: value,
-    choices: _choices(
-      options,
-      value,
-      allowDefault: allowDefault,
-      name: name,
-    ),
-    disabledChoices: disabledChoices,
+    choices: _choices(options, value, allowDefault: allowDefault, name: name),
+    disabledChoices: {
+      ...disabledChoices,
+      for (final option in options)
+        if (!option.available) option.id,
+    },
     riskyChoices: riskyChoices,
     onChanged: _editable && draft.writable(field)
         ? (value) => setState(() {
@@ -845,13 +891,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       return AppSheetPage(
         title: s.sessionSettings,
         actions: [
-          if (stale)
-            LiquidGlassAction(
-              id: 'settings-reload',
-              label: s.reloadDraft,
-              onPressed: loading || !c.valid ? null : _reload,
-            )
-          else if (draft.writable('restoreDefaults'))
+          if (draft.writable('restoreDefaults'))
             LiquidGlassAction(
               id: 'settings-restore',
               label: s.restoreDefaults,

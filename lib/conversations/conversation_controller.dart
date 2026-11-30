@@ -310,7 +310,10 @@ class ConversationController extends ChangeNotifier {
   int _nextDraftUploadId = 0;
   List<HistoryReference> references = [];
   List<ResolvedHistoryReference> resolvedReferences = [];
-  List<String> resourceIds = [];
+  List<_DraftResource> _draftResources = [];
+  List<String> get resourceIds => [
+    for (final resource in _draftResources) resource.id,
+  ];
   String streamText = '';
   String get visibleStreamText {
     if (live == null || live!.status == 'idle' || streamText.isEmpty) {
@@ -657,7 +660,7 @@ class ConversationController extends ChangeNotifier {
     attachments = [];
     references = [];
     resolvedReferences = [];
-    resourceIds = [];
+    _draftResources = [];
     pending = [];
     _reconciling = false;
     _uncertainSend = null;
@@ -1207,12 +1210,12 @@ class ConversationController extends ChangeNotifier {
   /// Codex and Claude Code sessions carry only the values in effect, without
   /// what may change (plan mode needs that), so they are read again too. Web
   /// does the same; streaming revisions never trigger a read.
-  void _calibrateSettings() {
+  void _calibrateSettings({bool forForm = false}) {
     final value = live;
-    if (!loadHistory ||
+    if ((!loadHistory && !forForm) ||
         value == null ||
         value.status != 'idle' ||
-        _carriesOwnSettings(value) ||
+        (!forForm && _carriesOwnSettings(value)) ||
         settings?.revision == value.revision ||
         _settingsCalibration == value.revision ||
         capabilities?.features.containsKey('settings') != true) {
@@ -1221,6 +1224,10 @@ class ConversationController extends ChangeNotifier {
     _settingsCalibration = value.revision;
     unawaited(refreshSettings());
   }
+
+  /// The form also needs the writable fields and choices that a live summary
+  /// may omit even when it identifies this session.
+  void calibrateSettingsForForm() => _calibrateSettings(forForm: true);
 
   /// Whether [value] carries this conversation's settings in full, as a
   /// settings read does.
@@ -1248,17 +1255,15 @@ class ConversationController extends ChangeNotifier {
         session.id,
         agent: session.agent,
       );
-      // The settings sheet opens with this read and refreshes behind it.
-      if (_current(epoch) && value.sessionId == session.id) {
-        host.rememberSessionSettings(value);
-      }
       if (_current(epoch) &&
           request == _settingsEpoch &&
           value.sessionId == session.id &&
           live?.revision == revision) {
-        final projected = _projectSettings(value);
-        if (projected == null) return;
-        settings = projected;
+        if (_projectSettings(value) == null) return;
+        // The form needs the host's writable fields and full options, while
+        // the composer reads only its validated projection.
+        settings = value;
+        host.rememberSessionSettings(value);
         _changed();
       }
     } catch (e) {
@@ -1466,7 +1471,10 @@ class ConversationController extends ChangeNotifier {
       );
     }
     if (references.any((value) => sameJson(value.json, reference.json))) return;
-    final next = [...references, reference],
+    // The picker can pass the same reference again after it was removed.
+    // Give each selection its own identity for late receipt cleanup.
+    final selection = HistoryReference.fromJson(reference.json);
+    final next = [...references, selection],
         epoch = _loadEpoch,
         request = ++_referenceEpoch;
     final input = text ?? _draftText;
@@ -1481,8 +1489,15 @@ class ConversationController extends ChangeNotifier {
           controlOutcome: 'not-dispatched',
         );
       }
-      references = next;
-      resolvedReferences = result;
+      // A receipt can settle while resolution is in flight. Keep the new
+      // selection without restoring any submitted references it removed.
+      final retained = [...references, selection];
+      references = retained;
+      resolvedReferences = [
+        for (final (index, value) in next.indexed)
+          if (retained.any((reference) => identical(reference, value)))
+            result[index],
+      ];
     } finally {
       if (!_disposed && identical(_referenceFlight, flight)) {
         resolvingReferences = false;
@@ -1538,7 +1553,7 @@ class ConversationController extends ChangeNotifier {
       text,
       [...attachments],
       [...references],
-      [...resourceIds],
+      [..._draftResources],
       viaRelay: viaRelay,
     );
     final turnId = live?.turnId, revision = live?.revision;
@@ -1714,6 +1729,15 @@ class ConversationController extends ChangeNotifier {
 
   void _acknowledge(_SubmittedDraft draft) {
     if (!valid) return;
+    // A new selection can have the same wire value as a submitted item.
+    final sameDraft =
+        _draftText == draft.text &&
+        listEquals(
+          draft.attachments.map((item) => item.id).toList(),
+          attachments.map((item) => item.id).toList(),
+        ) &&
+        listEquals(draft.references, references) &&
+        listEquals(draft.resourceSelections, _draftResources);
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     attachments = attachments
         .where((value) => !draft.attachments.any((sent) => sent.id == value.id))
@@ -1727,7 +1751,7 @@ class ConversationController extends ChangeNotifier {
     references = references
         .where(
           (value) =>
-              !draft.references.any((sent) => sameJson(sent.json, value.json)),
+              !draft.references.any((sent) => identical(sent, value)),
         )
         .toList();
     resolvedReferences = resolvedReferences
@@ -1736,11 +1760,13 @@ class ConversationController extends ChangeNotifier {
               references.any((ref) => sameJson(ref.json, value.reference.json)),
         )
         .toList();
-    resourceIds = resourceIds
-        .where((value) => !draft.resources.contains(value))
+    _draftResources = _draftResources
+        .where((resource) => !draft.resourceSelections.contains(resource))
         .toList();
-    acknowledgedDraft = draft.text;
-    if (_draftText == draft.text) _draftText = '';
+    acknowledgedDraft = sameDraft || _draftText != draft.text
+        ? draft.text
+        : null;
+    if (sameDraft) _draftText = '';
     draftAcknowledgement++;
     _uncertainSend = null;
     _lastNotDispatchedOperation = null;
@@ -2220,9 +2246,9 @@ class ConversationController extends ChangeNotifier {
 
   void toggleResource(String id) {
     if (!canControl || capabilities?.allows('resources') != true) return;
-    resourceIds = resourceIds.contains(id)
-        ? resourceIds.where((value) => value != id).toList()
-        : [...resourceIds, id];
+    _draftResources = _draftResources.any((resource) => resource.id == id)
+        ? _draftResources.where((resource) => resource.id != id).toList()
+        : [..._draftResources, _DraftResource(id)];
     _changed();
   }
 
@@ -2518,19 +2544,28 @@ class ConversationController extends ChangeNotifier {
   }
 }
 
+class _DraftResource {
+  _DraftResource(this.id);
+
+  final String id;
+}
+
 class _SubmittedDraft {
   _SubmittedDraft(
     this.operation,
     this.text,
     this.attachments,
     this.references,
-    this.resources, {
+    this.resourceSelections, {
     required this.viaRelay,
   });
   final String operation, text;
   final List<UploadedAttachment> attachments;
   final List<HistoryReference> references;
-  final List<String> resources;
+  final List<_DraftResource> resourceSelections;
+  List<String> get resources => [
+    for (final resource in resourceSelections) resource.id,
+  ];
   final bool viaRelay;
   String? requestId;
 }

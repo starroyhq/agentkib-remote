@@ -113,6 +113,8 @@ void main() {
     LiveState? live,
     SessionCapabilities? capabilities,
     bool settle = true,
+    Duration frameDelay = const Duration(milliseconds: 200),
+    String agent = 'codex',
   }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -186,7 +188,7 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: ConversationScreen(session: testSession()),
+          home: ConversationScreen(session: testSession(agent: agent)),
         ),
       ),
     );
@@ -196,13 +198,141 @@ void main() {
       await tester.pumpAndSettle();
     } else {
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(frameDelay);
       client.ready();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(frameDelay);
     }
     return client;
   }
+
+  for (final (phase, title) in [
+    ('reconciling', '核对中'),
+    ('unconfirmed', '结果未确认'),
+  ]) {
+    testWidgets('host phase $phase is shown after 300 ms on cold open', (
+      tester,
+    ) async {
+      final live = idleLive().merge({
+        'executionMode': 'claude-managed',
+        'reconciliation': {'phase': phase},
+      });
+      final client = await openConversation(
+        tester,
+        live: live,
+        agent: 'claude-code',
+        settle: false,
+        frameDelay: Duration.zero,
+      );
+      final slot = find.byKey(const ValueKey('conversation-verify'));
+      final composer = find.byKey(const ValueKey('conversation-composer-body'));
+      final composeY = tester.getTopLeft(composer).dy;
+      await tester.pump(const Duration(milliseconds: 299));
+      expect(slot, findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(
+        find.descendant(of: slot, matching: find.text(title)),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('outcome-slot-spinner')),
+        phase == 'reconciling' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.descendant(of: slot, matching: find.byType(InkWell)),
+        findsNothing,
+      );
+      expect(tester.getTopLeft(composer).dy, closeTo(composeY, 0.5));
+
+      await tester.enterText(find.byType(TextField), 'Independent message');
+      await tester.pump();
+      expect(
+        tester
+            .widget<ComposerCircleButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(client.receiptChecks, 0);
+
+      final next = phase == 'reconciling'
+          ? ('unconfirmed', '结果未确认')
+          : ('reconciling', '核对中');
+      client.state = live.merge({
+        'revision': 2,
+        'reconciliation': {'phase': next.$1},
+      });
+      client.ready();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.descendant(of: slot, matching: find.text(next.$2)),
+        findsOneWidget,
+      );
+
+      // The explicit clear wins even while a legacy hint is still present.
+      client.state = live.merge({
+        'revision': 3,
+        'reason': 'control-outcome-unconfirmed',
+        'reconciliation': null,
+      });
+      client.ready();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(slot, findsNothing);
+      expect(find.text('结果未确认'), findsNothing);
+      expect(find.text('核对中'), findsNothing);
+    });
+  }
+
+  testWidgets('host phase absent preserves legacy outcome status', (
+    tester,
+  ) async {
+    await openConversation(
+      tester,
+      live: idleLive().merge({
+        'executionMode': 'claude-managed',
+        'reason': 'control-outcome-unconfirmed',
+      }),
+      agent: 'claude-code',
+    );
+    expect(find.text('结果未确认'), findsOneWidget);
+  });
+
+  testWidgets('host phase yields to retry for the current unsent draft', (
+    tester,
+  ) async {
+    final client = await openConversation(
+      tester,
+      live: idleLive().merge({
+        'executionMode': 'claude-managed',
+        'reconciliation': {'phase': 'unconfirmed'},
+      }),
+      agent: 'claude-code',
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    final slot = find.byKey(const ValueKey('conversation-verify'));
+    expect(
+      find.descendant(of: slot, matching: find.text('结果未确认')),
+      findsOneWidget,
+    );
+    client.onSend = () async {
+      throw const ApiException('busy', controlOutcome: 'not-dispatched');
+    };
+    await tester.enterText(find.byType(TextField), 'Current draft');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(slot, findsNothing);
+    expect(find.text('未发送'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('conversation-not-dispatched-retry')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets(
     'running send keeps composer anchored with zero VerifyCard or Slot B',
