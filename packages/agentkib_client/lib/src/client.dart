@@ -37,6 +37,14 @@ final _deviceCapabilities =
     AgentKibRemoteContract.remoteCapabilities['device'] as Map<String, String>;
 const _outcomes = AgentKibRemoteContract.remoteControlOutcomes;
 const _protocolVersion = AgentKibRemoteContract.conversationProtocolVersion;
+final _accessRuntimeStarting =
+    jsonObject(
+          jsonObject(
+            AgentKibRemoteContract
+                .remoteErrorContract['runtimeUnavailable']!['http'],
+          )['overrides'],
+        )['accessRuntimeStarting']
+        as int;
 
 class CancellationToken {
   final Completer<void> _cancelled = Completer<void>();
@@ -1262,22 +1270,48 @@ class AgentKibClient {
   Future<({Access access, http.StreamedResponse response})> _readAccessProbe(
     http.Client probe, {
     bool rateDiagnostics = false,
+    bool Function()? startupCurrent,
   }) async {
-    _reserveProbeStart();
     final abort = CancellationToken();
-    try {
-      final uri = connection.endpoint(
-        _routes['access']!,
-        rateDiagnostics ? const {'rateDiagnostics': '1'} : _accessQuery,
-      );
-      final request =
-          http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
-            ..followRedirects = false
-            ..headers.addAll(_headers(uri));
-      return await (() async {
+    final uri = connection.endpoint(
+      _routes['access']!,
+      rateDiagnostics ? const {'rateDiagnostics': '1'} : _accessQuery,
+    );
+
+    Future<http.StreamedResponse> readProbe() async {
+      for (var retries = 0; ; retries++) {
+        _reserveProbeStart();
+        final request =
+            http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
+              ..followRedirects = false
+              ..headers.addAll(_headers(uri));
         final response = await (rateDiagnostics && probe is RoutedHostHttpClient
             ? probe.send(request, reportFailure: false)
             : probe.send(request));
+        final delay =
+            response.statusCode == _accessRuntimeStarting &&
+                startupCurrent?.call() == true
+            ? _startupAccessRetryDelay(retries, response.headers['retry-after'])
+            : null;
+        if (delay == null) return response;
+        if (await _refusalCode(response, timeout: directProbeTimeout) !=
+                _errors['runtimeUnavailable'] ||
+            startupCurrent?.call() != true) {
+          throw ApiException(
+            'direct_probe_failed',
+            statusCode: response.statusCode,
+          );
+        }
+        await _sleep(delay, [abort.whenCancelled, _closedToken.whenCancelled]);
+        if (abort.isCancelled || startupCurrent?.call() != true) {
+          throw const ApiException('stale_response');
+        }
+      }
+    }
+
+    try {
+      return await (() async {
+        final response = await readProbe();
         if (response.statusCode != 200) {
           if (response.statusCode == 429) {
             _noteHostBackoff(
@@ -1350,6 +1384,7 @@ class AgentKibClient {
   Future<Access> _connectWithSavedDirectHint(DirectConnectionHint hint) {
     final result = Completer<Access>();
     final generation = _identityGeneration, epoch = _routeEpoch;
+    final startupRetry = _access?.approved != true;
     var pending = 2;
     Object? failure;
     void failed(Object error) {
@@ -1383,7 +1418,12 @@ class AgentKibClient {
           try {
             probe = _directFactory!(candidate, false);
             _probes.add(probe);
-            final received = await _readAccessProbe(probe);
+            final received = await _readAccessProbe(
+              probe,
+              startupCurrent: startupRetry
+                  ? () => current() && !selected && _access?.approved != true
+                  : null,
+            );
             final next = received.access;
             if (!current() || selected) break;
             if (!{
@@ -1470,14 +1510,14 @@ class AgentKibClient {
   Future<Access> access() {
     _ensureOpen();
     if (_accessFlight != null) return _accessFlight!;
-    final operation = _readAccess();
+    final operation = _readAccess(startupRetry: _access?.approved != true);
     _accessFlight = operation;
     return operation.whenComplete(() {
       if (identical(_accessFlight, operation)) _accessFlight = null;
     });
   }
 
-  Future<Access> _readAccess() async {
+  Future<Access> _readAccess({bool startupRetry = false}) async {
     if (connection.isLan && _info == null) await info();
     final generation = _identityGeneration;
     final read = ++_accessReads;
@@ -1485,6 +1525,7 @@ class AgentKibClient {
       _routes['access']!,
       query: _accessQuery,
       accessRead: read,
+      startupAccessRetry: startupRetry,
     );
     if (generation != _identityGeneration || read != _accessReads) {
       throw const ApiException('stale_response');
@@ -1996,6 +2037,7 @@ class AgentKibClient {
     bool mutation = true,
     CancellationToken? cancellation,
     int? accessRead,
+    bool startupAccessRetry = false,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
   }) async {
@@ -2006,6 +2048,7 @@ class AgentKibClient {
       mutation: mutation,
       cancellation: cancellation,
       accessRead: accessRead,
+      startupAccessRetry: startupAccessRetry,
       checkHttpSend: checkHttpSend,
       checkPushApproval: checkPushApproval,
     );
@@ -2019,6 +2062,7 @@ class AgentKibClient {
     bool mutation = true,
     CancellationToken? cancellation,
     int? accessRead,
+    bool startupAccessRetry = false,
     int responseLimit = _defaultResponseLimit,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
@@ -2057,6 +2101,7 @@ class AgentKibClient {
                 ..followRedirects = false
                 ..headers.addAll(_headers(uri, body: body != null));
           if (body != null) request.body = jsonEncode(body);
+          String? retryAfter;
           try {
             checkHttpSend?.call();
             _checkHostBackoff(writes: writes);
@@ -2064,6 +2109,10 @@ class AgentKibClient {
             final response = await _http.send(request);
             if (response.statusCode >= 100 && response.statusCode <= 599) {
               httpStatus = response.statusCode;
+            }
+            if (startupAccessRetry &&
+                response.statusCode == _accessRuntimeStarting) {
+              retryAfter = response.headers['retry-after'];
             }
             final value = await _decode(
               response,
@@ -2089,6 +2138,41 @@ class AgentKibClient {
             }
             return value;
           } on ApiException catch (error) {
+            if (_closed ||
+                !_foreground ||
+                abort.isCancelled ||
+                cancellation?.isCancelled == true ||
+                generation != _identityGeneration ||
+                (accessRead != null && accessRead != _accessReads)) {
+              rethrow;
+            }
+            // A listening host can still be establishing its runtime. Only
+            // this access read may retry that response, inside its deadline.
+            if (startupAccessRetry &&
+                accessRead != null &&
+                _access?.approved != true &&
+                body == null &&
+                error.statusCode == _accessRuntimeStarting &&
+                error.code == _errors['runtimeUnavailable']) {
+              final delay = _startupAccessRetryDelay(retries, retryAfter);
+              if (delay == null) rethrow;
+              await _sleep(delay, [
+                abort.whenCancelled,
+                _closedToken.whenCancelled,
+                if (cancellation != null) cancellation.whenCancelled,
+              ]);
+              if (_closed) throw const ApiException('client_closed');
+              if (generation != _identityGeneration ||
+                  accessRead != _accessReads) {
+                throw const ApiException('stale_response');
+              }
+              if (!_foreground ||
+                  abort.isCancelled ||
+                  cancellation?.isCancelled == true) {
+                rethrow;
+              }
+              continue;
+            }
             // A verified handover fences the old GET response, but its caller
             // still needs fresh data (including the initial catalog). Retry
             // only this route race, within the original deadline and identity;
@@ -2097,13 +2181,7 @@ class AgentKibClient {
                 body != null ||
                 retries >= 2 ||
                 routeEpoch == _routeEpoch ||
-                generation != _identityGeneration ||
-                (accessRead != null && accessRead != _accessReads) ||
-                _closed ||
-                !_foreground ||
-                _access?.approved != true ||
-                abort.isCancelled ||
-                cancellation?.isCancelled == true) {
+                _access?.approved != true) {
               rethrow;
             }
           }
@@ -4719,6 +4797,17 @@ class AgentKibClient {
     final doubled = streamLimitDelay * (1 << min(refusals - 1, 20));
     final base = doubled > streamLimitMaxDelay ? streamLimitMaxDelay : doubled;
     return base + base * (_random() / 4);
+  }
+
+  Duration? _startupAccessRetryDelay(int retries, String? retryAfter) {
+    if (retries >= 2) return null;
+    final fallback = Duration(milliseconds: 250 * (1 << retries));
+    final requested = _retryAfter(retryAfter);
+    // A longer server delay cannot fit the short startup retry budget.
+    if (requested != null && requested > const Duration(seconds: 2)) {
+      return null;
+    }
+    return requested != null && requested > fallback ? requested : fallback;
   }
 
   /// Retry-After 可以是秒数，也可以是 HTTP 日期；无法解析时按没有处理。
