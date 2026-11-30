@@ -633,8 +633,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           ),
           if (!mayResume)
             SettingsRow(
-              label: s.projectAgentStallMinutes,
-              value: '${lead.scope.stallMinutes ?? _Form.defaultStallMinutes}',
+              label: s.projectAgentStall,
+              value: s.durationMinutesShort(
+                lead.scope.stallMinutes ?? _Form.defaultStallMinutes,
+              ),
               chevron: false,
             ),
         ],

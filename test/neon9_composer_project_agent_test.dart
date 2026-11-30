@@ -301,12 +301,83 @@ void main() {
     // P0-4 edit form has stallMinutes stepper and omits deprecated fields
     await tester.tap(find.byKey(const ValueKey('project-agent-edit')));
     await tester.pumpAndSettle();
-    expect(find.text('模型静默阈值（分钟）'), findsOneWidget);
+    expect(find.text('无响应时长（分钟）'), findsOneWidget);
     expect(find.text('15'), findsOneWidget);
     expect(find.text('Worker 数量上限'), findsNothing);
     expect(find.text('Worker 可以使用的工作区'), findsNothing);
     expect(find.text('允许 Worker 使用 Codex 自动审核'), findsNothing);
     expect(find.byType(AppGroup), findsNWidgets(2));
+  });
+
+  testWidgets('a Project Agent this phone cannot edit shows its inactivity limit as a plain value', (
+    tester,
+  ) async {
+    final host = _MockHost();
+    final client = _MockClient();
+    final controller = _MockController();
+    when(() => host.access).thenAnswer(
+      (_) => Access.fromJson({
+        'status': 'approved',
+        'device': {
+          'id': 'phone',
+          'name': 'Phone',
+          'accessMode': 'full',
+          'send': true,
+          'approve': false,
+          'manage': true,
+          'advancedControl': true,
+        },
+      }),
+    );
+    when(() => host.catalog).thenReturn(
+      ConversationCatalog.fromJson({'sessions': <Object?>[], 'workspaces': <Object?>[]}),
+    );
+    when(() => client.connection).thenReturn(
+      HostConnection.https(Uri.parse('https://synthetic.example.test')),
+    );
+    when(() => controller.host).thenReturn(host);
+    when(() => controller.client).thenReturn(client);
+    when(() => controller.session).thenReturn(testSession(agent: 'claude-code'));
+    when(() => client.projectAgent('session-test')).thenAnswer(
+      (_) async => ProjectAgentStatus.fromJson({
+        'capable': true,
+        'lead': {
+          'sessionId': 'session-test',
+          'paused': true,
+          'reason': 'usage-limit',
+          'pendingReports': 0,
+          'scope': {
+            'maxAutoTurns': 20,
+            'stallMinutes': 15,
+            'approvals': ['file-change'],
+            'answers': true,
+          },
+          'workers': <Object?>[],
+        },
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildAppTheme(Brightness.light),
+        home: ProjectAgentScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final row = tester.widget<SettingsRow>(
+      find.ancestor(
+        of: find.text('无响应时长'),
+        matching: find.byType(SettingsRow),
+      ),
+    );
+    expect(row.value, '15 分钟');
+    expect(row.onTap, isNull);
+    expect(row.chevron, isFalse);
+    expect(find.textContaining('模型静默'), findsNothing);
   });
 
   testWidgets('P1-9 conversation menu checks projectAgent.lead capability independently from orchestration.role', (

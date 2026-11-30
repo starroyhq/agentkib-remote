@@ -414,6 +414,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         live == null || live.status == 'idle'
             ? null
             : (StatusTone.running, s.running, null, null, null),
+      // AgentKib does not control this agent: the conversation is only read.
+      ComposerAvailability.unavailable
+          when !AgentKibClient.controlledAgents.contains(
+            controller.session.agent,
+          ) =>
+        (StatusTone.neutral, s.statusSlotViewOnly, null, false, null),
       // The host reports why this session cannot receive messages.
       _ when hostReason != null => (
         StatusTone.neutral,

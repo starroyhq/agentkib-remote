@@ -289,6 +289,14 @@ class _QuestionCardState extends State<QuestionCard> {
         _viewable &&
         activeQuestion != null &&
         displayState != RequestCardState.checking;
+    // Paging a card that cannot be answered only reads it: the buttons stay
+    // usable but carry no weight, so they do not look like a submission.
+    final pageStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 38),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      foregroundColor: _interactive ? null : colors.textSecondary,
+      side: _interactive ? null : BorderSide.none,
+    );
     return Card(
       shape: widget.terminalOwned
           ? RoundedRectangleBorder(
@@ -485,10 +493,7 @@ class _QuestionCardState extends State<QuestionCard> {
                     OutlinedButton(
                       key: const ValueKey('question-prev-page'),
                       onPressed: () => setState(() => _pageIndex = page - 1),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
+                      style: pageStyle,
                       child: Text(s.questionPrev),
                     ),
                     const SizedBox(width: 8),
@@ -499,10 +504,7 @@ class _QuestionCardState extends State<QuestionCard> {
                       onPressed: activeNoteTooLong
                           ? null
                           : () => setState(() => _pageIndex = page + 1),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
+                      style: pageStyle,
                       child: Text(s.questionNext),
                     )
                   else
