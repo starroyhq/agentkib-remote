@@ -100,6 +100,13 @@ class _SafetyClient extends FakeHostClient {
   }
 
   @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String attachmentId, {
+    String? version,
+  }) async {}
+
+  @override
   Future<ControlResult> managedAction(
     String operation, {
     String agent = 'codex',
@@ -222,10 +229,24 @@ void main() {
         expect(controller.reconciling, isTrue);
         expect(controller.acting, isFalse);
         expect(client.attachmentReads, 1);
+        expect(controller.hasPendingAttachmentValidation, isTrue);
+        expect(controller.canSubmitDraft('send'), isFalse);
+        await expectLater(
+          controller.send(controller.draftText),
+          throwsA(
+            isA<ApiException>().having(
+              (e) => e.controlOutcome,
+              'controlOutcome',
+              'not-dispatched',
+            ),
+          ),
+        );
+        expect(client.sends, 1);
         checked.complete([_attachment('ref-1', version: 'v2')]);
         await flight;
         await _settle();
         expect(controller.reconciling, isFalse);
+        expect(controller.hasPendingAttachmentValidation, isFalse);
         expect(controller.invalidAttachmentIds, {'ref-1'});
         expect(controller.canSubmitDraft('send'), isFalse);
         expect(
@@ -241,6 +262,42 @@ void main() {
       },
     );
   }
+
+  test(
+    'pending attachment validation blocks only drafts using those attachments while allowing an independent plain-text draft',
+    () async {
+      await unknownDraft();
+      resolvedReceipt();
+      final checked = Completer<List<UploadedAttachment>>();
+      client.onAttachments = () => checked.future;
+      final flight = controller.reconcile();
+      await _settle();
+
+      // Draft still referencing ref-1 cannot submit while revalidation is in flight.
+      expect(controller.hasUncertainSend, isFalse);
+      expect(controller.reconciling, isTrue);
+      expect(controller.hasPendingAttachmentValidation, isTrue);
+      expect(controller.canSubmitDraft('send'), isFalse);
+
+      // Removing the pending-revalidation attachment unlocks an independent plain-text draft immediately.
+      await controller.removeAttachment(_attachment('ref-1'));
+      controller.updateDraft('Independent plain-text draft');
+      expect(controller.hasPendingAttachmentValidation, isFalse);
+      expect(controller.canSubmitDraft('send'), isTrue);
+
+      client.onSend = null;
+      final result = await controller.send('Independent plain-text draft');
+      expect(result.accepted, isTrue);
+      expect(client.sends, 2);
+
+      // Completing the earlier attachment read does not taint the cleared draft.
+      checked.complete([]);
+      await flight;
+      await _settle();
+      expect(controller.invalidAttachmentIds, isEmpty);
+      expect(controller.hasPendingAttachmentValidation, isFalse);
+    },
+  );
 
   test(
     'attachment validation failure stays closed until a valid reread',

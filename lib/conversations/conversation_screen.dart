@@ -2273,22 +2273,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final checkingQuestion = questions
         .where(controller.questionChecking)
         .firstOrNull;
-    if (verifying && checkingApproval == null && checkingQuestion == null) {
-      if (controller.reconciling) {
-        return OutcomeStatusSlot(
-          key: const ValueKey('conversation-verify'),
-          tone: OutcomeStatusTone.blue,
-          busy: true,
-          title: s.statusChecking,
-        );
-      }
-      return OutcomeStatusSlot(
-        key: const ValueKey('conversation-verify'),
-        tone: OutcomeStatusTone.amber,
-        title: s.reasonControlOutcomeUnconfirmed,
-      );
-    }
-    if (!verifying && controller.lastSendNotDispatched && !hasActiveRequests) {
+    if (controller.lastSendNotDispatched &&
+        !controller.hasUncertainSend &&
+        !hasActiveRequests) {
       final alternatives = [
         for (final op in ['steer', 'queue-add'])
           if (controller.capabilities?.features.containsKey(op) == true) op,
@@ -2317,6 +2304,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 : null,
           ),
         ],
+      );
+    }
+    if (verifying && checkingApproval == null && checkingQuestion == null) {
+      if (controller.reconciling) {
+        return OutcomeStatusSlot(
+          key: const ValueKey('conversation-verify'),
+          tone: OutcomeStatusTone.blue,
+          busy: true,
+          title: s.statusChecking,
+        );
+      }
+      return OutcomeStatusSlot(
+        key: const ValueKey('conversation-verify'),
+        tone: OutcomeStatusTone.amber,
+        title: s.reasonControlOutcomeUnconfirmed,
       );
     }
     return null;

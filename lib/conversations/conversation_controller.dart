@@ -271,6 +271,10 @@ class ConversationController extends ChangeNotifier {
 
   final readingPosition = ConversationReadingPosition();
   final invalidAttachmentIds = <String>{};
+  final _pendingAttachmentValidationIds = <String>{};
+  bool get hasPendingAttachmentValidation => attachments.any(
+    (item) => _pendingAttachmentValidationIds.contains(item.id),
+  );
   bool _initialized = false;
   bool _controlsInitialized = false;
   int _liveDelivery = 0;
@@ -282,14 +286,21 @@ class ConversationController extends ChangeNotifier {
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
   final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
-  ({(String, Object, String) key, String id, bool unconfirmed})?
-  _interactionReceipt;
-  bool get hasUncertainInteraction => _interactionReceipt != null;
-  String? get interactionReceiptId => _interactionReceipt?.id;
-  bool get interactionReceiptVisible =>
-      _interactionReceipt != null &&
-      ((live?.approvals.any(approvalChecking) ?? false) ||
-          (live?.questions.any(questionChecking) ?? false));
+  final _interactionReceipts =
+      <(String, Object, String), ({String id, bool unconfirmed})>{};
+  bool get hasUncertainInteraction => _interactionReceipts.isNotEmpty;
+  String? get interactionReceiptId => _interactionReceipts.values.lastOrNull?.id;
+  Set<String> get visibleInteractionReceiptIds => {
+    for (final approval in live?.approvals ?? const <Approval>[])
+      if (_interactionReceipts[('approve', approval.requestId, approval.turnId)]
+          case final receipt?)
+        receipt.id,
+    for (final question in live?.questions ?? const <UserQuestionRequest>[])
+      if (_interactionReceipts[('answer', question.requestId, question.turnId)]
+          case final receipt?)
+        receipt.id,
+  };
+  bool get interactionReceiptVisible => visibleInteractionReceiptIds.isNotEmpty;
 
   List<UploadedAttachment> attachments = [];
   List<DraftAttachmentUpload> draftUploads = [];
@@ -434,6 +445,7 @@ class ConversationController extends ChangeNotifier {
         !attachments.every((item) => _acceptsAttachment(item.mime))) {
       return false;
     }
+    if (hasPendingAttachmentValidation) return false;
     if (operation == 'send') return canSend;
     if (!{'steer', 'queue-add'}.contains(operation) ||
         !canControl ||
@@ -640,6 +652,7 @@ class ConversationController extends ChangeNotifier {
     capabilities = null;
     settings = null;
     invalidAttachmentIds.clear();
+    _pendingAttachmentValidationIds.clear();
     readingPosition.reset();
     attachments = [];
     references = [];
@@ -648,8 +661,9 @@ class ConversationController extends ChangeNotifier {
     pending = [];
     _reconciling = false;
     _uncertainSend = null;
+    _priorUncertainSends.clear();
     _lastNotDispatchedOperation = null;
-    _interactionReceipt = null;
+    _interactionReceipts.clear();
     _draftText = '';
     acknowledgedDraft = null;
     streamText = '';
@@ -683,6 +697,7 @@ class ConversationController extends ChangeNotifier {
       attachmentImagePreviews.clear();
       attachmentContentPreviews.clear();
       invalidAttachmentIds.clear();
+      _pendingAttachmentValidationIds.clear();
     }
     if (valid && _resumeRequested && recovered && host.isForeground) {
       if (_resumeFlight != null) {
@@ -1556,6 +1571,11 @@ class ConversationController extends ChangeNotifier {
                       capabilities?.allows(operation) != true) ||
             draft.attachments.isNotEmpty &&
                 (host.access?.device?.attachments != true ||
+                    draft.attachments.any(
+                      (item) =>
+                          invalidAttachmentIds.contains(item.id) ||
+                          _pendingAttachmentValidationIds.contains(item.id),
+                    ) ||
                     !draft.attachments.every(
                       (item) => _acceptsAttachment(item.mime),
                     )) ||
@@ -1741,16 +1761,32 @@ class ConversationController extends ChangeNotifier {
           receipt.requestId == requestId) {
         if (receipt.isLegacyPrepared) {
           _uncertainSend = null;
+          if (attachments.isNotEmpty) {
+            _pendingAttachmentValidationIds.addAll(
+              attachments.map((item) => item.id),
+            );
+          }
           _changed();
         } else if (receipt.json['recovery'] == null &&
             receipt.sessionId == session.id &&
             receipt.operation == draft.operation) {
           if (receipt.status == 'accepted') {
             _acknowledge(draft);
+            if (attachments.isNotEmpty) {
+              _pendingAttachmentValidationIds.addAll(
+                attachments.map((item) => item.id),
+              );
+              _changed();
+            }
           } else if (receipt.status == 'not-dispatched') {
             _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
             _uncertainSend = null;
             _lastNotDispatchedOperation = draft.operation;
+            if (attachments.isNotEmpty) {
+              _pendingAttachmentValidationIds.addAll(
+                attachments.map((item) => item.id),
+              );
+            }
             _changed();
           }
         }
@@ -1939,21 +1975,47 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  bool _hasUnownedPendingDraft() {
+    final knownIds = <String>{
+      for (final prior in _priorUncertainSends) ?prior.requestId,
+      for (final receipt in _interactionReceipts.values) receipt.id,
+    };
+    return pending.any(
+      (item) =>
+          const {'send', 'steer', 'queue-add'}.contains(item.kind) &&
+          !knownIds.contains(item.requestId),
+    );
+  }
+
   Future<void> _revalidateAttachments(int epoch) async {
     if (!_current(epoch) ||
         attachments.isEmpty ||
         hasUncertainSend ||
-        pending.isNotEmpty) {
+        _hasUnownedPendingDraft()) {
       return;
     }
+    final ownedByPrior = <String>{
+      for (final prior in _priorUncertainSends)
+        ...prior.attachments.map((item) => item.id),
+    };
     // An unresolved submission owns its attachment snapshot. Validate only
     // after its receipt is known, before loading/acting releases the send gate.
-    final checking = [...attachments];
+    final checking = attachments
+        .where((item) => !ownedByPrior.contains(item.id))
+        .toList();
+    if (checking.isEmpty) return;
+    final checkedIds = checking.map((item) => item.id).toSet();
+    if (checkedIds.any((id) => !_pendingAttachmentValidationIds.contains(id))) {
+      _pendingAttachmentValidationIds.addAll(checkedIds);
+      _changed();
+    }
     try {
       final available = await client.attachments(session.id);
       if (!_current(epoch)) return;
       final currentIds = attachments.map((item) => item.id).toSet();
-      final checkedIds = checking.map((item) => item.id).toSet();
+      _pendingAttachmentValidationIds.removeWhere(
+        (id) => !currentIds.contains(id) || checkedIds.contains(id),
+      );
       invalidAttachmentIds.removeWhere(
         (id) => !currentIds.contains(id) || checkedIds.contains(id),
       );
@@ -1969,8 +2031,13 @@ class ConversationController extends ChangeNotifier {
           invalidAttachmentIds.add(item.id);
         }
       }
+      _changed();
     } catch (e) {
       if (!_current(epoch)) return;
+      final currentIds = attachments.map((item) => item.id).toSet();
+      _pendingAttachmentValidationIds.removeWhere(
+        (id) => !currentIds.contains(id) || checkedIds.contains(id),
+      );
       invalidAttachmentIds.addAll(
         attachments
             .where(
@@ -1982,6 +2049,7 @@ class ConversationController extends ChangeNotifier {
             .map((item) => item.id),
       );
       error = e;
+      _changed();
     }
   }
 
@@ -2125,6 +2193,7 @@ class ConversationController extends ChangeNotifier {
     }
     if (valid) {
       invalidAttachmentIds.remove(value.id);
+      _pendingAttachmentValidationIds.remove(value.id);
       compressedAttachmentIds.remove(value.id);
       attachmentImagePaths.remove(value.id);
       attachmentImagePreviews.remove(value.id);
@@ -2196,18 +2265,24 @@ class ConversationController extends ChangeNotifier {
       _expiredInteractions[key] ==
       (live?.revision, live?.json['runtimeBootId']);
 
-  bool approvalChecking(Approval value) =>
-      _interactionReceipt?.key == ('approve', value.requestId, value.turnId);
-  bool questionChecking(UserQuestionRequest value) =>
-      _interactionReceipt?.key == ('answer', value.requestId, value.turnId);
-  bool approvalUnconfirmed(Approval value) =>
-      approvalChecking(value) &&
-      _interactionReceipt!.unconfirmed &&
-      !_reconciling;
-  bool questionUnconfirmed(UserQuestionRequest value) =>
-      questionChecking(value) &&
-      _interactionReceipt!.unconfirmed &&
-      !_reconciling;
+  bool approvalChecking(Approval value) => _interactionReceipts.containsKey((
+    'approve',
+    value.requestId,
+    value.turnId,
+  ));
+  bool questionChecking(UserQuestionRequest value) => _interactionReceipts
+      .containsKey(('answer', value.requestId, value.turnId));
+  bool approvalUnconfirmed(Approval value) {
+    final entry =
+        _interactionReceipts[('approve', value.requestId, value.turnId)];
+    return entry != null && entry.unconfirmed && !_reconciling;
+  }
+
+  bool questionUnconfirmed(UserQuestionRequest value) {
+    final entry =
+        _interactionReceipts[('answer', value.requestId, value.turnId)];
+    return entry != null && entry.unconfirmed && !_reconciling;
+  }
 
   bool approvalSupported(Approval value) => hasInteractionContract
       ? approvalInteraction(value) != null
@@ -2270,8 +2345,7 @@ class ConversationController extends ChangeNotifier {
       if (valid && error.code == 'interaction_expired') {
         _expiredInteractions[key] = binding;
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
-        _interactionReceipt = (
-          key: key,
+        _interactionReceipts[key] = (
           id: error.requestId!,
           unconfirmed: false,
         );
@@ -2287,57 +2361,60 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<void> _checkInteractionReceipt() async {
-    final checking = _interactionReceipt;
-    if (checking == null) return;
+    if (_interactionReceipts.isEmpty) return;
     final epoch = _loadEpoch;
-    void markUnconfirmed() {
-      if (_current(epoch) &&
-          _interactionReceipt == checking &&
-          !checking.unconfirmed) {
-        _interactionReceipt = (
-          key: checking.key,
-          id: checking.id,
-          unconfirmed: true,
-        );
+    Object? firstError;
+    for (final entry in _interactionReceipts.entries.toList()) {
+      if (!_current(epoch)) return;
+      final key = entry.key;
+      final checking = entry.value;
+      void markUnconfirmed() {
+        if (_current(epoch) &&
+            _interactionReceipts[key] == checking &&
+            !checking.unconfirmed) {
+          _interactionReceipts[key] = (id: checking.id, unconfirmed: true);
+          _changed();
+        }
+      }
+
+      final ControlReceipt receipt;
+      try {
+        receipt = await client.receipt(checking.id);
+      } catch (e) {
+        markUnconfirmed();
+        firstError ??= e;
+        continue;
+      }
+      if (!_current(epoch) || _interactionReceipts[key] != checking) {
+        continue;
+      }
+      if (!receipt.found || receipt.requestId != checking.id) {
+        markUnconfirmed();
+        continue;
+      }
+      if (receipt.isLegacyPrepared) {
+        _interactionReceipts.remove(key);
         _changed();
+        continue;
+      }
+      if (receipt.sessionId != session.id ||
+          receipt.operation != key.$1 ||
+          receipt.json['recovery'] != null) {
+        markUnconfirmed();
+        continue;
+      }
+      if (receipt.status == 'accepted') {
+        _finishedInteractions.add(key);
+        _interactionReceipts.remove(key);
+        _changed();
+      } else if (receipt.status == 'not-dispatched') {
+        _interactionReceipts.remove(key);
+        _changed();
+      } else {
+        markUnconfirmed();
       }
     }
-
-    final ControlReceipt receipt;
-    try {
-      receipt = await client.receipt(checking.id);
-    } catch (_) {
-      markUnconfirmed();
-      rethrow;
-    }
-    if (!_current(epoch) || _interactionReceipt != checking) {
-      return;
-    }
-    if (!receipt.found || receipt.requestId != checking.id) {
-      markUnconfirmed();
-      return;
-    }
-    if (receipt.isLegacyPrepared) {
-      _interactionReceipt = null;
-      _changed();
-      return;
-    }
-    if (receipt.sessionId != session.id ||
-        receipt.operation != checking.key.$1 ||
-        receipt.json['recovery'] != null) {
-      markUnconfirmed();
-      return;
-    }
-    if (receipt.status == 'accepted') {
-      _finishedInteractions.add(checking.key);
-      _interactionReceipt = null;
-      _changed();
-    } else if (receipt.status == 'not-dispatched') {
-      _interactionReceipt = null;
-      _changed();
-    } else {
-      markUnconfirmed();
-    }
+    if (firstError != null) throw firstError;
   }
 
   Future<ControlResult> approve(
