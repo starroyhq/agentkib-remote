@@ -365,7 +365,11 @@ ConversationState reduceSessionEvent(
         .toList();
     final staleCoverage =
         sameRuntime &&
-        hasOnlyForeignBlockSources(snapshotItems, state.provedBlockSourceScope);
+        hasOnlyForeignBlockSources(
+          snapshotItems,
+          state.provedBlockSourceScope,
+          snapshotSourceScope: payload['blockSourceScope'],
+        );
     final cacheEpoch = staleCoverage
         ? state.historyCacheEpoch
         : payload['historyCacheEpoch'] as String? ??

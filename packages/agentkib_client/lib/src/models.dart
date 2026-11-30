@@ -886,6 +886,9 @@ typedef ConversationBlockIdentity = ({
 
 final _conversationBlockToken = RegExp(r'^[A-Za-z0-9_-]{22}$');
 
+String? conversationBlockSourceScope(Object? value) =>
+    value is String && _conversationBlockToken.hasMatch(value) ? value : null;
+
 ConversationBlockIdentity? conversationBlockIdentity(Object? value) {
   if (value is! Map) return null;
   final scope = value['scope'];
@@ -1224,12 +1227,8 @@ class ConversationEventPage extends WireModel {
   ConversationEventPage.fromJson(super.value);
   List<ConversationItem> get events =>
       list('events', (v) => ConversationItem.fromJson(jsonObject(v)));
-  String? get blockSourceScope {
-    final scope = json['block_source_scope'];
-    return scope is String && _conversationBlockToken.hasMatch(scope)
-        ? scope
-        : null;
-  }
+  String? get blockSourceScope =>
+      conversationBlockSourceScope(json['block_source_scope']);
 
   String? get nextCursor => optionalString('next_cursor');
   List<String> get warnings => strings('warnings');

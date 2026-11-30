@@ -183,6 +183,7 @@ class NativeHistoryCoverage {
     this.removedItemIds = const {},
     this.removedEphemeralItemIds = const {},
     this.preserveOutsideCoverage = false,
+    this.blockSourceScope,
     Map<String, String>? authoritativeTurnScopes,
   }) : authoritativeTurnScopes =
            authoritativeTurnScopes ??
@@ -198,6 +199,7 @@ class NativeHistoryCoverage {
       removedItemIds,
       removedEphemeralItemIds;
   final bool preserveOutsideCoverage;
+  final String? blockSourceScope;
   final Map<String, String> authoritativeTurnScopes;
 }
 
@@ -260,7 +262,8 @@ List<ConversationItem> mergeNativeCoverage(
   final excluded = {
     for (final turn in coverage.authoritativeTurnIds)
       if ((blockSourceScope ?? provedHistoryScopes[turn]) == null ||
-          coverage.authoritativeTurnScopes[turn] ==
+          (coverage.blockSourceScope ??
+                  coverage.authoritativeTurnScopes[turn]) ==
               (blockSourceScope ?? provedHistoryScopes[turn]))
         turn,
     ...coverage.removedTurnIds,
@@ -499,6 +502,7 @@ class ConversationHistory {
             (value) => ConversationItem.fromJson(jsonObject(value)),
           ),
           _provedBlockSourceScope,
+          snapshotSourceScope: p['blockSourceScope'],
         )) {
       return reset;
     }
@@ -566,6 +570,9 @@ class ConversationHistory {
 
     _coverage = NativeHistoryCoverage(
       items: _sourceItems,
+      blockSourceScope: snapshot
+          ? conversationBlockSourceScope(p['blockSourceScope'])
+          : _coverage.blockSourceScope,
       authoritativeTurnIds: snapshot
           ? _ids(p['authoritativeTurnIds'])
           : _coverage.authoritativeTurnIds,
@@ -635,7 +642,11 @@ class ConversationHistory {
         _provedHistoryScopes = scopes;
         if (sourceChanged) {
           if (_provedBlockSourceScope != null ||
-              hasOnlyForeignBlockSources(_coverage.items, pageScope)) {
+              hasOnlyForeignBlockSources(
+                _coverage.items,
+                pageScope,
+                snapshotSourceScope: _coverage.blockSourceScope,
+              )) {
             _coverage = NativeHistoryCoverage(
               items: _sourceItems,
               preserveOutsideCoverage: _coverage.preserveOutsideCoverage,

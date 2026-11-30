@@ -61,9 +61,12 @@ bool isForeignConversationBlock(
 
 bool hasOnlyForeignBlockSources(
   Iterable<ConversationItem> rows,
-  String? sourceScope,
-) {
+  String? sourceScope, {
+  Object? snapshotSourceScope,
+}) {
   if (sourceScope == null) return false;
+  final declared = conversationBlockSourceScope(snapshotSourceScope);
+  if (declared != null) return declared != sourceScope;
   var foreign = false;
   for (final row in rows) {
     final scope = row.blockIdentity?.scope;

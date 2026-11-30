@@ -216,6 +216,63 @@ void main() {
     expect(history.nextCursor, 'current-cursor');
   });
 
+  test(
+    'empty coverage already delivered is retired by the first HTTP proof',
+    () {
+      const session = 'fixture-session';
+      const currentSource = 'aaaaaaaaaaaaaaaaaaaaaa';
+      const previousSource = 'bbbbbbbbbbbbbbbbbbbbbb';
+      final history = ConversationHistory();
+      var state = ConversationState(sessionId: session);
+      void snapshot(int seq, String source) {
+        final frame = envelope(
+          {
+            'type': 'snapshot',
+            'payload': {
+              'live': {'sessionId': session, 'status': 'running'},
+              'blockSourceScope': source,
+              'items': [],
+              'replaceItems': true,
+              'authoritativeTurnIds': ['reply-turn'],
+              if (source == previousSource) 'removedItemIds': ['reply'],
+            },
+          },
+          session,
+          seq,
+        );
+        state = reduceSessionEvent(state, SessionStreamEvent.fromJson(frame));
+        history.applyStream(
+          ConversationUpdate(
+            state: state,
+            event: HostEvent(type: 'session-event', data: frame),
+          ),
+        );
+      }
+
+      snapshot(0, previousSource);
+      final page = ConversationEventPage.fromJson({
+        'block_source_scope': currentSource,
+        'events': [
+          {
+            'id': 'reply',
+            'kind': 'agent-message',
+            'turn_id': 'reply-turn',
+            'content': 'New',
+          },
+        ],
+      });
+      expect(history.mergePage(page), isTrue);
+      state = state.rememberNativeBlocks(
+        page.events,
+        blockSourceScope: history.provedBlockSourceScope,
+      );
+      expect(history.items.single.content, 'New');
+
+      snapshot(1, currentSource);
+      expect(history.items, isEmpty);
+    },
+  );
+
   test('settled proofs survive eviction but are reset on a history change', () {
     const session = 'fixture-session';
     const identity = {
