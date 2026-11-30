@@ -186,14 +186,8 @@ final class DiagnosticBuildInfo {
        systemVersion = _numericVersion(systemVersion);
 
   factory DiagnosticBuildInfo.environment() => DiagnosticBuildInfo(
-    appVersion: const String.fromEnvironment(
-      'AGENTKIB_APP_VERSION',
-      defaultValue: '0.2.1',
-    ),
-    buildNumber: const String.fromEnvironment(
-      'AGENTKIB_BUILD_NUMBER',
-      defaultValue: '3',
-    ),
+    appVersion: const String.fromEnvironment('AGENTKIB_APP_VERSION'),
+    buildNumber: const String.fromEnvironment('AGENTKIB_BUILD_NUMBER'),
     appSha: const String.fromEnvironment('AGENTKIB_APP_SHA'),
     componentSha: const String.fromEnvironment('AGENTKIB_GLASS_SHA'),
     system: switch (defaultTargetPlatform) {

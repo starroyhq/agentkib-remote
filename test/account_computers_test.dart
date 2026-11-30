@@ -10,6 +10,7 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/computer_details_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/chrome.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -366,6 +367,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ComputerDetailsScreen), findsOneWidget);
     expect(find.text('Computer details'), findsOneWidget);
+    // The name heads the page once; the header does not repeat it.
+    expect(
+      find.descendant(
+        of: find.byType(AppPageHeader),
+        matching: find.textContaining('Studio'),
+      ),
+      findsNothing,
+    );
     expect(find.text('https://synthetic.example.test'), findsOneWidget);
     expect(find.text('Test phone'), findsOneWidget);
     final semantics = tester.ensureSemantics();

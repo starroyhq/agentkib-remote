@@ -153,7 +153,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       appBar: appNavigationBar(
         context,
         title: s.diagnostics,
-        subtitle: 'AgentKib ${build.appVersion}',
+        subtitle: build.appVersion == 'unknown'
+            ? 'AgentKib'
+            : 'AgentKib ${build.appVersion}',
       ),
       bottomNavigationBar: ListenableBuilder(
         listenable: log,
@@ -290,21 +292,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 children: [
                   SettingsRow(
                     label: s.appVersion,
-                    value: '${build.appVersion} (${build.buildNumber})',
+                    value: appVersionLabel(build, s),
                   ),
                   SettingsRow(
                     label: s.systemVersion,
                     value:
                         '${_systemName(build.system)} ${build.systemVersion}',
                   ),
-                  // The export keeps the full commit.
-                  SettingsRow(
-                    label: s.appSha,
-                    value: build.appSha == 'unknown'
-                        ? build.appSha
-                        : build.appSha.substring(0, 7),
-                  ),
-                  _HashRow(label: s.componentSha, value: build.componentSha),
                   SettingsRow(
                     label: s.buildEnvironment,
                     value: switch (build.environment) {
@@ -385,21 +379,47 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         event['category'] != DiagnosticErrorCategory.storage.name;
   }
 
-  String _connectionErrorLabel(String code, AppLocalizations s) => switch (code) {
+  /// A short kind for each connection error; the export keeps the code.
+  String _connectionErrorLabel(
+    Map<String, dynamic> event,
+    AppLocalizations s,
+  ) => switch (event['code']) {
     'request_timeout' ||
     'timeout' ||
-    'stream_idle_timeout' => s.diagnosticRequestTimeout,
-    'rate_limited' || 'rateLimited' => s.diagnosticRateLimited,
-    'stream_unavailable' ||
-    'stream_connection_failed' ||
-    'stream_recovery_failed' ||
+    'stream_idle_timeout' ||
+    'stream_connect_timeout' ||
+    'stream_first_bytes_timeout' ||
+    'stream_readiness_timeout' => s.diagnosticRequestTimeout,
+    'rate_limited' ||
+    'rateLimited' ||
+    'stream_rate_limited' => s.diagnosticRateLimited,
+    'stream_closed' ||
     'connection_closed' ||
     'disconnected' ||
+    'stream_recovery_failed' => s.diagnosticConnectionLost,
+    'stream_unavailable' ||
+    'stream_connection_failed' ||
+    'connection_attempt_failed' ||
     'network' ||
-    'network_unknown' => s.offline,
-    'unauthorized' || 'revoked' || 'access_ended' => s.revoked,
-    'permission_denied' => s.permissionDeniedError,
-    _ => s.failed,
+    'network_unknown' => s.diagnosticConnectionFailed,
+    'unauthorized' ||
+    'revoked' ||
+    'access_ended' ||
+    'stream_authentication_unavailable' => s.revoked,
+    'permission_denied' ||
+    'stream_permission_unavailable' => s.permissionDeniedError,
+    'stream_invalid_event' ||
+    'stream_stale_state' ||
+    'invalid_response' => s.diagnosticInvalidData,
+    _ => switch (event['category']) {
+      'timeout' => s.diagnosticRequestTimeout,
+      'rateLimited' => s.diagnosticRateLimited,
+      'network' || 'tls' => s.diagnosticConnectionFailed,
+      'authentication' => s.revoked,
+      'permission' => s.permissionDeniedError,
+      'invalidData' || 'protocol' => s.diagnosticInvalidData,
+      _ => s.failed,
+    },
   };
 
   Widget _connectionError(Map<String, dynamic> event) {
@@ -420,7 +440,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     ];
     return SettingsRow(
       icon: Icons.link_off,
-      label: _connectionErrorLabel(event['code'] as String, s),
+      label: _connectionErrorLabel(event, s),
       subtitle: lines.isEmpty ? null : lines.join(' · '),
     );
   }
@@ -531,42 +551,6 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   };
 }
 
-/// A build value too long for the trailing edge, such as a SHA-256: the label
-/// with the value below it, selectable for copying.
-class _HashRow extends StatelessWidget {
-  const _HashRow({required this.label, required this.value});
-  final String label, value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: AppText.rowTitle.copyWith(
-              fontWeight: FontWeight.w400,
-              color: colors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          SelectableText(
-            value,
-            style: appMono.copyWith(
-              fontSize: 13,
-              height: 1.45,
-              color: colors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Preview of the local log. Host statistics are only read when exporting.
 class _DiagnosticsJson extends StatelessWidget {
   const _DiagnosticsJson(this.document);
@@ -609,3 +593,11 @@ class _DiagnosticsJson extends StatelessWidget {
     );
   }
 }
+
+/// The installed version and build, or Unknown for a build without them.
+String appVersionLabel(DiagnosticBuildInfo build, AppLocalizations s) =>
+    build.appVersion == 'unknown'
+    ? s.unknown
+    : build.buildNumber == 'unknown'
+    ? build.appVersion
+    : '${build.appVersion} (${build.buildNumber})';
