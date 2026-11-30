@@ -324,7 +324,9 @@ class ProjectAgentFailureBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final tone = failure.outcomeUnknown ? colors.verify : colors.failed;
+    final tone = failure.outcomeUnknown
+        ? colors.status(StatusTone.verify)
+        : colors.failed;
     return Semantics(
       liveRegion: true,
       container: true,
