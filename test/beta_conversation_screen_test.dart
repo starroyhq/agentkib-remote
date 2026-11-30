@@ -129,6 +129,10 @@ class _BetaClient extends FakeHostClient {
   }
 
   @override
+  Future<ControlResult> stop(ControlContext context) =>
+      sessionAction('stop', context);
+
+  @override
   Future<HistoryReferencesResult> historyReferences(
     List<HistoryReference> references,
   ) async => pendingReferences != null
@@ -651,6 +655,35 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('an oversized running draft can still stop the current turn', (
+    tester,
+  ) async {
+    client.features.addAll({
+      'steer': {'available': true},
+      'queue-add': {'available': true},
+    });
+    client.running();
+    await _mount(tester, host);
+    await _open(tester, client);
+
+    final draft = '文' * 5500;
+    await tester.enterText(find.byType(TextField), draft);
+    await tester.pumpAndSettle();
+    final stop = find.byKey(const ValueKey('composer-stop'));
+    expect(stop, findsOneWidget);
+    expect(tester.widget<ComposerCircleButton>(stop).onPressed, isNotNull);
+    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    expect(_composer(tester).controller!.text, draft);
+
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+    expect(client.actions.single.$1, 'stop');
+    expect(client.actions.single.$2.turnId, 'turn-a');
+    expect(client.sends, 0);
+    expect(_composer(tester).controller!.text, draft);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final change in ['turn', 'permission']) {
     testWidgets(

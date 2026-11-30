@@ -12,10 +12,11 @@ import 'support/fakes.dart';
 import 'support/sheet_actions.dart';
 
 class _QueueClient extends FakeHostClient {
-  _QueueClient(super.connection) {
+  _QueueClient(super.connection, {int? messageTextLimitBytes}) {
     identity = Access.fromJson({
       ...approvedAccess().json,
       'experimentalEnabled': true,
+      'messageTextLimitBytes': ?messageTextLimitBytes,
       'device': {
         ...approvedAccess().device!.json,
         'send': true,
@@ -133,6 +134,7 @@ void main() {
     bool paused = false,
     bool offersSteer = true,
     bool allowQueueMutations = true,
+    int? messageTextLimitBytes,
   }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -142,11 +144,14 @@ void main() {
     late _QueueClient client;
     final host = HostRepository(
       MemorySecrets(),
-      clientFactory: (connection, _, _) => client = _QueueClient(connection)
-        ..queueItems = [for (final item in items) Map<String, Object?>.of(item)]
-        ..paused = paused
-        ..offersSteer = offersSteer
-        ..allowQueueMutations = allowQueueMutations,
+      clientFactory: (connection, _, _) => client =
+          _QueueClient(connection, messageTextLimitBytes: messageTextLimitBytes)
+            ..queueItems = [
+              for (final item in items) Map<String, Object?>.of(item),
+            ]
+            ..paused = paused
+            ..offersSteer = offersSteer
+            ..allowQueueMutations = allowQueueMutations,
     );
     await host.connect('https://synthetic.example.test', name: 'MacBook Pro');
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
@@ -269,6 +274,80 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final shrinksWhileEditing in [false, true]) {
+    testWidgets(
+      shrinksWhileEditing
+          ? 'a narrowed route limit preserves the queue edit'
+          : 'an old host limit preserves the queue edit',
+      (tester) async {
+        final env = await open(
+          tester,
+          messageTextLimitBytes: shrinksWhileEditing
+              ? AgentKibRemoteContract.sessionMessageLimits['bytes']
+              : null,
+          items: const [
+            {'id': 'q1', 'text': 'Queued item', 'status': 'pending'},
+          ],
+        );
+        await tester.tap(find.byKey(const ValueKey('queue-dock-toggle')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('queue-dock-edit-q1')));
+        await tester.pumpAndSettle();
+
+        final field = find.byType(AppTextField);
+        final draft = '文' * (shrinksWhileEditing ? 9000 : 5500);
+        await tester.enterText(find.byType(TextFormField), draft);
+        await tester.pumpAndSettle();
+        if (shrinksWhileEditing) {
+          expect(sheetActionEnabled(tester, 'input-confirm'), isTrue);
+          env.client.state = LiveState.fromJson({
+            ...env.client.state.json,
+            'messageTextLimitBytes': 24 * 1024,
+          });
+          env.client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: 'session-test',
+                seq: 1,
+                cursor: 'route-limit',
+                ready: true,
+                live: env.client.state,
+              ),
+              event: const HostEvent(
+                type: 'session-event',
+                data: {
+                  'sessionId': 'session-test',
+                  'seq': 1,
+                  'cursor': 'route-limit',
+                  'type': 'state',
+                  'payload': {'messageTextLimitBytes': 24 * 1024},
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        expect(sheetActionEnabled(tester, 'input-confirm'), isFalse);
+        await tapSheetAction(tester, 'input-confirm');
+        await tester.pumpAndSettle();
+        expect(tester.widget<AppTextField>(field).controller.text, draft);
+        expect(env.client.dispatched, isEmpty);
+
+        final revised = shrinksWhileEditing ? '文' * 6000 : 'Revised item';
+        await tester.enterText(find.byType(TextFormField), revised);
+        await tester.pumpAndSettle();
+        expect(sheetActionEnabled(tester, 'input-confirm'), isTrue);
+        await tapSheetAction(tester, 'input-confirm');
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        final (action, parameters) = env.client.dispatched.single;
+        expect(action, 'queue-update');
+        expect(parameters, {'queuedSubmissionId': 'q1', 'text': revised});
+      },
+    );
+  }
 
   testWidgets('supports move-up reorder when steer is not offered', (
     tester,

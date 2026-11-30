@@ -11,6 +11,8 @@ AGENTKIB_SOURCE=/absolute/path/to/agentkib dart test integration/real_service_te
 
 覆盖真实 HTTPS 路由、Secure cookie、CSRF、八位码配对、主机 grant、catalog/events/live、SSE 基线/ready/emoji delta、send CAS 与 receipt、主机撤销后清空。主机状态、证书及私钥在退出时删除；管道中的临时配对码不得写入日志。生产客户端不放宽 TLS 校验。
 
+用支持长消息的主机源码再加 `AGENTKIB_TEST_LONG_MESSAGE=1` 和 `--name 'real isolated WebAccessService'`，核对 20 万个合成中文字原样通过真实 TLS 主机抵达测试运行器。夹具只报告是否完全一致。
+
 `integration/stream_budget_test.dart` 用同样方式验证事件流名额：
 - 目录流加一条会话流持续连接不断，切换会话先关旧流不被拒，宿主登记的流始终为 2。
 - 同一台设备再要第三条流：宿主回 429 时（v0.23.0），被拒的流按 2、4、8 秒退避（宿主给 `Retry-After` 时照它等），而不是每 2 秒重试；宿主用新流替换这台设备最早的流时（宿主修复 PR #169），被替换的目录流收到 `unavailable` 后按普通断流 2 秒重连、不被拒绝，会话流不断，宿主仍登记 2 条。这一支不再开常驻的第三条流。

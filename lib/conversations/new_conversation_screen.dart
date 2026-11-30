@@ -197,6 +197,7 @@ class _NewConversation {
     this.effort,
     this.permission,
     this.policyId,
+    this.messageTextLimitBytes,
     required this.withFirstMessage,
     this.preset,
     this.images = const [],
@@ -206,6 +207,7 @@ class _NewConversation {
   final bool withFirstMessage;
   final List<XFile> images;
   final String? preset;
+  final int? messageTextLimitBytes;
 }
 
 class _CreatedConversation {
@@ -643,6 +645,13 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
       if (!_owns(host) || !canCreateConversation(host)) {
         throw const ApiException('operation_unavailable');
       }
+      if (!validMessage(
+        values.message,
+        access: host.access,
+        routeLimitBytes: values.messageTextLimitBytes,
+      )) {
+        throw const ApiException('invalid_message');
+      }
       final client = _client!;
       final full = host.access?.device?.accessMode == 'full';
       if (!full &&
@@ -1002,6 +1011,11 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         permissionValid &&
         (!canAttachImages ? _images.isEmpty : true) &&
         (!withFirstMessage || _message.text.trim().isNotEmpty) &&
+        validMessage(
+          _message.text,
+          access: host.access,
+          routeLimitBytes: options?.messageTextLimitBytes,
+        ) &&
         hasPayload;
 
     void sendAction() {
@@ -1013,6 +1027,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         model: effectiveModel,
         effort: effectiveEffort,
         permission: policy ? null : effectivePermission,
+        messageTextLimitBytes: options?.messageTextLimitBytes,
         policyId: policy ? effectivePermission : null,
         withFirstMessage: withFirstMessage,
         preset: effectivePreset == defaultPreset ? null : effectivePreset,

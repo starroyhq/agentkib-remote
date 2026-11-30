@@ -12,6 +12,7 @@ import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
@@ -94,6 +95,53 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final supportsLongDrafts in [false, true]) {
+    testWidgets(
+      '${supportsLongDrafts ? 'new' : 'old'} host keeps a pasted 200,000-character draft intact',
+      (tester) async {
+        if (supportsLongDrafts) {
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            'messageTextLimitBytes':
+                AgentKibRemoteContract.sessionMessageLimits['bytes'],
+          });
+          await tester.runAsync(host.refresh);
+        }
+        await chat(tester, session: testSession(agent: 'claude-code'));
+        final draft = '简体中文' * 50000;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.getData') return {'text': draft};
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        final field = find.byType(TextField);
+        await tester.showKeyboard(field);
+        await tester
+            .state<EditableTextState>(
+              find.descendant(of: field, matching: find.byType(EditableText)),
+            )
+            .pasteText(SelectionChangedCause.toolbar);
+        await tester.pump();
+        expect(tester.widget<TextField>(field).controller!.text, draft);
+        final send = find.byKey(const ValueKey('composer-send'));
+        expect(
+          tester.widget<ComposerCircleButton>(send).onPressed,
+          supportsLongDrafts ? isNotNull : isNull,
+        );
+        if (supportsLongDrafts) {
+          await tester.tap(send);
+          await tester.pumpAndSettle();
+        }
+        expect(client.sentDrafts, supportsLongDrafts ? [draft] : isEmpty);
+      },
+    );
+  }
   testWidgets('a second tap cannot send the untouched unconfirmed draft', (
     tester,
   ) async {
@@ -1506,6 +1554,25 @@ void main() {
 
 class ScreenClient extends FakeHostClient {
   ScreenClient(super.connection);
+  final sentDrafts = <String>[];
+  @override
+  Future<ControlResult> send(
+    ControlContext context, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) {
+    sentDrafts.add(text);
+    return super.send(
+      context,
+      text: text,
+      attachmentIds: attachmentIds,
+      resourceIds: resourceIds,
+      historyReferences: historyReferences,
+    );
+  }
+
   bool composerFeatures = false;
   int resourceReads = 0, queueReads = 0;
   @override

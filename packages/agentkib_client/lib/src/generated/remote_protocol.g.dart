@@ -30,6 +30,7 @@ abstract final class AgentKibRemoteContract {
     "features": {
       "readStateVersion": 1,
       "readStateMarkVersion": 1,
+      "sessionStateVersion": 1,
       "projectAgentAssignmentVersion": 1,
       "taskSummaryVersion": 1,
       "approvalRulesVersion": 1,
@@ -48,6 +49,7 @@ abstract final class AgentKibRemoteContract {
   static const remoteFeatureVersions = {
     "readStateVersion": 1,
     "readStateMarkVersion": 1,
+    "sessionStateVersion": 1,
     "projectAgentAssignmentVersion": 1,
     "taskSummaryVersion": 1,
     "approvalRulesVersion": 1,
@@ -69,8 +71,11 @@ abstract final class AgentKibRemoteContract {
       "approve": "approve",
     },
     "access": {
+      "messageTextLimitBytes": "messageTextLimitBytes",
       "readStateVersion": "readStateVersion",
       "readStateMarkVersion": "readStateMarkVersion",
+      "sessionStateVersion": "sessionStateVersion",
+      "sessionStateProviders": "sessionStateProviders",
       "projectAgentAssignmentVersion": "projectAgentAssignmentVersion",
       "taskSummaryVersion": "taskSummaryVersion",
       "approvalRulesVersion": "approvalRulesVersion",
@@ -124,6 +129,13 @@ abstract final class AgentKibRemoteContract {
       "workspace-storage",
       "quota-collection",
     ],
+  };
+
+  static const sessionMessageLimits = {
+    "legacyCharacters": 16000,
+    "legacyBytes": 16384,
+    "bytes": 655360,
+    "requestBodyBytes": 4194304,
   };
 
   static const remoteConversationEvents = {
@@ -549,6 +561,1157 @@ abstract final class AgentKibRemoteContract {
         ],
         "description": "Explicit mark when the host advertises readStateMarkVersion 1. Omit for automatic acknowledgement.",
       },
+    },
+  };
+
+  static const remoteSessionStateContract = {
+    "container": "live",
+    "field": "state",
+    "optional": true,
+    "capability": "sessionStateVersion",
+    "description": "Session state v1 is authoritative only for providers listed in /access.sessionStateProviders. Legacy live fields remain available.",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "revision",
+        "execution",
+        "turn",
+        "unknownCommands",
+        "controls",
+        "role",
+        "read",
+        "lease",
+        "queue",
+        "modelEntry",
+        "projectAgentToolsReady",
+      ],
+      "properties": {
+        "version": {
+          "const": 1,
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+        },
+        "execution": {
+          "\$ref": "#/\$defs/SessionStateExecution",
+        },
+        "turn": {
+          "\$ref": "#/\$defs/SessionStateTurn",
+        },
+        "unknownCommands": {
+          "\$ref": "#/\$defs/SessionStateUnknownCommands",
+        },
+        "controls": {
+          "\$ref": "#/\$defs/SessionStateControls",
+        },
+        "role": {
+          "\$ref": "#/\$defs/SessionStateRole",
+        },
+        "read": {
+          "\$ref": "#/\$defs/SessionStateRead",
+        },
+        "lease": {
+          "\$ref": "#/\$defs/SessionStateLease",
+        },
+        "queue": {
+          "\$ref": "#/\$defs/SessionStateQueue",
+        },
+        "modelEntry": {
+          "\$ref": "#/\$defs/SessionStateModelEntry",
+        },
+        "projectAgentToolsReady": {
+          "type": [
+            "boolean",
+            "null",
+          ],
+        },
+      },
+      "\$defs": {
+        "SessionExecutionOwner": {
+          "type": "string",
+          "enum": [
+            "agentkib",
+            "terminal",
+            "external",
+            "none",
+            "unknown",
+          ],
+        },
+        "SessionExecutionEvidence": {
+          "type": "string",
+          "enum": [
+            "live",
+            "inferred",
+            "unknown",
+          ],
+        },
+        "SessionStateExecution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "owner",
+            "evidence",
+          ],
+          "properties": {
+            "owner": {
+              "\$ref": "#/\$defs/SessionExecutionOwner",
+            },
+            "evidence": {
+              "\$ref": "#/\$defs/SessionExecutionEvidence",
+            },
+          },
+        },
+        "SessionTurnPhase": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "idle",
+            "starting",
+            "running",
+            "awaiting-approval",
+            "awaiting-answer",
+            "outcome-unknown",
+          ],
+        },
+        "SessionStateTurn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "phase",
+            "turnId",
+            "cause",
+          ],
+          "properties": {
+            "phase": {
+              "\$ref": "#/\$defs/SessionTurnPhase",
+            },
+            "turnId": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+            "cause": {
+              "type": [
+                "string",
+                "null",
+              ],
+              "enum": [
+                null,
+                "runner-lost",
+                "protocol-stop",
+                "writer-unconfirmed",
+                "input-unconfirmed",
+                "terminal-unconfirmed",
+                "takeover-unconfirmed",
+              ],
+            },
+          },
+        },
+        "SessionUnknownCommandKind": {
+          "type": "string",
+          "enum": [
+            "send",
+            "steer",
+            "stop",
+            "settings",
+            "report",
+            "lease",
+            "interaction",
+            "other",
+            "unclassified",
+          ],
+        },
+        "SessionStateUnknownCommands": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "knowledge",
+            "kinds",
+          ],
+          "properties": {
+            "knowledge": {
+              "type": "string",
+              "enum": [
+                "known",
+                "unknown",
+              ],
+            },
+            "kinds": {
+              "type": "array",
+              "items": {
+                "\$ref": "#/\$defs/SessionUnknownCommandKind",
+              },
+              "uniqueItems": true,
+            },
+          },
+        },
+        "SessionControlReason": {
+          "type": "string",
+          "enum": [
+            "unsupported",
+            "permission-denied",
+            "session-unavailable",
+            "state-unknown",
+            "connection-lost",
+            "awaiting-send-ack",
+            "awaiting-stop-ack",
+            "send-path-unavailable",
+            "stop-path-unavailable",
+            "activation-required",
+            "compacting",
+            "external-owner",
+            "owned-by-agentkib",
+            "turn-active",
+            "no-active-turn",
+            "awaiting-approval",
+            "awaiting-answer",
+            "outcome-unknown",
+            "command-outcome-unknown",
+            "worker-ineligible",
+            "handover-unavailable",
+            "not-applicable",
+            "lease-pending",
+            "lease-contested",
+            "writer-unconfirmed",
+            "terminal-settings",
+            "queue-paused",
+            "handover-workspace-mismatch",
+          ],
+        },
+        "SessionRecoveryAction": {
+          "type": "string",
+          "enum": [
+            "reconcile",
+            "reconnect",
+            "retry",
+            "takeover",
+            "configure-handover",
+            "stop",
+            "approve",
+            "answer",
+            "steer",
+            "queue",
+            "handback",
+            "resume-queue",
+            "end-process",
+            "fork",
+            "restart-worker",
+            "open-model-picker",
+          ],
+        },
+        "SessionRecoverySignal": {
+          "type": "string",
+          "enum": [
+            "turn-change",
+            "control-readiness",
+            "ownership-change",
+            "receipt-reconciled",
+            "reconcile-ready",
+            "lease-change",
+            "queue-change",
+            "connection-change",
+          ],
+        },
+        "SessionControlRecovery": {
+          "oneOf": [
+            {
+              "title": "SessionControlActionRecovery",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "action",
+              ],
+              "properties": {
+                "kind": {
+                  "const": "action",
+                },
+                "action": {
+                  "\$ref": "#/\$defs/SessionRecoveryAction",
+                },
+              },
+            },
+            {
+              "title": "SessionControlAutomaticRecovery",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "signal",
+              ],
+              "properties": {
+                "kind": {
+                  "const": "automatic",
+                },
+                "signal": {
+                  "\$ref": "#/\$defs/SessionRecoverySignal",
+                },
+              },
+            },
+            {
+              "title": "SessionControlTerminalRecovery",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+              ],
+              "properties": {
+                "kind": {
+                  "const": "terminal",
+                },
+              },
+            },
+          ],
+        },
+        "SessionControlAvailability": {
+          "oneOf": [
+            {
+              "title": "SessionControlEnabled",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+              ],
+              "properties": {
+                "state": {
+                  "const": "enabled",
+                },
+              },
+            },
+            {
+              "title": "SessionControlDisabled",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+                "reason",
+                "recoveries",
+              ],
+              "properties": {
+                "state": {
+                  "const": "disabled",
+                },
+                "reason": {
+                  "\$ref": "#/\$defs/SessionControlReason",
+                },
+                "recoveries": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "\$ref": "#/\$defs/SessionControlRecovery",
+                  },
+                  "description": "Ordered recovery choices. The first entry is the primary outcome.",
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Specific reason reported by the authority that declined the operation, such as a Project Agent role refusal.",
+                },
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "recoveries": {
+                        "contains": {
+                          "properties": {
+                            "kind": {
+                              "const": "terminal",
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  "then": {
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "permission-denied",
+                          "not-applicable",
+                          "no-active-turn",
+                          "owned-by-agentkib",
+                          "worker-ineligible",
+                          "session-unavailable",
+                          "handover-workspace-mismatch",
+                        ],
+                      },
+                    },
+                    "if": {
+                      "properties": {
+                        "reason": {
+                          "const": "handover-workspace-mismatch",
+                        },
+                      },
+                    },
+                    "then": {
+                      "properties": {
+                        "recoveries": {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "properties": {
+                                  "kind": {
+                                    "const": "terminal",
+                                  },
+                                },
+                              },
+                              {
+                                "properties": {
+                                  "kind": {
+                                    "const": "action",
+                                  },
+                                  "action": {
+                                    "const": "fork",
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                    "else": {
+                      "properties": {
+                        "recoveries": {
+                          "maxItems": 1,
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+            {
+              "title": "SessionControlHidden",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+              ],
+              "properties": {
+                "state": {
+                  "const": "hidden",
+                },
+              },
+            },
+          ],
+        },
+        "SessionStateControls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "send",
+            "stop",
+            "settings",
+            "assign",
+            "takeover",
+            "steer",
+            "queue",
+            "handback",
+            "reconcile",
+            "resumeQueue",
+            "report",
+            "approve",
+            "answer",
+            "endProcess",
+            "fork",
+          ],
+          "properties": {
+            "send": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "stop": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "settings": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "assign": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "takeover": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "steer": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "queue": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "handback": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "reconcile": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "resumeQueue": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "report": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "approve": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "answer": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "endProcess": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+            "fork": {
+              "\$ref": "#/\$defs/SessionControlAvailability",
+            },
+          },
+        },
+        "SessionStateRole": {
+          "oneOf": [
+            {
+              "title": "SessionStateRoleWithoutLeadId",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "lead",
+                    "unknown",
+                  ],
+                },
+              },
+            },
+            {
+              "title": "SessionStateWorkerRole",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "leadId",
+              ],
+              "properties": {
+                "kind": {
+                  "const": "worker",
+                },
+                "leadId": {
+                  "type": "string",
+                },
+              },
+            },
+          ],
+        },
+        "SessionStateRead": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "canAcknowledge",
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "read",
+                "unread",
+                "unknown",
+              ],
+            },
+            "canAcknowledge": {
+              "type": "boolean",
+            },
+          },
+        },
+        "SessionStateLease": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "none",
+                "held",
+                "returned",
+                "pending",
+              ],
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null",
+              ],
+              "enum": [
+                null,
+                "takeover-unconfirmed",
+                "handback-unconfirmed",
+                "contested",
+                "writer-unconfirmed",
+              ],
+            },
+          },
+        },
+        "SessionStateQueue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "unknown",
+              ],
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null",
+              ],
+              "enum": [
+                null,
+                "user-paused",
+                "scheduled-outcome-unknown",
+                "scheduled-dispatch-unconfirmed",
+                "authorization-or-prepare-failed",
+                "system-paused",
+              ],
+            },
+          },
+        },
+        "SessionStateModelEntry": {
+          "type": "string",
+          "enum": [
+            "agentkib",
+            "terminal",
+            "display-only",
+          ],
+        },
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "const": "unknown",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "evidence": {
+                    "const": "unknown",
+                  },
+                },
+              },
+            },
+          },
+          "else": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "evidence": {
+                    "enum": [
+                      "live",
+                      "inferred",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "lease": {
+                "properties": {
+                  "state": {
+                    "const": "pending",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "lease": {
+                "properties": {
+                  "reason": {
+                    "not": {
+                      "const": null,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "else": {
+            "properties": {
+              "lease": {
+                "properties": {
+                  "reason": {
+                    "const": null,
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "lease": {
+                "properties": {
+                  "state": {
+                    "const": "held",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "enum": [
+                      "agentkib",
+                      "unknown",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "const": "agentkib",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "lease": {
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "held",
+                      "pending",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "lease": {
+                "properties": {
+                  "reason": {
+                    "const": "contested",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "enum": [
+                      "terminal",
+                      "external",
+                      "unknown",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "unknownCommands": {
+                "properties": {
+                  "knowledge": {
+                    "const": "known",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "unknownCommands": {
+                  "properties": {
+                    "kinds": {
+                      "contains": {
+                        "const": "lease",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "then": {
+              "allOf": [
+                {
+                  "properties": {
+                    "lease": {
+                      "properties": {
+                        "state": {
+                          "const": "pending",
+                        },
+                      },
+                    },
+                  },
+                },
+                {
+                  "properties": {
+                    "lease": {
+                      "properties": {
+                        "reason": {
+                          "enum": [
+                            "takeover-unconfirmed",
+                            "handback-unconfirmed",
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+            "else": {
+              "not": {
+                "properties": {
+                  "lease": {
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "takeover-unconfirmed",
+                          "handback-unconfirmed",
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "else": {
+            "properties": {
+              "unknownCommands": {
+                "properties": {
+                  "kinds": {
+                    "maxItems": 0,
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "const": "none",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "phase": {
+                    "enum": [
+                      "idle",
+                      "outcome-unknown",
+                      "unknown",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "enum": [
+                      "external",
+                      "unknown",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "phase": {
+                    "const": "unknown",
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "phase": {
+                    "const": "unknown",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "turnId": {
+                    "const": null,
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "phase": {
+                    "const": "outcome-unknown",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "cause": {
+                    "not": {
+                      "const": null,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "else": {
+            "properties": {
+              "turn": {
+                "properties": {
+                  "cause": {
+                    "const": null,
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "queue": {
+                "properties": {
+                  "state": {
+                    "const": "paused",
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "queue": {
+                "properties": {
+                  "reason": {
+                    "not": {
+                      "const": null,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "else": {
+            "properties": {
+              "queue": {
+                "properties": {
+                  "reason": {
+                    "const": null,
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "read": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "read",
+                      "unknown",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "read": {
+                "properties": {
+                  "canAcknowledge": {
+                    "const": false,
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "controls": {
+                "properties": {
+                  "assign": {
+                    "properties": {
+                      "state": {
+                        "const": "enabled",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "role": {
+                "properties": {
+                  "kind": {
+                    "const": "none",
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "modelEntry": {
+                "const": "agentkib",
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "enum": [
+                      "agentkib",
+                      "none",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          "if": {
+            "properties": {
+              "modelEntry": {
+                "const": "terminal",
+              },
+            },
+          },
+          "then": {
+            "properties": {
+              "execution": {
+                "properties": {
+                  "owner": {
+                    "const": "terminal",
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+    "providerCoverage": "sessionStateProviders",
+    "recoveryActionControls": {
+      "steer": "steer",
+      "queue": "queue",
+      "handback": "handback",
+      "resume-queue": "resumeQueue",
+      "stop": "stop",
+      "takeover": "takeover",
+      "reconcile": "reconcile",
+      "approve": "approve",
+      "answer": "answer",
+      "end-process": "endProcess",
+      "fork": "fork",
     },
   };
 
@@ -1000,11 +2163,30 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteErrorCodes = {
+    "codexAppServerUnavailable": "codex-app-server-unavailable",
+    "codexContextOutsideWorkspace": "codex-context-outside-workspace",
+    "codexDesktopOwnerMissing": "codex-desktop-owner-missing",
+    "codexHomeChanged": "codex-home-changed",
+    "codexHomeUnavailable": "codex-home-unavailable",
+    "codexSessionDirectoryMissing": "codex-session-directory-missing",
+    "codexSessionDirectoryNotDirectory": "codex-session-directory-not-directory",
+    "codexSessionDirectoryUnsafe": "codex-session-directory-unsafe",
+    "codexSessionDirectoryUnverified": "codex-session-directory-unverified",
+    "nativeCollaborationModesUnavailable": "native-collaboration-modes-unavailable",
+    "nativeSessionUnconfirmed": "native-session-unconfirmed",
+    "recoveryRequired": "recovery-required",
+    "requestInterrupted": "request-interrupted",
+    "sessionAlreadyManaged": "session-already-managed",
+    "sessionNotRunning": "session-not-running",
+    "sessionRunnerUnavailable": "session-runner-unavailable",
+    "nativeSessionWorkspaceMismatch": "session-workspace-mismatch",
+    "unverifiedSessionIdentity": "unverified-session-identity",
     "accessChanged": "access_changed",
     "accessEnded": "access_ended",
     "accountLoginRequired": "account_login_required",
     "accountLoginUnavailable": "account_login_unavailable",
     "accountUnavailable": "account_unavailable",
+    "agentkibUnavailable": "agentkib-unavailable",
     "alreadyPaired": "already_paired",
     "antigravityAcpList": "antigravity-acp-list",
     "antigravityAcpRecord": "antigravity-acp-record",
@@ -1022,6 +2204,8 @@ abstract final class AgentKibRemoteContract {
     "antigravityRunFailed": "antigravity-run-failed",
     "antigravityUsageLimited": "antigravity-usage-limited",
     "approvalAuditUnavailable": "approval_audit_unavailable",
+    "approvalNotDelegated": "approval-not-delegated",
+    "approvalNotWaiting": "approval-not-waiting",
     "approvalRuleReadOnly": "approval_rule_read_only",
     "approvalRuleRevokeFailed": "approval_rule_revoke_failed",
     "approvalRuleStale": "approval_rule_stale",
@@ -1078,6 +2262,7 @@ abstract final class AgentKibRemoteContract {
     "attachmentUnavailable": "attachment-unavailable",
     "attachmentWorkspaceChanged": "attachment_workspace_changed",
     "attachmentWorkspaceUnavailable": "attachment_workspace_unavailable",
+    "authorizationChanged": "authorization-changed",
     "bodyTooLarge": "body_too_large",
     "capabilityUnavailable": "capability_unavailable",
     "catalogReadTimeout": "catalog_read_timeout",
@@ -1110,11 +2295,15 @@ abstract final class AgentKibRemoteContract {
     "codexCliVersionTooOld": "codex-cli-version-too-old",
     "codexCliVersionUnavailable": "codex-cli-version-unavailable",
     "codexContextUnavailable": "codex_context_unavailable",
+    "codexDesktopIpcUnavailable": "codex-desktop-ipc-unavailable",
+    "codexDesktopVersionTooOld": "codex-desktop-version-too-old",
     "codexOwnerBusy": "codex-owner-busy",
     "codexOwnerCheckUnavailable": "codex-owner-check-unavailable",
+    "codexOwnerWaitNotCancelled": "codex-owner-wait-not-cancelled",
     "codexPolicyMismatch": "codex-policy-mismatch",
     "codexSandboxMismatch": "codex-sandbox-mismatch",
     "codexTurnStartRejected": "codex-turn-start-rejected",
+    "codexWaitingForOwner": "codex-waiting-for-owner",
     "codexWorkspaceMismatch": "codex-workspace-mismatch",
     "codexWritableRootsMismatch": "codex-writable-roots-mismatch",
     "computerSignedOut": "computer_signed_out",
@@ -1148,6 +2337,9 @@ abstract final class AgentKibRemoteContract {
     "devinSourceUnsafe": "devin-source-unsafe",
     "devinSourceUnsupported": "devin-source-unsupported",
     "backendClosing": "backend-closing",
+    "workerBusy": "worker-busy",
+    "workerCommandUnsupported": "worker-command-unsupported",
+    "workerControlRecordFailed": "worker-control-record-failed",
     "workerFailed": "worker-failed",
     "devinWorkspaceUntrusted": "devin-workspace-untrusted",
     "dshAttachmentsUnavailable": "dsh-attachments-unavailable",
@@ -1165,6 +2357,8 @@ abstract final class AgentKibRemoteContract {
     "dshLauncherUnavailable": "dsh-launcher-unavailable",
     "dshModelsUnavailable": "dsh-models-unavailable",
     "dshNativeStatusUnknown": "dsh-native-status-unknown",
+    "dshHistoryTimeout": "dsh-history-timeout",
+    "dshHistoryUnavailable": "dsh-history-unavailable",
     "dshRuntimeOffline": "dsh-runtime-offline",
     "dshSessionAmbiguous": "dsh-session-ambiguous",
     "dshSessionControllerUnavailable": "dsh-session-controller-unavailable",
@@ -1193,6 +2387,8 @@ abstract final class AgentKibRemoteContract {
     "historySourceChanged": "history-source-changed",
     "historySourceOwnerChanged": "history-source-owner-changed",
     "historySourceStale": "history-source-stale",
+    "historyReadFailed": "history-read-failed",
+    "historyReadMissing": "history-read-missing",
     "historySourceUnavailable": "history-source-unavailable",
     "imageChanged": "image_changed",
     "imageTooLarge": "image_too_large",
@@ -1333,6 +2529,14 @@ abstract final class AgentKibRemoteContract {
     "queueRequiresRunningTurn": "queue_requires_running_turn",
     "queueTooLarge": "queue_too_large",
     "queueFull": "queue-full",
+    "quitWorkCandidateUnavailable": "quit-work-candidate-unavailable",
+    "quitWorkEvidenceChanged": "quit-work-evidence-changed",
+    "quitWorkJournalUnavailable": "quit-work-journal-unavailable",
+    "quitWorkListUnavailable": "quit-work-list-unavailable",
+    "quitWorkManualRequired": "quit-work-manual-required",
+    "quitWorkPlanUnavailable": "quit-work-plan-unavailable",
+    "quitWorkQueueRestoreFailed": "quit-work-queue-restore-failed",
+    "quitWorkQueueUnconfirmed": "quit-work-queue-unconfirmed",
     "rateLimited": "rate_limited",
     "readStateConflict": "read_state_conflict",
     "readStateConflictDetail": "read-state-conflict",
@@ -1377,6 +2581,7 @@ abstract final class AgentKibRemoteContract {
     "sessionPinUnavailable": "session_pin_unavailable",
     "sessionReleased": "session-released",
     "sessionUnknown": "session_unknown",
+    "sessionUnavailable": "session-unavailable",
     "sessionWorkspaceMismatch": "session_workspace_mismatch",
     "sessionWorkspaceUnavailable": "session-workspace-unavailable",
     "settingUnavailable": "setting_unavailable",
@@ -1388,7 +2593,9 @@ abstract final class AgentKibRemoteContract {
     "staleState": "stale_state",
     "staleQueueOrder": "stale-queue-order",
     "stateUnavailable": "state_unavailable",
+    "streamBackpressure": "stream_backpressure",
     "streamCursorTooLarge": "stream_cursor_too_large",
+    "streamInvalidResponse": "stream_invalid_response",
     "streamLimit": "stream_limit",
     "streamTooLarge": "stream_too_large",
     "streamUnavailable": "stream_unavailable",
@@ -1397,6 +2604,8 @@ abstract final class AgentKibRemoteContract {
     "tooManyInputItems": "too_many_input_items",
     "transcriptCursorInvalid": "TRANSCRIPT_CURSOR_INVALID",
     "transcriptCursorStale": "TRANSCRIPT_CURSOR_STALE",
+    "transcriptScanStateLimit": "TRANSCRIPT_SCAN_STATE_LIMIT",
+    "transcriptUnreadable": "TRANSCRIPT_UNREADABLE",
     "turnUnavailable": "turn_unavailable",
     "stopUnavailable": "stop-unavailable",
     "turnChanged": "turn-changed",
@@ -1420,16 +2629,55 @@ abstract final class AgentKibRemoteContract {
     "webServerError": "web_server_error",
     "webStartFailed": "web_start_failed",
     "webStateSaveFailed": "web_state_save_failed",
+    "missingApproval": "missing-approval",
+    "missingQuestion": "missing-question",
+    "missingText": "missing-text",
+    "notAProjectAgent": "not-a-project-agent",
+    "questionNotDelegated": "question-not-delegated",
+    "questionNotWaiting": "question-not-waiting",
+    "reportLeadUsageLimited": "report-lead-usage-limited",
+    "reportQueueFull": "report-queue-full",
+    "reportQueueUpdateRefused": "report-queue-update-refused",
+    "reportReceiptMismatch": "report-receipt-mismatch",
+    "reportStorageUnavailable": "report-storage-unavailable",
+    "reportTargetUnavailable": "report-target-unavailable",
+    "reportTooLong": "report-too-long",
+    "steerUnsupported": "steer-unsupported",
+    "toolNotOffered": "tool-not-offered",
+    "unknownWorkerTool": "unknown-tool",
+    "workerActionFailed": "worker-action-failed",
     "workerAgentUnsupported": "worker-agent-unsupported",
     "workerAssignmentChanged": "worker-assignment-changed",
     "workerLimitReached": "worker-limit-reached",
     "workerNotAssigned": "worker-not-assigned",
     "workerNotControllable": "worker-not-controllable",
+    "workerHistoryReadFailed": "worker-history-read-failed",
     "workerNotRunning": "worker-not-running",
     "workerOutsideProject": "worker-outside-project",
     "workerProbeFailed": "worker-probe-failed",
     "workerTerminalDisconnected": "worker-terminal-disconnected",
+    "workerRestartFailed": "worker-restart-failed",
+    "workerRestartInProgress": "worker-restart-in-progress",
+    "workerRestartOutcomeUnknown": "worker-restart-outcome-unknown",
+    "workerRestartRateLimit": "worker-restart-rate-limit",
+    "workerRestartUnsupported": "worker-restart-unsupported",
+    "workerRestartUserOnly": "worker-restart-user-only",
+    "workerRunning": "worker-running",
+    "workerSettingsUnavailable": "worker-settings-unavailable",
+    "workerStaleOrDisabledControl": "stale-or-disabled-control",
+    "workerStateUnavailable": "worker-state-unavailable",
+    "workerToolInvalidAnswers": "invalid-answers",
+    "workerToolInvalidApproval": "invalid-approval",
+    "workerToolInvalidDecision": "invalid-decision",
+    "workerToolInvalidInput": "invalid-input",
+    "workerToolInvalidMode": "invalid-mode",
+    "workerToolInvalidQuestion": "invalid-question",
+    "workerToolInvalidText": "invalid-text",
+    "workerToolInvalidTitle": "invalid-title",
+    "workerToolInvalidWorker": "invalid-worker",
     "workerUnavailable": "worker-unavailable",
+    "workerUsageLimited": "worker-usage-limited",
+    "workspaceNotAllowed": "workspace-not-allowed",
     "workspaceNotAuthorized": "workspace_not_authorized",
     "workspaceUnavailable": "workspace-unavailable",
   };
@@ -1444,6 +2692,168 @@ abstract final class AgentKibRemoteContract {
   ];
 
   static const remoteErrorContract = {
+    "codexAppServerUnavailable": {
+      "code": "codex-app-server-unavailable",
+      "retry": "after-backoff",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-app-server-unavailable",
+      },
+    },
+    "codexContextOutsideWorkspace": {
+      "code": "codex-context-outside-workspace",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-context-outside-workspace",
+      },
+    },
+    "codexDesktopOwnerMissing": {
+      "code": "codex-desktop-owner-missing",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-desktop-owner-missing",
+      },
+    },
+    "codexHomeChanged": {
+      "code": "codex-home-changed",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-home-changed",
+      },
+    },
+    "codexHomeUnavailable": {
+      "code": "codex-home-unavailable",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-home-unavailable",
+      },
+    },
+    "codexSessionDirectoryMissing": {
+      "code": "codex-session-directory-missing",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-session-directory-missing",
+      },
+    },
+    "codexSessionDirectoryNotDirectory": {
+      "code": "codex-session-directory-not-directory",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-session-directory-not-directory",
+      },
+    },
+    "codexSessionDirectoryUnsafe": {
+      "code": "codex-session-directory-unsafe",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-session-directory-unsafe",
+      },
+    },
+    "codexSessionDirectoryUnverified": {
+      "code": "codex-session-directory-unverified",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-session-directory-unverified",
+      },
+    },
+    "nativeCollaborationModesUnavailable": {
+      "code": "native-collaboration-modes-unavailable",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "native-collaboration-modes-unavailable",
+      },
+    },
+    "nativeSessionUnconfirmed": {
+      "code": "native-session-unconfirmed",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "native-session-unconfirmed",
+      },
+    },
+    "recoveryRequired": {
+      "code": "recovery-required",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "recovery-required",
+      },
+    },
+    "requestInterrupted": {
+      "code": "request-interrupted",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "request-interrupted",
+      },
+    },
+    "sessionAlreadyManaged": {
+      "code": "session-already-managed",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "session-already-managed",
+      },
+    },
+    "sessionNotRunning": {
+      "code": "session-not-running",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "session-not-running",
+      },
+    },
+    "sessionRunnerUnavailable": {
+      "code": "session-runner-unavailable",
+      "retry": "after-backoff",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "session-runner-unavailable",
+      },
+    },
+    "nativeSessionWorkspaceMismatch": {
+      "code": "session-workspace-mismatch",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "session-workspace-mismatch",
+      },
+    },
+    "unverifiedSessionIdentity": {
+      "code": "unverified-session-identity",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "unverified-session-identity",
+      },
+    },
     "accessChanged": {
       "code": "access_changed",
       "retry": "unclassified",
@@ -1492,6 +2902,13 @@ abstract final class AgentKibRemoteContract {
       "retry": "unclassified",
       "ipc": {
         "kind": "transport",
+      },
+    },
+    "agentkibUnavailable": {
+      "code": "agentkib-unavailable",
+      "retry": "after-backoff",
+      "ipc": {
+        "kind": "none",
       },
     },
     "alreadyPaired": {
@@ -1579,6 +2996,13 @@ abstract final class AgentKibRemoteContract {
       "retry": "never",
       "http": {
         "status": 409,
+        "additional": {
+          "historyRead": {
+            "status": 500,
+            "reasonFor": "request_failed",
+            "readOnly": true,
+          },
+        },
       },
       "ipc": {
         "kind": "rpc",
@@ -1639,6 +3063,26 @@ abstract final class AgentKibRemoteContract {
       "retry": "unclassified",
       "http": {
         "status": 503,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "approvalNotDelegated": {
+      "code": "approval-not-delegated",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "approvalNotWaiting": {
+      "code": "approval-not-waiting",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
       },
       "ipc": {
         "kind": "none",
@@ -2212,6 +3656,16 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "authorizationChanged": {
+      "code": "authorization-changed",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "bodyTooLarge": {
       "code": "body_too_large",
       "retry": "unclassified",
@@ -2586,6 +4040,38 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "codexDesktopIpcUnavailable": {
+      "code": "codex-desktop-ipc-unavailable",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+        "additional": {
+          "sendAdmission": {
+            "status": 409,
+            "reasonFor": "codex-owner-busy",
+          },
+          "sendRuntimeRefusal": {
+            "status": 409,
+            "reasonFor": "control_preflight_rejected",
+          },
+        },
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "codex-desktop-ipc-unavailable",
+      },
+    },
+    "codexDesktopVersionTooOld": {
+      "code": "codex-desktop-version-too-old",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "codexOwnerBusy": {
       "code": "codex-owner-busy",
       "retry": "after-user-action",
@@ -2608,6 +4094,16 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "reason",
         "reason": "codex-owner-check-unavailable",
+      },
+    },
+    "codexOwnerWaitNotCancelled": {
+      "code": "codex-owner-wait-not-cancelled",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
       },
     },
     "codexPolicyMismatch": {
@@ -2641,6 +4137,16 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "reason",
         "reason": "codex-turn-start-rejected",
+      },
+    },
+    "codexWaitingForOwner": {
+      "code": "codex-waiting-for-owner",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
       },
     },
     "codexWorkspaceMismatch": {
@@ -2957,6 +4463,36 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "workerBusy": {
+      "code": "worker-busy",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerCommandUnsupported": {
+      "code": "worker-command-unsupported",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerControlRecordFailed": {
+      "code": "worker-control-record-failed",
+      "retry": "reconcile-only",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "workerFailed": {
       "code": "worker-failed",
       "retry": "after-backoff",
@@ -3154,6 +4690,32 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "reason",
         "reason": "dsh-native-status-unknown",
+      },
+    },
+    "dshHistoryTimeout": {
+      "code": "dsh-history-timeout",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "dsh-history-timeout",
+      },
+    },
+    "dshHistoryUnavailable": {
+      "code": "dsh-history-unavailable",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "dsh-history-unavailable",
       },
     },
     "dshRuntimeOffline": {
@@ -3481,6 +5043,32 @@ abstract final class AgentKibRemoteContract {
         "kind": "rpc",
         "rpcCode": -32000,
         "detail": "history-source-stale",
+      },
+    },
+    "historyReadFailed": {
+      "code": "history-read-failed",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "history-read-failed",
+      },
+    },
+    "historyReadMissing": {
+      "code": "history-read-missing",
+      "retry": "after-refresh",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "history-read-missing",
       },
     },
     "historySourceUnavailable": {
@@ -5000,12 +6588,96 @@ abstract final class AgentKibRemoteContract {
       "code": "queue-full",
       "retry": "after-backoff",
       "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "queue-full",
+      },
+    },
+    "quitWorkCandidateUnavailable": {
+      "code": "quit-work-candidate-unavailable",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "quit-work-candidate-unavailable",
+      },
+    },
+    "quitWorkEvidenceChanged": {
+      "code": "quit-work-evidence-changed",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "quit-work-evidence-changed",
+      },
+    },
+    "quitWorkJournalUnavailable": {
+      "code": "quit-work-journal-unavailable",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "quit-work-journal-unavailable",
+        "additional": {
+          "resultBookkeeping": {
+            "kind": "result",
+            "field": "bookkeepingReason",
+            "reason": "quit-work-journal-unavailable",
+          },
+          "listRpc": {
+            "kind": "rpc",
+            "rpcCode": -32000,
+            "detail": "quit-work-journal-unavailable",
+          },
+        },
+      },
+    },
+    "quitWorkListUnavailable": {
+      "code": "quit-work-list-unavailable",
+      "retry": "after-backoff",
+      "ipc": {
         "kind": "none",
+      },
+    },
+    "quitWorkManualRequired": {
+      "code": "quit-work-manual-required",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "quit-work-manual-required",
+      },
+    },
+    "quitWorkPlanUnavailable": {
+      "code": "quit-work-plan-unavailable",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "quit-work-plan-unavailable",
+      },
+    },
+    "quitWorkQueueRestoreFailed": {
+      "code": "quit-work-queue-restore-failed",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "queueRestoreReason",
+        "reason": "quit-work-queue-restore-failed",
+      },
+    },
+    "quitWorkQueueUnconfirmed": {
+      "code": "quit-work-queue-unconfirmed",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "quit-work-queue-unconfirmed",
       },
     },
     "rateLimited": {
       "code": "rate_limited",
-      "retry": "unclassified",
+      "retry": "after-backoff",
       "http": {
         "status": 429,
       },
@@ -5437,6 +7109,16 @@ abstract final class AgentKibRemoteContract {
         "kind": "transport",
       },
     },
+    "sessionUnavailable": {
+      "code": "session-unavailable",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "sessionWorkspaceMismatch": {
       "code": "session_workspace_mismatch",
       "retry": "unclassified",
@@ -5509,7 +7191,7 @@ abstract final class AgentKibRemoteContract {
     },
     "staleCursor": {
       "code": "stale_cursor",
-      "retry": "unclassified",
+      "retry": "after-refresh",
       "http": {
         "status": 409,
       },
@@ -5563,16 +7245,30 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "streamBackpressure": {
+      "code": "stream_backpressure",
+      "retry": "after-backoff",
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "streamCursorTooLarge": {
       "code": "stream_cursor_too_large",
-      "retry": "unclassified",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "streamInvalidResponse": {
+      "code": "stream_invalid_response",
+      "retry": "after-refresh",
       "ipc": {
         "kind": "none",
       },
     },
     "streamLimit": {
       "code": "stream_limit",
-      "retry": "unclassified",
+      "retry": "after-backoff",
       "http": {
         "status": 429,
       },
@@ -5582,14 +7278,14 @@ abstract final class AgentKibRemoteContract {
     },
     "streamTooLarge": {
       "code": "stream_too_large",
-      "retry": "unclassified",
+      "retry": "after-refresh",
       "ipc": {
         "kind": "none",
       },
     },
     "streamUnavailable": {
       "code": "stream_unavailable",
-      "retry": "unclassified",
+      "retry": "after-backoff",
       "ipc": {
         "kind": "none",
       },
@@ -5627,7 +7323,11 @@ abstract final class AgentKibRemoteContract {
     },
     "transcriptCursorInvalid": {
       "code": "TRANSCRIPT_CURSOR_INVALID",
-      "retry": "unclassified",
+      "retry": "never",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
       "ipc": {
         "kind": "rpc",
         "rpcCode": -32000,
@@ -5636,11 +7336,41 @@ abstract final class AgentKibRemoteContract {
     },
     "transcriptCursorStale": {
       "code": "TRANSCRIPT_CURSOR_STALE",
-      "retry": "unclassified",
+      "retry": "after-refresh",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
       "ipc": {
         "kind": "rpc",
         "rpcCode": -32000,
         "detail": "TRANSCRIPT_CURSOR_STALE",
+      },
+    },
+    "transcriptScanStateLimit": {
+      "code": "TRANSCRIPT_SCAN_STATE_LIMIT",
+      "retry": "never",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "TRANSCRIPT_SCAN_STATE_LIMIT",
+      },
+    },
+    "transcriptUnreadable": {
+      "code": "TRANSCRIPT_UNREADABLE",
+      "retry": "after-backoff",
+      "http": {
+        "status": 500,
+        "reasonFor": "request_failed",
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "TRANSCRIPT_UNREADABLE",
       },
     },
     "turnUnavailable": {
@@ -5888,6 +7618,170 @@ abstract final class AgentKibRemoteContract {
         "kind": "transport",
       },
     },
+    "missingApproval": {
+      "code": "missing-approval",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "missingQuestion": {
+      "code": "missing-question",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "missingText": {
+      "code": "missing-text",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "notAProjectAgent": {
+      "code": "not-a-project-agent",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "questionNotDelegated": {
+      "code": "question-not-delegated",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "questionNotWaiting": {
+      "code": "question-not-waiting",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportLeadUsageLimited": {
+      "code": "report-lead-usage-limited",
+      "retry": "after-backoff",
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportQueueFull": {
+      "code": "report-queue-full",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportQueueUpdateRefused": {
+      "code": "report-queue-update-refused",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportReceiptMismatch": {
+      "code": "report-receipt-mismatch",
+      "retry": "reconcile-only",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportStorageUnavailable": {
+      "code": "report-storage-unavailable",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportTargetUnavailable": {
+      "code": "report-target-unavailable",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "reportTooLong": {
+      "code": "report-too-long",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "steerUnsupported": {
+      "code": "steer-unsupported",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "toolNotOffered": {
+      "code": "tool-not-offered",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "unknownWorkerTool": {
+      "code": "unknown-tool",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerActionFailed": {
+      "code": "worker-action-failed",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "workerAgentUnsupported": {
       "code": "worker-agent-unsupported",
       "retry": "never",
@@ -5948,6 +7842,16 @@ abstract final class AgentKibRemoteContract {
         "detail": "worker-not-controllable",
       },
     },
+    "workerHistoryReadFailed": {
+      "code": "worker-history-read-failed",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "workerNotRunning": {
       "code": "worker-not-running",
       "retry": "unclassified",
@@ -5996,6 +7900,196 @@ abstract final class AgentKibRemoteContract {
         "detail": "worker-terminal-disconnected",
       },
     },
+    "workerRestartFailed": {
+      "code": "worker-restart-failed",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRestartInProgress": {
+      "code": "worker-restart-in-progress",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRestartOutcomeUnknown": {
+      "code": "worker-restart-outcome-unknown",
+      "retry": "reconcile-only",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRestartRateLimit": {
+      "code": "worker-restart-rate-limit",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRestartUnsupported": {
+      "code": "worker-restart-unsupported",
+      "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRestartUserOnly": {
+      "code": "worker-restart-user-only",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRunning": {
+      "code": "worker-running",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerSettingsUnavailable": {
+      "code": "worker-settings-unavailable",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerStaleOrDisabledControl": {
+      "code": "stale-or-disabled-control",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerStateUnavailable": {
+      "code": "worker-state-unavailable",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidAnswers": {
+      "code": "invalid-answers",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidApproval": {
+      "code": "invalid-approval",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidDecision": {
+      "code": "invalid-decision",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidInput": {
+      "code": "invalid-input",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidMode": {
+      "code": "invalid-mode",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidQuestion": {
+      "code": "invalid-question",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidText": {
+      "code": "invalid-text",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidTitle": {
+      "code": "invalid-title",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerToolInvalidWorker": {
+      "code": "invalid-worker",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "workerUnavailable": {
       "code": "worker-unavailable",
       "retry": "unclassified",
@@ -6013,6 +8107,26 @@ abstract final class AgentKibRemoteContract {
             "reason": "worker-unavailable",
           },
         },
+      },
+    },
+    "workerUsageLimited": {
+      "code": "worker-usage-limited",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workspaceNotAllowed": {
+      "code": "workspace-not-allowed",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
       },
     },
     "workspaceNotAuthorized": {
@@ -6040,4 +8154,782 @@ abstract final class AgentKibRemoteContract {
       },
     },
   };
+}
+
+enum SessionExecutionOwner {
+  agentkib("agentkib"),
+  terminal("terminal"),
+  external("external"),
+  none("none"),
+  unknown("unknown");
+
+  const SessionExecutionOwner(this.value);
+
+  final String value;
+
+  static SessionExecutionOwner fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionExecutionOwner", value);
+  }
+}
+
+enum SessionExecutionEvidence {
+  live("live"),
+  inferred("inferred"),
+  unknown("unknown");
+
+  const SessionExecutionEvidence(this.value);
+
+  final String value;
+
+  static SessionExecutionEvidence fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionExecutionEvidence", value);
+  }
+}
+
+final class SessionStateExecution {
+  const SessionStateExecution({
+    required this.owner,
+    required this.evidence,
+  });
+
+  final SessionExecutionOwner owner;
+  final SessionExecutionEvidence evidence;
+
+  factory SessionStateExecution.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["owner", "evidence"]);
+    return SessionStateExecution(
+      owner: SessionExecutionOwner.fromJson(fields["owner"]),
+      evidence: SessionExecutionEvidence.fromJson(fields["evidence"]),
+    );
+  }
+}
+
+enum SessionTurnPhase {
+  unknown("unknown"),
+  idle("idle"),
+  starting("starting"),
+  running("running"),
+  awaitingApproval("awaiting-approval"),
+  awaitingAnswer("awaiting-answer"),
+  outcomeUnknown("outcome-unknown");
+
+  const SessionTurnPhase(this.value);
+
+  final String value;
+
+  static SessionTurnPhase fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionTurnPhase", value);
+  }
+}
+
+final class SessionStateTurn {
+  const SessionStateTurn({
+    required this.phase,
+    required this.turnId,
+    required this.cause,
+  });
+
+  final SessionTurnPhase phase;
+  final String? turnId;
+  final String? cause;
+
+  factory SessionStateTurn.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["phase", "turnId", "cause"]);
+    return SessionStateTurn(
+      phase: SessionTurnPhase.fromJson(fields["phase"]),
+      turnId: fields["turnId"] as String?,
+      cause: fields["cause"] == null ? null : _sessionStateString(fields["cause"], const ["runner-lost", "protocol-stop", "writer-unconfirmed", "input-unconfirmed", "terminal-unconfirmed", "takeover-unconfirmed"]),
+    );
+  }
+}
+
+enum SessionUnknownCommandKind {
+  send("send"),
+  steer("steer"),
+  stop("stop"),
+  settings("settings"),
+  report("report"),
+  lease("lease"),
+  interaction("interaction"),
+  other("other"),
+  unclassified("unclassified");
+
+  const SessionUnknownCommandKind(this.value);
+
+  final String value;
+
+  static SessionUnknownCommandKind fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionUnknownCommandKind", value);
+  }
+}
+
+final class SessionStateUnknownCommands {
+  const SessionStateUnknownCommands({
+    required this.knowledge,
+    required this.kinds,
+  });
+
+  final String knowledge;
+  final List<SessionUnknownCommandKind> kinds;
+
+  factory SessionStateUnknownCommands.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["knowledge", "kinds"]);
+    return SessionStateUnknownCommands(
+      knowledge: _sessionStateString(fields["knowledge"], const ["known", "unknown"]),
+      kinds: List<SessionUnknownCommandKind>.unmodifiable(
+        (fields["kinds"] as List<Object?>).map((item) => SessionUnknownCommandKind.fromJson(item)),
+      ),
+    );
+  }
+}
+
+enum SessionControlReason {
+  unsupported("unsupported"),
+  permissionDenied("permission-denied"),
+  sessionUnavailable("session-unavailable"),
+  stateUnknown("state-unknown"),
+  connectionLost("connection-lost"),
+  awaitingSendAck("awaiting-send-ack"),
+  awaitingStopAck("awaiting-stop-ack"),
+  sendPathUnavailable("send-path-unavailable"),
+  stopPathUnavailable("stop-path-unavailable"),
+  activationRequired("activation-required"),
+  compacting("compacting"),
+  externalOwner("external-owner"),
+  ownedByAgentkib("owned-by-agentkib"),
+  turnActive("turn-active"),
+  noActiveTurn("no-active-turn"),
+  awaitingApproval("awaiting-approval"),
+  awaitingAnswer("awaiting-answer"),
+  outcomeUnknown("outcome-unknown"),
+  commandOutcomeUnknown("command-outcome-unknown"),
+  workerIneligible("worker-ineligible"),
+  handoverUnavailable("handover-unavailable"),
+  notApplicable("not-applicable"),
+  leasePending("lease-pending"),
+  leaseContested("lease-contested"),
+  writerUnconfirmed("writer-unconfirmed"),
+  terminalSettings("terminal-settings"),
+  queuePaused("queue-paused"),
+  handoverWorkspaceMismatch("handover-workspace-mismatch");
+
+  const SessionControlReason(this.value);
+
+  final String value;
+
+  static SessionControlReason fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionControlReason", value);
+  }
+}
+
+enum SessionRecoveryAction {
+  reconcile("reconcile"),
+  reconnect("reconnect"),
+  retry("retry"),
+  takeover("takeover"),
+  configureHandover("configure-handover"),
+  stop("stop"),
+  approve("approve"),
+  answer("answer"),
+  steer("steer"),
+  queue("queue"),
+  handback("handback"),
+  resumeQueue("resume-queue"),
+  endProcess("end-process"),
+  fork("fork"),
+  restartWorker("restart-worker"),
+  openModelPicker("open-model-picker");
+
+  const SessionRecoveryAction(this.value);
+
+  final String value;
+
+  static SessionRecoveryAction fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionRecoveryAction", value);
+  }
+}
+
+enum SessionRecoverySignal {
+  turnChange("turn-change"),
+  controlReadiness("control-readiness"),
+  ownershipChange("ownership-change"),
+  receiptReconciled("receipt-reconciled"),
+  reconcileReady("reconcile-ready"),
+  leaseChange("lease-change"),
+  queueChange("queue-change"),
+  connectionChange("connection-change");
+
+  const SessionRecoverySignal(this.value);
+
+  final String value;
+
+  static SessionRecoverySignal fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionRecoverySignal", value);
+  }
+}
+
+sealed class SessionControlRecovery {
+  const SessionControlRecovery();
+
+  String get kind;
+
+  factory SessionControlRecovery.fromJson(Object? json) {
+    if (json is Map<String, Object?>) {
+      switch (json["kind"]) {
+      case "action":
+        return SessionControlActionRecovery.fromJson(json);
+      case "automatic":
+        return SessionControlAutomaticRecovery.fromJson(json);
+      case "terminal":
+        return SessionControlTerminalRecovery.fromJson(json);
+      }
+    }
+    throw FormatException("Invalid SessionControlRecovery", json);
+  }
+}
+
+final class SessionControlActionRecovery extends SessionControlRecovery {
+  const SessionControlActionRecovery({
+    required this.action,
+  });
+
+  @override
+  final String kind = "action";
+  final SessionRecoveryAction action;
+
+  factory SessionControlActionRecovery.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["kind", "action"]);
+    if (fields["kind"] is! String || fields["kind"] != "action") {
+      throw const FormatException("Invalid SessionControlActionRecovery.kind");
+    }
+    return SessionControlActionRecovery(
+      action: SessionRecoveryAction.fromJson(fields["action"]),
+    );
+  }
+}
+
+final class SessionControlAutomaticRecovery extends SessionControlRecovery {
+  const SessionControlAutomaticRecovery({
+    required this.signal,
+  });
+
+  @override
+  final String kind = "automatic";
+  final SessionRecoverySignal signal;
+
+  factory SessionControlAutomaticRecovery.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["kind", "signal"]);
+    if (fields["kind"] is! String || fields["kind"] != "automatic") {
+      throw const FormatException("Invalid SessionControlAutomaticRecovery.kind");
+    }
+    return SessionControlAutomaticRecovery(
+      signal: SessionRecoverySignal.fromJson(fields["signal"]),
+    );
+  }
+}
+
+final class SessionControlTerminalRecovery extends SessionControlRecovery {
+  const SessionControlTerminalRecovery();
+
+  @override
+  final String kind = "terminal";
+
+  factory SessionControlTerminalRecovery.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["kind"]);
+    if (fields["kind"] is! String || fields["kind"] != "terminal") {
+      throw const FormatException("Invalid SessionControlTerminalRecovery.kind");
+    }
+    return const SessionControlTerminalRecovery();
+  }
+}
+
+sealed class SessionControlAvailability {
+  const SessionControlAvailability();
+
+  String get state;
+
+  factory SessionControlAvailability.fromJson(Object? json) {
+    if (json is Map<String, Object?>) {
+      switch (json["state"]) {
+      case "enabled":
+        return SessionControlEnabled.fromJson(json);
+      case "disabled":
+        return SessionControlDisabled.fromJson(json);
+      case "hidden":
+        return SessionControlHidden.fromJson(json);
+      }
+    }
+    throw FormatException("Invalid SessionControlAvailability", json);
+  }
+}
+
+final class SessionControlEnabled extends SessionControlAvailability {
+  const SessionControlEnabled();
+
+  @override
+  final String state = "enabled";
+
+  factory SessionControlEnabled.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["state"]);
+    if (fields["state"] is! String || fields["state"] != "enabled") {
+      throw const FormatException("Invalid SessionControlEnabled.state");
+    }
+    return const SessionControlEnabled();
+  }
+}
+
+final class SessionControlDisabled extends SessionControlAvailability {
+  const SessionControlDisabled({
+    required this.reason,
+    required this.recoveries,
+    this.detail,
+  });
+
+  @override
+  final String state = "disabled";
+  final SessionControlReason reason;
+  final List<SessionControlRecovery> recoveries;
+  final String? detail;
+
+  factory SessionControlDisabled.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["state", "reason", "recoveries", "detail"], const ["state", "reason", "recoveries"]);
+    if (fields["state"] is! String || fields["state"] != "disabled") {
+      throw const FormatException("Invalid SessionControlDisabled.state");
+    }
+    return SessionControlDisabled(
+      reason: SessionControlReason.fromJson(fields["reason"]),
+      recoveries: List<SessionControlRecovery>.unmodifiable(
+        (fields["recoveries"] as List<Object?>).map((item) => SessionControlRecovery.fromJson(item)),
+      ),
+      detail: fields["detail"] == null ? null : fields["detail"] as String,
+    );
+  }
+}
+
+final class SessionControlHidden extends SessionControlAvailability {
+  const SessionControlHidden();
+
+  @override
+  final String state = "hidden";
+
+  factory SessionControlHidden.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["state"]);
+    if (fields["state"] is! String || fields["state"] != "hidden") {
+      throw const FormatException("Invalid SessionControlHidden.state");
+    }
+    return const SessionControlHidden();
+  }
+}
+
+final class SessionStateControls {
+  const SessionStateControls({
+    required this.send,
+    required this.stop,
+    required this.settings,
+    required this.assign,
+    required this.takeover,
+    required this.steer,
+    required this.queue,
+    required this.handback,
+    required this.reconcile,
+    required this.resumeQueue,
+    required this.report,
+    required this.approve,
+    required this.answer,
+    required this.endProcess,
+    required this.fork,
+  });
+
+  final SessionControlAvailability send;
+  final SessionControlAvailability stop;
+  final SessionControlAvailability settings;
+  final SessionControlAvailability assign;
+  final SessionControlAvailability takeover;
+  final SessionControlAvailability steer;
+  final SessionControlAvailability queue;
+  final SessionControlAvailability handback;
+  final SessionControlAvailability reconcile;
+  final SessionControlAvailability resumeQueue;
+  final SessionControlAvailability report;
+  final SessionControlAvailability approve;
+  final SessionControlAvailability answer;
+  final SessionControlAvailability endProcess;
+  final SessionControlAvailability fork;
+
+  factory SessionStateControls.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["send", "stop", "settings", "assign", "takeover", "steer", "queue", "handback", "reconcile", "resumeQueue", "report", "approve", "answer", "endProcess", "fork"]);
+    return SessionStateControls(
+      send: SessionControlAvailability.fromJson(fields["send"]),
+      stop: SessionControlAvailability.fromJson(fields["stop"]),
+      settings: SessionControlAvailability.fromJson(fields["settings"]),
+      assign: SessionControlAvailability.fromJson(fields["assign"]),
+      takeover: SessionControlAvailability.fromJson(fields["takeover"]),
+      steer: SessionControlAvailability.fromJson(fields["steer"]),
+      queue: SessionControlAvailability.fromJson(fields["queue"]),
+      handback: SessionControlAvailability.fromJson(fields["handback"]),
+      reconcile: SessionControlAvailability.fromJson(fields["reconcile"]),
+      resumeQueue: SessionControlAvailability.fromJson(fields["resumeQueue"]),
+      report: SessionControlAvailability.fromJson(fields["report"]),
+      approve: SessionControlAvailability.fromJson(fields["approve"]),
+      answer: SessionControlAvailability.fromJson(fields["answer"]),
+      endProcess: SessionControlAvailability.fromJson(fields["endProcess"]),
+      fork: SessionControlAvailability.fromJson(fields["fork"]),
+    );
+  }
+}
+
+sealed class SessionStateRole {
+  const SessionStateRole();
+
+  String get kind;
+
+  factory SessionStateRole.fromJson(Object? json) {
+    if (json is Map<String, Object?>) {
+      switch (json["kind"]) {
+      case "none":
+      case "lead":
+      case "unknown":
+        return SessionStateRoleWithoutLeadId.fromJson(json);
+      case "worker":
+        return SessionStateWorkerRole.fromJson(json);
+      }
+    }
+    throw FormatException("Invalid SessionStateRole", json);
+  }
+}
+
+final class SessionStateRoleWithoutLeadId extends SessionStateRole {
+  const SessionStateRoleWithoutLeadId({
+    required this.kind,
+  });
+
+  @override
+  final String kind;
+
+  factory SessionStateRoleWithoutLeadId.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["kind"]);
+    return SessionStateRoleWithoutLeadId(
+      kind: _sessionStateString(fields["kind"], const ["none", "lead", "unknown"]),
+    );
+  }
+}
+
+final class SessionStateWorkerRole extends SessionStateRole {
+  const SessionStateWorkerRole({
+    required this.leadId,
+  });
+
+  @override
+  final String kind = "worker";
+  final String leadId;
+
+  factory SessionStateWorkerRole.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["kind", "leadId"]);
+    if (fields["kind"] is! String || fields["kind"] != "worker") {
+      throw const FormatException("Invalid SessionStateWorkerRole.kind");
+    }
+    return SessionStateWorkerRole(
+      leadId: fields["leadId"] as String,
+    );
+  }
+}
+
+final class SessionStateRead {
+  const SessionStateRead({
+    required this.status,
+    required this.canAcknowledge,
+  });
+
+  final String status;
+  final bool canAcknowledge;
+
+  factory SessionStateRead.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["status", "canAcknowledge"]);
+    return SessionStateRead(
+      status: _sessionStateString(fields["status"], const ["read", "unread", "unknown"]),
+      canAcknowledge: fields["canAcknowledge"] as bool,
+    );
+  }
+}
+
+final class SessionStateLease {
+  const SessionStateLease({
+    required this.state,
+    required this.reason,
+  });
+
+  final String state;
+  final String? reason;
+
+  factory SessionStateLease.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["state", "reason"]);
+    return SessionStateLease(
+      state: _sessionStateString(fields["state"], const ["none", "held", "returned", "pending"]),
+      reason: fields["reason"] == null ? null : _sessionStateString(fields["reason"], const ["takeover-unconfirmed", "handback-unconfirmed", "contested", "writer-unconfirmed"]),
+    );
+  }
+}
+
+final class SessionStateQueue {
+  const SessionStateQueue({
+    required this.state,
+    required this.reason,
+  });
+
+  final String state;
+  final String? reason;
+
+  factory SessionStateQueue.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["state", "reason"]);
+    return SessionStateQueue(
+      state: _sessionStateString(fields["state"], const ["running", "paused", "unknown"]),
+      reason: fields["reason"] == null ? null : _sessionStateString(fields["reason"], const ["user-paused", "scheduled-outcome-unknown", "scheduled-dispatch-unconfirmed", "authorization-or-prepare-failed", "system-paused"]),
+    );
+  }
+}
+
+enum SessionStateModelEntry {
+  agentkib("agentkib"),
+  terminal("terminal"),
+  displayOnly("display-only");
+
+  const SessionStateModelEntry(this.value);
+
+  final String value;
+
+  static SessionStateModelEntry fromJson(Object? value) {
+    for (final option in values) {
+      if (option.value == value) return option;
+    }
+    throw FormatException("Invalid SessionStateModelEntry", value);
+  }
+}
+
+final class SessionState {
+  const SessionState({
+    required this.revision,
+    required this.execution,
+    required this.turn,
+    required this.unknownCommands,
+    required this.controls,
+    required this.role,
+    required this.read,
+    required this.lease,
+    required this.queue,
+    required this.modelEntry,
+    required this.projectAgentToolsReady,
+  });
+
+  final int version = 1;
+  final int revision;
+  final SessionStateExecution execution;
+  final SessionStateTurn turn;
+  final SessionStateUnknownCommands unknownCommands;
+  final SessionStateControls controls;
+  final SessionStateRole role;
+  final SessionStateRead read;
+  final SessionStateLease lease;
+  final SessionStateQueue queue;
+  final SessionStateModelEntry modelEntry;
+  final bool? projectAgentToolsReady;
+
+  factory SessionState.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["version", "revision", "execution", "turn", "unknownCommands", "controls", "role", "read", "lease", "queue", "modelEntry", "projectAgentToolsReady"]);
+    _checkSessionStateContract(fields);
+    if (fields["version"] is! int || fields["version"] != 1) {
+      throw const FormatException("Invalid SessionState.version");
+    }
+    if ((fields["revision"] as int) < 0 || (fields["revision"] as int) > 9007199254740991) {
+      throw const FormatException("Invalid SessionState.revision");
+    }
+    return SessionState(
+      revision: fields["revision"] as int,
+      execution: SessionStateExecution.fromJson(fields["execution"]),
+      turn: SessionStateTurn.fromJson(fields["turn"]),
+      unknownCommands: SessionStateUnknownCommands.fromJson(fields["unknownCommands"]),
+      controls: SessionStateControls.fromJson(fields["controls"]),
+      role: SessionStateRole.fromJson(fields["role"]),
+      read: SessionStateRead.fromJson(fields["read"]),
+      lease: SessionStateLease.fromJson(fields["lease"]),
+      queue: SessionStateQueue.fromJson(fields["queue"]),
+      modelEntry: SessionStateModelEntry.fromJson(fields["modelEntry"]),
+      projectAgentToolsReady: fields["projectAgentToolsReady"] as bool?,
+    );
+  }
+
+  /// Returns null for absent, unsupported or invalid state.
+  /// The access capability distinguishes legacy hosts from invalid v1 responses.
+  static SessionState? tryParse(Object? json) {
+    try {
+      return SessionState.fromJson(json);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+}
+
+Map<String, Object?> _sessionStateFields(
+  Object? value, List<String> allowed, [List<String>? requiredFields]
+) {
+  if (value is! Map<String, Object?> ||
+      !value.keys.every(allowed.contains) ||
+      !(requiredFields ?? allowed).every(value.containsKey)) {
+    throw const FormatException("Invalid session state object fields");
+  }
+  return value;
+}
+
+String _sessionStateString(Object? value, List<String> allowed) {
+  if (value is String && allowed.contains(value)) return value;
+  throw FormatException("Invalid session state enum value", value);
+}
+
+void _checkSessionStateContract(Map<String, Object?> fields) {
+  final contract = AgentKibRemoteContract.remoteSessionStateContract;
+  final schema = contract["schema"] as Map<String, Object?>;
+  final definitions = schema[r"$defs"] as Map<String, Object?>;
+  if (!_matchesSessionStateSchema(schema, fields, definitions)) {
+    throw const FormatException("Invalid session state combination");
+  }
+  final controls = fields["controls"] as Map<String, Object?>;
+  final targets = contract["recoveryActionControls"] as Map<String, Object?>;
+  for (final control in controls.values.cast<Map<String, Object?>>()) {
+    if (control["state"] != "disabled") continue;
+    final seen = <(Object?, Object?)>{};
+    final recoveries = (control["recoveries"] as List<Object?>).cast<Map<String, Object?>>();
+    for (final recovery in recoveries) {
+      final kind = recovery["kind"];
+      final key = (kind, kind == "action" ? recovery["action"] : recovery["signal"]);
+      if (!seen.add(key)) {
+        throw const FormatException("Session state recovery appears more than once");
+      }
+      if (kind != "action") continue;
+      final target = targets[recovery["action"]];
+      if (target is String &&
+          (controls[target] as Map<String, Object?>)["state"] != "enabled") {
+        throw const FormatException("Session state recovery refers to a disabled control");
+      }
+    }
+  }
+}
+
+bool _matchesSessionStateSchema(
+  Map<String, Object?> schema,
+  Object? value,
+  Map<String, Object?> definitions,
+) {
+  bool matches(Object? rule, Object? entry) => rule is Map<String, Object?> &&
+      _matchesSessionStateSchema(rule, entry, definitions);
+  final reference = schema[r"$ref"];
+  if (reference is String) {
+    return matches(definitions[reference.split("/").last], value);
+  }
+  if (schema.containsKey("const") && schema["const"] != value) return false;
+  final values = schema["enum"];
+  if (values is List<Object?> && !values.contains(value)) return false;
+  final oneOf = schema["oneOf"];
+  final anyOf = schema["anyOf"];
+  final allOf = schema["allOf"];
+  if (oneOf is List<Object?> && oneOf.where((rule) => matches(rule, value)).length != 1) return false;
+  if (anyOf is List<Object?> && !anyOf.any((rule) => matches(rule, value))) return false;
+  if (allOf is List<Object?> && !allOf.every((rule) => matches(rule, value))) return false;
+  if (matches(schema["not"], value)) return false;
+  if (schema.containsKey("if")) {
+    final consequence = matches(schema["if"], value) ? schema["then"] : schema["else"];
+    if (consequence != null && !matches(consequence, value)) return false;
+  }
+
+  final type = switch (value) {
+    null => "null",
+    String _ => "string",
+    int _ => "integer",
+    bool _ => "boolean",
+    List<Object?> _ => "array",
+    Map<String, Object?> _ => "object",
+    _ => "",
+  };
+  final typeRule = schema["type"];
+  if (typeRule is String && type != typeRule) return false;
+  if (typeRule is List<Object?> && !typeRule.contains(type)) return false;
+  final minimum = schema["minimum"];
+  final maximum = schema["maximum"];
+  if (value is int && ((minimum is int && value < minimum) ||
+      (maximum is int && value > maximum))) {
+    return false;
+  }
+  final minLength = schema["minLength"];
+  if (value is String && minLength is int && value.runes.length < minLength) return false;
+  if (value is List<Object?>) {
+    final minItems = schema["minItems"];
+    final maxItems = schema["maxItems"];
+    if (minItems is int && value.length < minItems) return false;
+    if (maxItems is int && value.length > maxItems) return false;
+    if (schema["uniqueItems"] == true && value.toSet().length != value.length) return false;
+    final items = schema["items"];
+    if (items != null && !value.every((entry) => matches(items, entry))) return false;
+    final contains = schema["contains"];
+    if (contains != null && !value.any((entry) => matches(contains, entry))) return false;
+  }
+  if (value is Map<String, Object?>) {
+    final requiredFields = schema["required"];
+    if (requiredFields is List<Object?> && !requiredFields.every(value.containsKey)) return false;
+    final properties = schema["properties"];
+    for (final entry in value.entries) {
+      final property = properties is Map<String, Object?> ? properties[entry.key] : null;
+      if (property != null ? !matches(property, entry.value) :
+          schema["additionalProperties"] == false) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+enum SessionStateNegotiationKind { legacy, unavailable, v1 }
+
+/// Negotiate from the authorized access scope and the selected session's own Provider.
+({SessionStateNegotiationKind kind, SessionState? state}) negotiateSessionState(
+  Map<String, Object?> access,
+  String provider,
+  Object? value,
+) {
+  if (access["sessionStateVersion"] != 1) {
+    return (kind: SessionStateNegotiationKind.legacy, state: null);
+  }
+  final covered = access["sessionStateProviders"];
+  if (covered is! List<Object?> ||
+      covered.any((key) => key is! String || key.isEmpty || key.trim() != key) ||
+      covered.toSet().length != covered.length) {
+    return (kind: SessionStateNegotiationKind.unavailable, state: null);
+  }
+  if (!covered.contains(provider)) {
+    return (kind: SessionStateNegotiationKind.legacy, state: null);
+  }
+  final state = SessionState.tryParse(value);
+  return state == null
+      ? (kind: SessionStateNegotiationKind.unavailable, state: null)
+      : (kind: SessionStateNegotiationKind.v1, state: state);
 }

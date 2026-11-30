@@ -1892,7 +1892,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   void _fillFix(String text) {
     if (!_canFillFix) return;
     final next = appendToDraft(composer.text, text);
-    if (!validMessage(next)) {
+    if (!controller.fitsMessage(next)) {
       showAppToast(
         context,
         context.strings.draftTooLong,
@@ -2472,10 +2472,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _hasDraftContent &&
         (controller.canSubmitDraft('send') ||
             alternatives.any(controller.canSubmitDraft));
-    // One button sends or stops. With something to send it sends, also while
-    // the agent runs; with nothing to send it stops a run, disabled when this
-    // device cannot stop it (the Codex app runs it, say); otherwise it is send,
-    // disabled. A send or stop under way shows progress on its own button.
+    // With a sendable draft the button sends, also while the agent runs.
+    // An unsendable draft still allows the current turn to be stopped.
+    // A send or stop under way shows progress on its own button.
     final live = controller.live;
     final running =
         live != null &&

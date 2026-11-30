@@ -19,6 +19,7 @@ const fixtureConfig = process.argv[3]
   ? JSON.parse(await readFile(resolve(process.argv[3]), 'utf8')) : {};
 const directTest = process.env.AGENTKIB_TEST_DIRECT === '1';
 const readStateTest = process.env.AGENTKIB_TEST_READ_STATE === '1';
+const longMessageTest = process.env.AGENTKIB_TEST_LONG_MESSAGE === '1';
 let realBackend, nativeFixture;
 const dir = await mkdtemp(join(tmpdir(), 'agentkib-flutter-integration-'));
 // Also clean up if source loading, certificate or listener setup fails.
@@ -174,7 +175,7 @@ async function nativeReadOperation(type) {
     });
   }
 }
-let revision = 4, seq = 0, subscriptions = 0, sendCount = 0;
+let revision = 4, seq = 0, subscriptions = 0, sendCount = 0, longMessageMatched = false;
 const active = new Set(), receipts = new Map();
 const history = [{ id: 'integration-history', kind: 'user-message', turn_id: 'integration-turn',
   content: 'Synthetic integration history', attachment_count: 0, truncated: false }];
@@ -197,6 +198,7 @@ const runtimeRequest = async (params) => {
       features: { send: { available: true }, inspect: { available: true } } };
     case 'send': {
       sendCount++;
+      if (longMessageTest) longMessageMatched = params.text === '简体中文'.repeat(50000);
       const ack = { accepted: true, requestId: params.requestId, sessionId, turnId: 'integration-turn' };
       receipts.set(params.requestId, { found: true, requestId: params.requestId, sessionId,
         deviceId: params.deviceId, operation: 'send', runtimeBootId: 'integration-runtime',
@@ -316,7 +318,7 @@ lines.on('line', (line) => {
       else if (command.operation !== 'stats') throw new Error('Unknown fixture command');
       // streams：宿主此刻登记的事件流条数（只读计数，不含任何内容）。
       process.stdout.write(`${JSON.stringify({ event: command.operation, sendCount, routeRequests,
-        streams: service.streams?.size ?? null })}\n`);
+        streams: service.streams?.size ?? null, ...(longMessageTest && { longMessageMatched }) })}\n`);
     } catch {
       if (pairingRequest) process.stdout.write(`${JSON.stringify({ event: 'pair', requestId: pairingRequest, failed: true })}\n`);
       process.stderr.write('Fixture admin command failed\n');
