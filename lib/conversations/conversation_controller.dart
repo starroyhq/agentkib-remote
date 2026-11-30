@@ -125,7 +125,26 @@ class ConversationController extends ChangeNotifier {
   final String? _bootId, _deviceId;
   String? _historyScope;
   StreamSubscription<ConversationUpdate>? _subscription;
-  final history = ConversationHistory();
+  ConversationState? _historyProofScope;
+  late final history = ConversationHistory(
+    onPageApplied: (page) => _rememberHistoryBlocks(page.events),
+  );
+
+  void _rememberHistoryBlocks(List<ConversationItem> rows) {
+    final scope = _historyProofScope;
+    if (valid &&
+        !_suspended &&
+        scope != null &&
+        scope.historyCacheEpoch == history.historyCacheEpoch) {
+      client.rememberSessionHistoryBlocks(
+        scope,
+        rows,
+        latestScopes: history.provedHistoryScopes,
+        blockSourceScope: history.provedBlockSourceScope,
+      );
+    }
+  }
+
   List<ConversationItem> get items => history.items;
   List<String> get historyWarnings => history.warnings;
   LiveState? live;
@@ -316,7 +335,11 @@ class ConversationController extends ChangeNotifier {
   ];
   String streamText = '';
   String get visibleStreamText {
-    if (live == null || live!.status == 'idle' || streamText.isEmpty) {
+    if (live == null ||
+        live!.status == 'idle' ||
+        (live!.blockIdentityProjection &&
+            live!.executionMode == 'claude-managed') ||
+        streamText.isEmpty) {
       return '';
     }
     final transcriptTurnId = live!.transcriptTurnId;
@@ -330,6 +353,7 @@ class ConversationController extends ChangeNotifier {
         );
     return nativeReply ? '' : streamText;
   }
+
   String? get nextCursor => history.nextCursor;
   Object? error;
   ApiException? relaySendFailure;
@@ -637,6 +661,7 @@ class ConversationController extends ChangeNotifier {
   void _end() {
     if (_ended || _disposed) return;
     _ended = true;
+    _historyProofScope = null;
     _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;
@@ -732,6 +757,7 @@ class ConversationController extends ChangeNotifier {
     _suspended = false;
     _liveAgain = false;
     _streamWasReady = false;
+    _historyProofScope = null;
     _cancelConnectedRefresh();
     final epoch = ++_loadEpoch;
     ++_historyReloadEpoch;
@@ -789,9 +815,14 @@ class ConversationController extends ChangeNotifier {
       await Future.wait<void>([
         if (loadHistory)
           () async {
+            final latestRead = history.beginLatestPageRead();
             final page = await client.events(session.id);
             if (!_current(epoch)) return;
-            history.mergePage(page, generation: pageEpoch);
+            history.mergePage(
+              page,
+              generation: pageEpoch,
+              latestRead: latestRead,
+            );
             _changed();
           }(),
         if (client.supportsControl)
@@ -876,9 +907,16 @@ class ConversationController extends ChangeNotifier {
   Future<ConversationEventPage?> readLatestForReceipt() async {
     if (!valid || _suspended || loading) return null;
     final epoch = _loadEpoch, pageEpoch = history.generation;
+    final latestRead = history.beginLatestPageRead();
     final page = await client.events(session.id);
-    if (!_current(epoch) || pageEpoch != history.generation) return null;
-    history.mergePage(page, generation: pageEpoch);
+    if (!_current(epoch) ||
+        !history.mergePage(
+          page,
+          generation: pageEpoch,
+          latestRead: latestRead,
+        )) {
+      return null;
+    }
     _changed();
     return page;
   }
@@ -989,8 +1027,14 @@ class ConversationController extends ChangeNotifier {
         _changed();
         return;
       }
-      if (loadHistory && history.applyStream(update)) {
-        unawaited(_refreshHistory());
+      if (loadHistory) {
+        final firstProofScope = _historyProofScope == null;
+        _historyProofScope = update.state;
+        if (history.applyStream(update)) unawaited(_refreshHistory());
+        if (firstProofScope) {
+          // The initial HTTP result can precede the first live snapshot.
+          _rememberHistoryBlocks(history.items);
+        }
       }
       if (update.state.live?.sessionId == session.id) {
         _liveDelivery++;
@@ -1136,12 +1180,17 @@ class ConversationController extends ChangeNotifier {
     while (valid && !_suspended) {
       final epoch = _loadEpoch,
           request = _historyReloadEpoch,
-          pageEpoch = history.generation;
+          pageEpoch = history.generation,
+          latestRead = history.beginLatestPageRead();
       try {
         final page = await client.events(session.id);
         if (!_current(epoch)) return;
         if (request != _historyReloadEpoch) continue;
-        history.mergePage(page, generation: pageEpoch);
+        history.mergePage(
+          page,
+          generation: pageEpoch,
+          latestRead: latestRead,
+        );
         _changed();
       } catch (e) {
         if (_current(epoch) && request == _historyReloadEpoch) {
@@ -1156,6 +1205,7 @@ class ConversationController extends ChangeNotifier {
   void suspend() {
     if (_disposed) return;
     _suspended = true;
+    _historyProofScope = null;
     _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;
@@ -1322,7 +1372,8 @@ class ConversationController extends ChangeNotifier {
   /// nothing with what is shown, the conversation starts over from it.
   Future<void> more() async {
     var cursor = nextCursor;
-    final epoch = _loadEpoch, pageEpoch = history.generation;
+    final epoch = _loadEpoch;
+    var pageEpoch = history.generation;
     if (!valid || _suspended || loadingMore || cursor == null) return;
     loadingMore = true;
     _changed();
@@ -1334,20 +1385,33 @@ class ConversationController extends ChangeNotifier {
         try {
           page = await client.events(session.id, cursor: cursor);
         } catch (e) {
+          if (!_current(epoch) || history.generation != pageEpoch) return;
           // D04: rebuild from the newest page at most once only for stale cursor
           // errors; other failures retain the loaded page, error, and live state.
-          if (restarted || !_current(epoch) || !isStaleHistoryCursorError(e)) {
+          if (restarted || !isStaleHistoryCursorError(e)) {
             rethrow;
           }
           restarted = true;
+          final latestRead = history.beginLatestPageRead();
           final latest = await client.events(session.id);
-          if (!_current(epoch) || history.generation != pageEpoch) return;
-          if (!latest.events.any((item) => shown.contains(item.id))) {
-            history.clear();
-            history.mergePage(latest);
+          if (!_current(epoch) ||
+              history.generation != pageEpoch ||
+              !history.isLatestPageRead(latestRead)) {
             return;
           }
-          history.restartPaging(latest, generation: pageEpoch);
+          if (!latest.events.any((item) => shown.contains(item.id))) {
+            history.clear();
+            history.mergePage(latest, latestRead: latestRead);
+            return;
+          }
+          if (!history.restartPaging(
+            latest,
+            generation: pageEpoch,
+            latestRead: latestRead,
+          )) {
+            return;
+          }
+          pageEpoch = history.generation;
           cursor = history.nextCursor;
           _changed();
           continue;
@@ -1360,7 +1424,7 @@ class ConversationController extends ChangeNotifier {
         cursor = page.nextCursor;
       }
     } catch (e) {
-      if (_current(epoch)) error = e;
+      if (_current(epoch) && history.generation == pageEpoch) error = e;
     } finally {
       if (!_disposed) {
         loadingMore = false;
