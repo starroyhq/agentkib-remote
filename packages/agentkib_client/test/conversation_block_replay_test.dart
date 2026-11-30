@@ -36,6 +36,7 @@ void main() {
       final frames = <JsonMap>[];
       final checkpoints = <ConversationState>[];
       final readGenerations = <int?>[];
+      final olderReadGenerations = <int, int>{};
 
       void apply(JsonMap frame) {
         final old = state;
@@ -69,23 +70,40 @@ void main() {
             }
           case 'history':
             final read = step['read'] as int?;
-            final index = read == null
-                ? readGenerations.indexWhere((generation) => generation != null)
-                : read - 1;
-            expect(index, isNonNegative);
-            final generation = readGenerations[index]!;
-            readGenerations[index] = null;
+            final older = step['older'] == true;
+            final int generation;
+            if (older) {
+              generation = olderReadGenerations.remove(read)!;
+            } else {
+              final index = read == null
+                  ? readGenerations.indexWhere(
+                      (generation) => generation != null,
+                    )
+                  : read - 1;
+              expect(index, isNonNegative);
+              generation = readGenerations[index]!;
+              readGenerations[index] = null;
+            }
             final page = ConversationEventPage.fromJson(
               jsonObject(step['page']),
             );
-            final accepted = history.mergePage(page, generation: generation);
-            expect(accepted, generation == history.generation);
+            final current = generation == history.generation;
+            final accepted = history.mergePage(
+              page,
+              older: older,
+              generation: generation,
+            );
+            expect(accepted, current);
             if (accepted) {
               state = state.rememberNativeBlocks(
                 page.events,
                 latestScopes: history.provedHistoryScopes,
+                blockSourceScope: history.provedBlockSourceScope,
               );
             }
+          case 'page-read':
+            expect(history.nextCursor, step['cursor']);
+            olderReadGenerations[step['read']! as int] = history.generation;
           case 'resume':
             final after = step['after']! as int;
             state = after > 0
@@ -101,6 +119,7 @@ void main() {
             frames.clear();
             checkpoints.clear();
             readGenerations.clear();
+            olderReadGenerations.clear();
           case 'check':
             final items = history.items;
             final expected = (step['items'] as List).map(jsonObject).toList();
@@ -127,6 +146,75 @@ void main() {
       }
     });
   }
+
+  test('a same-boot foreign cache token cannot retire newer HTTP history', () {
+    const session = 'fixture-session';
+    const currentSource = 'aaaaaaaaaaaaaaaaaaaaaa';
+    const previousSource = 'bbbbbbbbbbbbbbbbbbbbbb';
+    final history = ConversationHistory();
+    var state = ConversationState(sessionId: session);
+    bool snapshot(int seq, String cache, List<JsonMap> rows) {
+      final frame = envelope(
+        {
+          'type': 'snapshot',
+          if (rows.isNotEmpty) 'epoch': 'reconnected-transport',
+          'payload': {
+            'live': {'sessionId': session, 'status': 'running'},
+            'historyCacheEpoch': cache,
+            'items': rows,
+            'replaceItems': true,
+            if (rows.isNotEmpty) 'removedItemIds': ['reply'],
+          },
+        },
+        session,
+        seq,
+      );
+      state = reduceSessionEvent(state, SessionStreamEvent.fromJson(frame));
+      return history.applyStream(
+        ConversationUpdate(
+          state: state,
+          event: HostEvent(type: 'session-event', data: frame),
+        ),
+      );
+    }
+
+    expect(snapshot(0, 'current-cache', []), isTrue);
+    final page = ConversationEventPage.fromJson({
+      'block_source_scope': currentSource,
+      'events': [
+        {'id': 'reply', 'kind': 'agent-message', 'content': 'New'},
+      ],
+      'next_cursor': 'current-cursor',
+    });
+    expect(history.mergePage(page), isTrue);
+    state = state.rememberNativeBlocks(
+      page.events,
+      blockSourceScope: history.provedBlockSourceScope,
+    );
+    final generation = history.generation;
+    expect(
+      snapshot(1, 'old-cache', [
+        {
+          'id': 'reply',
+          'kind': 'agent-message',
+          'content': 'Old',
+          'block_identity': {
+            'scope': previousSource,
+            'message': previousSource,
+            'index': 0,
+            'kind': 'text',
+          },
+        },
+      ]),
+      isTrue,
+    );
+    expect(state.historyCacheEpoch, 'current-cache');
+    expect(state.items, isEmpty);
+    expect(history.historyCacheEpoch, 'current-cache');
+    expect(history.generation, generation);
+    expect(history.items.single.content, 'New');
+    expect(history.nextCursor, 'current-cursor');
+  });
 
   test('settled proofs survive eviction but are reset on a history change', () {
     const session = 'fixture-session';

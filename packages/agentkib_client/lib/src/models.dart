@@ -1224,6 +1224,13 @@ class ConversationEventPage extends WireModel {
   ConversationEventPage.fromJson(super.value);
   List<ConversationItem> get events =>
       list('events', (v) => ConversationItem.fromJson(jsonObject(v)));
+  String? get blockSourceScope {
+    final scope = json['block_source_scope'];
+    return scope is String && _conversationBlockToken.hasMatch(scope)
+        ? scope
+        : null;
+  }
+
   String? get nextCursor => optionalString('next_cursor');
   List<String> get warnings => strings('warnings');
 }

@@ -232,13 +232,18 @@ bool _retiresEphemeralItem(
 bool _provedHttpBeatsOverlay(
   ConversationItem history,
   ConversationItem overlay,
-  Map<String, String> provedHistoryScopes,
-) {
+  Map<String, String> provedHistoryScopes, {
+  String? blockSourceScope,
+  bool fromHttpHistory = false,
+}) {
+  if (history.ephemeral) return false;
+  if (blockSourceScope != null && fromHttpHistory) {
+    return overlay.blockIdentity?.scope != blockSourceScope;
+  }
   final scope = history.blockIdentity?.scope;
   // A UUID can survive replacement even when its turn is rebound. Check the
   // scope of the HTTP row that owns that UUID.
-  return !history.ephemeral &&
-      scope != null &&
+  return scope != null &&
       provedHistoryScopes[history.turnId] == scope &&
       overlay.blockIdentity?.scope != scope;
 }
@@ -247,13 +252,16 @@ List<ConversationItem> mergeNativeCoverage(
   List<ConversationItem> history,
   NativeHistoryCoverage coverage, {
   Map<String, String> provedHistoryScopes = const {},
+  String? blockSourceScope,
+  Map<String, String?> httpHistoryScopes = const {},
 }) {
   // Coverage belongs to the snapshot that declared it. A later upsert may
   // verify its own block, but cannot extend that claim to a newer generation.
   final excluded = {
     for (final turn in coverage.authoritativeTurnIds)
-      if (!provedHistoryScopes.containsKey(turn) ||
-          coverage.authoritativeTurnScopes[turn] == provedHistoryScopes[turn])
+      if ((blockSourceScope ?? provedHistoryScopes[turn]) == null ||
+          coverage.authoritativeTurnScopes[turn] ==
+              (blockSourceScope ?? provedHistoryScopes[turn]))
         turn,
     ...coverage.removedTurnIds,
   };
@@ -269,7 +277,10 @@ List<ConversationItem> mergeNativeCoverage(
             inProvedConversationScope(
               v,
               provedHistoryScopes,
-              retainNativeHistory: true,
+              sourceScope: blockSourceScope,
+              retainNativeHistory:
+                  blockSourceScope == null ||
+                  httpHistoryScopes.containsKey(v.id),
             ) &&
             !_retiresEphemeralItem(
               v,
@@ -301,6 +312,7 @@ List<ConversationItem> mergeNativeCoverage(
                   provedHistoryScopes,
                   v.turnId,
                   v.blockIdentity,
+                  sourceScope: blockSourceScope,
                 ) ||
                 _retiresEphemeralItem(
                   v,
@@ -313,7 +325,13 @@ List<ConversationItem> mergeNativeCoverage(
             final authority = proved[v.blockIdentity];
             if (existing != null &&
                 visibleIds.contains(existing.id) &&
-                _provedHttpBeatsOverlay(existing, v, provedHistoryScopes)) {
+                _provedHttpBeatsOverlay(
+                  existing,
+                  v,
+                  provedHistoryScopes,
+                  blockSourceScope: blockSourceScope,
+                  fromHttpHistory: httpHistoryScopes.containsKey(existing.id),
+                )) {
               return false;
             }
             if (v.ephemeral &&
@@ -414,6 +432,10 @@ class ConversationHistory {
   NativeHistoryCoverage _coverage = NativeHistoryCoverage();
   String? _historyCacheEpoch;
   Map<String, String> _provedHistoryScopes = const {};
+  String? _provedBlockSourceScope;
+  // A non-ephemeral stream confirmation is still an overlay. Only rows
+  // actually read through HTTP survive a source change outside its coverage.
+  final _httpHistoryScopes = <String, String?>{};
   (String, Object)? _streamWindow;
   int _latestPageRead = 0;
   int _generation = 0;
@@ -427,6 +449,7 @@ class ConversationHistory {
   int get generation => _generation;
   String? get historyCacheEpoch => _historyCacheEpoch;
   Map<String, String> get provedHistoryScopes => _provedHistoryScopes;
+  String? get provedBlockSourceScope => _provedBlockSourceScope;
 
   int beginLatestPageRead() => ++_latestPageRead;
   bool isLatestPageRead(int read) => read == _latestPageRead;
@@ -437,6 +460,8 @@ class ConversationHistory {
     _coverage = NativeHistoryCoverage();
     _historyCacheEpoch = null;
     _provedHistoryScopes = const {};
+    _provedBlockSourceScope = null;
+    _httpHistoryScopes.clear();
     _streamWindow = null;
     nextCursor = null;
     _cursorPage = const [];
@@ -464,15 +489,30 @@ class ConversationHistory {
     final cacheEpoch = snapshot ? p['historyCacheEpoch'] as String? : null;
     final reset = cacheEpoch != null && cacheEpoch != _historyCacheEpoch;
     final window = (event.runtimeBootId, event.epoch);
+    // A late snapshot can carry a different cache epoch in the same stream.
+    // Recheck history rather than deleting proved rows on its authority.
+    if (snapshot &&
+        _provedBlockSourceScope != null &&
+        (_streamWindow == null || _streamWindow?.$1 == window.$1) &&
+        hasOnlyForeignBlockSources(
+          ((p['items'] as List?) ?? const []).map(
+            (value) => ConversationItem.fromJson(jsonObject(value)),
+          ),
+          _provedBlockSourceScope,
+        )) {
+      return reset;
+    }
     final scopeReset =
-        _provedHistoryScopes.isNotEmpty &&
+        (_provedHistoryScopes.isNotEmpty || _provedBlockSourceScope != null) &&
         _streamWindow != null &&
-        _streamWindow != window;
+        _streamWindow != window &&
+        (_provedBlockSourceScope == null || _streamWindow?.$1 != window.$1);
     if (reset) {
       clear();
       _historyCacheEpoch = cacheEpoch;
     } else if (scopeReset) {
       _provedHistoryScopes = const {};
+      _provedBlockSourceScope = null;
       _generation++;
     }
     _streamWindow = window;
@@ -515,7 +555,13 @@ class ConversationHistory {
       final previous = replacedItems[item.id];
       return previous == null ||
           incomingPreviews.contains(item.blockIdentity) ||
-          _provedHttpBeatsOverlay(item, previous, _provedHistoryScopes);
+          _provedHttpBeatsOverlay(
+            item,
+            previous,
+            _provedHistoryScopes,
+            blockSourceScope: _provedBlockSourceScope,
+            fromHttpHistory: _httpHistoryScopes.containsKey(item.id),
+          );
     }
 
     _coverage = NativeHistoryCoverage(
@@ -547,7 +593,10 @@ class ConversationHistory {
           .toList(),
       _coverage,
       provedHistoryScopes: _provedHistoryScopes,
+      blockSourceScope: _provedBlockSourceScope,
+      httpHistoryScopes: _httpHistoryScopes,
     );
+    _retainVisibleHttpRows();
     return reset ||
         scopeReset ||
         event.type == 'invalidate' && _ids(p['domains']).contains('history');
@@ -560,28 +609,54 @@ class ConversationHistory {
     int? latestRead,
   }) {
     if (generation != null && generation != _generation) return false;
+    final pageScope = page.blockSourceScope;
+    if (older &&
+        pageScope != null &&
+        _provedBlockSourceScope != null &&
+        pageScope != _provedBlockSourceScope) {
+      return false;
+    }
+    final rows = page.events;
+    final sourceChanged =
+        !older && pageScope != null && pageScope != _provedBlockSourceScope;
     final previousScopes = _provedHistoryScopes;
     if (!older) {
       final scopes = rememberProvedHistoryScopes(
         _provedHistoryScopes,
-        page.events,
+        rows,
+        sourceScope: pageScope,
       );
       if (latestRead != null && !isLatestPageRead(latestRead)) {
         // A superseded latest request must not re-establish a previous scope.
-        if (!identical(scopes, _provedHistoryScopes)) return false;
+        if (sourceChanged || !identical(scopes, _provedHistoryScopes)) {
+          return false;
+        }
       } else {
         _provedHistoryScopes = scopes;
+        if (sourceChanged) {
+          if (_provedBlockSourceScope != null ||
+              hasOnlyForeignBlockSources(_coverage.items, pageScope)) {
+            _coverage = NativeHistoryCoverage(
+              items: _sourceItems,
+              preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
+            );
+          }
+          _provedBlockSourceScope = pageScope;
+          _generation++;
+        }
       }
     }
     final empty = _items.isEmpty;
     final replacementAnchors = {
       if (!identical(previousScopes, _provedHistoryScopes))
-        for (final item in page.events)
-          if (!item.ephemeral && item.blockIdentity != null) item.id,
+        for (final item in rows)
+          if (!item.ephemeral &&
+              (item.blockIdentity != null || pageScope != null))
+            item.id,
     };
     final legacyTurns = {
       if (!older)
-        for (final item in page.events)
+        for (final item in rows)
           if (!item.ephemeral &&
               item.blockIdentity == null &&
               item.turnId != null)
@@ -599,39 +674,59 @@ class ConversationHistory {
                     legacyTurns.contains(item.turnId))
                   item.id,
           ];
+    final retained = _items.where((item) {
+      // A new HTTP proof withdraws old rows in this turn. Older native
+      // continuations outside its coverage and reused IDs keep their anchors.
+      final fromHttp = _httpHistoryScopes.containsKey(item.id);
+      if (!item.ephemeral &&
+          (_provedBlockSourceScope == null || fromHttp) &&
+          (previousScopes[item.turnId] == _provedHistoryScopes[item.turnId] ||
+              replacementAnchors.contains(item.id))) {
+        return true;
+      }
+      final expected =
+          _provedBlockSourceScope ?? _provedHistoryScopes[item.turnId];
+      final actual = item.blockIdentity?.scope ?? _httpHistoryScopes[item.id];
+      return expected == null || actual == null || actual == expected;
+    }).toList();
+    final ordered = mergeOrderedHistory(
+      retained,
+      rows,
+      older: older,
+      preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
+      beforeItemIds: pageBoundary,
+    );
+    for (final item in rows) {
+      if (!item.ephemeral) {
+        _httpHistoryScopes[item.id] = pageScope ?? item.blockIdentity?.scope;
+      }
+    }
     _items = mergeNativeCoverage(
-      mergeOrderedHistory(
-        _items
-            .where(
-              (item) => inProvedConversationScope(
-                item,
-                _provedHistoryScopes,
-                // A new HTTP proof withdraws old rows in this turn. Older
-                // native continuations and reused IDs keep their anchors.
-                retainNativeHistory:
-                    previousScopes[item.turnId] ==
-                        _provedHistoryScopes[item.turnId] ||
-                    replacementAnchors.contains(item.id),
-              ),
-            )
-            .toList(),
-        page.events,
-        older: older,
-        preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
-        beforeItemIds: pageBoundary,
-      ),
+      ordered,
       _coverage,
       provedHistoryScopes: _provedHistoryScopes,
+      blockSourceScope: _provedBlockSourceScope,
+      httpHistoryScopes: _httpHistoryScopes,
     );
-    if (older || empty || nextCursor == null) {
+    _retainVisibleHttpRows();
+    if (older || empty || sourceChanged || nextCursor == null) {
       nextCursor = page.nextCursor;
-      _cursorPage = [for (final item in page.events) item.id];
+      _cursorPage = [for (final item in rows) item.id];
     }
     warnings = older
         ? List.unmodifiable({...warnings, ...page.warnings})
         : List.unmodifiable(page.warnings);
     onPageApplied?.call(page);
     return true;
+  }
+
+  void _retainVisibleHttpRows() {
+    if (_httpHistoryScopes.isEmpty) return;
+    final nativeIds = {
+      for (final item in _items)
+        if (!item.ephemeral) item.id,
+    };
+    _httpHistoryScopes.removeWhere((id, _) => !nativeIds.contains(id));
   }
 
   /// Merges [latest], the newest page read just now, and pages on from its

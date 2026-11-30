@@ -15,6 +15,20 @@ ConversationEventPage _page(List<String> ids, [String? next]) =>
       'next_cursor': next,
     });
 
+ConversationEventPage _sourcePage(String scope, String id, String next) =>
+    ConversationEventPage.fromJson({
+      'events': [
+        {
+          'id': id,
+          'kind': 'agent-message',
+          'turn_id': 'current-turn',
+          'content': id,
+        },
+      ],
+      'next_cursor': next,
+      'block_source_scope': scope,
+    });
+
 void main() {
   late HostRepository host;
   late FakeHostClient client;
@@ -88,6 +102,62 @@ void main() {
       expect(controller.items, isEmpty);
     },
   );
+
+  for (final staleError in [false, true]) {
+    test('a replaced transcript retires an in-flight older request '
+        '(${staleError ? "stale cursor error" : "late page"})', () async {
+      const oldSource = 'aaaaaaaaaaaaaaaaaaaaaa';
+      const currentSource = 'bbbbbbbbbbbbbbbbbbbbbb';
+      controller.history.clear();
+      client.onEvents = (cursor) async => cursor == null
+          ? _sourcePage(oldSource, 'old-current', 'older-a')
+          : _page(['unaffected'], 'pending-a');
+      await controller.readLatestForReceipt();
+      await controller.more();
+      expect(controller.items.map((item) => item.id), [
+        'unaffected',
+        'old-current',
+      ]);
+
+      final oldPage = Completer<ConversationEventPage>();
+      final reading = Completer<void>();
+      client.onEvents = (cursor) async {
+        if (cursor == null) {
+          return _sourcePage(currentSource, 'new-current', 'older-b');
+        }
+        if (cursor == 'older-b') {
+          return _page(['b-earlier'], 'next-b');
+        }
+        expect(cursor, 'pending-a');
+        reading.complete();
+        return oldPage.future;
+      };
+      final flight = controller.more();
+      await reading.future;
+      await controller.readLatestForReceipt();
+      expect(controller.nextCursor, 'older-b');
+      if (staleError) {
+        oldPage.completeError(const ApiException('invalid_cursor'));
+      } else {
+        oldPage.complete(_page(['stale-a'], 'stale-next-a'));
+      }
+      await flight;
+
+      expect(controller.items.map((item) => item.id), [
+        'unaffected',
+        'new-current',
+      ]);
+      expect(controller.nextCursor, 'older-b');
+      expect(controller.error, isNull);
+      await controller.more();
+      expect(controller.items.map((item) => item.id), [
+        'unaffected',
+        'b-earlier',
+        'new-current',
+      ]);
+      expect(controller.nextCursor, 'next-b');
+    });
+  }
 
   test(
     'a repeated cursor is bounded so loading earlier cannot spin forever',

@@ -158,6 +158,7 @@ class ConversationState {
     this.historyCacheEpoch,
     this.settledBlocks = const {},
     this.provedHistoryScopes = const {},
+    this.provedBlockSourceScope,
     this.resyncRequired,
     List<String> invalidatedDomains = const [],
     List<String> retiredEpochs = const [],
@@ -175,6 +176,7 @@ class ConversationState {
   final String? historyCacheEpoch;
   final Set<ConversationBlockIdentity> settledBlocks;
   final Map<String, String> provedHistoryScopes;
+  final String? provedBlockSourceScope;
   final List<String> invalidatedDomains, retiredEpochs;
   final bool ready;
 
@@ -183,14 +185,25 @@ class ConversationState {
   ConversationState rememberNativeBlocks(
     List<ConversationItem> rows, {
     Map<String, String>? latestScopes,
+    String? blockSourceScope,
   }) {
     final next = rememberSettledBlocks(settledBlocks, rows);
-    if (latestScopes != null && !identical(latestScopes, provedHistoryScopes)) {
+    final scopes = latestScopes ?? provedHistoryScopes;
+    final sourceScope = blockSourceScope ?? provedBlockSourceScope;
+    if (!identical(scopes, provedHistoryScopes) ||
+        sourceScope != provedBlockSourceScope) {
       return copyWith(
         settledBlocks: next,
-        provedHistoryScopes: latestScopes,
+        provedHistoryScopes: scopes,
+        provedBlockSourceScope: sourceScope,
         items: items
-            .where((item) => inProvedConversationScope(item, latestScopes))
+            .where(
+              (item) => inProvedConversationScope(
+                item,
+                scopes,
+                sourceScope: sourceScope,
+              ),
+            )
             .toList(),
       );
     }
@@ -211,6 +224,7 @@ class ConversationState {
     String? historyCacheEpoch,
     Set<ConversationBlockIdentity>? settledBlocks,
     Map<String, String>? provedHistoryScopes,
+    String? provedBlockSourceScope,
     String? resyncRequired,
     List<String>? invalidatedDomains,
     List<String>? retiredEpochs,
@@ -228,6 +242,8 @@ class ConversationState {
     historyCacheEpoch: historyCacheEpoch ?? this.historyCacheEpoch,
     settledBlocks: settledBlocks ?? this.settledBlocks,
     provedHistoryScopes: provedHistoryScopes ?? this.provedHistoryScopes,
+    provedBlockSourceScope:
+        provedBlockSourceScope ?? this.provedBlockSourceScope,
     resyncRequired: resyncRequired ?? this.resyncRequired,
     invalidatedDomains: invalidatedDomains ?? this.invalidatedDomains,
     retiredEpochs: retiredEpochs ?? this.retiredEpochs,
@@ -329,6 +345,7 @@ ConversationState reduceSessionEvent(
   }
   final sameEpoch =
       state.epoch == event.epoch && state.runtimeBootId == event.runtimeBootId;
+  final sameRuntime = state.runtimeBootId == event.runtimeBootId;
   final epochKey = jsonEncode([event.runtimeBootId, event.epoch]);
   if (state.retiredEpochs.contains(epochKey)) return state;
   final payload = event.payload;
@@ -343,16 +360,29 @@ ConversationState reduceSessionEvent(
       if (!sameEpoch && state.epoch != null)
         jsonEncode([state.runtimeBootId, state.epoch]),
     ];
-    final cacheEpoch =
-        payload['historyCacheEpoch'] as String? ??
-        (sameEpoch ? state.historyCacheEpoch : null);
-    final sameHistory = sameEpoch && cacheEpoch == state.historyCacheEpoch;
+    final snapshotItems = ((payload['items'] as List?) ?? const [])
+        .map((v) => ConversationItem.fromJson(jsonObject(v)))
+        .toList();
+    final staleCoverage =
+        sameRuntime &&
+        hasOnlyForeignBlockSources(snapshotItems, state.provedBlockSourceScope);
+    final cacheEpoch = staleCoverage
+        ? state.historyCacheEpoch
+        : payload['historyCacheEpoch'] as String? ??
+              (sameEpoch || sameRuntime && state.provedBlockSourceScope != null
+                  ? state.historyCacheEpoch
+                  : null);
+    final sameHistory =
+        sameRuntime &&
+        cacheEpoch == state.historyCacheEpoch &&
+        (sameEpoch || state.provedBlockSourceScope != null);
     final settled = sameHistory
         ? state.settledBlocks
         : const <ConversationBlockIdentity>{};
     final provedScopes = sameHistory
         ? state.provedHistoryScopes
         : const <String, String>{};
+    final sourceScope = sameHistory ? state.provedBlockSourceScope : null;
     final removedIds = (payload['removedItemIds'] as List?) ?? const [];
     final removedTurns = (payload['removedTurnIds'] as List?) ?? const [];
     final authority = {
@@ -364,9 +394,14 @@ ConversationState reduceSessionEvent(
               !removedTurns.contains(item.turnId))
             item.blockIdentity!: item,
     };
-    final incoming = ((payload['items'] as List?) ?? const [])
-        .map((v) => ConversationItem.fromJson(jsonObject(v)))
-        .where((item) => inProvedConversationScope(item, provedScopes))
+    final incoming = snapshotItems
+        .where(
+          (item) => inProvedConversationScope(
+            item,
+            provedScopes,
+            sourceScope: sourceScope,
+          ),
+        )
         .map((item) {
           final identity = item.blockIdentity;
           final old = authority[identity];
@@ -384,11 +419,16 @@ ConversationState reduceSessionEvent(
       seq: event.seq,
       cursor: event.cursor,
       live: live,
-      items: _mergeStreamItems(const [], incoming),
+      items: staleCoverage
+          ? state.items
+          : _mergeStreamItems(const [], incoming),
       streamText: live.streamText,
       historyCacheEpoch: cacheEpoch,
-      settledBlocks: rememberSettledBlocks(settled, incoming),
+      settledBlocks: staleCoverage
+          ? settled
+          : rememberSettledBlocks(settled, incoming),
       provedHistoryScopes: provedScopes,
+      provedBlockSourceScope: sourceScope,
       retiredEpochs: retired.length > 16
           ? retired.sublist(retired.length - 16)
           : retired,
@@ -424,7 +464,11 @@ ConversationState reduceSessionEvent(
       if (item.activityOnly) {
         return next.copyWith(items: _withdrawPreview(state.items, item.id));
       }
-      if (!inProvedConversationScope(item, state.provedHistoryScopes) ||
+      if (!inProvedConversationScope(
+            item,
+            state.provedHistoryScopes,
+            sourceScope: state.provedBlockSourceScope,
+          ) ||
           item.ephemeral && state.settledBlocks.contains(item.blockIdentity)) {
         return next;
       }
@@ -453,6 +497,7 @@ ConversationState reduceSessionEvent(
                 state.provedHistoryScopes,
                 payload['turnId'],
                 identity,
+                sourceScope: state.provedBlockSourceScope,
               ))) {
         return next;
       }

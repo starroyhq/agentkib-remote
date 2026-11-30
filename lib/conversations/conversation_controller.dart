@@ -140,6 +140,7 @@ class ConversationController extends ChangeNotifier {
         scope,
         rows,
         latestScopes: history.provedHistoryScopes,
+        blockSourceScope: history.provedBlockSourceScope,
       );
     }
   }
@@ -1319,7 +1320,8 @@ class ConversationController extends ChangeNotifier {
   /// nothing with what is shown, the conversation starts over from it.
   Future<void> more() async {
     var cursor = nextCursor;
-    final epoch = _loadEpoch, pageEpoch = history.generation;
+    final epoch = _loadEpoch;
+    var pageEpoch = history.generation;
     if (!valid || _suspended || loadingMore || cursor == null) return;
     loadingMore = true;
     _changed();
@@ -1331,9 +1333,10 @@ class ConversationController extends ChangeNotifier {
         try {
           page = await client.events(session.id, cursor: cursor);
         } catch (e) {
+          if (!_current(epoch) || history.generation != pageEpoch) return;
           // D04: rebuild from the newest page at most once only for stale cursor
           // errors; other failures retain the loaded page, error, and live state.
-          if (restarted || !_current(epoch) || !isStaleHistoryCursorError(e)) {
+          if (restarted || !isStaleHistoryCursorError(e)) {
             rethrow;
           }
           restarted = true;
@@ -1349,11 +1352,14 @@ class ConversationController extends ChangeNotifier {
             history.mergePage(latest, latestRead: latestRead);
             return;
           }
-          history.restartPaging(
+          if (!history.restartPaging(
             latest,
             generation: pageEpoch,
             latestRead: latestRead,
-          );
+          )) {
+            return;
+          }
+          pageEpoch = history.generation;
           cursor = history.nextCursor;
           _changed();
           continue;
@@ -1366,7 +1372,7 @@ class ConversationController extends ChangeNotifier {
         cursor = page.nextCursor;
       }
     } catch (e) {
-      if (_current(epoch)) error = e;
+      if (_current(epoch) && history.generation == pageEpoch) error = e;
     } finally {
       if (!_disposed) {
         loadingMore = false;

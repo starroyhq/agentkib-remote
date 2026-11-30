@@ -7,12 +7,13 @@ const _maxProvedHistoryTurns = 4096;
 
 Map<String, String> rememberProvedHistoryScopes(
   Map<String, String> previous,
-  List<ConversationItem> rows,
-) {
+  List<ConversationItem> rows, {
+  String? sourceScope,
+}) {
   final proved = <String, String?>{};
   for (final item in rows) {
     final turn = item.turnId;
-    final scope = item.blockIdentity?.scope;
+    final scope = sourceScope ?? item.blockIdentity?.scope;
     if (item.ephemeral || turn == null || turn.isEmpty || scope == null) {
       continue;
     }
@@ -37,18 +38,39 @@ Map<String, String> rememberProvedHistoryScopes(
 bool inProvedConversationScope(
   ConversationItem item,
   Map<String, String> scopes, {
+  String? sourceScope,
   bool retainNativeHistory = false,
 }) =>
     retainNativeHistory && !item.ephemeral ||
-    !isForeignConversationBlock(scopes, item.turnId, item.blockIdentity);
+    !isForeignConversationBlock(
+      scopes,
+      item.turnId,
+      item.blockIdentity,
+      sourceScope: sourceScope,
+    );
 
 bool isForeignConversationBlock(
   Map<String, String> scopes,
   Object? turn,
-  ConversationBlockIdentity? identity,
-) {
-  final scope = scopes[turn];
+  ConversationBlockIdentity? identity, {
+  String? sourceScope,
+}) {
+  final scope = sourceScope ?? scopes[turn];
   return scope != null && identity != null && scope != identity.scope;
+}
+
+bool hasOnlyForeignBlockSources(
+  Iterable<ConversationItem> rows,
+  String? sourceScope,
+) {
+  if (sourceScope == null) return false;
+  var foreign = false;
+  for (final row in rows) {
+    final scope = row.blockIdentity?.scope;
+    if (scope == sourceScope) return false;
+    if (scope != null) foreign = true;
+  }
+  return foreign;
 }
 
 bool hasSameProvenBlock(ConversationItem first, ConversationItem second) =>

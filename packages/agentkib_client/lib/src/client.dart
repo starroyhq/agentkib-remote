@@ -4225,6 +4225,7 @@ class AgentKibClient {
     ConversationState source,
     List<ConversationItem> rows, {
     Map<String, String>? latestScopes,
+    String? blockSourceScope,
   }) {
     if (_closed || _access?.approved != true || source.epoch == null) return;
     for (final watcher in _watchers) {
@@ -4238,6 +4239,9 @@ class AgentKibClient {
           rows,
           latestScopes: current.subscriptionId == source.subscriptionId
               ? latestScopes
+              : null,
+          blockSourceScope: current.subscriptionId == source.subscriptionId
+              ? blockSourceScope
               : null,
         );
       }
