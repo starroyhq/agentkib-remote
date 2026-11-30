@@ -27,6 +27,7 @@ class _PolicyClient extends FakeHostClient {
   }
 
   final bool writable;
+  bool quiet = true;
   bool loseResponse = false;
   Object? writeFailure;
   int reads = 0;
@@ -46,7 +47,7 @@ class _PolicyClient extends FakeHostClient {
     'enabled': true,
     'categories': _categories,
     'onlyAway': true,
-    'quietHours': {'start': '22:00', 'end': '08:00'},
+    if (quiet) 'quietHours': {'start': '22:00', 'end': '08:00'},
     if (identity?.pushPolicyVersion == 2) 'workerResults': _workerResults,
   });
 
@@ -129,6 +130,32 @@ Future<void> _open(
 }
 
 void main() {
+  for (final locale in AppLocalizations.supportedLocales) {
+    testWidgets(
+      'quiet hours show no time range while off ($locale)',
+      (tester) async {
+        const mac = 'https://mac.example.test';
+        final client = _PolicyClient(mac)..quiet = false;
+        await _open(
+          tester,
+          _PolicyHosts([(mac, 'Current Mac', client)]),
+          locale: locale,
+        );
+        final s = lookupAppLocalizations(locale);
+        expect(find.text(s.notificationPolicyQuietHours), findsOneWidget);
+        expect(find.text(s.notificationPolicyQuietRange), findsNothing);
+        expect(find.text(s.notificationPolicyQuietStart), findsNothing);
+        expect(find.text('—'), findsNothing);
+        expect(
+          tester
+              .widget<LiquidGlassSwitch>(_toggle('host-notifications-quiet'))
+              .value,
+          isFalse,
+        );
+      },
+    );
+  }
+
   testWidgets(
     'ready, old, and read-only computers have independent policy controls',
     (tester) async {

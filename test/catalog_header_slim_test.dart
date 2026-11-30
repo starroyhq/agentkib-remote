@@ -50,7 +50,7 @@ class _CatalogClient extends FakeHostClient {
 
 void main() {
   testWidgets(
-    'catalog slims top header: computer+route in title subtitle, agent filter in header actions',
+    'catalog slims top header: computer+state in title subtitle, agent filter in header actions',
     (tester) async {
       tester.view.physicalSize = const Size(393, 852);
       tester.view.devicePixelRatio = 1;
@@ -102,7 +102,8 @@ void main() {
       expect(find.byType(CurrentComputerSwitcher), findsNothing);
       expect(find.byType(ConnectionRouteLabel), findsNothing);
 
-      // Computer name and single route status word live in AppLargeTitle subtitle.
+      // Computer name and the same state word as Home live in the subtitle;
+      // the route stays on the computer's page.
       final subtitle = find.byKey(const ValueKey('catalog-computer-subtitle'));
       expect(subtitle, findsOneWidget);
       expect(
@@ -110,9 +111,10 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: subtitle, matching: find.text('Public relay')),
+        find.descendant(of: subtitle, matching: find.text('Online')),
         findsOneWidget,
       );
+      expect(find.text('Public relay'), findsNothing);
 
       // Agent filter sits inside AppLargeTitle's header action group.
       final header = find.byType(AppLargeTitle);
