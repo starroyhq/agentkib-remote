@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'tokens.dart';
 
@@ -104,4 +106,139 @@ MarkdownStyleSheet appMarkdownStyle(BuildContext context) {
     ),
     tableScrollbarThumbVisibility: false,
   );
+}
+
+/// Marks the right edge of every horizontally scrolling table and code block
+/// below it while more content lies to the right. Only the painting fades:
+/// scrolling, selection and copying work as before.
+class MarkdownOverflowHints extends StatelessWidget {
+  const MarkdownOverflowHints({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ScrollConfiguration(
+    behavior: _OverflowHintBehavior(ScrollConfiguration.of(context)),
+    child: child,
+  );
+}
+
+class _OverflowHintBehavior extends ScrollBehavior {
+  const _OverflowHintBehavior(this.parent);
+  final ScrollBehavior parent;
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    final built = parent.buildScrollbar(context, child, details);
+    return axisDirectionToAxis(details.direction) == Axis.horizontal
+        ? HorizontalOverflowHint(child: built)
+        : built;
+  }
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => parent.buildOverscrollIndicator(context, child, details);
+
+  @override
+  TargetPlatform getPlatform(BuildContext context) =>
+      parent.getPlatform(context);
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => parent.dragDevices;
+
+  @override
+  MultitouchDragStrategy getMultitouchDragStrategy(BuildContext context) =>
+      parent.getMultitouchDragStrategy(context);
+
+  @override
+  Set<LogicalKeyboardKey> get pointerAxisModifiers =>
+      parent.pointerAxisModifiers;
+
+  @override
+  GestureVelocityTrackerBuilder velocityTrackerBuilder(BuildContext context) =>
+      parent.velocityTrackerBuilder(context);
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      parent.getScrollPhysics(context);
+
+  @override
+  ScrollViewKeyboardDismissBehavior getKeyboardDismissBehavior(
+    BuildContext context,
+  ) => parent.getKeyboardDismissBehavior(context);
+
+  @override
+  bool shouldNotify(covariant _OverflowHintBehavior oldDelegate) =>
+      parent.runtimeType != oldDelegate.parent.runtimeType ||
+      parent.shouldNotify(oldDelegate.parent);
+}
+
+/// Fades the trailing edge of one horizontal scroll view while it can still
+/// scroll further. The mask is always present, so the scroll view below keeps
+/// its state when the fade comes or goes.
+class HorizontalOverflowHint extends StatefulWidget {
+  const HorizontalOverflowHint({super.key, required this.child});
+  final Widget child;
+
+  static const fadeWidth = 28.0;
+
+  @override
+  State<HorizontalOverflowHint> createState() => HorizontalOverflowHintState();
+}
+
+class HorizontalOverflowHintState extends State<HorizontalOverflowHint> {
+  bool _more = false;
+
+  /// More content lies past the trailing edge.
+  bool get more => _more;
+
+  bool _observe(ScrollNotification notification) {
+    _update(notification.depth, notification.metrics);
+    return false;
+  }
+
+  bool _observeMetrics(ScrollMetricsNotification notification) {
+    _update(notification.depth, notification.metrics);
+    return false;
+  }
+
+  void _update(int depth, ScrollMetrics metrics) {
+    if (depth != 0 || metrics.axis != Axis.horizontal) return;
+    final more = metrics.extentAfter > 0.5;
+    if (more != _more && mounted) setState(() => _more = more);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: _observeMetrics,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _observe,
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final rtl = Directionality.of(context) == TextDirection.rtl;
+              final fade = !_more || bounds.width <= 0
+                  ? 0.0
+                  : math.min(
+                      1.0,
+                      HorizontalOverflowHint.fadeWidth / bounds.width,
+                    );
+              return LinearGradient(
+                begin: rtl ? Alignment.centerRight : Alignment.centerLeft,
+                end: rtl ? Alignment.centerLeft : Alignment.centerRight,
+                colors: const [Colors.black, Colors.black, Colors.transparent],
+                stops: [0, 1 - fade, 1],
+              ).createShader(bounds);
+            },
+            child: widget.child,
+          ),
+        ),
+      );
 }

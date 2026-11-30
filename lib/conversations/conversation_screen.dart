@@ -3035,45 +3035,47 @@ class SafeMarkdown extends StatelessWidget {
   final ValueChanged<String>? onOpenFile;
   static final _fileSyntaxes = [FileCodeSyntax()];
   @override
-  Widget build(BuildContext context) => MarkdownBody(
-    // The text is parsed again only when it changes; a new key parses it
-    // again when file links come or go.
-    key: ValueKey(onOpenFile != null),
-    data: text,
-    selectable: true,
-    inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
-    onTapLink: (_, href, _) async {
-      final reference = onOpenFile == null ? null : fileReference(href);
-      if (reference != null) {
-        onOpenFile!(reference);
-        return;
-      }
-      // Web pages open as the next page here; it offers the browser. A page
-      // on the computer's own address, such as a dev server, cannot.
-      final uri = Uri.tryParse(href ?? '');
-      if (uri != null && WebPageScreen.opens(uri)) {
-        if (WebPageScreen.onComputer(uri)) {
-          WebPageScreen.explainComputerAddress(context);
+  Widget build(BuildContext context) => MarkdownOverflowHints(
+    child: MarkdownBody(
+      // The text is parsed again only when it changes; a new key parses it
+      // again when file links come or go.
+      key: ValueKey(onOpenFile != null),
+      data: text,
+      selectable: true,
+      inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
+      onTapLink: (_, href, _) async {
+        final reference = onOpenFile == null ? null : fileReference(href);
+        if (reference != null) {
+          onOpenFile!(reference);
           return;
         }
-        await Navigator.push<void>(
-          context,
-          MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
-        );
-      }
-    },
-    imageBuilder: (uri, title, alt) =>
-        uri.scheme == 'https' && uri.userInfo.isEmpty
-        ? ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 280),
-            child: Image.network(
-              uri.toString(),
-              semanticLabel: alt,
-              errorBuilder: (_, _, _) => Text(alt ?? context.strings.photo),
-            ),
-          )
-        : Text(alt ?? context.strings.photo),
-    styleSheet: appMarkdownStyle(context),
+        // Web pages open as the next page here; it offers the browser. A page
+        // on the computer's own address, such as a dev server, cannot.
+        final uri = Uri.tryParse(href ?? '');
+        if (uri != null && WebPageScreen.opens(uri)) {
+          if (WebPageScreen.onComputer(uri)) {
+            WebPageScreen.explainComputerAddress(context);
+            return;
+          }
+          await Navigator.push<void>(
+            context,
+            MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
+          );
+        }
+      },
+      imageBuilder: (uri, title, alt) =>
+          uri.scheme == 'https' && uri.userInfo.isEmpty
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: Image.network(
+                uri.toString(),
+                semanticLabel: alt,
+                errorBuilder: (_, _, _) => Text(alt ?? context.strings.photo),
+              ),
+            )
+          : Text(alt ?? context.strings.photo),
+      styleSheet: appMarkdownStyle(context),
+  ),
   );
 }
 
