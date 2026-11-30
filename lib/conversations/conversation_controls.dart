@@ -89,7 +89,10 @@ class ConversationControls extends ChangeNotifier {
   Object? error, inspection;
   bool? managedReconciled;
   bool loading = false;
+  bool reconcilingManaged = false;
+  bool resumingQueue = false;
   bool staleAction = false;
+  bool _hadScheduleReconcile = false;
   int _epoch = 0;
   int _queueChanges;
   bool _disposed = false;
@@ -209,6 +212,51 @@ class ConversationControls extends ChangeNotifier {
   bool get terminalClaude => isTerminalClaudeSession(c);
   bool get terminalHandoverReady => isTerminalHandoverReady(c);
 
+  /// Latest queue schedule projection from live state or capabilities.
+  SessionSchedule? get schedule =>
+      resolveSessionSchedule(c.live, _queueCapabilities);
+
+  /// Whether this device may dispatch `managedAction('reconcile')` now.
+  /// Requires a matching session capability snapshot (D6 §2.4): missing,
+  /// cross-session, or empty-feature snapshots never enable reconciliation.
+  /// Honors `capabilities.features['reconcile']` whenever declared, requires
+  /// explicit declaration on `#514` schedule-capable hosts, and preserves
+  /// compatibility only for older hosts that return non-empty matching-session
+  /// capabilities without the newer `reconcile` / `schedule` fields.
+  bool get canReconcileManaged {
+    if (!c.valid ||
+        c.acting ||
+        reconcilingManaged ||
+        !managed ||
+        c.host.access?.device?.manage != true ||
+        c.host.access?.experimentalEnabled != true ||
+        !c.client.supportsControl) {
+      return false;
+    }
+    final capabilities = _queueCapabilities;
+    if (capabilities == null || capabilities.features.isEmpty) return false;
+    if (capabilities.features.containsKey('reconcile')) {
+      return capabilities.allows('reconcile');
+    }
+    if (schedule != null) return false;
+    return true;
+  }
+
+  /// Whether this device may dispatch `queue-resume` against the current
+  /// [LiveState.revision] for a paused schedule.
+  bool get canResumeSchedule {
+    if (resumingQueue) return false;
+    final capabilities = _queueCapabilities;
+    if (capabilities?.queueActions != null && !queueOffers('resume')) {
+      return false;
+    }
+    return advancedActionAvailable(
+      c,
+      'queue-resume',
+      readRevision: c.live?.revision,
+    );
+  }
+
   void _changed() {
     if (_disposed) return;
     if (!c.valid) {
@@ -216,9 +264,18 @@ class ConversationControls extends ChangeNotifier {
       queue = null;
       queueRevision = null;
       loading = false;
+      reconcilingManaged = false;
+      resumingQueue = false;
       inspection = null;
       managedReconciled = null;
+      _hadScheduleReconcile = false;
     }
+    final scheduleReconcile =
+        schedule?.paused == true && schedule!.requiresReconcile;
+    if (_hadScheduleReconcile && !scheduleReconcile && managedReconciled == false) {
+      managedReconciled = null;
+    }
+    _hadScheduleReconcile = scheduleReconcile;
     if (!queueReadable && queue != null) {
       ++_epoch;
       queue = null;
@@ -470,22 +527,70 @@ class ConversationControls extends ChangeNotifier {
   Future<void> handoverTerminal(BuildContext context) =>
       confirmAndHandoverTerminal(context, c);
 
+  /// Resumes a paused queue schedule using [LiveState.revision] (never
+  /// [SessionSchedule.revision]). Unknown control outcomes are never replayed.
+  Future<ControlResult?> resumeSchedule(BuildContext context) async {
+    final revision = c.live?.revision;
+    if (!canResumeSchedule || revision == null) return null;
+    resumingQueue = true;
+    _notify();
+    try {
+      final result = await perform(
+        context,
+        () => c.run((ctx) {
+          if (ctx.expectedRevision != revision) {
+            throw const ApiException(
+              'stale_revision',
+              controlOutcome: 'not-dispatched',
+            );
+          }
+          return c.client.sessionAction(
+            'queue-resume',
+            ctx,
+            agent: c.session.agent,
+          );
+        }),
+        errorMessage: (e) => e is ApiException && e.outcomeUnknown
+            ? null
+            : context.strings.errorText(e),
+      );
+      if (!context.mounted || _disposed || !c.valid || result == null) {
+        return null;
+      }
+      await load();
+      return result;
+    } finally {
+      if (!_disposed) {
+        resumingQueue = false;
+        _notify();
+      }
+    }
+  }
+
   /// Asks the computer whether a managed execution it could not confirm
   /// has finished. Nothing is sent again.
   Future<void> reconcileManaged(BuildContext context) async {
-    if (!c.valid ||
-        c.acting ||
-        !managed ||
-        c.host.access?.device?.manage != true ||
-        c.host.access?.experimentalEnabled != true ||
-        !c.client.supportsControl) {
-      return;
-    }
-    final result = await perform(context, c.reconcileManaged);
-    if (!context.mounted || !c.valid || result == null) return;
-    managedReconciled = result.json['reconciled'] == true;
+    if (!canReconcileManaged) return;
+    reconcilingManaged = true;
+    managedReconciled = null;
     _notify();
-    await load();
+    try {
+      final result = await perform(context, c.reconcileManaged);
+      if (!context.mounted || _disposed || !c.valid) return;
+      if (result == null) {
+        managedReconciled = false;
+        _notify();
+        return;
+      }
+      managedReconciled = result.json['reconciled'] == true;
+      _notify();
+      await load();
+    } finally {
+      if (!_disposed) {
+        reconcilingManaged = false;
+        _notify();
+      }
+    }
   }
 
   @override
