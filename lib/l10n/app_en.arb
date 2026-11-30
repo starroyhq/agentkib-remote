@@ -491,7 +491,7 @@
   "archive": "Archive",
   "unarchive": "Unarchive",
   "fork": "Fork conversation",
-  "steer": "Insert into current turn",
+  "steer": "Steer",
   "model": "Model",
   "effort": "Reasoning effort",
   "createPermissionChanged": "Selected permission not applied, choose again",
@@ -824,7 +824,7 @@
   "usernameError": "This username is invalid or unavailable",
   "recoveryError": "The recovery code is invalid or already used",
   "rateError": "Too many attempts. Please try again later",
-  "requestError": "Unable to complete the request. Check your connection and try again",
+  "requestError": "Unable to complete the request",
   "storageError": "Sign-in could not be saved securely. Unlock your device and sign in again",
   "signupUnknown": "Sign-up unconfirmed",
   "resetUnknown": "Password may be reset",
@@ -1528,9 +1528,9 @@
     }
   },
   "worktreeGroup": "This is a git worktree",
-  "sendWhileRunning": "Send while running",
-  "sendWhileRunningQueue": "Send when this turn ends",
-  "sendWhileRunningSteer": "Insert into current turn",
+  "sendWhileRunning": "Follow-up behavior",
+  "sendWhileRunningQueue": "Queue",
+  "sendWhileRunningSteer": "Steer",
   "notificationPolicySelected": "Selected computer",
   "notificationPolicyCategories": "Notify me",
   "notificationPolicyEnabled": "Notifications from this computer",
@@ -1554,7 +1554,7 @@
   "pushLiveActivityOff": "Turned off in iOS Settings",
   "pushLiveActivityUnsupported": "Requires iOS 17.2 or later",
   "queuedByDefault": "Added to queue",
-  "steeredByDefault": "Inserted into the current turn. Hold send to queue instead",
+  "steeredByDefault": "Steered",
   "computerNameHint": "Use 1–64 characters. This name is shared across your account; duplicates receive a number automatically.",
   "computerRenamed": "Computer renamed to {name}",
   "@computerRenamed": {
@@ -2232,7 +2232,6 @@
       }
     }
   },
-  "projectAgentRefresh": "Refresh",
   "projectAgentAssignWorkers": "Assign Workers",
   "projectAgentAssignConfirm": "Assign",
   "projectAgentAssignRemaining": "{count, plural, =1{1 Worker slot remaining} other{{count} Worker slots remaining}}",

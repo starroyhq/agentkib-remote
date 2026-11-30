@@ -360,7 +360,8 @@ class _PolicyControlsState extends State<_PolicyControls>
                           : NotificationPolicyPatch(clearQuietHours: true),
                     ),
             ),
-            if (splitTimes) ...[
+            // Off, there is no time range to show.
+            if (quietHours != null && splitTimes) ...[
               SettingsRow(
                 label: s.notificationPolicyQuietStart,
                 icon: Icons.schedule_outlined,
@@ -371,7 +372,7 @@ class _PolicyControlsState extends State<_PolicyControls>
                 icon: Icons.schedule_outlined,
                 trailing: end,
               ),
-            ] else
+            ] else if (quietHours != null)
               SettingsRow(
                 label: s.notificationPolicyQuietRange,
                 icon: Icons.schedule_outlined,

@@ -395,7 +395,7 @@ String cachedHistoryWarningPhrase(Locale locale) =>
 String? reasonActionLabel(ReasonActionKind action, AppLocalizations s) =>
     switch (action) {
       ReasonActionKind.none => null,
-      ReasonActionKind.refresh => s.projectAgentRefresh,
+      ReasonActionKind.refresh => s.retry,
       ReasonActionKind.retry => s.retry,
       ReasonActionKind.searchAgain => s.searchAgain,
       ReasonActionKind.reconcile => null,

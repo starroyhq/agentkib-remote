@@ -697,7 +697,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.longPress(find.byKey(const ValueKey('composer-send')));
         await tester.pumpAndSettle();
-        expect(find.text('Insert into current turn'), findsOneWidget);
+        expect(find.text('Steer'), findsOneWidget);
         if (change == 'turn') {
           client.state = LiveState.fromJson({
             ...client.state.json,
@@ -717,12 +717,12 @@ void main() {
         }
         await tester.pumpAndSettle();
         if (change == 'turn') {
-          await tester.tap(find.text('Insert into current turn'));
+          await tester.tap(find.text('Steer'));
           await tester.pumpAndSettle();
         } else {
           // Without the permission the draft cannot go now, so the button
           // turns to stop and the menu anchored to send closes with it.
-          expect(find.text('Insert into current turn'), findsNothing);
+          expect(find.text('Steer'), findsNothing);
           expect(find.byKey(const ValueKey('composer-stop')), findsOneWidget);
         }
         expect(client.actions, isEmpty);
@@ -859,7 +859,7 @@ void main() {
       client.pendingReferences = Completer<HistoryReferencesResult>();
       await tester.longPress(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Insert into current turn'));
+      await tester.tap(find.text('Steer'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(controller.acting, true);
       client.state = LiveState.fromJson({

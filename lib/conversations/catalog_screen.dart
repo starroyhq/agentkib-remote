@@ -231,14 +231,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         ? s.cachedCatalogUpdated(
             displayTime(context, host.catalogFetchedAt!.toIso8601String()),
           )
-        : live &&
-              host.access?.approved == true &&
-              host.client?.connection.isLan == false
-        ? switch (host.displayedRouteState) {
-            ConnectionRouteState.lan => s.routeLan,
-            ConnectionRouteState.public => s.routePublic,
-            ConnectionRouteState.recovering => s.routeRecovering,
-          }
+        // The same state word as Home; the route is on the computer's page.
+        : live && current != null
+        ? computerConnection(host).label(context)
         : null;
     final agentFilter = agents.isEmpty
         ? null

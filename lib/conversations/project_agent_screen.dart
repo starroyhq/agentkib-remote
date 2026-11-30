@@ -251,7 +251,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 setState(() => _failure = null);
                 unawaited(_read());
               },
-        child: Text(s.projectAgentRefresh),
+        child: Text(s.retry),
       ),
       ProjectAgentRecoveryKind.reconcile => null,
       ProjectAgentRecoveryKind.retry => TextButton(
@@ -262,7 +262,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 setState(() => _failure = null);
                 unawaited(_read());
               },
-        child: Text(s.projectAgentRefresh),
+        child: Text(s.retry),
       ),
       ProjectAgentRecoveryKind.resumeDelegation
           when lead != null && lead.paused && _mayEditLead(lead) =>

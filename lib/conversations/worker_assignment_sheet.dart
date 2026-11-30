@@ -407,7 +407,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                         setState(() => _submitFailure = null);
                         unawaited(_loadOptions());
                       },
-                child: Text(s.projectAgentRefresh),
+                child: Text(s.retry),
               ),
             ),
             const SizedBox(height: 12),
@@ -422,7 +422,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                       onPressed: busy || _loading
                           ? null
                           : () => unawaited(_loadOptions()),
-                      child: Text(s.projectAgentRefresh),
+                      child: Text(s.retry),
                     ),
             ),
             const SizedBox(height: 12),
