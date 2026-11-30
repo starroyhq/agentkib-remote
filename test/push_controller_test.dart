@@ -99,6 +99,18 @@ Access _access({
   'push': ?push,
 });
 
+PushDeviceState _tokens({String? alert, String? start}) => PushDeviceState(
+  permission: 'granted',
+  environment: 'production',
+  bundleId: 'ai.agentkib.remote',
+  publicKey: _key,
+  reportKey: 'r',
+  alertToken: alert,
+  activityStartToken: start,
+  liveActivitiesSupported: true,
+  liveActivitiesEnabled: true,
+);
+
 class Harness {
   Harness({String? account = 'owner'}) : accountId = account {
     controller = PushController(
@@ -430,6 +442,106 @@ void main() {
       expect(h.controller.error, isNull);
       await h.controller.sync();
       expect(h.registered, hasLength(2));
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'a start token issued while the alert-only registration is in flight '
+    'is registered after it, whichever way the first one ends',
+    () async {
+      for (final firstSucceeds in [true, false]) {
+        final h = Harness();
+        await h.preferences.initialize();
+        h.platform.state_ = _tokens(alert: 'aa');
+        final firstResponse = Completer<String>();
+        h.registerStarted = Completer<void>();
+        h.registerResponse = firstResponse;
+        final start = h.controller.start();
+        await h.registerStarted!.future;
+        expect(h.controller.registrationConfirmed, isFalse);
+        h.platform.state_ = _tokens(alert: 'aa', start: 'bb');
+        h.platform.events_.add(const PushTokensChanged());
+        await pumpEventQueue();
+        if (firstSucceeds) {
+          firstResponse.complete(_registration);
+        } else {
+          firstResponse.completeError(
+            const AccountException('push_unavailable', status: 503),
+          );
+        }
+        await start;
+        expect(
+          h.registered.map(
+            (value) => (value.alertToken, value.activityStartToken),
+          ),
+          [('aa', null), ('aa', 'bb')],
+          reason: 'first succeeds: $firstSucceeds',
+        );
+        expect(h.controller.registrationConfirmed, isTrue);
+        expect(h.controller.error, isNull);
+        await h.controller.sync();
+        expect(h.registered, hasLength(2));
+        h.controller.dispose();
+      }
+    },
+  );
+
+  test(
+    'returning after six hours without a relay confirmation registers the '
+    'same tokens again, and not before',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      await h.controller.start();
+      expect(h.registered, hasLength(1));
+      h.clock = h.clock.add(const Duration(hours: 5, minutes: 59));
+      await h.controller.sync();
+      h.connected = h.computer();
+      await h.controller.sync();
+      expect(h.registered, hasLength(1));
+
+      h.clock = h.clock.add(const Duration(minutes: 1));
+      await h.controller.sync();
+      expect(h.registered, hasLength(2));
+      expect(
+        (h.registered.last.alertToken, h.registered.last.activityStartToken),
+        ('aa', 'bb'),
+      );
+      expect(h.controller.registrationConfirmed, isTrue);
+      // The new confirmation starts the next six hours.
+      h.clock = h.clock.add(const Duration(hours: 1));
+      await h.controller.sync();
+      expect(h.registered, hasLength(2));
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'a refused renewal is not repeated on every return to the foreground',
+    () async {
+      final h = Harness();
+      await h.preferences.initialize();
+      await h.controller.start();
+      expect(h.controller.registrationConfirmed, isTrue);
+      h.clock = h.clock.add(PushController.reconfirmAfter);
+      h.registerFailure = const AccountException('push_rejected', status: 400);
+      await h.controller.sync();
+      expect(h.registered, hasLength(2));
+      expect(h.controller.registrationConfirmed, isFalse);
+      for (var minute = 1; minute < 5; minute++) {
+        h.clock = h.clock.add(const Duration(minutes: 1));
+        await h.controller.sync();
+      }
+      expect(h.registered, hasLength(2));
+      expect((h.controller.error as AccountException).code, 'push_rejected');
+
+      h.clock = h.clock.add(const Duration(minutes: 1));
+      h.registerFailure = null;
+      await h.controller.sync();
+      expect(h.registered, hasLength(3));
+      expect(h.controller.registrationConfirmed, isTrue);
+      expect(h.controller.error, isNull);
       h.controller.dispose();
     },
   );

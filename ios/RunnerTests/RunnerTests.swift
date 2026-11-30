@@ -44,15 +44,83 @@ final class ComputerActivityAttributesTests: XCTestCase {
 }
 
 @available(iOS 17.2, *)
-final class ActivityTokenTests: XCTestCase {
-  func testReportsCurrentStartTokenBeforeAnUpdateAndPrefersItToAnOlderEvent() {
-    var nativeToken = Data([0x01])
-    let bridge = PushBridge(currentActivityStartToken: { nativeToken })
-    XCTAssertEqual(bridge.reportedActivityStartToken, "01")
-    nativeToken = Data([0x02])
-    bridge.receiveActivityStartToken("01")
-    XCTAssertEqual(bridge.reportedActivityStartToken, "02")
+final class ActivityStartTokenTests: XCTestCase {
+  private var announced = 0
+
+  private func makeBridge(_ nativeToken: @escaping () -> Data?) -> PushBridge {
+    let bridge = PushBridge(currentActivityStartToken: nativeToken)
+    _ = bridge.onListen(withArguments: nil) { [weak self] event in
+      if (event as? [String: Any])?["type"] as? String == "tokens" { self?.announced += 1 }
+    }
+    return bridge
   }
+
+  /// Events reach Flutter through the main queue.
+  private func drainMainQueue() {
+    let drained = expectation(description: "main queue")
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 1)
+  }
+
+  func testTheStreamWinsOverAnOlderSynchronousValue() {
+    let bridge = makeBridge { Data([0x01]) }
+    XCTAssertNil(bridge.reportedActivityStartToken)
+    bridge.receiveActivityStartToken("02", sequence: 1)
+    XCTAssertEqual(bridge.reportedActivityStartToken, "02")
+    bridge.finishActivityStartTokenWait()
+    XCTAssertEqual(bridge.reportedActivityStartToken, "02")
+    drainMainQueue()
+    XCTAssertEqual(announced, 1)
+  }
+
+  func testAStreamTokenAfterTheSynchronousFallbackReplacesIt() {
+    var nativeToken = Data([0x01])
+    let bridge = makeBridge { nativeToken }
+    bridge.finishActivityStartTokenWait()
+    XCTAssertEqual(bridge.reportedActivityStartToken, "01")
+    drainMainQueue()
+    XCTAssertEqual(announced, 1)
+    // The same value from the stream is not announced again.
+    bridge.receiveActivityStartToken("01", sequence: 1)
+    drainMainQueue()
+    XCTAssertEqual(announced, 1)
+    bridge.receiveActivityStartToken("02", sequence: 2)
+    nativeToken = Data([0x03])
+    XCTAssertEqual(bridge.reportedActivityStartToken, "02")
+    drainMainQueue()
+    XCTAssertEqual(announced, 2)
+  }
+
+  func testTheSynchronousValueCoversAStreamThatNeverDelivers() {
+    var nativeToken: Data?
+    let bridge = makeBridge { nativeToken }
+    bridge.finishActivityStartTokenWait()
+    XCTAssertNil(bridge.reportedActivityStartToken)
+    drainMainQueue()
+    XCTAssertEqual(announced, 0)
+
+    nativeToken = Data([0x01])
+    let fallback = makeBridge { nativeToken }
+    XCTAssertNil(fallback.reportedActivityStartToken)
+    fallback.finishActivityStartTokenWait()
+    fallback.finishActivityStartTokenWait()
+    XCTAssertEqual(fallback.reportedActivityStartToken, "01")
+    drainMainQueue()
+    XCTAssertEqual(announced, 1)
+  }
+
+  func testALateStreamEventDoesNotReplaceANewerOne() {
+    let bridge = makeBridge { Data([0x01]) }
+    bridge.receiveActivityStartToken("03", sequence: 2)
+    bridge.receiveActivityStartToken("02", sequence: 1)
+    XCTAssertEqual(bridge.reportedActivityStartToken, "03")
+    drainMainQueue()
+    XCTAssertEqual(announced, 1)
+  }
+}
+
+@available(iOS 17.2, *)
+final class ActivityTokenTests: XCTestCase {
 
   func testRetriesTransientActivityReportWithIdenticalPayload() async throws {
     let relay = FakeActivityRelay(replies: [nil, 503, 200])

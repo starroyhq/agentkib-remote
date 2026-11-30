@@ -12,8 +12,11 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
 
   private var events: FlutterEventSink?
   private var alertToken: String?
-  private var activityStartToken: String?
+  /// The latest start token from ActivityKit's update stream, with its position in the stream.
+  private var streamedActivityStartToken: (token: String, sequence: Int)?
+  private var activityStartTokenWaitElapsed = false
   private let currentActivityStartToken: () -> Data?
+  private let activityStartTokenWait: TimeInterval
   /// A notification tapped before Flutter listened.
   private var pendingOpen: [String: Any]?
   private struct PendingApproval {
@@ -31,22 +34,39 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   private var visible: (device: String, session: String)?
   private var started = false
 
-  init(currentActivityStartToken: @escaping () -> Data? = {
-    if #available(iOS 17.2, *) { return Activity<ComputerActivityAttributes>.pushToStartToken }
-    return nil
-  }) {
+  init(
+    currentActivityStartToken: @escaping () -> Data? = {
+      if #available(iOS 17.2, *) { return Activity<ComputerActivityAttributes>.pushToStartToken }
+      return nil
+    },
+    activityStartTokenWait: TimeInterval = 5
+  ) {
     self.currentActivityStartToken = currentActivityStartToken
+    self.activityStartTokenWait = activityStartTokenWait
   }
 
   var reportedActivityStartToken: String? {
-    // ActivityKit may already have a token when the app starts. The stream
-    // announces changes, and a queued event can be older than the current value.
-    currentActivityStartToken()?.hexEncoded ?? activityStartToken
+    // The synchronous value can lag behind an update the stream already delivered, so once
+    // the stream has delivered it is the only source. A stream that stays silent for the
+    // bounded wait leaves the synchronous value as the cold-start fallback.
+    if let streamed = streamedActivityStartToken { return streamed.token }
+    return activityStartTokenWaitElapsed ? currentActivityStartToken()?.hexEncoded : nil
   }
 
-  func receiveActivityStartToken(_ token: String) {
-    activityStartToken = token
-    emit(["type": "tokens"])
+  /// `sequence` is the event's position in the stream: an event delivered late never replaces
+  /// a later one.
+  func receiveActivityStartToken(_ token: String, sequence: Int) {
+    if let streamed = streamedActivityStartToken, streamed.sequence >= sequence { return }
+    let previous = reportedActivityStartToken
+    streamedActivityStartToken = (token, sequence)
+    if token != previous { emit(["type": "tokens"]) }
+  }
+
+  func finishActivityStartTokenWait() {
+    guard !activityStartTokenWaitElapsed else { return }
+    let previous = reportedActivityStartToken
+    activityStartTokenWaitElapsed = true
+    if reportedActivityStartToken != previous { emit(["type": "tokens"]) }
   }
 
   func start() {
@@ -56,8 +76,11 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     center.delegate = self
     center.setNotificationCategories(Self.approvalCategories())
     if #available(iOS 17.2, *) {
-      LiveActivityWatcher.shared.start { [weak self] token in
-        self?.receiveActivityStartToken(token)
+      LiveActivityWatcher.shared.start { [weak self] token, sequence in
+        self?.receiveActivityStartToken(token, sequence: sequence)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + activityStartTokenWait) { [weak self] in
+        self?.finishActivityStartTokenWait()
       }
     }
     // The device token can change between launches; iOS hands it over again.
@@ -365,7 +388,7 @@ final class LiveActivityWatcher {
   private var watched = Set<String>()
   private let reporter = ActivityReporter()
 
-  func start(onStartToken: @escaping (String) -> Void) {
+  func start(onStartToken: @escaping (String, Int) -> Void) {
     Task { @MainActor in
       for activity in Activity<ComputerActivityAttributes>.activities { self.watch(activity) }
     }
@@ -375,9 +398,11 @@ final class LiveActivityWatcher {
       }
     }
     Task {
+      var sequence = 0
       for await token in Activity<ComputerActivityAttributes>.pushToStartTokenUpdates {
-        let hex = token.hexEncoded
-        await MainActor.run { onStartToken(hex) }
+        sequence += 1
+        let hex = token.hexEncoded, position = sequence
+        await MainActor.run { onStartToken(hex, position) }
       }
     }
   }
