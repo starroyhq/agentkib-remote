@@ -2296,6 +2296,38 @@
                 "approvals": [],
                 "blockIdentityProjection": true
               },
+              "items": [
+                {
+                  "id": "native-result",
+                  "kind": "agent-message",
+                  "turn_id": "fixture-turn",
+                  "content": "A synthetic answer",
+                  "attachment_count": 0,
+                  "truncated": false,
+                  "message_phase": "final_answer"
+                }
+              ],
+              "preserveItemsOutsideCoverage": false,
+              "replaceItems": true,
+              "completeItems": true,
+              "blockSourceScope": "CCCCCCCCCCCCCCCCCCCCCC"
+            }
+          }
+        },
+        {
+          "kind": "frame",
+          "frame": {
+            "type": "snapshot",
+            "payload": {
+              "live": {
+                "sessionId": "s",
+                "revision": 5,
+                "status": "running",
+                "turnId": "fixture-turn",
+                "sendEnabled": false,
+                "approvals": [],
+                "blockIdentityProjection": true
+              },
               "items": [],
               "preserveItemsOutsideCoverage": false,
               "replaceItems": true,

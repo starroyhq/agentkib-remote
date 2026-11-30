@@ -231,7 +231,7 @@ void main() {
             'payload': {
               'live': {'sessionId': session, 'status': 'running'},
               'blockSourceScope': source,
-              'items': [],
+              'items': <JsonMap>[],
               'replaceItems': true,
               'authoritativeTurnIds': ['reply-turn'],
               if (source == previousSource) 'removedItemIds': ['reply'],
