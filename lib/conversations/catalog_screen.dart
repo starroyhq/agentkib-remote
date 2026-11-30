@@ -17,7 +17,6 @@ import '../ui/adaptive_layout.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/fold_transition.dart';
-import '../ui/popover_menu.dart';
 import '../ui/session_row.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
@@ -54,6 +53,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
   int _rowErrorGeneration = -1;
   final Map<String, ({String message, VoidCallback? onRetry})> _rowErrors = {};
   final Map<String, GlobalKey<SessionRowMenuState>> _menuKeys = {};
+  final GlobalKey _headerActionsKey = GlobalKey();
 
   GlobalKey<SessionRowMenuState> _menuKey(String sessionId) =>
       _menuKeys.putIfAbsent(sessionId, GlobalKey<SessionRowMenuState>.new);
@@ -189,19 +189,18 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
   Future<void> _pickAgent(List<String> agents) async {
     final s = context.strings;
-    final chosen = await showPopoverMenu<String>(
-      context,
-      anchorContext: context,
+    final chosen = await showLiquidGlassMenu<String>(
+      context: context,
+      anchorContext: _headerActionsKey.currentContext ?? context,
       semanticLabel: s.filterConversations,
-      sections: [
-        [
-          for (final name in ['', ...agents])
-            PopoverMenuItem<String>(
-              value: name,
-              label: name.isEmpty ? s.allAgents : agentName(name),
-              selected: agent == name,
-            ),
-        ],
+      fitContent: true,
+      items: [
+        for (final name in ['', ...agents])
+          LiquidGlassMenuItem<String>(
+            value: name,
+            label: name.isEmpty ? s.allAgents : agentName(name),
+            selected: agent == name,
+          ),
       ],
     );
     if (chosen != null && mounted) setState(() => agent = chosen);
@@ -256,6 +255,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           : null,
       onSubtitleTap: hasComputers ? () => _switchComputer(host) : null,
       showSidebar: widget.sidebarPath == null,
+      actionsKey: _headerActionsKey,
       actions: [
         ?agentFilter,
         ?foldAll,
@@ -423,11 +423,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     padding: EdgeInsets.symmetric(vertical: 8),
                   ),
                 if (live && host.pending.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: VerifyCard(
-                      key: const ValueKey('catalog-verify'),
-                      onVerify: () => perform(context, host.reconcile),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: VerifyCard.passive(
+                      key: ValueKey('catalog-verify'),
                     ),
                   ),
                 if (live) ?_catalogSourceNotice(context, host, catalog),

@@ -42,6 +42,12 @@ void main() {
       RegExp(r'\bDropdownButton(FormField)?\b|\bDropdownMenu\b'),
       {},
     ),
+    'Menus use showLiquidGlassMenu or LiquidGlassMenuButton': (
+      RegExp(r'\bshowPopoverMenu\b|\bPopoverMenuItem\b|\bPopupMenuButton\b'),
+      {},
+    ),
+    'Glass surfaces come from flutter_adaptive_liquid_glass, not hand-drawn blur':
+        (RegExp(r'\bBackdropFilter\b|ImageFilter\.blur\b'), {}),
     'Search uses LiquidGlassSearchField': (RegExp(r'\bSearchBar\('), {}),
     'Floating actions use LiquidGlassButton': (
       RegExp(r'\bFloatingActionButton\b'),

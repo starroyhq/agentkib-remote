@@ -17,28 +17,41 @@ const source = resolve(process.argv[2] ?? '');
 // The existing integration test remains loopback-only with its own certificate.
 const fixtureConfig = process.argv[3]
   ? JSON.parse(await readFile(resolve(process.argv[3]), 'utf8')) : {};
-const require = createRequire(join(source, 'apps/desktop/package.json'));
-const { createJiti } = require(join(source, 'node_modules/.pnpm/node_modules/jiti'));
-const jiti = createJiti(import.meta.url, { fsCache: false });
-const { WebAccessService, createWebControlState } = await jiti.import(join(source, 'apps/desktop/electron/main/web/service.ts'));
-const { RuntimeRequestError } = await jiti.import(join(source, 'apps/desktop/electron/main/runtime-host.ts'));
-const { ConversationHub } = await jiti.import(join(source, 'apps/desktop/electron/main/conversation-hub.ts'));
 const directTest = process.env.AGENTKIB_TEST_DIRECT === '1';
 const readStateTest = process.env.AGENTKIB_TEST_READ_STATE === '1';
 const longMessageTest = process.env.AGENTKIB_TEST_LONG_MESSAGE === '1';
 let realBackend, nativeFixture;
 const dir = await mkdtemp(join(tmpdir(), 'agentkib-flutter-integration-'));
+// Also clean up if source loading, certificate or listener setup fails.
+process.once('exit', () => {
+  rmSync(dir, { recursive: true, force: true });
+  if (nativeFixture?.directory) rmSync(nativeFixture.directory, { recursive: true, force: true });
+});
+const desktop = join(source, 'apps/desktop');
+const require = createRequire(join(desktop, 'package.json'));
+// Compile the host's TypeScript using its own toolchain. Jiti's parser can
+// reject valid exports of imported bindings when the export precedes the import.
+const { createServer: createViteServer } = await import(pathToFileURL(require.resolve('vite')).href);
+const vite = await createViteServer({
+  root: desktop,
+  configFile: false,
+  envFile: false,
+  appType: 'custom',
+  cacheDir: join(dir, 'vite-cache'),
+  logLevel: 'silent',
+  optimizeDeps: { noDiscovery: true, include: [] },
+  ssr: { noExternal: [/^@agentkib\//] },
+  server: { middlewareMode: true, watch: null, ws: false },
+});
+const loadHostModule = (file) => vite.ssrLoadModule(join(source, file));
+const { WebAccessService, createWebControlState } = await loadHostModule('apps/desktop/electron/main/web/service.ts');
+const { RuntimeRequestError } = await loadHostModule('apps/desktop/electron/main/runtime-host.ts');
+const { ConversationHub } = await loadHostModule('apps/desktop/electron/main/conversation-hub.ts');
 let workspace = join(dir, 'workspace');
 await mkdir(workspace);
 await writeFile(join(workspace, 'preview.html'), '<!doctype html><link rel="stylesheet" href="style.css"><p>LAN fixture</p><script src="app.js"></script>');
 await writeFile(join(workspace, 'style.css'), 'p { color: rgb(0, 128, 0) }');
 await writeFile(join(workspace, 'app.js'), 'document.body.dataset.ready = "yes";');
-// Also remove a fixture whose certificate/listener initialization fails before
-// the normal async shutdown hooks have been installed.
-process.once('exit', () => {
-  rmSync(dir, { recursive: true, force: true });
-  if (nativeFixture?.directory) rmSync(nativeFixture.directory, { recursive: true, force: true });
-});
 const key = fixtureConfig.tlsKey ?? join(dir, 'tls-key.pem');
 const certificate = fixtureConfig.tlsCertificate ?? join(dir, 'tls-cert.pem');
 if (!fixtureConfig.tlsKey || !fixtureConfig.tlsCertificate) {
@@ -97,8 +110,8 @@ if (readStateTest) {
   const { verifyReadState } = await import(pathToFileURL(join(source, 'apps/desktop/scripts/verify-codex-read-state.mjs')));
   nativeFixture = await verifyReadState(process.env.AGENTKIB_TEST_CODEX ?? 'codex', { keep: true });
   workspace = join(nativeFixture.directory, 'workspace');
-  const { BackendStore } = await jiti.import(join(source, 'packages/backend/src/store.ts'));
-  const { TypeScriptBackend } = await jiti.import(join(source, 'packages/backend/src/index.ts'));
+  const { BackendStore } = await loadHostModule('packages/backend/src/store.ts');
+  const { TypeScriptBackend } = await loadHostModule('packages/backend/src/index.ts');
   const { createIsolatedWorkerEnvironment } = require(join(source, 'apps/desktop/scripts/backend-worker-smoke-environment.cjs'));
   const dataDir = join(dir, 'runtime');
   const store = new BackendStore(join(dataDir, 'agentkib.db'));
@@ -228,6 +241,7 @@ async function shutdown() {
     server.closeAllConnections();
   }
   await Promise.all([...routeServers].map(server => new Promise(ok => server.close(ok))));
+  await vite.close();
   await rm(dir, { recursive: true, force: true });
   if (nativeFixture?.directory) await rm(nativeFixture.directory, { recursive: true, force: true });
 }
@@ -256,7 +270,7 @@ if (directTest) {
     candidates: [{ address, controlPort: directServers[0].address().port, previewPort: directServers[1].address().port }] };
   // The production RelayManager has separate real-TLS tests. This isolated
   // fixture supplies only discovery metadata, never contacts a cloud broker.
-  const { RelayManager } = await jiti.import(join(source, 'apps/desktop/electron/main/web/relay/manager.ts'));
+  const { RelayManager } = await loadHostModule('apps/desktop/electron/main/web/relay/manager.ts');
   const relay = new RelayManager({ stateDirectory: dir, frpcPath: '/unused', target: targets.control, preview: targets.preview });
   Object.defineProperty(relay, 'directConnection', { get: () => directConnection });
   service.relay = relay;

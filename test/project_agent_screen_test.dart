@@ -924,7 +924,14 @@ void main() {
       await tester.pumpAndSettle();
       final stopItem = find.byKey(const ValueKey('worker-stop'));
       expect(stopItem, findsOneWidget);
-      expect(tester.widget<InkWell>(stopItem).onTap, isNull);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: stopItem, matching: find.byType(InkWell)),
+            )
+            .onTap,
+        isNull,
+      );
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
 
@@ -1130,7 +1137,7 @@ void main() {
       expect(find.text('工作区设置'), findsNothing);
       verify(() => client.manageProjectAgent('s', 'pause')).called(1);
 
-      // Unknown control outcome -> 结果待核对, never replays write, triggers read-only GET reconcile.
+      // Unknown control outcome -> 结果未确认, never replays write, triggers read-only GET reconcile.
       final readsBeforeUnknown = reads;
       when(() => client.manageProjectAgent('s', 'pause')).thenAnswer(
         (_) async => throw const ApiException(
@@ -1141,7 +1148,7 @@ void main() {
       await tester.tap(find.text('暂停委派'));
       await tester.pump();
       await tester.pump();
-      expect(find.text('结果待核对'), findsOneWidget);
+      expect(find.text('结果未确认'), findsOneWidget);
       expect(reads, greaterThan(readsBeforeUnknown));
       verify(() => client.manageProjectAgent('s', 'pause')).called(1);
       await tester.pumpWidget(const SizedBox.shrink());

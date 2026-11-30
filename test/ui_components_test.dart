@@ -446,17 +446,25 @@ void main() {
     });
   });
 
-  testWidgets('a verify card checks receipts and uses the verify colours', (
+  testWidgets('a verify card uses the verify colours without manual verify buttons by default', (
     tester,
   ) async {
-    var verified = 0;
-    await pumpComponent(tester, VerifyCard(onVerify: () => verified++));
-    expect(find.text('Operations awaiting verification'), findsOneWidget);
-    await tester.tap(find.text('Verify result'));
-    expect(verified, 1);
+    await pumpComponent(tester, const VerifyCard.passive());
+    expect(find.text('Outcome unconfirmed'), findsWidgets);
+    expect(find.byType(OutlinedButton), findsNothing);
     final icon = tester.widget<Icon>(find.byIcon(Icons.help_outline));
     expect(icon.color, AppColors.light.verify.main);
-    await pumpComponent(tester, const VerifyCard(onVerify: null));
+    var acted = 0;
+    await pumpComponent(
+      tester,
+      VerifyCard(actionLabel: 'Retry', onVerify: () => acted++),
+    );
+    await tester.tap(find.text('Retry'));
+    expect(acted, 1);
+    await pumpComponent(
+      tester,
+      const VerifyCard(actionLabel: 'Retry', onVerify: null),
+    );
     expect(
       tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
       isNull,

@@ -273,7 +273,15 @@ TextField _composer(WidgetTester tester) =>
 ComposerCircleButton _send(WidgetTester tester) => tester
     .widget<ComposerCircleButton>(find.byKey(const ValueKey('composer-send')));
 bool _menuRowEnabled(WidgetTester tester, String id) =>
-    tester.widget<InkWell>(find.byKey(ValueKey(id))).onTap != null;
+    tester
+        .widget<InkWell>(
+          find.descendant(
+            of: find.byKey(ValueKey(id)),
+            matching: find.byType(InkWell),
+          ),
+        )
+        .onTap !=
+    null;
 ScrollPosition _position(WidgetTester tester) =>
     tester.widget<ListView>(find.byType(ListView)).controller!.position;
 

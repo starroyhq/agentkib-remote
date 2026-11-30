@@ -396,6 +396,45 @@ void main() {
   );
 
   test(
+    'cold saved LAN bootstrap waits for runtime when the relay is unavailable',
+    () async {
+      final connection = HostConnection.https(_origin);
+      final credentials = MemoryCredentialStore();
+      await credentials.write(connection.storageKey, _saved());
+      var probes = 0;
+      final client = AgentKibClient(
+        connection: connection,
+        credentialStore: credentials,
+        enableDirectConnections: true,
+        httpClient: MockClient(
+          (_) async => throw const SocketException('offline'),
+        ),
+        publicHttpClientFactory: () =>
+            MockClient((_) async => throw const SocketException('offline')),
+        directHttpClientFactory: (_, _) => MockClient((request) async {
+          expect((request.method, endpoint(request)), ('GET', 'access'));
+          expect(request.headers['cookie'], 'pairing=synthetic-pairing');
+          if (++probes < 3) {
+            return response(
+              {'error': 'runtime_unavailable'},
+              status: 503,
+              headers: {'retry-after': '1'},
+            );
+          }
+          return response(_access());
+        }),
+      );
+      addTearDown(client.closeAndWait);
+
+      final access = await client.connect();
+      expect(probes, 3);
+      expect(access.approved, isTrue);
+      expect(access.bootId, 'fresh-boot');
+      expect(client.routeState, ConnectionRouteState.lan);
+    },
+  );
+
+  test(
     'saved LAN locator cannot authorize another pairing or an expired cookie',
     () async {
       for (final expired in [false, true]) {

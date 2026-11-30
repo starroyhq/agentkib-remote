@@ -1,7 +1,6 @@
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
-import 'package:agentkib_remote/ui/popover_menu.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,15 +27,32 @@ class _NativeTheme extends LiquidGlassThemeData {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const lifecycle = MethodChannel('flutter_adaptive_liquid_glass/lifecycle');
+  const menuChannel = MethodChannel('flutter_adaptive_liquid_glass/menu');
   final channels = <String>{};
   final calls = <String>[];
+  final menuCalls = <String>[];
 
   setUp(() {
     calls.clear();
+    menuCalls.clear();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(lifecycle, (
       call,
     ) async {
       calls.add(call.method);
+      return null;
+    });
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(menuChannel, (
+      call,
+    ) async {
+      menuCalls.add(call.method);
+      if (call.method == 'showMenu') {
+        final args = call.arguments as Map;
+        final items = (args['items'] as List).cast<Map>();
+        for (final item in items) {
+          if (item['label'] == 'Second model') return item['id'] as int;
+        }
+        return items.isEmpty ? null : items.first['id'] as int;
+      }
       return null;
     });
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -59,6 +75,7 @@ void main() {
 
   tearDown(() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(lifecycle, null);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(menuChannel, null);
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform_views,
       null,
@@ -79,6 +96,7 @@ void main() {
     matching: find.byType(EditableText),
   );
   final popup = find.byKey(const ValueKey('editor-popup-surface'));
+  final menuPopover = find.byKey(const ValueKey('liquid-glass-popover-surface'));
 
   Future<void> mount(
     WidgetTester tester, {
@@ -123,12 +141,15 @@ void main() {
                   attachments: const [],
                   onChanged: (_) {},
                   model: 'First model',
-                  onAdd: (anchor) => showPopoverMenu<String>(
-                    context,
+                  onAdd: (anchor) => showLiquidGlassMenu<String>(
+                    context: context,
                     anchorContext: anchor,
-                    preserveEditorFocus: true,
-                    sections: const [
-                      [PopoverMenuItem(value: 'file', label: 'Synthetic file')],
+                    fitContent: true,
+                    items: const [
+                      LiquidGlassMenuItem(
+                        value: 'file',
+                        label: 'Synthetic file',
+                      ),
                     ],
                   ),
                   onModel: () => showAppSheet<void>(
@@ -179,7 +200,7 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final opaque in [false, true]) {
       testWidgets(
-        'editor popups keep native source editing in $brightness opaque=$opaque',
+        'editor popups and native menus keep source editing in $brightness opaque=$opaque',
         (tester) async {
           await mount(tester, brightness: brightness, opaque: opaque);
           final nativeViews = find.descendant(
@@ -249,38 +270,41 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('composer-actions')));
           await tester.pumpAndSettle();
           expectEditing();
+          if (opaque) {
+            expect(menuCalls, isEmpty);
+            expect(menuPopover, findsOneWidget);
+            await tester.tap(find.text('Synthetic file'));
+            await tester.pumpAndSettle();
+            expect(menuPopover, findsNothing);
+          } else {
+            expect(menuCalls, ['showMenu']);
+            expect(menuPopover, findsNothing);
+            expectSourceNativeVisibility(true);
+            expect(nativeViews, findsWidgets);
+          }
+          expectEditing();
+
+          await tester.tap(find.byKey(const ValueKey('composer-model')));
+          await tester.pumpAndSettle();
+          expectEditing();
           expectSourceNativeVisibility(false);
           expectSourceMaterial();
           expectPopupMode(
             tester,
             opaque ? LiquidGlassMode.opaque : LiquidGlassMode.native,
           );
-          expect(calls, contains('suppressGlassEffects'));
-          await tester.tap(find.text('Synthetic file'));
-          await tester.pumpAndSettle();
-          expect(popup, findsNothing);
-          expectEditing();
-          expectSourceNativeVisibility(true);
-          if (!opaque) expect(nativeViews, findsWidgets);
-
-          await tester.tap(find.byKey(const ValueKey('composer-model')));
-          await tester.pumpAndSettle();
-          expectEditing();
-          expectSourceMaterial();
-          expectPopupMode(
-            tester,
-            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.native,
-          );
+          if (!opaque) expect(calls, contains('suppressGlassEffects'));
           await tester.tap(find.byType(AppPickerRow<String>));
           await tester.pumpAndSettle();
-          expect(popup, findsNWidgets(2));
-          expectPopupMode(
-            tester,
-            opaque ? LiquidGlassMode.opaque : LiquidGlassMode.native,
-          );
-          expectEditing();
-          await tester.tap(find.text('Second model').hitTestable());
-          await tester.pumpAndSettle();
+          if (opaque) {
+            expect(menuPopover, findsOneWidget);
+            expectEditing();
+            await tester.tap(find.text('Second model').hitTestable());
+            await tester.pumpAndSettle();
+            expect(menuPopover, findsNothing);
+          } else {
+            expect(menuCalls, ['showMenu', 'showMenu']);
+          }
           expect(find.text('Second model'), findsOneWidget);
           expectEditing();
           if (opaque) {
@@ -292,8 +316,10 @@ void main() {
           expect(popup, findsNothing);
           expectEditing();
           expectSourceNativeVisibility(true);
-          if (!opaque) expect(nativeViews, findsWidgets);
-          expect(calls.last, 'unsuppressGlassEffects');
+          if (!opaque) {
+            expect(nativeViews, findsWidgets);
+            expect(calls.last, 'unsuppressGlassEffects');
+          }
           expect(tester.takeException(), isNull);
         },
       );

@@ -4,11 +4,9 @@ import 'package:flutter/scheduler.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
-import '../ui/common.dart';
 import '../ui/form_fields.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
-import '../ui/verify_card.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 
@@ -22,10 +20,17 @@ class QueueDock extends StatefulWidget {
     super.key,
     required this.controls,
     this.initiallyExpanded = false,
+    this.scheduleHandledBySlot = false,
   });
 
   final ConversationControls controls;
   final bool initiallyExpanded;
+
+  /// When true, the session status slot below the dock already surfaces the
+  /// host's paused/reconcile schedule state and primary action, so an empty
+  /// paused dock hides completely and a non-empty dock avoids repeating the
+  /// paused banner or duplicate resume action.
+  final bool scheduleHandledBySlot;
 
   @override
   State<QueueDock> createState() => _QueueDockState();
@@ -79,11 +84,12 @@ class _QueueDockState extends State<QueueDock> {
     final q = controls.queue;
     final items = q?.items ?? const <QueueItem>[];
     final paused = q?.paused == true || q?.requiresResume == true;
+    final showPausedInDock = paused && !widget.scheduleHandledBySlot;
     final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
     if (!c.valid ||
         !controls.queueReadable ||
         q == null ||
-        (items.isEmpty && !paused && !verifying)) {
+        (items.isEmpty && !showPausedInDock && !verifying)) {
       return const SizedBox.shrink();
     }
     final s = context.strings, colors = AppColors.of(context);
@@ -93,7 +99,7 @@ class _QueueDockState extends State<QueueDock> {
     final stale = !fresh && !controls.loading && controls.error == null;
     final canExpand = items.isNotEmpty || verifying || stale;
     final expanded = _expanded && canExpand;
-    final title = paused
+    final title = showPausedInDock
         ? (items.isEmpty
               ? s.queueDockPaused
               : s.queueDockPausedCount(items.length))
@@ -103,7 +109,7 @@ class _QueueDockState extends State<QueueDock> {
         : colors.running.main;
 
     Widget? stateAction;
-    if (paused && controls.queueOffers('resume')) {
+    if (showPausedInDock && controls.queueOffers('resume')) {
       stateAction = _DockStateButton(
         key: const ValueKey('queue-dock-resume'),
         label: s.resume,
@@ -174,16 +180,11 @@ class _QueueDockState extends State<QueueDock> {
                         if (verifying)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-                            child: VerifyCard(
+                            child: OutcomeBanner(
                               key: const ValueKey('queue-verify'),
-                              onVerify: c.acting
-                                  ? null
-                                  : () async {
-                                      await perform(context, c.reconcile);
-                                      if (context.mounted) {
-                                        await controls.load();
-                                      }
-                                    },
+                              message: c.reconciling
+                                  ? s.statusChecking
+                                  : s.outcomeUnconfirmed,
                             ),
                           ),
                         if (stale)

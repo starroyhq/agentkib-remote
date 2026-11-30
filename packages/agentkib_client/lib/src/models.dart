@@ -1398,7 +1398,59 @@ class LiveState extends WireModel {
   UsageLimit? get usageLimit => json['usageLimit'] is Map
       ? UsageLimit.fromJson(jsonObject(json['usageLimit']))
       : null;
+
+  /// Queue schedule pause/recovery state projected by the host (PR #514).
+  /// Absent on older computers or when no pause applies.
+  SessionSchedule? get schedule => json['schedule'] is Map
+      ? SessionSchedule.fromJson(jsonObject(json['schedule']))
+      : null;
+
   LiveState merge(JsonMap patch) => LiveState.fromJson({...json, ...patch});
+}
+
+/// Queue schedule pause/recovery state projected on [LiveState.schedule] and
+/// [SessionCapabilities.schedule].
+class SessionSchedule extends WireModel {
+  SessionSchedule.fromJson(super.value);
+
+  bool get paused => flag('paused');
+  String? get reason => optionalString('reason');
+
+  /// Queue schedule revision. Distinct from [LiveState.revision]; mutations
+  /// such as `queue-resume` still carry [LiveState.revision].
+  int get revision => optionalInt('revision') ?? 0;
+
+  /// True when queue dispatch is paused waiting for reconciliation of an
+  /// unconfirmed turn outcome before resuming.
+  bool get requiresReconcile => flag('requiresReconcile');
+}
+
+/// Picks the most current [SessionSchedule] across [live] and [capabilities].
+/// When [live] explicitly carries `schedule: null`, it clears any stale
+/// capability snapshot.
+SessionSchedule? resolveSessionSchedule(
+  LiveState? live,
+  SessionCapabilities? capabilities,
+) {
+  final liveSchedule = live?.schedule;
+  final matchingCaps =
+      capabilities != null &&
+          (live == null || capabilities.sessionId == live.sessionId)
+      ? capabilities
+      : null;
+  final capSchedule = matchingCaps?.schedule;
+  if (liveSchedule != null && capSchedule != null) {
+    return capSchedule.revision > liveSchedule.revision
+        ? capSchedule
+        : liveSchedule;
+  }
+  if (liveSchedule != null) return liveSchedule;
+  if (live != null &&
+      live.json.containsKey('schedule') &&
+      live.json['schedule'] == null) {
+    return null;
+  }
+  return capSchedule;
 }
 
 /// A usage limit the session's agent met (`LiveState.usageLimit`). Unknown
@@ -1543,6 +1595,11 @@ class SessionCapabilities extends WireModel {
         ? List<String>.unmodifiable(actions.whereType<String>())
         : const [];
   }
+
+  /// Queue schedule pause/recovery state echoed on capability reads.
+  SessionSchedule? get schedule => json['schedule'] is Map
+      ? SessionSchedule.fromJson(jsonObject(json['schedule']))
+      : null;
 
   /// CLI 上报的命令目录（`commands`，可能缺失）。每个元素都包成一个宽容的
   /// [ClaudeCommandEntry]：对 null 或类型错误的元素也不抛异常（与 TS 一致，保留
