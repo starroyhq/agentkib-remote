@@ -7,9 +7,12 @@ import 'package:agentkib_remote/conversations/conversation_controls.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/conversations/session_status_slot.dart';
+import 'package:agentkib_remote/conversations/usage_limit_notice.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:agentkib_remote/ui/chrome.dart';
+import 'package:agentkib_remote/ui/form_fields.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -438,7 +441,7 @@ void main() {
     );
 
     testWidgets(
-      'dims 恢复 silently (U16) when queue-resume capability is unavailable, and yields to UsageLimitNotice when auto-continue is armed',
+      'dims 恢复 silently (U16) when queue-resume capability is unavailable',
       (tester) async {
         await openSession(
           tester,
@@ -470,36 +473,156 @@ void main() {
       },
     );
 
-    testWidgets(
-      'yields 排队已暂停 to UsageLimitNotice when automatic continuation is scheduled',
-      (tester) async {
-        final future = DateTime.now()
-            .add(const Duration(hours: 2))
-            .millisecondsSinceEpoch;
-        await openSession(
-          tester,
-          live: LiveState.fromJson({
-            ...idleLive(12).json,
-            'executionMode': 'claude-managed',
-            'sendEnabled': true,
-            'usageLimit': {
-              'agent': 'claude-code',
-              'kind': 'five-hour',
-              'resetsAt': future,
-              'continueAt': future,
-            },
-            'schedule': {
-              'paused': true,
-              'reason': 'usage-limit',
-              'revision': 3,
-            },
-          }),
-        );
+    for (final locale in const [
+      Locale('zh'),
+      Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      Locale('ja'),
+      Locale('en'),
+    ]) {
+      final strings = lookupAppLocalizations(locale);
+      final inTwoHours = DateTime.now()
+          .add(const Duration(hours: 2))
+          .millisecondsSinceEpoch;
+      for (final (name, limit, armed) in <(String, Map<String, Object?>, bool)>[
+        ('scheduled', {'resetsAt': inTwoHours, 'continueAt': inTwoHours}, true),
+        ('global setting off', {'resetsAt': inTwoHours, 'manual': 'off'}, false),
+        (
+          'balance used up',
+          {'kind': 'credits', 'manual': 'reset-unknown'},
+          false,
+        ),
+        ('AgentKib restarted', {'resetsAt': inTwoHours, 'manual': 'restarted'}, false),
+        (
+          'stopped after three in a row',
+          {'resetsAt': inTwoHours, 'manual': 'repeated', 'autoContinues': 3},
+          false,
+        ),
+      ]) {
+        testWidgets(
+          'usage limit, $name ($locale): title word, no notice above the '
+          'composer, resume only without a scheduled continue, send open',
+          (tester) async {
+            final env = await openSession(
+              tester,
+              locale: locale,
+              live: LiveState.fromJson({
+                ...idleLive(12).json,
+                'executionMode': 'claude-managed',
+                'sendEnabled': true,
+                'usageLimit': {
+                  'agent': 'claude-code',
+                  'kind': 'five-hour',
+                  'resetsAt': null,
+                  'continueAt': null,
+                  'manual': null,
+                  'message': 'Synthetic limit detail',
+                  ...limit,
+                },
+                'schedule': {
+                  'paused': true,
+                  'reason': 'usage-limit',
+                  'revision': 3,
+                },
+              }),
+              queuePaused: true,
+              queueItems: const [
+                {'id': 'q1', 'text': 'Follow-up A', 'status': 'pending'},
+              ],
+            );
 
-        expect(find.byKey(const ValueKey('usage-limit-notice')), findsOneWidget);
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
-      },
-    );
+            final word = armed
+                ? strings.usageLimitWaiting(
+                    usageLimitTime(locale, inTwoHours),
+                  )
+                : strings.usageLimitExhausted;
+            expect(
+              find.descendant(
+                of: find.byType(AppPageHeader),
+                matching: find.textContaining(word),
+              ),
+              findsOneWidget,
+            );
+            expect(find.byType(InlineNotice), findsNothing);
+            expect(find.textContaining('Synthetic limit detail'), findsNothing);
+            expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+            final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+            if (armed) {
+              expect(
+                find.byKey(const ValueKey('session-status-slot-b')),
+                findsNothing,
+              );
+              expect(find.text(strings.statusSlotQueuePaused), findsNothing);
+            } else {
+              expect(find.text(strings.statusSlotQueuePaused), findsOneWidget);
+              expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+            }
+
+            await tester.enterText(find.byType(TextField), 'Continue now');
+            await tester.pump();
+            expect(
+              tester
+                  .widget<ComposerCircleButton>(
+                    find.byKey(const ValueKey('composer-send')),
+                  )
+                  .onPressed,
+              isNotNull,
+            );
+            if (!armed) {
+              await tester.tap(resume);
+              await tester.pumpAndSettle();
+              expect(env.client.dispatched.single.$1, 'queue-resume');
+            }
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets('a scheduled continue on another day shows its date', (
+      tester,
+    ) async {
+      final tomorrow = DateTime.now()
+          .add(const Duration(days: 1))
+          .millisecondsSinceEpoch;
+      await openSession(
+        tester,
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          'usageLimit': {
+            'agent': 'claude-code',
+            'kind': 'weekly',
+            'resetsAt': tomorrow,
+            'continueAt': tomorrow,
+          },
+        }),
+      );
+      final time = usageLimitTime(const Locale('zh'), tomorrow);
+      expect(time, contains('月'));
+      expect(find.textContaining('等待额度 · $time'), findsOneWidget);
+    });
+
+    testWidgets('a retrying turn reads 重试中 beside the title', (tester) async {
+      await openSession(
+        tester,
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'status': 'running',
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          'apiRetry': {'attempt': 2, 'maxRetries': 10, 'status': 529},
+        }),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AppPageHeader),
+          matching: find.textContaining('重试中'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(InlineNotice), findsNothing);
+    });
   });
 
   group('Slot A — delegation paused & computer offline', () {

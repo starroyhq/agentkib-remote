@@ -1466,6 +1466,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         live = controller.live,
         access = controller.host.access?.device;
     final title = controller.title.isEmpty ? s.sessions : controller.title;
+    // Offline, the last known state may be stale; the dot says so instead.
+    final turnStatus = _showDisconnectDot
+        ? null
+        : sessionTurnStatus(s, Localizations.localeOf(context), live);
     final current = controller.host.current;
     final computer = current == null ? null : context.computerName(current);
     final readOnly = switch (controller.composerAvailability) {
@@ -1494,9 +1498,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     )
                   : null,
               detail: [
+                // The turn's short state, such as a usage limit, leads.
+                ?turnStatus,
                 // A Project Agent, or a Worker and the Project Agent it
-                // works for, as the catalog reports it now. It comes first:
-                // the line is one line, cut short on a phone.
+                // works for, as the catalog reports it now. It comes before
+                // the agent: the line is one line, cut short on a phone.
                 ?delegationMark(
                   _catalogEntry()?.orchestration ??
                       widget.session.orchestration,
@@ -1624,7 +1630,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           constraints.maxHeight - _footerControlsHeight,
         );
         final s = context.strings;
-        final locale = Localizations.localeOf(context);
         final currentHost = controller.host.current;
         final computerName = currentHost == null
             ? null
@@ -1637,15 +1642,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           live,
           maxHeight: math.max(available * .45, available - 160),
         );
-        final usageLimit = live?.status == 'idle' ? live?.usageLimit : null;
-        final usageLimitText = usageLimit == null
-            ? null
-            : usageLimitNotice(s, locale, usageLimit);
+        // Only a scheduled continue stands in for the paused queue's resume;
+        // without one the person resumes it.
         final usageLimitTakesPriority =
-            usageLimit != null &&
-            usageLimitText != null &&
-            (usageLimit.continueAt != null ||
-                schedule?.reason == 'usage-limit');
+            live?.status == 'idle' &&
+            live?.usageLimit?.continueAt != null &&
+            schedule?.requiresReconcile != true;
         final topSlot = resolveTopStatusSlot(
           strings: s,
           valid: controller.valid,
@@ -1681,9 +1683,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             (composerSlot != null
                 ? SessionStatusSlot(data: composerSlot)
                 : null);
-        final scheduleHandledBySlot =
-            schedule?.paused == true &&
-            (schedule!.requiresReconcile || !usageLimitTakesPriority);
+        final scheduleHandledBySlot = schedule?.paused == true;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1743,28 +1743,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               SubagentPanel(
                                 key: ValueKey('subagents:${widget.session.id}'),
                                 parent: controller,
-                              ),
-                            if (controller.live?.status == 'idle' &&
-                                controller.live?.usageLimit != null)
-                              UsageLimitNotice(
-                                limit: controller.live!.usageLimit!,
-                                onCancel:
-                                    controller.canControl &&
-                                        controller.host.access?.device?.send ==
-                                            true
-                                    ? () => controller
-                                          .commandAction('usage-limit-cancel')
-                                          // The controller keeps the error for the page.
-                                          .ignore()
-                                    : null,
-                                onArm:
-                                    controller.canControl &&
-                                        controller.host.access?.device?.send ==
-                                            true
-                                    ? () => controller
-                                          .commandAction('usage-limit-continue')
-                                          .ignore()
-                                    : null,
                               ),
                             Padding(
                               padding: const EdgeInsets.symmetric(

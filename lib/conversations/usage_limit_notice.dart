@@ -2,13 +2,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
 import '../core/strings.dart';
-import '../ui/form_fields.dart';
 import 'policy_labels.dart';
-
-/// The text of a usage-limit notice, the label of the button that turns the
-/// automatic continue off (null when nothing is armed) and the label of the
-/// one that arms it again (null unless a future reset can still be waited for).
-typedef UsageLimitNoticeText = ({String text, String? cancel, String? arm});
 
 const _months = [
   'Jan',
@@ -50,126 +44,37 @@ String usageLimitTime(Locale locale, int at, {DateTime? now}) {
   return '${year ? '${date.year}年' : ''}${date.month}月${date.day}日 $time';
 }
 
-/// The notice for [limit], or null while AgentKib's continue is on its way
-/// (neither armed nor stopped for a reason). Mirrors the desktop client.
-UsageLimitNoticeText? usageLimitNotice(
+/// The short state beside the session title, as on the desktop: when
+/// AgentKib continues by itself, a usage limit the person continues by sending
+/// a message, or a request a managed Claude Code or Codex turn is retrying.
+/// Null otherwise; the agent's error stays in the conversation.
+String? sessionTurnStatus(
   AppLocalizations s,
   Locale locale,
-  UsageLimit limit, {
+  LiveState? live, {
   DateTime? now,
 }) {
-  final clock = (now ?? DateTime.now()).millisecondsSinceEpoch;
-  final manual = limit.manual;
-  if (limit.continueAt == null && manual == null) return null;
-  final resetsAt = limit.resetsAt;
-  final passed = resetsAt != null && resetsAt <= clock;
-  if (manual == 'stale' || (passed && manual != null && manual != 'repeated')) {
-    return (text: s.usageLimitReset, cancel: null, arm: null);
+  if (live == null) return null;
+  if (live.status != 'idle') {
+    final managed = const {
+      'claude-managed',
+      'codex-managed',
+    }.contains(live.executionMode);
+    return managed && live.json['apiRetry'] is Map ? s.sessionRetrying : null;
   }
-  final scope = limit.scope;
-  final head =
-      switch (limit.kind) {
-        'five-hour' => s.usageLimitFiveHour,
-        'weekly' => s.usageLimitWeekly,
-        'model' when scope != null && scope.isNotEmpty => s.usageLimitModel(
-          scope,
-        ),
-        'credits' => s.usageLimitCredits,
-        'quota' => s.usageLimitQuota,
-        _ => s.usageLimitDefault,
-      } +
-      (resetsAt != null && !passed
-          ? s.usageLimitResets(
-              usageLimitTime(
-                locale,
-                resetsAt,
-                now: DateTime.fromMillisecondsSinceEpoch(clock),
-              ),
-            )
-          : '');
-  if (limit.continueAt != null) {
-    return (
-      text: head + s.usageLimitContinues,
-      cancel: s.usageLimitCancel,
-      arm: null,
-    );
+  final limit = live.usageLimit;
+  if (limit == null) return null;
+  final clock = now ?? DateTime.now();
+  final continueAt = limit.continueAt;
+  if (continueAt != null) {
+    return s.usageLimitWaiting(usageLimitTime(locale, continueAt, now: clock));
   }
-  // A balance does not reset by itself: the agent's own words are the whole
-  // notice.
-  if (limit.kind == 'quota') {
-    return (
-      text: '$head${copyLocale(locale) == CopyLocale.en ? '.' : '。'}',
-      cancel: null,
-      arm: null,
-    );
+  final manual = limit.manual, resetsAt = limit.resetsAt;
+  if (manual == null || manual == 'stale') return null;
+  if (resetsAt != null &&
+      resetsAt <= clock.millisecondsSinceEpoch &&
+      manual != 'repeated') {
+    return null;
   }
-  const armable = {
-    'off',
-    'cancelled',
-    'reset-too-far',
-    'repeated',
-    'restarted',
-  };
-  return (
-    text:
-        head +
-        switch (manual) {
-          'repeated' => s.usageLimitRepeated,
-          'reset-unknown' => s.usageLimitLater,
-          _ => s.usageLimitAfterReset,
-        },
-    cancel: null,
-    arm: resetsAt != null && !passed && armable.contains(manual)
-        ? s.usageLimitArm
-        : null,
-  );
-}
-
-/// A one-line notice above the composer when the session's agent met a usage
-/// limit, with the button that stops the automatic continue.
-class UsageLimitNotice extends StatelessWidget {
-  const UsageLimitNotice({
-    super.key,
-    required this.limit,
-    required this.onCancel,
-    this.onArm,
-    this.now,
-  });
-  final UsageLimit limit;
-
-  /// Null when this device may not send the cancel.
-  final VoidCallback? onCancel;
-
-  /// Null when this device may not send the continue.
-  final VoidCallback? onArm;
-  final DateTime? now;
-
-  @override
-  Widget build(BuildContext context) {
-    final notice = usageLimitNotice(
-      context.strings,
-      Localizations.localeOf(context),
-      limit,
-      now: now,
-    );
-    if (notice == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-      child: InlineNotice(
-        key: const ValueKey('usage-limit-notice'),
-        text: notice.text,
-        icon: Icons.hourglass_empty,
-        tone: NoticeTone.warning,
-        actionKey: ValueKey(
-          notice.arm != null ? 'usage-limit-arm' : 'usage-limit-cancel',
-        ),
-        actionLabel: notice.arm != null
-            ? (onArm != null ? notice.arm : null)
-            : (notice.cancel != null && onCancel != null
-                  ? notice.cancel
-                  : null),
-        onAction: notice.arm != null ? onArm : onCancel,
-      ),
-    );
-  }
+  return s.usageLimitExhausted;
 }
