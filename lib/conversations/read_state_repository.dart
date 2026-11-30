@@ -422,8 +422,9 @@ class ReadStateRepository extends ChangeNotifier {
     int revision, {
     bool uncertain = false,
   }) {
-    if (_disposed || scope != _scope || _revisions[id] != revision)
+    if (_disposed || scope != _scope || _revisions[id] != revision) {
       return false;
+    }
     _localWrites[id] = (
       through: host.catalogReadsStarted,
       uncertain: uncertain,
@@ -568,8 +569,9 @@ class ReadStateRepository extends ChangeNotifier {
         seenResultId: shown.latestResult?.id,
       );
       if (!_finishLocalWrite(id, scope, revision)) {
-        if (scope == _scope && _revisions[id] == revision)
+        if (!_disposed && scope == _scope && _revisions[id] == revision) {
           _states[id] = next.stale;
+        }
         return ReadAckOutcome.ignored;
       }
       _states[id] = next;
@@ -648,8 +650,9 @@ class ReadStateRepository extends ChangeNotifier {
         mark: mark,
       );
       if (!_finishLocalWrite(id, scope, revision)) {
-        if (scope == _scope && _revisions[id] == revision)
+        if (!_disposed && scope == _scope && _revisions[id] == revision) {
           _states[id] = next.stale;
+        }
         return ReadMarkOutcome.ignored;
       }
       _states[id] = next;
