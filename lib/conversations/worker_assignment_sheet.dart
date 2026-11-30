@@ -706,14 +706,14 @@ class _UnknownOutcomeBanner extends StatelessWidget {
         decoration: BoxDecoration(
           color: colors.surface,
           borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(color: colors.verify.main.withValues(alpha: 0.4)),
+          border: Border.all(color: colors.status(StatusTone.verify).main.withValues(alpha: 0.4)),
         ),
         child: Row(
           children: [
             Icon(
               Icons.help_outline,
               size: AppIconSize.small,
-              color: colors.verify.main,
+              color: colors.status(StatusTone.verify).main,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -723,7 +723,7 @@ class _UnknownOutcomeBanner extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: AppText.rowSubtitle.copyWith(
                   fontWeight: FontWeight.w500,
-                  color: colors.verify.text,
+                  color: colors.status(StatusTone.verify).text,
                 ),
               ),
             ),

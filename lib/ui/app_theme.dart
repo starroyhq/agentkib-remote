@@ -174,7 +174,9 @@ class AppColors extends ThemeExtension<AppColors> {
     StatusTone.running => running,
     StatusTone.completed => completed,
     StatusTone.failed => failed,
-    StatusTone.verify => verify,
+    // An unconfirmed outcome reads amber on every client (U151, ruling 4);
+    // the purple family is only an identity colour now.
+    StatusTone.verify => waiting,
     StatusTone.neutral => neutral,
   };
 

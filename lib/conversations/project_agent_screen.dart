@@ -1129,9 +1129,9 @@ class _LeadStatusBadges extends StatelessWidget {
           ),
           null => (
             s.projectAgentToolsUnknown,
-            colors.verify.soft,
-            colors.verify.main.withValues(alpha: 0.3),
-            colors.verify.text,
+            colors.status(StatusTone.verify).soft,
+            colors.status(StatusTone.verify).main.withValues(alpha: 0.3),
+            colors.status(StatusTone.verify).text,
           ),
         };
     return Wrap(
