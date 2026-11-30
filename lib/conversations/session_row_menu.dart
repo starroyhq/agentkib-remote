@@ -233,12 +233,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     switch (choice) {
       case 'session-menu-read-state':
         if (canReadMark) {
-          await _markReadState(
-            reading,
-            readMarkTarget,
-            readState,
-            current,
-          );
+          await _markReadState(reading, readMarkTarget, readState, current);
         }
       case 'session-menu-pin':
         if (_canPin(client) && wasPinned == (session.pinned == true)) {
@@ -272,6 +267,8 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           widget.onStatusError?.call(null);
         case ReadMarkOutcome.conflict:
           widget.onStatusError?.call(s.readStateConflict);
+        case ReadMarkOutcome.rateLimited:
+          widget.onStatusError?.call(s.diagnosticRateLimited);
         case ReadMarkOutcome.uncertain:
           widget.onStatusError?.call(s.uncertain);
       }

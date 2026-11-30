@@ -310,6 +310,36 @@ void main() {
     },
   );
 
+  testWidgets('a budget refusal on an explicit mark shows the rate limit', (
+    tester,
+  ) async {
+    final (_, client) = await _mountCatalog(
+      tester,
+      markVersion: 1,
+      sessions: [
+        {
+          'id': 's1',
+          'workspace_id': 'w1',
+          'agent': 'codex',
+          'title': '测试会话',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        },
+      ],
+      readStates: {'s1': _readStateJson(status: 'unread')},
+    );
+    client.nextMarkError = const ApiException('request_budget_paused');
+    await tester.tap(find.byKey(const ValueKey('session-menu:s1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('标为已读'));
+    await tester.pumpAndSettle();
+    expect(find.text('请求频率受限'), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-unread:s1')), findsOneWidget);
+    expect(client.markCalls, hasLength(1));
+    expect(client.readStateGets, 0);
+  });
+
   testWidgets(
     'reloads state via GET on read_state_conflict and unknown outcome without replaying POST',
     (tester) async {

@@ -59,8 +59,13 @@ class ReadingClient extends FakeHostClient {
   }
   ConversationReadState reading = readingState();
   Future<ConversationReadState> Function()? onRead;
+  Future<ConversationReadState> Function(String)? onReadFor;
+  ConnectionRouteState route = ConnectionRouteState.public;
+  @override
+  ConnectionRouteState get routeState => route;
   Future<ConversationReadState> Function(String, String?)? onAcknowledge;
   Object? catalogFailure;
+  Future<ConversationCatalog> Function()? onCatalog;
   List<SessionSummary>? rows;
   int readingGets = 0, readingPosts = 0;
   SessionSummary get session => SessionSummary.fromJson({
@@ -71,6 +76,7 @@ class ReadingClient extends FakeHostClient {
   @override
   Future<ConversationCatalog> catalog() async {
     if (catalogFailure case final error?) throw error;
+    if (onCatalog case final load?) return load();
     return ConversationCatalog.fromJson({
       'sessions': [
         for (final row in rows ?? [session]) row.json,
@@ -82,6 +88,7 @@ class ReadingClient extends FakeHostClient {
   @override
   Future<ConversationReadState> readState(String sessionId) async {
     readingGets++;
+    if (onReadFor case final load?) return load(sessionId);
     return onRead != null ? onRead!() : reading;
   }
 

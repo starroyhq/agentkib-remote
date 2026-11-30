@@ -223,6 +223,13 @@ class HostRepository extends ChangeNotifier {
   }
 
   ConversationCatalog? _catalog;
+  int _catalogReadsStarted = 0;
+  int? _catalogRequestOrder;
+
+  // Local ordering only. A cached directory has no request order.
+  int get catalogReadsStarted => _catalogReadsStarted;
+  int? get catalogRequestOrder => _catalogRequestOrder;
+
   Set<String> _excludedSessionIds = {};
   ConversationCatalog? get catalog => _catalog;
   set catalog(ConversationCatalog? value) {
@@ -235,6 +242,7 @@ class HostRepository extends ChangeNotifier {
         if (!isSessionVisible(session)) session.id,
     };
     _catalog = value;
+    _catalogRequestOrder = null;
   }
 
   /// [id] 不能列出或打开：目录把它标为隐藏，或者在这里删掉了。
@@ -1650,12 +1658,13 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  Future<ConversationCatalog> _readCatalog(
+  Future<({ConversationCatalog catalog, int order})> _readCatalog(
     AgentKibClient connection,
     bool Function() current,
   ) async {
+    final order = ++_catalogReadsStarted;
     try {
-      return await connection.catalog();
+      return (catalog: await connection.catalog(), order: order);
     } catch (error) {
       if (!_disposed && current()) _catalogReadError = error;
       rethrow;
@@ -1663,12 +1672,14 @@ class HostRepository extends ChangeNotifier {
   }
 
   Future<void> _receiveCatalog(
-    ConversationCatalog next,
+    ({ConversationCatalog catalog, int order}) response,
     Access identity,
   ) async {
     final address = current!.address;
     final fetchedAt = DateTime.now().toUtc();
+    final next = response.catalog;
     catalog = next;
+    _catalogRequestOrder = response.order;
     _catalogReadError = null;
     _hasVerifiedCatalog = true;
     catalogFetchedAt = fetchedAt;

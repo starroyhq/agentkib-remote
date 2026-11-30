@@ -47,9 +47,18 @@ enum ReadMarkOutcome {
   /// replaying the POST.
   uncertain,
 
+  /// The user's write was explicitly refused by the request budget.
+  rateLimited,
+
   /// Preconditions (capability, verified status, or version) were not met.
   ignored,
 }
+
+bool _isReadStateRateLimit(Object error) =>
+    error is ApiException &&
+    (error.statusCode == 429 ||
+        error.code == 'request_budget_paused' ||
+        error.code == 'rate_limited');
 
 /// Transient read-side errors that may be retried with backoff.
 bool isTemporaryReadStateError(Object error) {
@@ -127,13 +136,16 @@ class ReadStateRepository extends ChangeNotifier {
   final _queuedForce = <String, Future<ConversationReadState?>>{};
   final _lastReadAt = <String, DateTime>{};
   final _revisions = <String, int>{};
+  final _localWrites = <String, ({int? through, bool uncertain})>{};
+  final _readBackQueue = <String>{};
+  final _readingBack = <(Object, String)>{};
   final _observed = <String, int>{};
   final _attempted = <(String, String, String?)>{};
   Object? _identity;
   ConversationCatalog? _catalog;
   ConversationCatalog? _blockedCatalog;
   int? _lastAccount;
-  Timer? _timer;
+  Timer? _timer, _readBackPause;
   bool _disposed = false;
 
   Object get _scope => (
@@ -259,6 +271,10 @@ class ReadStateRepository extends ChangeNotifier {
     _queuedForce.clear();
     _clearFresh();
     _revisions.clear();
+    _localWrites.clear();
+    _readBackQueue.clear();
+    _readBackPause?.cancel();
+    _readBackPause = null;
     _attempted.clear();
     _catalog = null;
     _blockedCatalog = requireFreshCatalog ? host.catalog : null;
@@ -304,36 +320,127 @@ class ReadStateRepository extends ChangeNotifier {
       if (changed) notifyListeners();
       return;
     }
-    if (identical(_catalog, host.catalog)) return;
+    if (identical(_catalog, host.catalog)) {
+      _drainReadBacks();
+      return;
+    }
     _catalog = host.catalog;
+    final order = host.catalogRequestOrder;
     var changed = false;
     for (final session in host.catalog?.sessions ?? const <SessionSummary>[]) {
+      final id = session.id;
       try {
         final incoming = session.readState;
-        if (incoming == null) continue;
-        final old = _states[session.id];
-        if (old == null) {
-          _states[session.id] = incoming;
-          changed = true;
-        } else if (!sameJson(old.json, incoming.json)) {
-          // A catalog request may have started before a visible ACK. Read back
-          // independently rather than letting that old directory restore unread.
-          _invalidateFresh(session.id);
-          unawaited(refresh(session.id));
+        final old = _states[id];
+        if (_localWrites[id] case final write?) {
+          if (write.uncertain) {
+            _queueReadBack(id);
+            continue;
+          }
+          if (write.through == null ||
+              order == null ||
+              order <= write.through!) {
+            if (incoming != null &&
+                !sameJson(old?.stale.json, incoming.stale.json)) {
+              _queueReadBack(id);
+            }
+            continue;
+          }
+          _localWrites.remove(id);
+          _readBackQueue.remove(id);
         }
+        if (incoming == null || sameJson(old?.json, incoming.json)) continue;
+        // An older detail GET must not overwrite a newly installed catalog row.
+        if (_reads.containsKey(id)) _revisions[id] = (_revisions[id] ?? 0) + 1;
+        _states[id] = incoming.status == 'unknown' && old?.unread == true
+            ? old!.stale
+            : incoming;
+        _errors.remove(id);
+        _invalidateFresh(id);
+        changed = true;
       } catch (error) {
-        _errors[session.id] = error;
+        _errors[id] = error;
         changed = true;
       }
     }
+    // Unknown writes to a still-open session can outlive its catalog row.
+    for (final id in _localWrites.keys) {
+      if (_localWrites[id]!.uncertain) _queueReadBack(id);
+    }
     if (changed) notifyListeners();
+    _drainReadBacks();
+  }
+
+  void _queueReadBack(String id) {
+    if (!host.isSessionExcluded(id) && !_readingBack.contains((_scope, id))) {
+      _readBackQueue.add(id);
+    }
+  }
+
+  void _pauseReadBacks() {
+    if (_readBackPause != null) return;
+    final remaining = host.client?.requestBackoffRemaining ?? Duration.zero;
+    _readBackPause = Timer(
+      remaining > Duration.zero ? remaining : const Duration(seconds: 1),
+      () {
+        _readBackPause = null;
+        _drainReadBacks();
+      },
+    );
+  }
+
+  void _drainReadBacks() {
+    if (!current || _readBackPause != null || _readBackQueue.isEmpty) return;
+    if (host.client!.requestBackoffRemaining > Duration.zero) {
+      _pauseReadBacks();
+      return;
+    }
+    while (_readingBack.length < 2 && _readBackQueue.isNotEmpty) {
+      final ready = _readBackQueue.where(
+        (id) => _localWrites[id]?.through != null,
+      );
+      final id =
+          ready.where(_observed.containsKey).firstOrNull ?? ready.firstOrNull;
+      if (id == null) return;
+      _readBackQueue.remove(id);
+      if (host.isSessionExcluded(id) || unsupported(id)) continue;
+      final key = (_scope, id);
+      _readingBack.add(key);
+      _invalidateFresh(id);
+      unawaited(
+        (_reads[id] ?? _startRead(id)).whenComplete(() {
+          _readingBack.remove(key);
+          _drainReadBacks();
+        }),
+      );
+    }
+  }
+
+  bool _finishLocalWrite(
+    String id,
+    Object scope,
+    int revision, {
+    bool uncertain = false,
+  }) {
+    if (_disposed || scope != _scope || _revisions[id] != revision)
+      return false;
+    _localWrites[id] = (
+      through: host.catalogReadsStarted,
+      uncertain: uncertain,
+    );
+    return current;
   }
 
   /// Ensures at most one in-flight `readState` GET per session at a time, and
   /// reuses a recent current result within [reuseWindow] unless [force] is true.
   /// Forced reads serialize after any in-flight read instead of overlapping it.
   Future<ConversationReadState?> refresh(String id, {bool force = false}) {
-    if (!current || unsupported(id)) return Future.value(state(id));
+    final write = _localWrites[id];
+    if (!current ||
+        unsupported(id) ||
+        (write != null && write.through == null)) {
+      return Future.value(state(id));
+    }
     final inflight = _reads[id];
     if (!force) {
       if (inflight != null) return inflight;
@@ -392,6 +499,12 @@ class ReadStateRepository extends ChangeNotifier {
           _invalidateFresh(id);
         } else {
           _states[id] = next;
+          if (_localWrites[id]?.uncertain == true && next.current) {
+            _localWrites[id] = (
+              through: host.catalogReadsStarted,
+              uncertain: false,
+            );
+          }
           _errors.remove(id);
           if (next.current && next.canAcknowledge) {
             _markFresh(id);
@@ -403,6 +516,12 @@ class ReadStateRepository extends ChangeNotifier {
       } catch (error) {
         if (!valid()) return state(id);
         _invalidateFresh(id);
+        if (_readingBack.contains((scope, id)) &&
+            _isReadStateRateLimit(error)) {
+          _readBackQueue.add(id);
+          _pauseReadBacks();
+          return state(id);
+        }
         if (error is ApiException &&
             error.statusCode == 404 &&
             {'read_state_unsupported', 'not_found'}.contains(error.code)) {
@@ -440,19 +559,19 @@ class ReadStateRepository extends ChangeNotifier {
     _invalidateFresh(id);
     _reads.remove(id);
     _queuedForce.remove(id);
-    bool valid() =>
-        !_disposed &&
-        scope == _scope &&
-        current &&
-        identical(client, host.client) &&
-        _revisions[id] == revision;
+    final previousWrite = _localWrites[id];
+    _localWrites[id] = (through: null, uncertain: false);
     try {
       final next = await client.acknowledgeReadState(
         id,
         expectedVersion: shown.version!,
         seenResultId: shown.latestResult?.id,
       );
-      if (!valid()) return ReadAckOutcome.ignored;
+      if (!_finishLocalWrite(id, scope, revision)) {
+        if (scope == _scope && _revisions[id] == revision)
+          _states[id] = next.stale;
+        return ReadAckOutcome.ignored;
+      }
       _states[id] = next;
       _errors.remove(id);
       if (next.unread) {
@@ -467,8 +586,16 @@ class ReadStateRepository extends ChangeNotifier {
       notifyListeners();
       return ReadAckOutcome.acknowledged;
     } catch (error) {
-      if (!valid()) return ReadAckOutcome.ignored;
-      if (isRetryableReadStateUpdateError(error)) {
+      final retryable = isRetryableReadStateUpdateError(error);
+      if (!_finishLocalWrite(id, scope, revision, uncertain: !retryable)) {
+        return ReadAckOutcome.ignored;
+      }
+      if (retryable) {
+        if (previousWrite == null || previousWrite.through == null) {
+          _localWrites.remove(id);
+        } else {
+          _localWrites[id] = previousWrite;
+        }
         // Transient refusal before host mutation (rate limit, busy, timeout):
         // do not consume this result's auto-ack opportunity.
         _attempted.remove(key);
@@ -486,6 +613,8 @@ class ReadStateRepository extends ChangeNotifier {
       // with GET. Unknown outcomes never replay the write automatically.
       await refresh(id, force: true);
       return conflict ? ReadAckOutcome.conflict : ReadAckOutcome.uncertain;
+    } finally {
+      _drainReadBacks();
     }
   }
 
@@ -509,12 +638,8 @@ class ReadStateRepository extends ChangeNotifier {
     _invalidateFresh(id);
     _reads.remove(id);
     _queuedForce.remove(id);
-    bool valid() =>
-        !_disposed &&
-        scope == _scope &&
-        current &&
-        identical(client, host.client) &&
-        _revisions[id] == revision;
+    final previousWrite = _localWrites[id];
+    _localWrites[id] = (through: null, uncertain: false);
     try {
       final next = await client.markReadState(
         id,
@@ -522,7 +647,11 @@ class ReadStateRepository extends ChangeNotifier {
         seenResultId: target.latestResult?.id,
         mark: mark,
       );
-      if (!valid()) return ReadMarkOutcome.ignored;
+      if (!_finishLocalWrite(id, scope, revision)) {
+        if (scope == _scope && _revisions[id] == revision)
+          _states[id] = next.stale;
+        return ReadMarkOutcome.ignored;
+      }
       _states[id] = next;
       _errors.remove(id);
       if (next.unread) {
@@ -536,7 +665,20 @@ class ReadStateRepository extends ChangeNotifier {
       notifyListeners();
       return ReadMarkOutcome.updated;
     } catch (error) {
-      if (!valid()) return ReadMarkOutcome.ignored;
+      final limited =
+          _isReadStateRateLimit(error) &&
+          !(error is ApiException && error.outcomeUnknown);
+      if (!_finishLocalWrite(id, scope, revision, uncertain: !limited)) {
+        return ReadMarkOutcome.ignored;
+      }
+      if (limited) {
+        if (previousWrite == null || previousWrite.through == null) {
+          _localWrites.remove(id);
+        } else {
+          _localWrites[id] = previousWrite;
+        }
+        return ReadMarkOutcome.rateLimited;
+      }
       final conflict =
           error is ApiException &&
           !error.outcomeUnknown &&
@@ -544,6 +686,8 @@ class ReadStateRepository extends ChangeNotifier {
           error.code == 'read_state_conflict';
       await refresh(id, force: true);
       return conflict ? ReadMarkOutcome.conflict : ReadMarkOutcome.uncertain;
+    } finally {
+      _drainReadBacks();
     }
   }
 
@@ -551,6 +695,7 @@ class ReadStateRepository extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _readBackPause?.cancel();
     _clearFresh();
     host.removeListener(_sync);
     super.dispose();
