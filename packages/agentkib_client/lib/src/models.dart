@@ -1363,6 +1363,18 @@ class LiveState extends WireModel {
   String? get cliVersion => optionalString('cliVersion');
   String? get activity => optionalString('activity');
 
+  /// New output can advance the revision while an insertion still targets the
+  /// same active managed turn. The request keeps the revision it was created at.
+  bool hasProgressForManagedClaudeSteer(ControlContext target) =>
+      executionMode == 'claude-managed' &&
+      status == 'running' &&
+      activity != 'compacting' &&
+      sessionId == target.sessionId &&
+      target.turnId?.isNotEmpty == true &&
+      turnId == target.turnId &&
+      target.expectedRevision >= 0 &&
+      target.expectedRevision < revision;
+
   /// A narrower limit for the active execution route, if any.
   int? get messageTextLimitBytes => _messageTextLimit(json);
 

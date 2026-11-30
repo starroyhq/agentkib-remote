@@ -2686,6 +2686,7 @@ class AgentKibClient {
     ControlContext context, {
     String? permission,
     void Function()? checkHttpSend,
+    bool allowManagedClaudeSteerProgress = false,
   }) {
     _ensureOpen();
     final access = _access;
@@ -2715,7 +2716,10 @@ class AgentKibClient {
       );
     }
     final current = _live[context.sessionId];
-    if (current != null && current.revision != context.expectedRevision) {
+    if (current != null &&
+        current.revision != context.expectedRevision &&
+        !(allowManagedClaudeSteerProgress &&
+            current.hasProgressForManagedClaudeSteer(context))) {
       throw ApiException(
         'revision_conflict',
         statusCode: 409,
@@ -3095,7 +3099,24 @@ class AgentKibClient {
   }
 
   Future<ControlResult> stop(ControlContext context) {
-    _guard(context, permission: _deviceCapabilities['send']!);
+    final current = _live[context.sessionId];
+    // Progress can advance the same managed turn between rendering and tapping.
+    final target =
+        current != null &&
+            current.executionMode == 'claude-managed' &&
+            current.stopEnabled &&
+            context.turnId != null &&
+            current.turnId == context.turnId &&
+            context.expectedRevision >= 0 &&
+            context.expectedRevision < current.revision
+        ? ControlContext(
+            sessionId: context.sessionId,
+            bootId: context.bootId,
+            expectedRevision: current.revision,
+            turnId: context.turnId,
+          )
+        : context;
+    _guard(target, permission: _deviceCapabilities['send']!);
     if (context.turnId == null) {
       throw ApiException(
         'missing_turn',
@@ -3103,7 +3124,7 @@ class AgentKibClient {
       );
     }
     return _control(_routes['stop']!, 'stop', {
-      ...context.toJson(),
+      ...target.toJson(),
       'turnId': context.turnId,
     });
   }
@@ -3943,6 +3964,10 @@ class AgentKibClient {
       permission: action == 'handover-terminal'
           ? _deviceCapabilities['advancedControl']!
           : null,
+      allowManagedClaudeSteerProgress:
+          action == 'steer' &&
+          agent == 'claude-code' &&
+          parameters['turnId'] == context.turnId,
     );
     if (action == 'handover-terminal') {
       _guard(context, permission: _deviceCapabilities['send']!);
