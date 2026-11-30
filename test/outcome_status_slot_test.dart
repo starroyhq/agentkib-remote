@@ -388,7 +388,7 @@ void main() {
   );
 
   testWidgets(
-    'U118: automatic checking -> outcome unconfirmed has no manual buttons and keeps sending unlocked without auto-replay',
+    'U118: Slot B protects the original draft and allows a different draft without replay',
     (tester) async {
       final firstReceipt = Completer<ControlReceipt>();
       final client = await openConversation(tester);
@@ -404,12 +404,15 @@ void main() {
       final composerFinder = find.byKey(
         const ValueKey('conversation-composer-body'),
       );
+      final field = find.byType(TextField);
+      final send = find.byKey(const ValueKey('composer-send'));
+      const original = '请保留草稿';
 
-      await tester.enterText(find.byType(TextField), '请保留草稿');
+      await tester.enterText(field, original);
       await tester.pumpAndSettle();
       final before = tester.getRect(composerFinder);
 
-      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.tap(send);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 350));
@@ -426,23 +429,24 @@ void main() {
       expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsOneWidget);
       expect(find.descendant(of: slot, matching: find.byType(InkWell)), findsNothing);
       expect(find.textContaining('不会自动重发'), findsNothing);
-      // U118: even while automatic checking is in flight, composer and send stay unlocked.
-      expect(
-        tester
-            .widget<ComposerCircleButton>(
-              find.byKey(const ValueKey('composer-send')),
-            )
-            .onPressed,
-        isNotNull,
-      );
+      expect(tester.widget<TextField>(field).enabled, isTrue);
+      expect(tester.widget<TextField>(field).controller!.text, original);
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
       expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
       expect(
         tester.getRect(composerFinder).bottom,
         closeTo(before.bottom, 0.5),
       );
 
-      // Auto-check cannot confirm -> amber Slot B shows 结果未确认 with zero buttons,
-      // never auto-replays, and leaves composer & send unlocked.
+      // A different draft is eligible even during the automatic check.
+      await tester.enterText(field, '新的草稿');
+      await tester.pump();
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
+      await tester.enterText(field, original);
+      await tester.pump();
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+
+      // The result remains unconfirmed with no manual action in Slot B.
       firstReceipt.complete(ControlReceipt.fromJson(const {'found': false}));
       await tester.pumpAndSettle();
 
@@ -469,23 +473,21 @@ void main() {
         tester.getRect(composerFinder).bottom,
         closeTo(before.bottom, 0.5),
       );
-      expect(
-        tester
-            .widget<ComposerCircleButton>(
-              find.byKey(const ValueKey('composer-send')),
-            )
-            .onPressed,
-        isNotNull,
-      );
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+      await tester.tap(send, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
 
-      // User can immediately type and send a next message without unlocking first.
       client.onSend = null;
-      await tester.enterText(find.byType(TextField), '继续发下一条');
+      await tester.enterText(field, '继续发下一条');
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
+      await tester.tap(send);
       await tester.pumpAndSettle();
 
       expect(client.sends, 2);
+      expect(client.checkedReceiptIds, isNotEmpty);
+      expect(client.checkedReceiptIds, everyElement('req-uncertain-1'));
       expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,

@@ -441,11 +441,16 @@ class ConversationController extends ChangeNotifier {
         : ComposerAvailability.unavailable;
   }
 
-  bool canSubmitDraft(String operation) {
+  bool canSubmitDraft(String operation, {String? text}) {
+    final uncertain = _uncertainSend;
     if (hasUploadingDrafts ||
         hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
-        !attachments.every((item) => _acceptsAttachment(item.mime))) {
+        !attachments.every((item) => _acceptsAttachment(item.mime)) ||
+        // This is the input already sent under an unknown receipt. Changing
+        // the operation does not turn that input into a different draft.
+        uncertain != null &&
+            _matchesDraftPayload(uncertain, text ?? _draftText)) {
       return false;
     }
     if (hasPendingAttachmentValidation) return false;
@@ -1567,7 +1572,7 @@ class ConversationController extends ChangeNotifier {
   );
 
   Future<ControlResult> submitDraft(String operation, String text) async {
-    if (!canSubmitDraft(operation)) {
+    if (!canSubmitDraft(operation, text: text)) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',
@@ -1789,6 +1794,7 @@ class ConversationController extends ChangeNotifier {
     _draftResources = _draftResources
         .where((resource) => !draft.resourceSelections.contains(resource))
         .toList();
+    // A newer draft with the same text keeps its editor content.
     acknowledgedDraft = sameDraft || _draftText != draft.text
         ? draft.text
         : null;
@@ -1798,6 +1804,18 @@ class ConversationController extends ChangeNotifier {
     _lastNotDispatchedOperation = null;
     _changed();
   }
+
+  bool _matchesDraftPayload(_SubmittedDraft draft, String text) =>
+      draft.text == text &&
+      listEquals(draft.resources, resourceIds) &&
+      listEquals(
+        draft.attachments.map((item) => item.id).toList(),
+        attachments.map((item) => item.id).toList(),
+      ) &&
+      sameJson(
+        draft.references.map((item) => item.json).toList(),
+        references.map((item) => item.json).toList(),
+      );
 
   Future<void> _checkUncertainDraft() async {
     final epoch = _loadEpoch;

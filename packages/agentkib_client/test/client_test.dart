@@ -180,7 +180,7 @@ void main() {
   });
 
   test(
-    'unknown write is never retried, retained durably, and blocks another command',
+    'unknown write is retained without replay and does not block a fresh stop',
     () async {
       final store = MemoryPendingControlStore();
       final h = Harness(
@@ -189,7 +189,12 @@ void main() {
           if (endpoint(request) == 'send') {
             throw http.ClientException('synthetic transport failure');
           }
-          return response({'found': false, 'requestId': 'missing'});
+          if (endpoint(request) == 'stop') return response({'accepted': true});
+          expect(request.method, 'GET');
+          return response({
+            'found': false,
+            'requestId': endpoint(request).split('/').last,
+          });
         },
       );
       addTearDown(h.client.close);
@@ -205,13 +210,18 @@ void main() {
         jsonEncode(pending.single.toJson()),
         isNot(contains('private prompt')),
       );
-      await expectLater(
-        h.client.stop(ctx),
-        throwsA(
-          apiError('control_outcome_unconfirmed', outcome: 'not-dispatched'),
-        ),
+      expect((await h.client.stop(ctx)).accepted, isTrue);
+      final posts = h.requests.where((r) => r.method == 'POST').toList();
+      expect(posts.map(endpoint), ['send', 'stop']);
+      expect(
+        requestBody(posts.last)['requestId'],
+        isNot(pending.single.requestId),
       );
-      expect(await h.client.reconcilePending(), hasLength(1));
+      expect(
+        (await h.client.reconcilePending()).single.requestId,
+        pending.single.requestId,
+      );
+      expect(h.requests.last.method, 'GET');
     },
   );
 

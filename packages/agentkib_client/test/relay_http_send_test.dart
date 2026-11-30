@@ -216,44 +216,102 @@ void main() {
   );
 
   test(
-    'an unknown write stays on the receipt path and is never repeated',
+    'fresh sends dispatch once while old request IDs only read their receipt',
     () async {
-      String? requestId;
+      final posted = <String>[];
+      final settled = <String>{};
       final h = Harness(
         connection: _official,
         access: relayAccess(),
         live: relayLive(),
         handler: (request) async {
           if (endpoint(request) == 'send') {
-            requestId = requestBody(request)['requestId'] as String;
+            posted.add(requestBody(request)['requestId'] as String);
             throw http.ClientException('synthetic response loss');
           }
+          expect(request.method, 'GET');
+          final id = endpoint(request).split('/').last;
           return response({
             'found': true,
-            'requestId': requestId,
+            'requestId': id,
             'sessionId': 's1',
             'operation': 'send',
-            'status': 'accepted',
+            'status': settled.contains(id) ? 'accepted' : 'unknown',
           });
         },
       );
       addTearDown(h.client.close);
       await h.ready();
+
+      const firstText = 'First input', secondText = 'Next input';
       await expectLater(
-        h.client.sendWithHttpSnapshot('s1', text: 'Continue'),
+        h.client.sendWithHttpSnapshot('s1', text: firstText),
         throwsA(apiError('connection_failed', outcome: 'unknown')),
       );
-      expect((await h.client.pendingControls()).single.requestId, requestId);
+      final firstId = posted.single;
+      expect((await h.client.pendingControls()).single.requestId, firstId);
+
+      // Deliberately return the old identity from the fixture's ID factory.
+      h.sequence = 0;
+      h.requests.clear();
       await expectLater(
-        h.client.sendWithHttpSnapshot('s1', text: 'Continue'),
-        throwsA(
-          apiError('control_outcome_unconfirmed', outcome: 'not-dispatched'),
-        ),
+        h.client.sendWithHttpSnapshot('s1', text: firstText),
+        throwsA(apiError('control_outcome_unconfirmed', outcome: 'unknown')),
       );
-      expect(h.requests.where((r) => r.method == 'POST'), hasLength(1));
+      expect(h.requests.map(endpoint), ['access', 'live', 'requests/$firstId']);
+      expect(h.requests.map((r) => r.method), everyElement('GET'));
+
+      await expectLater(
+        h.client.sendWithHttpSnapshot('s1', text: secondText),
+        throwsA(apiError('connection_failed', outcome: 'unknown')),
+      );
+      final secondId = posted.last;
+      expect(posted, [firstId, isNot(firstId)]);
+      expect(
+        (await h.client.pendingControls()).map((entry) => entry.requestId),
+        [firstId, secondId],
+      );
+      final sends = h.requests.where((r) => r.method == 'POST').toList();
+      expect(sends, hasLength(1));
+      expect(requestBody(sends.single)['text'], secondText);
+
+      h.sequence = 1;
+      h.requests.clear();
+      await expectLater(
+        h.client.sendWithHttpSnapshot('s1', text: secondText),
+        throwsA(apiError('control_outcome_unconfirmed', outcome: 'unknown')),
+      );
+      expect(h.requests.map(endpoint), [
+        'access',
+        'live',
+        'requests/$secondId',
+      ]);
+      expect(h.requests.map((r) => r.method), everyElement('GET'));
+
+      settled.add(secondId);
+      h.sequence = 1;
+      h.requests.clear();
+      final receipt = await h.client.sendWithHttpSnapshot(
+        's1',
+        text: secondText,
+      );
+      expect(receipt.accepted, isTrue);
+      expect(receipt.reconciled, isTrue);
+      expect(receipt.requestId, secondId);
+      expect(h.requests.map(endpoint), [
+        'access',
+        'live',
+        'requests/$secondId',
+      ]);
+      expect(h.requests.map((r) => r.method), everyElement('GET'));
+      expect((await h.client.pendingControls()).single.requestId, firstId);
+
+      settled.add(firstId);
+      h.requests.clear();
       expect(await h.client.reconcilePending(), isEmpty);
-      expect(h.requests.last.method, 'GET');
-      expect(endpoint(h.requests.last), 'requests/$requestId');
+      expect(h.requests.map(endpoint), ['requests/$firstId']);
+      expect(h.requests.map((r) => r.method), everyElement('GET'));
+      expect(posted, [firstId, secondId]);
     },
   );
 

@@ -94,6 +94,30 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('a second tap cannot send the untouched unconfirmed draft', (
+    tester,
+  ) async {
+    await chat(tester);
+    client.onSend = () async => throw const ApiException(
+      'network_unknown',
+      controlOutcome: 'unknown',
+      requestId: 'unconfirmed-request',
+    );
+    final field = find.byType(TextField);
+    final send = find.byKey(const ValueKey('composer-send'));
+    const draft = 'Submit this draft once';
+    await tester.enterText(field, draft);
+    await tester.pump();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(tester.widget<TextField>(field).controller!.text, draft);
+    expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+
+    await tester.tap(send, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+  });
   testWidgets('relay snapshot rejection shows one status and keeps the draft', (
     tester,
   ) async {
@@ -179,19 +203,15 @@ void main() {
       );
       expect(composerAfter.top, closeTo(composerBefore.top, 0.5));
       expect(composerAfter.bottom, closeTo(composerBefore.bottom, 0.5));
-      // Under U118, unconfirmed outcome does not lock sending or controls.
-      expect(
-        tester
-            .widget<ComposerCircleButton>(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is ComposerCircleButton &&
-                    widget.semanticLabel == 'Send',
-              ),
-            )
-            .onPressed,
-        isNotNull,
-      );
+      final send = find.byKey(const ValueKey('composer-send'));
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+      await tester.tap(send, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(client.sends, 1);
+
+      await tester.enterText(find.byType(TextField), 'Independent new draft');
+      await tester.pump();
+      expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
     },
   );
   testWidgets('revocation removes messages and composer immediately', (

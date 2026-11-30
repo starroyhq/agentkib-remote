@@ -525,7 +525,7 @@ void main() {
     );
 
     testWidgets(
-      'unconfirmed send states no auto-resend, keeps draft selectable, and explicit unlock never replays',
+      'unconfirmed send preserves the editable draft after reconnect without replay',
       (tester) async {
         await open(
           tester,
@@ -559,7 +559,7 @@ void main() {
           ),
           findsNothing,
         );
-        // Draft stays enabled & selectable in the composer, and send stays unlocked.
+        // The editor remains usable while the original payload is protected.
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
         expect(field.controller!.text, 'Keep this draft');
@@ -572,14 +572,11 @@ void main() {
           find.byKey(const ValueKey('uncertain-send-unlock')),
           findsNothing,
         );
-        expect(
-          tester
-              .widget<ComposerCircleButton>(
-                find.byKey(const ValueKey('composer-send')),
-              )
-              .onPressed,
-          isNotNull,
-        );
+        final send = find.byKey(const ValueKey('composer-send'));
+        expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+        await tester.tap(send, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(client.sends, 1);
 
         // Reconnect automatic check never replays the original send and keeps
         // draft and send usable.
@@ -593,14 +590,14 @@ void main() {
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
           'Keep this draft',
         );
-        expect(
-          tester
-              .widget<ComposerCircleButton>(
-                find.byKey(const ValueKey('composer-send')),
-              )
-              .onPressed,
-          isNotNull,
-        );
+        expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
+        client.onSend = null;
+        await tester.enterText(find.byType(TextField), 'Send a new draft');
+        await tester.pump();
+        expect(tester.widget<ComposerCircleButton>(send).onPressed, isNotNull);
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+        expect(client.sends, 2);
       },
     );
 

@@ -2571,17 +2571,7 @@ class AgentKibClient {
       if (generation != _identityGeneration) {
         throw const ApiException('stale_response');
       }
-      if (!result.found || result.requestId != entry.requestId) continue;
-      if (!result.isLegacyPrepared &&
-          (result.json['recovery'] != null ||
-              (entry.sessionId != null &&
-                  result.sessionId != entry.sessionId) ||
-              result.operation != entry.kind ||
-              (entry.workspaceId != null &&
-                  result.workspaceId != null &&
-                  result.workspaceId != entry.workspaceId))) {
-        continue;
-      }
+      if (!_receiptMatchesPending(result, entry)) continue;
       if (result.status == 'accepted' || result.status == 'not-dispatched') {
         _settleInteraction(scope, entry.requestId, result.status == 'accepted');
         await _forget(scope, entry.requestId);
@@ -2590,13 +2580,85 @@ class AgentKibClient {
     return _pendingStore.read(scope);
   }
 
+  bool _receiptMatchesPending(ControlReceipt result, PendingControl entry) =>
+      result.found &&
+      result.requestId == entry.requestId &&
+      (result.isLegacyPrepared ||
+          (result.json['recovery'] == null &&
+              (entry.sessionId == null ||
+                  result.sessionId == entry.sessionId) &&
+              result.operation == entry.kind &&
+              (entry.workspaceId == null ||
+                  result.workspaceId == null ||
+                  result.workspaceId == entry.workspaceId)));
+
+  Future<ControlResult> _readPendingControl(
+    PendingControl entry,
+    String scope,
+    int generation,
+  ) async {
+    final id = entry.requestId;
+    ApiException unresolved([ApiException? error]) => ApiException(
+      error?.code ?? 'control_outcome_unconfirmed',
+      statusCode: error?.statusCode,
+      controlOutcome: _outcomes['unknown'],
+      requestId: id,
+    );
+
+    void checkIdentity() {
+      final device = _access?.device;
+      if (_closed ||
+          generation != _identityGeneration ||
+          _access?.approved != true ||
+          device == null ||
+          device.id.isEmpty ||
+          _scope() != scope) {
+        throw unresolved();
+      }
+    }
+
+    checkIdentity();
+    final ControlReceipt previous;
+    try {
+      previous = await receipt(id);
+    } on ApiException catch (error) {
+      throw unresolved(error);
+    }
+    checkIdentity();
+    if (!_receiptMatchesPending(previous, entry) ||
+        (previous.status != 'accepted' &&
+            previous.status != 'not-dispatched')) {
+      throw unresolved();
+    }
+    final accepted = previous.status == 'accepted';
+    _settleInteraction(scope, id, accepted);
+    await _forget(scope, id);
+    checkIdentity();
+    if (!accepted) {
+      throw ApiException(
+        _errors['operationUnavailable']!,
+        controlOutcome: _outcomes['notDispatched'],
+        requestId: id,
+      );
+    }
+    return ControlResult.fromJson({
+      'accepted': true,
+      'reconciled': true,
+      'requestId': id,
+      'sessionId': ?previous.sessionId,
+    });
+  }
+
   Future<void> _updatePending(
     String scope,
     List<PendingControl> Function(List<PendingControl>) update,
   ) {
     final operation = _pendingMutation.then((_) async {
       final entries = await _pendingStore.read(scope);
-      await _pendingStore.write(scope, update(entries));
+      final revised = update(entries);
+      if (!identical(revised, entries)) {
+        await _pendingStore.write(scope, revised);
+      }
     });
     _pendingMutation = operation.then<void>((_) {}, onError: (Object _) {});
     return operation;
@@ -2668,7 +2730,7 @@ class AgentKibClient {
     String kind,
     JsonMap body, {
     String? agent,
-    String? interactionMethod,
+    String? questionMethod,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
     String? fixedRequestId,
@@ -2692,7 +2754,9 @@ class AgentKibClient {
             sessionId,
             body['turnId'],
             kind,
-            interactionMethod,
+            // The host identifies an approval by its native ID and binding.
+            // A lock-screen notification does not carry a provider method.
+            if (kind == 'answer') questionMethod,
             nativeId,
           ]);
     if (interactionKey != null &&
@@ -2711,16 +2775,34 @@ class AgentKibClient {
       );
     }
     final id = fixedRequestId ?? _requestId();
+    PendingControl? original;
     var remembered = false;
     try {
       try {
         await _updatePending(scope, (pending) {
-          if (pending.any(
-            (v) => sessionId != null
-                ? v.sessionId == sessionId &&
-                      (kind != 'reconcile' || v.kind == 'reconcile')
-                : v.kind == 'create',
-          )) {
+          original = pending
+              .where((entry) => entry.requestId == id)
+              .firstOrNull;
+          if (original != null) return pending;
+          if (pending.any((entry) {
+            if (sessionId == null) return entry.kind == 'create';
+            if (entry.sessionId != sessionId || entry.kind != kind) {
+              return false;
+            }
+            if (const {
+              'handover-terminal',
+              'release',
+              'reconcile',
+            }.contains(kind)) {
+              return true;
+            }
+            if (interactionKey == null) return false;
+            final previous =
+                _pendingInteractionRequests[(scope, entry.requestId)];
+            // An older app process did not keep the native interaction identity.
+            // Only that kind of decision needs to wait for its original receipt.
+            return previous == null || previous == interactionKey;
+          })) {
             throw ApiException(
               'control_outcome_unconfirmed',
               controlOutcome: _outcomes['notDispatched'],
@@ -2743,8 +2825,8 @@ class AgentKibClient {
             ),
           ];
         });
-        remembered = true;
-        if (interactionKey != null) {
+        remembered = original == null;
+        if (remembered && interactionKey != null) {
           _pendingInteractionRequests[(scope, id)] = interactionKey;
         }
       } on ApiException {
@@ -2754,6 +2836,19 @@ class AgentKibClient {
           _errors['pendingStorageUnavailable']!,
           controlOutcome: _outcomes['notDispatched'],
         );
+      }
+      final existing = original;
+      if (existing != null) {
+        if (existing.sessionId != sessionId ||
+            existing.workspaceId != workspaceId ||
+            existing.kind != kind ||
+            existing.agent != agent) {
+          throw ApiException(
+            'control_outcome_unconfirmed',
+            controlOutcome: _outcomes['unknown'],
+          );
+        }
+        return await _readPendingControl(existing, scope, generation);
       }
       if (_closed ||
           generation != _identityGeneration ||
@@ -2792,13 +2887,15 @@ class AgentKibClient {
         statusCode: error.statusCode,
         controlOutcome:
             outcome ??
-            (remembered ? _outcomes['unknown'] : _outcomes['notDispatched']),
+            (remembered || original != null
+                ? _outcomes['unknown']
+                : _outcomes['notDispatched']),
         requestId: id,
       );
     } catch (_) {
       throw ApiException(
         'control_outcome_unconfirmed',
-        controlOutcome: remembered
+        controlOutcome: remembered || original != null
             ? _outcomes['unknown']
             : _outcomes['notDispatched'],
         requestId: id,
@@ -3190,7 +3287,7 @@ class AgentKibClient {
         'nativeDecision': nativeDecision
       else
         'decision': decision,
-    }, interactionMethod: approval.method);
+    });
   }
 
   Future<ControlResult> approveInteraction(
@@ -3213,7 +3310,7 @@ class AgentKibClient {
       'turnId': approval.turnId,
       'approvalId': approval.requestId,
       ...interaction,
-    }, interactionMethod: approval.method);
+    });
   }
 
   LiveState _guardApproval(
@@ -3371,7 +3468,7 @@ class AgentKibClient {
       'answers': answers,
       'answerNotes': ?cleanNotes,
       ...interaction,
-    }, interactionMethod: question.method);
+    }, questionMethod: question.method);
   }
 
   /// Agents whose sessions the host controls through the managed routes. What

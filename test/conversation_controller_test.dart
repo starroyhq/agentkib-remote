@@ -300,6 +300,84 @@ void main() {
     await settle();
   }
 
+  for (final changedAttachment in [false, true]) {
+    test(
+      'only changed draft content can submit past an unknown send (attachment: $changedAttachment)',
+      () async {
+        controller.dispose();
+        controller = _IndependentlyWritableConversation(host, testSession());
+        await ready();
+        const original = 'First submitted draft';
+        controller.updateDraft(original);
+        client.onSend = () async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: 'original-request',
+        );
+        await expectLater(
+          controller.send(original),
+          throwsA(isA<ApiException>()),
+        );
+
+        expect(controller.canSend, isTrue);
+        expect(controller.canSubmitDraft('send'), isFalse);
+        await expectLater(
+          controller.send(original),
+          throwsA(isA<ApiException>()),
+        );
+        expect(client.sends, 1);
+
+        if (changedAttachment) {
+          controller.attachments = [uploaded()];
+        } else {
+          controller.updateDraft('Independent follow-up');
+          // Checking a stale button press uses its actual text, not the editor.
+          await expectLater(
+            controller.send(original),
+            throwsA(isA<ApiException>()),
+          );
+          expect(client.sends, 1);
+        }
+        expect(controller.canSubmitDraft('send'), isTrue);
+        client.onSend = null;
+        expect((await controller.send(controller.draftText)).accepted, isTrue);
+        expect(client.sends, 2);
+      },
+    );
+  }
+
+  test(
+    'receipt for the original send preserves a changed attachment draft',
+    () async {
+      await ready();
+      const original = 'Keep text with a different attachment';
+      controller.updateDraft(original);
+      client.onSend = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'original-request',
+      );
+      await expectLater(
+        controller.send(original),
+        throwsA(isA<ApiException>()),
+      );
+      controller.attachments = client.visibleAttachments = [uploaded()];
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': 'original-request',
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      await controller.reconcile();
+
+      expect(controller.draftText, original);
+      expect(controller.acknowledgedDraft, isNull);
+      expect(controller.attachments.single.id, 'upload');
+      expect(controller.canSubmitDraft('send'), isTrue);
+      expect(client.sends, 1);
+    },
+  );
   Future<void> openRelay() async {
     controller.dispose();
     await host.connect('https://${'a' * 32}.control.remote.agentkib.com');
@@ -1227,8 +1305,23 @@ UploadedAttachment uploaded() => UploadedAttachment.fromJson({
   'version': 'v1',
 });
 
+/// A ready host allows an independent send while a previous receipt is unknown.
+/// Model that capability here so the draft guard is exercised in isolation.
+class _IndependentlyWritableConversation extends ConversationController {
+  _IndependentlyWritableConversation(super.host, super.session);
+
+  @override
+  bool get canControl => valid && connected && !acting;
+}
+
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
+  List<UploadedAttachment>? visibleAttachments;
+
+  @override
+  Future<List<UploadedAttachment>> attachments(String sessionId) async =>
+      visibleAttachments ?? await super.attachments(sessionId);
+
   ConnectionRouteState route = ConnectionRouteState.public;
   bool relaySnapshotAllowed = false;
   final relaySends = <String>[];
