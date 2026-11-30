@@ -8,6 +8,7 @@ import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/page_refresh.dart';
 import '../ui/file_rows.dart';
 import '../ui/group.dart';
 import '../ui/inspector_header.dart';
@@ -94,9 +95,10 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
             appNavigationBar(context, title: s.files, actions: actions),
         body: !model.current
             ? fileAccessState(context, model)
-            : RefreshIndicator(
+            : PageRefresh(
                 onRefresh: model.load,
-                child: ListView(
+                initialLoading: model.busy && !model.loaded,
+                builder: (context, loading) => ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(
                     AppSpace.gutter,
@@ -105,10 +107,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
                     24,
                   ),
                   children: [
-                    if (model.busy)
-                      const DelayedSpinner(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                      ),
+                    loading,
                     if (model.error case final error?)
                       _fileReadError(
                         context,
@@ -138,7 +137,7 @@ class _FileWorkspacesScreenState extends State<_FileWorkspacesScreen> {
                             ),
                         ],
                       ),
-                    if (!model.busy &&
+                    if ((!model.busy || model.loaded) &&
                         model.error == null &&
                         model.workspaces.isEmpty)
                       EmptyState(
@@ -397,10 +396,6 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                     },
                   ),
                 ),
-                if (model.busy)
-                  const DelayedSpinner(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                  ),
                 Expanded(
                   child: tab == 'changes'
                       ? _changes(context)
@@ -420,9 +415,10 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
     final additions = files.fold(0, (sum, v) => sum + v.additions);
     final deletions = files.fold(0, (sum, v) => sum + v.deletions);
     final note = AppText.rowSubtitle.copyWith(color: colors.textSecondary);
-    return RefreshIndicator(
+    return PageRefresh(
       onRefresh: _load,
-      child: ListView(
+      initialLoading: model.busy && loaded == null,
+      builder: (context, loading) => ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(
           AppSpace.gutter,
@@ -431,6 +427,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
           24,
         ),
         children: [
+          loading,
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -610,6 +607,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   Widget _entries(BuildContext context) {
     final s = context.strings;
     final directory = tab == 'directory';
+    final loaded = directory ? model.entriesAt : model.artifactsAt;
     final items = directory
         ? model.listing?.entries ?? <ArtifactEntry>[]
         : model.artifacts;
@@ -657,9 +655,10 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 onTap: model.busy ? null : () => _open(entry),
               ),
     ];
-    return RefreshIndicator(
+    return PageRefresh(
       onRefresh: _load,
-      child: ListView(
+      initialLoading: model.busy && loaded == null,
+      builder: (context, loading) => ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(
           AppSpace.gutter,
@@ -668,6 +667,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
           24,
         ),
         children: [
+          loading,
           if (model.error case final error?)
             _fileReadError(context, error, model.busy ? null : _load),
           if (directory) ...[
@@ -698,7 +698,9 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                   : FileEntryRow.textInset + 20,
               children: rows,
             ),
-          if (items.isEmpty && !model.busy && model.error == null)
+          if (items.isEmpty &&
+              (!model.busy || loaded != null) &&
+              model.error == null)
             EmptyState(icon: Icons.folder_open_outlined, message: s.empty),
           if (tab == 'artifacts' && model.cursor != null)
             Padding(
@@ -714,7 +716,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                 ),
               ),
             ),
-          if (model.entriesAt case final loaded? when items.isNotEmpty) ...[
+          if (loaded != null && items.isNotEmpty) ...[
             const SizedBox(height: 16),
             _readOnlyNote(context, loaded),
           ],

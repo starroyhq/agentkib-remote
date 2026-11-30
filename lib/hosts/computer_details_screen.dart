@@ -8,6 +8,7 @@ import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/page_refresh.dart';
 import '../ui/computer_switcher.dart';
 import '../ui/group.dart';
 import '../ui/settings_row.dart';
@@ -41,8 +42,6 @@ class ComputerDetailsScreen extends ConsumerWidget {
               detail: current == null ? null : context.computerName(current),
               actions: (_) => const [],
             ),
-            if (host.busy)
-              const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
             Expanded(
               child: current == null
                   ? EmptyState(icon: Icons.computer, message: s.noComputer)
@@ -93,7 +92,7 @@ class _Details extends StatelessWidget {
     final access = host.access, device = access?.device;
     final approved = access?.approved == true;
     final connection = computerConnection(host);
-    final list = ListView(
+    Widget buildList(BuildContext context, Widget loading) => ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
         AppSpace.gutter,
@@ -102,6 +101,7 @@ class _Details extends StatelessWidget {
         40,
       ),
       children: [
+        loading,
         Row(
           children: [
             Container(
@@ -314,10 +314,12 @@ class _Details extends StatelessWidget {
         ],
       ],
     );
-    if (host.client == null) return list;
-    return RefreshIndicator.adaptive(
-      onRefresh: () => perform(context, host.refresh),
-      child: list,
+    return PageRefresh(
+      onRefresh: host.client == null
+          ? null
+          : () => perform(context, host.refresh, errorMessage: (_) => null),
+      initialLoading: host.busy && host.access == null,
+      builder: buildList,
     );
   }
 }

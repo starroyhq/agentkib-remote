@@ -15,6 +15,7 @@ import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/page_refresh.dart';
 import '../ui/tokens.dart';
 import 'inbox_controller.dart';
 import 'inbox_coverage.dart';
@@ -69,7 +70,11 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
         host.routeState == ConnectionRouteState.recovering) {
       await retryCurrentComputer(host);
     } else {
-      await perform(context, ref.read(inboxProvider).refresh);
+      await perform(
+        context,
+        ref.read(inboxProvider).refresh,
+        errorMessage: (_) => null, // The page already presents the read error.
+      );
     }
   }
 
@@ -112,9 +117,19 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             host.hasCatalogSnapshot &&
             !host.catalogIsStale &&
             host.routeState != ConnectionRouteState.recovering;
-    return RefreshIndicator.adaptive(
+    final initialLoading =
+        !inbox.hasItems &&
+        summary == null &&
+        running.isEmpty &&
+        reading.unreadSessions.isEmpty &&
+        (host.restoringSelection ||
+            host.busy && !host.hasCatalogSnapshot ||
+            connected && inbox.loading);
+    return PageRefresh(
       onRefresh: _refresh,
-      child: ListView(
+      initialLoading: initialLoading,
+      loadingPadding: const EdgeInsets.symmetric(vertical: 12),
+      builder: (context, loading) => ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           AppSpace.gutter,
@@ -154,14 +169,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
               ),
             ],
           ),
-          if (host.restoringSelection ||
-              creating ||
-              (host.busy &&
-                  (!connected ||
-                      summary != null ||
-                      inbox.hasItems ||
-                      !inbox.loading)))
-            const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 12)),
+          loading,
           if (host.error != null && connected)
             ErrorNotice(
               host.error!,
@@ -252,7 +260,7 @@ class _InboxSummary extends StatelessWidget {
       onPressed: busy ? null : onRefresh,
     );
     if (!inbox.hasItems && inbox.loading) {
-      return DelayedSpinner(padding: EdgeInsets.only(top: hasRunning ? 24 : 64));
+      return const SizedBox.shrink();
     }
     final unconfirmed = inbox.statusUnconfirmed;
     if (inbox.hasItems && !unconfirmed) return const SizedBox.shrink();

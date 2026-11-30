@@ -14,6 +14,7 @@ import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/computer_row.dart';
 import 'package:agentkib_remote/ui/computer_switcher.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -100,6 +101,7 @@ Future<void> _mount(
   HostRepository host, {
   String page = InboxScreen.path,
   bool settle = true,
+  TargetPlatform? platform,
 }) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
@@ -135,7 +137,7 @@ Future<void> _mount(
         locale: const Locale('en'),
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
-        theme: buildAppTheme(Brightness.light),
+        theme: buildAppTheme(Brightness.light).copyWith(platform: platform),
         builder: (_, child) => LiquidGlassTheme(
           data: const LiquidGlassThemeData(
             reduceTransparency: true,
@@ -158,6 +160,7 @@ Future<({HostRepository host, _RefreshClient client})> _connected(
   WidgetTester tester, {
   String page = InboxScreen.path,
   ConversationCatalog? catalog,
+  TargetPlatform? platform,
 }) async {
   late _RefreshClient client;
   final host = HostRepository(
@@ -166,13 +169,14 @@ Future<({HostRepository host, _RefreshClient client})> _connected(
         client = _RefreshClient(connection)..catalogOverride = catalog,
   );
   await host.connect('https://synthetic.example.test', name: 'Studio');
-  await _mount(tester, host, page: page);
+  await _mount(tester, host, page: page, platform: platform);
   return (host: host, client: client);
 }
 
 void _expectQuiet(WidgetTester tester) {
   expect(find.byType(LinearProgressIndicator), findsNothing);
   expect(find.byType(CircularProgressIndicator), findsNothing);
+  expect(find.byType(CupertinoActivityIndicator), findsNothing);
   expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
   expect(find.byType(ErrorNotice), findsNothing);
   expect(find.byType(SnackBar), findsNothing);
@@ -375,10 +379,15 @@ void main() {
     _expectQuiet(tester);
   });
 
-  testWidgets('pull to refresh retains visible foreground feedback', (
+  testWidgets('pull to refresh uses one indicator without moving content', (
     tester,
   ) async {
-    final (:host, :client) = await _connected(tester);
+    final (:host, :client) = await _connected(
+      tester,
+      platform: TargetPlatform.iOS,
+    );
+    final item = find.text('Approve the build');
+    final position = tester.getTopLeft(item);
     final gate = client.accessGate = Completer<Access>();
     await tester.drag(find.byType(ListView), const Offset(0, 400));
     await tester.pump();
@@ -386,13 +395,38 @@ void main() {
     expect(host.busy, isTrue);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
-    expect(find.text('Approve the build'), findsOneWidget);
+    expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+    expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.getTopLeft(item), position);
 
     gate.complete(approvedAccess());
     await tester.pumpAndSettle();
     _expectQuiet(tester);
+    expect(tester.getTopLeft(item), position);
   });
+
+  testWidgets(
+    'a failed pull refresh dismisses the indicator and shows an error',
+    (tester) async {
+      final (:host, :client) = await _connected(tester);
+      final gate = client.accessGate = Completer<Access>();
+      await tester.drag(find.byType(ListView), const Offset(0, 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(host.busy, isTrue);
+      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+
+      gate.completeError(const ApiException('network_unknown'));
+      await tester.pumpAndSettle();
+      expect(host.busy, isFalse);
+      expect(find.byType(RefreshProgressIndicator), findsNothing);
+      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+      expect(find.byType(ErrorNotice), findsOneWidget);
+      expect(find.text('Approve the build'), findsOneWidget);
+    },
+  );
 
   testWidgets('first connection still displays loading until content arrives', (
     tester,

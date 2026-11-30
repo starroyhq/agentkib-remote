@@ -10,6 +10,7 @@ import '../ui/group.dart';
 import '../ui/status_tag.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/page_refresh.dart';
 import '../ui/form_fields.dart';
 import '../ui/inspector_header.dart';
 import '../ui/pickers.dart';
@@ -218,9 +219,11 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
             ? const HostChangedState()
             : !controls.supported || !c.client.supportsControl
             ? EmptyState(icon: Icons.visibility_outlined, message: s.readOnly)
-            : RefreshIndicator(
+            : PageRefresh(
                 onRefresh: controls.load,
-                child: ListView(
+                initialLoading: controls.loading && capabilities == null,
+                loadingPadding: const EdgeInsets.only(bottom: 10),
+                builder: (context, loading) => ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(
                     AppSpace.gutter,
@@ -229,8 +232,7 @@ class _AdvancedScreenState extends State<AdvancedScreen> {
                     40,
                   ),
                   children: [
-                    if (controls.loading || c.acting)
-                      const DelayedSpinner(padding: EdgeInsets.only(bottom: 10)),
+                    loading,
                     if (controls.error != null)
                       ErrorNotice(controls.error!, retry: controls.load),
                     if (c.error != null) ErrorNotice(c.error!),
