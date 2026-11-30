@@ -989,21 +989,25 @@ class ConversationController extends ChangeNotifier {
       }
       if (update.state.live?.sessionId == session.id) {
         _liveDelivery++;
+        if (event.type == 'state') _settingsLiveUpdate++;
         live = update.state.live;
       }
       streamText = update.state.streamText;
       if (event.type == 'invalidate') {
         unawaited(refreshCapabilities());
         final domains = event.payload['domains'];
-        if (domains is List &&
-            (domains.contains('queue') || domains.contains('receipts'))) {
-          queueChanges++;
+        if (domains is List) {
+          if (domains.contains('settings')) _settingsLiveUpdate++;
+          if (domains.contains('queue') || domains.contains('receipts')) {
+            queueChanges++;
+          }
         }
       }
     } else if (update.event.type == 'session-ready' &&
         update.state.live?.sessionId == session.id) {
       live = update.state.live;
       _liveDelivery++;
+      _settingsLiveUpdate++;
       // Queue changes that occurred while disconnected may not be in this
       // baseline's live revision. Read the queue against it again.
       queueChanges++;
@@ -1200,29 +1204,51 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  /// The live revision the settings were last read again for.
-  int? _settingsCalibration;
+  int _settingsLiveUpdate = 0;
+  (int, int)? _settingsCalibration;
+  bool _calibratingSettings = false;
 
-  /// Reads the settings again once the conversation is idle at a newer
-  /// revision. A turn advances the revision without saying the settings
-  /// changed, and an agent whose live state carries no settings (DeepSeek
-  /// Harness) would otherwise show no model until the page reopens. Managed
-  /// Codex and Claude Code sessions carry only the values in effect, without
-  /// what may change (plan mode needs that), so they are read again too. Web
-  /// does the same; streaming revisions never trigger a read.
+  /// The composer refreshes stale settings on idle revisions. An open
+  /// DeepSeek Harness form also needs the latest per-field permissions while
+  /// the host permits settings during a native turn.
   void _calibrateSettings({bool forForm = false}) {
     final value = live;
-    if ((!loadHistory && !forForm) ||
+    final features = capabilities;
+    if (!valid ||
+        _suspended ||
+        (!loadHistory && !forForm) ||
         value == null ||
-        value.status != 'idle' ||
-        (!forForm && _carriesOwnSettings(value)) ||
-        settings?.revision == value.revision ||
-        _settingsCalibration == value.revision ||
-        capabilities?.features.containsKey('settings') != true) {
+        _calibratingSettings ||
+        features?.features.containsKey('settings') != true) {
       return;
     }
-    _settingsCalibration = value.revision;
-    unawaited(refreshSettings());
+    final activeForm =
+        forForm &&
+        session.agent == 'deepseek-harness' &&
+        value.status == 'running' &&
+        features?.allows('settings') == true;
+    final observation = (value.revision, _settingsLiveUpdate);
+    if ((value.status != 'idle' && !activeForm) ||
+        (!forForm && _carriesOwnSettings(value)) ||
+        settings?.revision == value.revision ||
+        _settingsCalibration == observation) {
+      return;
+    }
+    // A retry needs a new host settings signal or revision, even if the
+    // previous read failed. Local edits and stream text do not count.
+    _settingsCalibration = observation;
+    _calibratingSettings = true;
+    unawaited(
+      refreshSettings().whenComplete(() {
+        _calibratingSettings = false;
+        if (valid &&
+            !_suspended &&
+            (live?.revision, _settingsLiveUpdate) != observation) {
+          _calibrateSettings();
+          _changed(); // An open form may also follow the new observation.
+        }
+      }),
+    );
   }
 
   /// The form also needs the writable fields and choices that a live summary

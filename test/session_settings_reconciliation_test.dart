@@ -42,6 +42,35 @@ LiveState _live({
   },
 });
 
+JsonMap _dshSettings(int revision) => {
+  'sessionId': 'session-test',
+  'available': true,
+  'revision': revision,
+  'current': {
+    'modelId': 'model-a',
+    'effort': 'low',
+    'policyId': 'workspace-write',
+  },
+  'writable': {
+    'policy': {'available': true},
+    for (final field in ['model', 'effort'])
+      field: {'available': false, 'reason': 'session-busy'},
+  },
+  'options': {
+    'models': [
+      {
+        'id': 'model-a',
+        'name': 'Model A',
+        'efforts': ['minimal', 'low', 'medium', 'high', 'max'],
+      },
+    ],
+    'policies': [
+      {'id': 'read-only', 'name': 'Read only'},
+      {'id': 'workspace-write', 'name': 'Workspace write'},
+    ],
+  },
+};
+
 /// A computer whose conversation may switch its next-turn settings.
 class _PlanClient extends FakeHostClient {
   _PlanClient(super.connection, {required this.read}) {
@@ -58,6 +87,7 @@ class _PlanClient extends FakeHostClient {
 
   JsonMap read;
   int reads = 0;
+  bool failNextRead = false;
   bool failSettings = false;
   final actions = <JsonMap>[];
 
@@ -79,6 +109,10 @@ class _PlanClient extends FakeHostClient {
     String agent = 'codex',
   }) async {
     reads++;
+    if (failNextRead) {
+      failNextRead = false;
+      throw const ApiException('network_error');
+    }
     return SessionSettings.fromJson(read);
   }
 
@@ -122,15 +156,27 @@ class _PlanClient extends FakeHostClient {
 void main() {
   late _PlanClient client;
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {bool runningDsh = false}) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final host = HostRepository(
       MemorySecrets(),
-      clientFactory: (connection, _, _) =>
-          client = _PlanClient(connection, read: _settings())..state = _live(),
+      clientFactory: (connection, _, _) => client =
+          _PlanClient(
+              connection,
+              read: runningDsh ? _dshSettings(1) : _settings(),
+            )
+            ..state = runningDsh
+                ? _live().merge({
+                    'status': 'running',
+                    'executionMode': 'dsh-follower',
+                    'turnId': 'dsh-running-turn',
+                    'sendEnabled': false,
+                    'stopEnabled': true,
+                  })
+                : _live(),
     );
     await host.connect('https://synthetic.example.test');
     addTearDown(() async {
@@ -147,7 +193,11 @@ void main() {
             data: MediaQuery.of(context).copyWith(disableAnimations: true),
             child: child!,
           ),
-          home: ConversationScreen(session: testSession()),
+          home: ConversationScreen(
+            session: testSession(
+              agent: runningDsh ? 'deepseek-harness' : 'codex',
+            ),
+          ),
         ),
       ),
     );
@@ -156,9 +206,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final identifiedSummary in [false, true]) {
+  for (final (identifiedSummary, failFirstRead) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     testWidgets(
-      'settings timeout follows the controller read and saves only the next choice (summary identifies session: $identifiedSummary)',
+      'settings timeout follows the controller read and saves only the next choice '
+      '(summary identifies session: $identifiedSummary, first read fails: $failFirstRead)',
       (tester) async {
         await open(tester);
         await tester.tap(find.byKey(const ValueKey('conversation-controls')));
@@ -185,14 +240,14 @@ void main() {
         expect(find.text('Outcome unconfirmed'), findsWidgets);
 
         final oldReads = client.reads;
+        client.failNextRead = failFirstRead;
         client.read = _settings(selected: 'plan', revision: 2);
-        client.publish(
-          _live(
-            selected: 'plan',
-            revision: 2,
-            identifiedSummary: identifiedSummary,
-          ),
+        final revision2 = _live(
+          selected: 'plan',
+          revision: 2,
+          identifiedSummary: identifiedSummary,
         );
+        client.publish(revision2);
         await tester.pumpAndSettle();
 
         expect(
@@ -200,6 +255,21 @@ void main() {
           oldReads + 1,
           reason: 'one automatic settings read',
         );
+        if (failFirstRead) {
+          expect(tester.widget<AppPickerRow<String>>(mode).onChanged, isNull);
+          expect(sheetActionEnabled(tester, 'settings-save'), isFalse);
+          // The host publishes the same revision again once reads recover.
+          client.publish(revision2);
+          await tester.pumpAndSettle();
+          expect(client.reads, oldReads + 2, reason: 'one read on recovery');
+          client.publish(revision2);
+          await tester.pumpAndSettle();
+          expect(
+            client.reads,
+            oldReads + 2,
+            reason: 'a successfully read revision does not need another read',
+          );
+        }
         expect(find.text('Reload form'), findsNothing);
         expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
         expect(tester.widget<AppPickerRow<String>>(mode).value, 'plan');
@@ -224,4 +294,48 @@ void main() {
       },
     );
   }
+
+  testWidgets('a running DSH form adopts the new revision without enabling '
+      'the model or effort', (tester) async {
+    await open(tester, runningDsh: true);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-settings')));
+    await tester.pumpAndSettle();
+
+    final oldPolicy = find.byKey(const ValueKey('policy:1:workspace-write'));
+    expect(tester.widget<AppPickerRow<String>>(oldPolicy).onChanged, isNotNull);
+    final oldReads = client.reads;
+    client.read = _dshSettings(2);
+    // The original native turn is still running.
+    client.publish(client.state.merge({'revision': 2}));
+    await tester.pumpAndSettle();
+
+    expect(client.reads, oldReads + 1, reason: 'one read during the same turn');
+    final policy = find.byKey(const ValueKey('policy:2:workspace-write'));
+    expect(tester.widget<AppPickerRow<String>>(policy).onChanged, isNotNull);
+    for (final key in ['model:2:model-a', 'effort:2:low']) {
+      expect(
+        tester
+            .widget<AppPickerRow<String>>(find.byKey(ValueKey(key)))
+            .onChanged,
+        isNull,
+      );
+    }
+    expect(find.text('Reload form'), findsNothing);
+    expect(client.actions, isEmpty);
+
+    await tester.ensureVisible(policy);
+    await tester.tap(policy);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read Only').hitTestable());
+    await tester.pumpAndSettle();
+    expect(sheetActionEnabled(tester, 'settings-save'), isTrue);
+    await tapSheetAction(tester, 'settings-save');
+    await tester.pumpAndSettle();
+    expect(client.actions, [
+      {'action': 'settings', 'revision': 2, 'policyId': 'read-only'},
+    ]);
+    expect(tester.takeException(), isNull);
+  });
 }
