@@ -200,7 +200,7 @@ void main() {
   });
 
   testWidgets(
-    'uncertain send preserves the draft and shows compact Slot B verify bar',
+    'uncertain send without a message binding preserves the draft and layout',
     (tester) async {
       await chat(tester);
       client.onSend = () async {
@@ -225,19 +225,10 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Only once',
       );
-      final verify = find.byKey(const ValueKey('conversation-verify'));
-      expect(verify, findsOneWidget);
-      expect(
-        find.descendant(
-          of: verify,
-          matching: find.text('Outcome unconfirmed'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: verify, matching: find.byType(InkWell)),
-        findsNothing,
-      );
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+      expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+      expect(find.text('Outcome unconfirmed'), findsNothing);
+      expect(find.text('Checking'), findsNothing);
       expect(
         find.textContaining('will not be sent again automatically'),
         findsNothing,
@@ -245,7 +236,7 @@ void main() {
       expect(find.text('Verify result'), findsNothing);
       expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
-      // Slot B expands upward without shifting the composer capsule.
+      // An unbound receipt does not move the composer capsule.
       final composerAfter = tester.getRect(
         find.byKey(const ValueKey('conversation-composer-body')),
       );

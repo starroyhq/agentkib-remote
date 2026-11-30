@@ -543,31 +543,18 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(client.sends, 1);
-        final verify = find.byKey(const ValueKey('conversation-verify'));
-        expect(verify, findsOneWidget);
+        expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+        expect(find.text('Outcome unconfirmed'), findsNothing);
+        expect(find.text('Checking'), findsNothing);
         expect(
-          find.descendant(
-            of: verify,
-            matching: find.text('Outcome unconfirmed'),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: verify,
-            matching: find.textContaining('will not be sent again automatically'),
-          ),
+          find.textContaining('will not be sent again automatically'),
           findsNothing,
         );
         // The editor remains usable while the original payload is protected.
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
         expect(field.controller!.text, 'Keep this draft');
-        // No manual verify/unlock or ambiguous Continue/Retry button in Slot B.
-        expect(
-          find.descendant(of: verify, matching: find.byType(InkWell)),
-          findsNothing,
-        );
+        // The original draft cannot be resent while its receipt is unsettled.
         expect(
           find.byKey(const ValueKey('uncertain-send-unlock')),
           findsNothing,

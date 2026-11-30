@@ -280,7 +280,7 @@ void main() {
   );
 
   testWidgets(
-    'an unknown outcome locks sending, keeps the draft editable and verifies',
+    'an unknown outcome without a message binding keeps the new draft editable',
     (tester) async {
       await open(tester);
       client.onSend = () async {
@@ -297,29 +297,19 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
-      expect(
-        find.text('The last message’s outcome is unknown'),
-        findsNothing,
-      );
+      expect(find.text('The last message’s outcome is unknown'), findsNothing);
       expect(
         find.textContaining('will not be sent again automatically'),
         findsNothing,
       );
-      final verify = find.byKey(const ValueKey('conversation-verify'));
-      expect(verify, findsOneWidget);
-      expect(
-        find.descendant(
-          of: verify,
-          matching: find.text('Outcome unconfirmed'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+      expect(find.text('Outcome unconfirmed'), findsNothing);
+      expect(find.text('Checking'), findsNothing);
       expect(inStrip('Unverified'), findsNothing);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
       await tester.enterText(find.byType(TextField), 'Only once, edited');
       await tester.pump();
-      // Under U118, unconfirmed outcome never auto-replays and does not lock
-      // sending the next message.
+      // The next message has its own send action, and the first was sent once.
       expect(
         tester
             .widget<ComposerCircleButton>(

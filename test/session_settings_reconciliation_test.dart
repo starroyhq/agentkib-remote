@@ -237,7 +237,9 @@ void main() {
         expect(client.actions, [
           {'action': 'settings', 'revision': 1, 'mode': 'plan'},
         ]);
-        expect(find.text('Outcome unconfirmed'), findsWidgets);
+        expect(find.text('Outcome unconfirmed'), findsNothing);
+        expect(find.text('Checking'), findsNothing);
+        expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
 
         final oldReads = client.reads;
         client.failNextRead = failFirstRead;
