@@ -948,6 +948,56 @@ void main() {
       expect(reads, 2);
     },
   );
+  test('an idle transcript generation change reloads history once', () async {
+    const original = 'aaaaaaaaaaaaaaaaaaaaaa';
+    const replacement = 'bbbbbbbbbbbbbbbbbbbbbb';
+    JsonMap reply(String id) => {
+      'id': id,
+      'kind': 'agent-message',
+      'content': id,
+      'turn_id': '$id-turn',
+    };
+    ConversationEventPage page(String source, String id) =>
+        ConversationEventPage.fromJson({
+          'block_source_scope': source,
+          'events': [reply(id)],
+        });
+    void snapshot(int seq, String source, String id) {
+      client.frame('snapshot', seq, {
+        'live': idleLive().json,
+        'blockSourceScope': source,
+        'replaceItems': true,
+        'items': [reply(id)],
+      });
+    }
+
+    client.page = page(original, 'old-http');
+    await controller.initialize();
+    snapshot(0, original, 'old-stream');
+    client.streamReady();
+    await settle();
+    expect(controller.items.map((item) => item.id), ['old-http', 'old-stream']);
+    expect(client.eventReads, 1);
+
+    final reread = Completer<ConversationEventPage>();
+    client.onEvents = (cursor) {
+      expect(cursor, isNull);
+      return reread.future;
+    };
+    snapshot(1, replacement, 'unproved-new-stream');
+    snapshot(2, replacement, 'unproved-new-stream');
+    await settle();
+    expect(client.eventReads, 2);
+    expect(controller.items.map((item) => item.id), ['old-http', 'old-stream']);
+
+    reread.complete(page(replacement, 'verified-new-http'));
+    await settle();
+    expect(controller.items.single.id, 'verified-new-http');
+    snapshot(3, original, 'late-old-stream');
+    await settle();
+    expect(controller.items.single.id, 'verified-new-http');
+    expect(client.eventReads, 2);
+  });
   test(
     'reference aggregation enforces count, content bytes and synthesized message size',
     () async {

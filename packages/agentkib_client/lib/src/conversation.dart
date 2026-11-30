@@ -159,11 +159,16 @@ class ConversationState {
     this.settledBlocks = const {},
     this.provedHistoryScopes = const {},
     this.provedBlockSourceScope,
+    ({String? accepted, String? rejected}) blockSources = (
+      accepted: null,
+      rejected: null,
+    ),
     this.resyncRequired,
     List<String> invalidatedDomains = const [],
     List<String> retiredEpochs = const [],
     this.ready = false,
-  }) : items = List.unmodifiable(items),
+  }) : _blockSources = blockSources,
+       items = List.unmodifiable(items),
        invalidatedDomains = List.unmodifiable(invalidatedDomains),
        retiredEpochs = List.unmodifiable(retiredEpochs);
   final String sessionId;
@@ -177,6 +182,10 @@ class ConversationState {
   final Set<ConversationBlockIdentity> settledBlocks;
   final Map<String, String> provedHistoryScopes;
   final String? provedBlockSourceScope;
+  // Subsequent stream text without an identity inherits the latest witness.
+  // Keep it out of history while that snapshot's generation lacks proof.
+  final ({String? accepted, String? rejected}) _blockSources;
+  String? get rejectedBlockSourceScope => _blockSources.rejected;
   final List<String> invalidatedDomains, retiredEpochs;
   final bool ready;
 
@@ -187,22 +196,41 @@ class ConversationState {
     Map<String, String>? latestScopes,
     String? blockSourceScope,
   }) {
-    final next = rememberSettledBlocks(settledBlocks, rows);
     final scopes = latestScopes ?? provedHistoryScopes;
     final sourceScope = blockSourceScope ?? provedBlockSourceScope;
+    final previousSource = provedBlockSourceScope ?? _blockSources.accepted;
+    final wireSource = _blockSources.rejected ?? _blockSources.accepted;
+    final replacesSource =
+        sourceScope != null &&
+        previousSource != null &&
+        sourceScope != previousSource;
+    final next = rememberSettledBlocks(
+      replacesSource ? const {} : settledBlocks,
+      rows,
+    );
     if (!identical(scopes, provedHistoryScopes) ||
         sourceScope != provedBlockSourceScope) {
       return copyWith(
         settledBlocks: next,
         provedHistoryScopes: scopes,
         provedBlockSourceScope: sourceScope,
+        blockSources: sourceScope == null
+            ? _blockSources
+            : (
+                accepted: sourceScope,
+                rejected: wireSource == sourceScope ? null : wireSource,
+              ),
+        streamText: replacesSource ? '' : null,
         items: items
             .where(
-              (item) => inProvedConversationScope(
-                item,
-                scopes,
-                sourceScope: sourceScope,
-              ),
+              (item) =>
+                  (!replacesSource ||
+                      item.blockIdentity?.scope == sourceScope) &&
+                  inProvedConversationScope(
+                    item,
+                    scopes,
+                    sourceScope: sourceScope,
+                  ),
             )
             .toList(),
       );
@@ -225,6 +253,7 @@ class ConversationState {
     Set<ConversationBlockIdentity>? settledBlocks,
     Map<String, String>? provedHistoryScopes,
     String? provedBlockSourceScope,
+    ({String? accepted, String? rejected})? blockSources,
     String? resyncRequired,
     List<String>? invalidatedDomains,
     List<String>? retiredEpochs,
@@ -244,6 +273,7 @@ class ConversationState {
     provedHistoryScopes: provedHistoryScopes ?? this.provedHistoryScopes,
     provedBlockSourceScope:
         provedBlockSourceScope ?? this.provedBlockSourceScope,
+    blockSources: blockSources ?? _blockSources,
     resyncRequired: resyncRequired ?? this.resyncRequired,
     invalidatedDomains: invalidatedDomains ?? this.invalidatedDomains,
     retiredEpochs: retiredEpochs ?? this.retiredEpochs,
@@ -347,7 +377,12 @@ ConversationState reduceSessionEvent(
       state.epoch == event.epoch && state.runtimeBootId == event.runtimeBootId;
   final sameRuntime = state.runtimeBootId == event.runtimeBootId;
   final epochKey = jsonEncode([event.runtimeBootId, event.epoch]);
-  if (state.retiredEpochs.contains(epochKey)) return state;
+  final bootPrefix = '[${jsonEncode(event.runtimeBootId)},';
+  if (state.retiredEpochs.contains(epochKey) ||
+      !sameRuntime &&
+          state.retiredEpochs.any((key) => key.startsWith(bootPrefix))) {
+    return state;
+  }
   final payload = event.payload;
   if (event.type == 'snapshot') {
     if (sameEpoch && event.seq < state.seq) return state;
@@ -363,12 +398,19 @@ ConversationState reduceSessionEvent(
     final snapshotItems = ((payload['items'] as List?) ?? const [])
         .map((v) => ConversationItem.fromJson(jsonObject(v)))
         .toList();
+    final declaredSource = conversationBlockSourceScope(
+      payload['blockSourceScope'],
+    );
+    final establishedSource =
+        state.provedBlockSourceScope ?? state._blockSources.accepted;
+    final stampedSource =
+        declaredSource ?? (sameRuntime ? state._blockSources.rejected : null);
     final staleCoverage =
         sameRuntime &&
         hasOnlyForeignBlockSources(
           snapshotItems,
-          state.provedBlockSourceScope,
-          snapshotSourceScope: payload['blockSourceScope'],
+          establishedSource,
+          snapshotSourceScope: stampedSource,
         );
     final cacheEpoch = staleCoverage
         ? state.historyCacheEpoch
@@ -379,7 +421,7 @@ ConversationState reduceSessionEvent(
     final sameHistory =
         sameRuntime &&
         cacheEpoch == state.historyCacheEpoch &&
-        (sameEpoch || state.provedBlockSourceScope != null);
+        (sameEpoch || establishedSource != null);
     final settled = sameHistory
         ? state.settledBlocks
         : const <ConversationBlockIdentity>{};
@@ -426,7 +468,14 @@ ConversationState reduceSessionEvent(
       items: staleCoverage
           ? state.items
           : _mergeStreamItems(const [], incoming),
-      streamText: live.streamText,
+      streamText: staleCoverage ? '' : live.streamText,
+      blockSources: (
+        accepted: staleCoverage
+            ? state._blockSources.accepted
+            : declaredSource ??
+                  (sameHistory ? state._blockSources.accepted : null),
+        rejected: staleCoverage ? stampedSource : null,
+      ),
       historyCacheEpoch: cacheEpoch,
       settledBlocks: staleCoverage
           ? settled
@@ -459,19 +508,25 @@ ConversationState reduceSessionEvent(
       if (state.live == null) return resync('snapshot-required');
       return next.copyWith(
         live: state.live!.merge(payload),
-        streamText: payload.containsKey('streamText')
+        streamText:
+            state._blockSources.rejected == null &&
+                payload.containsKey('streamText')
             ? (payload['streamText'] as String? ?? '')
             : state.streamText,
       );
     case 'item-upsert':
       final item = ConversationItem.fromJson(payload);
+      if (state._blockSources.rejected != null && item.blockIdentity == null) {
+        return next;
+      }
       if (item.activityOnly) {
         return next.copyWith(items: _withdrawPreview(state.items, item.id));
       }
       if (!inProvedConversationScope(
             item,
             state.provedHistoryScopes,
-            sourceScope: state.provedBlockSourceScope,
+            sourceScope:
+                state.provedBlockSourceScope ?? state._blockSources.accepted,
           ) ||
           item.ephemeral && state.settledBlocks.contains(item.blockIdentity)) {
         return next;
@@ -495,13 +550,16 @@ ConversationState reduceSessionEvent(
       final text = payload['text'], offset = payload['offset'];
       final itemId = payload['itemId'] as String?;
       final identity = conversationBlockIdentity(payload['block_identity']);
+      if (state._blockSources.rejected != null && identity == null) return next;
       if (identity != null &&
           (state.settledBlocks.contains(identity) ||
               isForeignConversationBlock(
                 state.provedHistoryScopes,
                 payload['turnId'],
                 identity,
-                sourceScope: state.provedBlockSourceScope,
+                sourceScope:
+                    state.provedBlockSourceScope ??
+                    state._blockSources.accepted,
               ))) {
         return next;
       }

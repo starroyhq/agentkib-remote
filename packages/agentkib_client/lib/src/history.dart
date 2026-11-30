@@ -436,9 +436,11 @@ class ConversationHistory {
   String? _historyCacheEpoch;
   Map<String, String> _provedHistoryScopes = const {};
   String? _provedBlockSourceScope;
-  // A non-ephemeral stream confirmation is still an overlay. Only rows
-  // actually read through HTTP survive a source change outside its coverage.
+  // A non-ephemeral stream confirmation is still an overlay. An HTTP row
+  // is independently authoritative only within its transcript generation.
   final _httpHistoryScopes = <String, String?>{};
+  // False after requesting a reread, true after this generation is retired.
+  final _seenBlockSources = <String, bool>{};
   (String, Object)? _streamWindow;
   int _latestPageRead = 0;
   int _generation = 0;
@@ -465,6 +467,7 @@ class ConversationHistory {
     _provedHistoryScopes = const {};
     _provedBlockSourceScope = null;
     _httpHistoryScopes.clear();
+    _seenBlockSources.clear();
     _streamWindow = null;
     nextCursor = null;
     _cursorPage = const [];
@@ -480,6 +483,12 @@ class ConversationHistory {
       return false;
     }
     final snapshot = event.type == 'snapshot';
+    if (snapshot &&
+        update.state.runtimeBootId != null &&
+        (event.runtimeBootId != update.state.runtimeBootId ||
+            event.epoch != update.state.epoch)) {
+      return false;
+    }
     final p = event.payload;
     if (!snapshot &&
         event.type != 'item-upsert' &&
@@ -492,31 +501,53 @@ class ConversationHistory {
     final cacheEpoch = snapshot ? p['historyCacheEpoch'] as String? : null;
     final reset = cacheEpoch != null && cacheEpoch != _historyCacheEpoch;
     final window = (event.runtimeBootId, event.epoch);
-    // A late snapshot can carry a different cache epoch in the same stream.
-    // Recheck history rather than deleting proved rows on its authority.
-    if (snapshot &&
-        _provedBlockSourceScope != null &&
-        (_streamWindow == null || _streamWindow?.$1 == window.$1) &&
-        hasOnlyForeignBlockSources(
-          ((p['items'] as List?) ?? const []).map(
-            (value) => ConversationItem.fromJson(jsonObject(value)),
-          ),
-          _provedBlockSourceScope,
-          snapshotSourceScope: p['blockSourceScope'],
-        )) {
-      return reset;
+    final knownSource = _provedBlockSourceScope ?? _coverage.blockSourceScope;
+    final declaredSource = conversationBlockSourceScope(p['blockSourceScope']);
+    final runtimeChanged =
+        _streamWindow != null && _streamWindow?.$1 != window.$1;
+    final differentRuntimeSource =
+        snapshot &&
+        runtimeChanged &&
+        declaredSource != null &&
+        knownSource != null &&
+        declaredSource != knownSource;
+    // A same-runtime snapshot can witness a new source or replay an old one.
+    // Ask HTTP once per unfamiliar source before changing the visible history.
+    if (snapshot && knownSource != null && !runtimeChanged) {
+      final rows = ((p['items'] as List?) ?? const []).map(
+        (value) => ConversationItem.fromJson(jsonObject(value)),
+      );
+      final snapshotSource =
+          declaredSource ?? update.state.rejectedBlockSourceScope;
+      final foreign = foreignConversationBlockSource(
+        rows,
+        knownSource,
+        snapshotSourceScope: snapshotSource,
+      );
+      if (foreign != null ||
+          hasOnlyForeignBlockSources(
+            rows,
+            knownSource,
+            snapshotSourceScope: snapshotSource,
+          )) {
+        final key = foreign ?? (reset ? 'cache:$cacheEpoch' : null);
+        if (key == null || _seenBlockSources.containsKey(key)) return false;
+        _rememberBlockSource(key, retired: false);
+        return true;
+      }
     }
     final scopeReset =
         (_provedHistoryScopes.isNotEmpty || _provedBlockSourceScope != null) &&
         _streamWindow != null &&
         _streamWindow != window &&
         (_provedBlockSourceScope == null || _streamWindow?.$1 != window.$1);
-    if (reset) {
+    if (reset || differentRuntimeSource) {
       clear();
       _historyCacheEpoch = cacheEpoch;
     } else if (scopeReset) {
       _provedHistoryScopes = const {};
       _provedBlockSourceScope = null;
+      _seenBlockSources.clear();
       _generation++;
     }
     _streamWindow = window;
@@ -570,9 +601,7 @@ class ConversationHistory {
 
     _coverage = NativeHistoryCoverage(
       items: _sourceItems,
-      blockSourceScope: snapshot
-          ? conversationBlockSourceScope(p['blockSourceScope'])
-          : _coverage.blockSourceScope,
+      blockSourceScope: snapshot ? declaredSource : _coverage.blockSourceScope,
       authoritativeTurnIds: snapshot
           ? _ids(p['authoritativeTurnIds'])
           : _coverage.authoritativeTurnIds,
@@ -605,6 +634,7 @@ class ConversationHistory {
     );
     _retainVisibleHttpRows();
     return reset ||
+        differentRuntimeSource ||
         scopeReset ||
         event.type == 'invalidate' && _ids(p['domains']).contains('history');
   }
@@ -617,19 +647,40 @@ class ConversationHistory {
   }) {
     if (generation != null && generation != _generation) return false;
     final pageScope = page.blockSourceScope;
+    if (_seenBlockSources[pageScope] == true) return false;
+    if (pageScope == null &&
+        hasOnlyForeignBlockSources(page.events, _provedBlockSourceScope)) {
+      return false;
+    }
     if (older &&
         pageScope != null &&
         _provedBlockSourceScope != null &&
         pageScope != _provedBlockSourceScope) {
       return false;
     }
-    final rows = page.events;
+    final knownSource =
+        _provedBlockSourceScope ??
+        _coverage.blockSourceScope ??
+        (pageScope == null
+            ? null
+            : foreignConversationBlockSource(_coverage.items, pageScope));
     final sourceChanged =
         !older && pageScope != null && pageScope != _provedBlockSourceScope;
+    final replacesSource =
+        sourceChanged && knownSource != null && knownSource != pageScope;
+    final targetSource = pageScope ?? _provedBlockSourceScope;
+    final rows = targetSource == null
+        ? page.events
+        : [
+            for (final item in page.events)
+              if (item.blockIdentity?.scope == null ||
+                  item.blockIdentity?.scope == targetSource)
+                item,
+          ];
     final previousScopes = _provedHistoryScopes;
     if (!older) {
       final scopes = rememberProvedHistoryScopes(
-        _provedHistoryScopes,
+        replacesSource ? const {} : _provedHistoryScopes,
         rows,
         sourceScope: pageScope,
       );
@@ -641,16 +692,20 @@ class ConversationHistory {
       } else {
         _provedHistoryScopes = scopes;
         if (sourceChanged) {
-          if (_provedBlockSourceScope != null ||
-              hasOnlyForeignBlockSources(
-                _coverage.items,
-                pageScope,
-                snapshotSourceScope: _coverage.blockSourceScope,
-              )) {
-            _coverage = NativeHistoryCoverage(
-              items: _sourceItems,
-              preserveOutsideCoverage: _coverage.preserveOutsideCoverage,
-            );
+          if (replacesSource) {
+            // Retire all old-generation text, including unstamped rows in a
+            // stamped snapshot and rows loaded by older HTTP pages.
+            _rememberBlockSource(knownSource, retired: true);
+            _items = _sourceItems = const [];
+            _httpHistoryScopes.clear();
+            _coverage = NativeHistoryCoverage();
+          } else if (hasOnlyForeignBlockSources(
+            _coverage.items,
+            pageScope,
+            snapshotSourceScope: _coverage.blockSourceScope,
+          )) {
+            _coverage = NativeHistoryCoverage();
+            _sourceItems = const [];
           }
           _provedBlockSourceScope = pageScope;
           _generation++;
@@ -688,6 +743,12 @@ class ConversationHistory {
     final retained = _items.where((item) {
       // A new HTTP proof withdraws old rows in this turn. Older native
       // continuations outside its coverage and reused IDs keep their anchors.
+      final actual = item.blockIdentity?.scope ?? _httpHistoryScopes[item.id];
+      if (_provedBlockSourceScope != null &&
+          actual != null &&
+          actual != _provedBlockSourceScope) {
+        return false;
+      }
       final fromHttp = _httpHistoryScopes.containsKey(item.id);
       if (!item.ephemeral &&
           (_provedBlockSourceScope == null || fromHttp) &&
@@ -697,7 +758,6 @@ class ConversationHistory {
       }
       final expected =
           _provedBlockSourceScope ?? _provedHistoryScopes[item.turnId];
-      final actual = item.blockIdentity?.scope ?? _httpHistoryScopes[item.id];
       return expected == null || actual == null || actual == expected;
     }).toList();
     final ordered = mergeOrderedHistory(
@@ -729,6 +789,14 @@ class ConversationHistory {
         : List.unmodifiable(page.warnings);
     onPageApplied?.call(page);
     return true;
+  }
+
+  void _rememberBlockSource(String scope, {required bool retired}) {
+    _seenBlockSources.remove(scope);
+    _seenBlockSources[scope] = retired;
+    if (_seenBlockSources.length > 64) {
+      _seenBlockSources.remove(_seenBlockSources.keys.first);
+    }
   }
 
   void _retainVisibleHttpRows() {

@@ -111,11 +111,11 @@ void main() {
       controller.history.clear();
       client.onEvents = (cursor) async => cursor == null
           ? _sourcePage(oldSource, 'old-current', 'older-a')
-          : _page(['unaffected'], 'pending-a');
+          : _page(['a-earlier'], 'pending-a');
       await controller.readLatestForReceipt();
       await controller.more();
       expect(controller.items.map((item) => item.id), [
-        'unaffected',
+        'a-earlier',
         'old-current',
       ]);
 
@@ -143,15 +143,11 @@ void main() {
       }
       await flight;
 
-      expect(controller.items.map((item) => item.id), [
-        'unaffected',
-        'new-current',
-      ]);
+      expect(controller.items.single.id, 'new-current');
       expect(controller.nextCursor, 'older-b');
       expect(controller.error, isNull);
       await controller.more();
       expect(controller.items.map((item) => item.id), [
-        'unaffected',
         'b-earlier',
         'new-current',
       ]);

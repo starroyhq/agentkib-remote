@@ -37,6 +37,7 @@ void main() {
       final checkpoints = <ConversationState>[];
       final readGenerations = <int?>[];
       final olderReadGenerations = <int, int>{};
+      var generationReads = 0;
 
       void apply(JsonMap frame) {
         final old = state;
@@ -44,6 +45,7 @@ void main() {
         state = reduceSessionEvent(state, event);
         expect(state.resyncRequired, isNull);
         if (identical(old, state)) return;
+        final generation = history.generation;
         if (history.applyStream(
           ConversationUpdate(
             state: state,
@@ -51,6 +53,9 @@ void main() {
           ),
         )) {
           readGenerations.add(history.generation);
+          if (event.type == 'snapshot' && history.generation == generation) {
+            generationReads++;
+          }
         }
       }
 
@@ -120,6 +125,7 @@ void main() {
             checkpoints.clear();
             readGenerations.clear();
             olderReadGenerations.clear();
+            generationReads = 0;
           case 'check':
             final items = history.items;
             final expected = (step['items'] as List).map(jsonObject).toList();
@@ -140,6 +146,9 @@ void main() {
             expect(identities.toSet().length, identities.length);
             final cursor = step['cursor'];
             if (cursor != null) expect(history.nextCursor, cursor);
+            if (step['historyReads'] case final int expectedReads) {
+              expect(generationReads, expectedReads);
+            }
           default:
             fail('Unexpected replay step');
         }
@@ -322,6 +331,64 @@ void main() {
     ], 'replacement');
     expect(state.items.single.id, 'preview');
     expect(state.settledBlocks, isEmpty);
+  });
+
+  test('a new runtime cannot mix a stamped snapshot with old history', () {
+    const session = 'fixture-session';
+    const original = 'aaaaaaaaaaaaaaaaaaaaaa';
+    const replacement = 'bbbbbbbbbbbbbbbbbbbbbb';
+    final history = ConversationHistory();
+    var state = ConversationState(sessionId: session);
+    JsonMap row(String id) => {
+      'id': id,
+      'kind': 'agent-message',
+      'content': id,
+    };
+    bool snapshot(String boot, String source, String id, {String? epoch}) {
+      final frame = envelope(
+        {
+          'type': 'snapshot',
+          'runtimeBootId': boot,
+          'epoch': ?epoch,
+          'payload': {
+            'live': {'sessionId': session, 'status': 'idle'},
+            'blockSourceScope': source,
+            'items': [row(id)],
+          },
+        },
+        session,
+        0,
+      );
+      state = reduceSessionEvent(state, SessionStreamEvent.fromJson(frame));
+      return history.applyStream(
+        ConversationUpdate(
+          state: state,
+          event: HostEvent(type: 'session-event', data: frame),
+        ),
+      );
+    }
+
+    expect(snapshot('old-runtime', original, 'old-stream'), isFalse);
+    expect(
+      history.mergePage(
+        ConversationEventPage.fromJson({
+          'block_source_scope': original,
+          'events': [row('old-history')],
+          'next_cursor': 'old-cursor',
+        }),
+      ),
+      isTrue,
+    );
+    expect(history.items.map((item) => item.id), ['old-stream', 'old-history']);
+    expect(snapshot('new-runtime', replacement, 'new-stream'), isTrue);
+    expect(history.items.single.id, 'new-stream');
+    expect(history.nextCursor, isNull);
+    expect(snapshot('new-runtime', replacement, 'new-stream'), isFalse);
+    expect(
+      snapshot('old-runtime', original, 'late-old-stream', epoch: 'old-epoch'),
+      isFalse,
+    );
+    expect(history.items.single.id, 'new-stream');
   });
 
   test(

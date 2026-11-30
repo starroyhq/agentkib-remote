@@ -76,6 +76,27 @@ bool hasOnlyForeignBlockSources(
   return foreign;
 }
 
+/// Identify a foreign generation for deduplicating a history reread. Mixed
+/// stamps cannot name a generation without an explicit snapshot source.
+String? foreignConversationBlockSource(
+  Iterable<ConversationItem> rows,
+  String sourceScope, {
+  Object? snapshotSourceScope,
+}) {
+  final declared = conversationBlockSourceScope(snapshotSourceScope);
+  if (declared != null) return declared != sourceScope ? declared : null;
+  String? candidate;
+  for (final row in rows) {
+    final scope = row.blockIdentity?.scope;
+    if (scope == null) continue;
+    if (scope == sourceScope || candidate != null && candidate != scope) {
+      return null;
+    }
+    candidate = scope;
+  }
+  return candidate;
+}
+
 bool hasSameProvenBlock(ConversationItem first, ConversationItem second) =>
     first.blockIdentity != null && first.blockIdentity == second.blockIdentity;
 
