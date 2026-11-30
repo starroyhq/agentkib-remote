@@ -180,6 +180,68 @@ void main() {
   });
 
   test(
+    'Claude stop follows progress within the same turn and sends once',
+    () async {
+      final arrived = Completer<void>();
+      final release = Completer<void>();
+      final h = Harness(
+        live: {
+          ...fixture('live'),
+          'executionMode': 'claude-managed',
+          'stopEnabled': true,
+        },
+        handler: (request) async {
+          arrived.complete();
+          await release.future;
+          return response({'accepted': true});
+        },
+      );
+      addTearDown(h.client.close);
+      final old = await h.ready();
+      h.liveValue = {...h.liveValue, 'revision': old.expectedRevision + 32};
+      await h.client.live('s1');
+      final stopped = h.client.stop(old);
+      try {
+        await Future.any([arrived.future, stopped]);
+        await expectLater(
+          h.client.stop(old),
+          throwsA(apiError('control_in_flight', outcome: 'not-dispatched')),
+        );
+      } finally {
+        release.complete();
+      }
+      expect((await stopped).accepted, isTrue);
+      final stopRequests = h.requests.where(
+        (request) => endpoint(request) == 'stop',
+      );
+      expect(stopRequests, hasLength(1));
+      expect(
+        requestBody(stopRequests.single),
+        containsPair('turnId', old.turnId),
+      );
+      expect(
+        requestBody(stopRequests.single),
+        containsPair('expectedRevision', old.expectedRevision + 32),
+      );
+
+      h.liveValue = {
+        ...h.liveValue,
+        'turnId': 'another-turn',
+        'revision': old.expectedRevision + 33,
+      };
+      await h.client.live('s1');
+      await expectLater(
+        () => h.client.stop(old),
+        throwsA(apiError('revision_conflict', outcome: 'not-dispatched')),
+      );
+      expect(
+        h.requests.where((request) => endpoint(request) == 'stop'),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
     'unknown write is retained without replay and does not block a fresh stop',
     () async {
       final store = MemoryPendingControlStore();

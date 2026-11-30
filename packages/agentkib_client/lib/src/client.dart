@@ -3095,7 +3095,24 @@ class AgentKibClient {
   }
 
   Future<ControlResult> stop(ControlContext context) {
-    _guard(context, permission: _deviceCapabilities['send']!);
+    final current = _live[context.sessionId];
+    // Progress can advance the same managed turn between rendering and tapping.
+    final target =
+        current != null &&
+            current.executionMode == 'claude-managed' &&
+            current.stopEnabled &&
+            context.turnId != null &&
+            current.turnId == context.turnId &&
+            context.expectedRevision >= 0 &&
+            context.expectedRevision < current.revision
+        ? ControlContext(
+            sessionId: context.sessionId,
+            bootId: context.bootId,
+            expectedRevision: current.revision,
+            turnId: context.turnId,
+          )
+        : context;
+    _guard(target, permission: _deviceCapabilities['send']!);
     if (context.turnId == null) {
       throw ApiException(
         'missing_turn',
@@ -3103,7 +3120,7 @@ class AgentKibClient {
       );
     }
     return _control(_routes['stop']!, 'stop', {
-      ...context.toJson(),
+      ...target.toJson(),
       'turnId': context.turnId,
     });
   }
