@@ -242,6 +242,95 @@ void main() {
   );
 
   test(
+    'managed Claude steer keeps the original turn and revision through progress',
+    () async {
+      final h = Harness(
+        live: {
+          ...fixture('live'),
+          'status': 'running',
+          'executionMode': 'claude-managed',
+        },
+      );
+      addTearDown(h.client.close);
+      final original = await h.ready();
+      h.liveValue = {
+        ...h.liveValue,
+        'revision': original.expectedRevision + 32,
+      };
+      await h.client.live('s1');
+
+      final parameters = {'turnId': original.turnId, 'text': 'Synthetic steer'};
+      final result = await h.client.sessionAction(
+        'steer',
+        original,
+        agent: 'claude-code',
+        parameters: parameters,
+      );
+      expect(result.accepted, isTrue);
+      expect(endpoint(h.requests.last), 'managed/action');
+      expect(requestBody(h.requests.last), {
+        ...parameters,
+        ...original.toJson(),
+        'requestId': result.requestId,
+        'operation': 'steer',
+        'agent': 'claude-code',
+      });
+
+      final refused = throwsA(
+        apiError('revision_conflict', outcome: 'not-dispatched'),
+      );
+      await expectLater(
+        h.client.sessionAction(
+          'queue-steer',
+          original,
+          agent: 'claude-code',
+          parameters: {'queuedSubmissionId': 'queued'},
+        ),
+        refused,
+      );
+      await expectLater(
+        h.client.sessionAction(
+          'steer',
+          original,
+          agent: 'codex',
+          parameters: parameters,
+        ),
+        refused,
+      );
+      await expectLater(
+        h.client.sessionAction(
+          'steer',
+          ControlContext(
+            sessionId: original.sessionId,
+            bootId: original.bootId,
+            expectedRevision: original.expectedRevision + 33,
+            turnId: original.turnId,
+          ),
+          agent: 'claude-code',
+          parameters: parameters,
+        ),
+        refused,
+      );
+      h.liveValue = {
+        ...h.liveValue,
+        'turnId': 'another-turn',
+        'revision': original.expectedRevision + 33,
+      };
+      await h.client.live('s1');
+      await expectLater(
+        h.client.sessionAction(
+          'steer',
+          original,
+          agent: 'claude-code',
+          parameters: parameters,
+        ),
+        refused,
+      );
+      expect(h.requests.where((r) => r.method == 'POST'), hasLength(1));
+    },
+  );
+
+  test(
     'unknown write is retained without replay and does not block a fresh stop',
     () async {
       final store = MemoryPendingControlStore();

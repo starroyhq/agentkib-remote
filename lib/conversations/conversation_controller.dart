@@ -1696,9 +1696,17 @@ class ConversationController extends ChangeNotifier {
     try {
       final result = await _runOperation(() async {
         await _resolve(draft.references, text);
+        final current = live;
+        final sameManagedSteer =
+            operation == 'steer' &&
+            bindsNativeMessage &&
+            context != null &&
+            current?.hasProgressForManagedClaudeSteer(context) == true;
         if (!_current(epoch) ||
-            (!viaRelay && (!connected || live?.revision != revision)) ||
-            (operation == 'steer' && live?.turnId != turnId) ||
+            (!viaRelay &&
+                (!connected ||
+                    (current?.revision != revision && !sameManagedSteer))) ||
+            (operation == 'steer' && current?.turnId != turnId) ||
             (operation == 'send'
                 ? host.access?.device?.send != true
                 : host.access?.device?.advancedControl != true ||

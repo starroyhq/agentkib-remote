@@ -2686,6 +2686,7 @@ class AgentKibClient {
     ControlContext context, {
     String? permission,
     void Function()? checkHttpSend,
+    bool allowManagedClaudeSteerProgress = false,
   }) {
     _ensureOpen();
     final access = _access;
@@ -2715,7 +2716,10 @@ class AgentKibClient {
       );
     }
     final current = _live[context.sessionId];
-    if (current != null && current.revision != context.expectedRevision) {
+    if (current != null &&
+        current.revision != context.expectedRevision &&
+        !(allowManagedClaudeSteerProgress &&
+            current.hasProgressForManagedClaudeSteer(context))) {
       throw ApiException(
         'revision_conflict',
         statusCode: 409,
@@ -3960,6 +3964,10 @@ class AgentKibClient {
       permission: action == 'handover-terminal'
           ? _deviceCapabilities['advancedControl']!
           : null,
+      allowManagedClaudeSteerProgress:
+          action == 'steer' &&
+          agent == 'claude-code' &&
+          parameters['turnId'] == context.turnId,
     );
     if (action == 'handover-terminal') {
       _guard(context, permission: _deviceCapabilities['send']!);

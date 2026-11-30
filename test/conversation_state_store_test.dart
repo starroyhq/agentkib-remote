@@ -8,13 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-SessionSummary _session(String id) => SessionSummary.fromJson({
-  'id': id,
-  'workspace_id': 'workspace-test',
-  'agent': 'codex',
-  'title': 'Synthetic $id',
-  'availability': 'readable',
-});
+SessionSummary _session(String id, {String agent = 'codex'}) =>
+    SessionSummary.fromJson({
+      'id': id,
+      'workspace_id': 'workspace-test',
+      'agent': agent,
+      'title': 'Synthetic $id',
+      'availability': 'readable',
+    });
 
 UploadedAttachment _attachment(String id, {String version = 'v1'}) =>
     UploadedAttachment.fromJson({
@@ -41,7 +42,14 @@ class _StateClient extends FakeHostClient {
   final receipts = <String, ControlReceipt>{};
   final checkedReceiptIds = <String>[];
   final dispatched =
-      <({String operation, String sessionId, JsonMap parameters})>[];
+      <
+        ({
+          String operation,
+          String sessionId,
+          int expectedRevision,
+          JsonMap parameters,
+        })
+      >[];
   final deleted = <String>[];
   List<UploadedAttachment> availableAttachments = [];
   int attachmentReads = 0;
@@ -128,6 +136,7 @@ class _StateClient extends FakeHostClient {
     dispatched.add((
       operation: operation,
       sessionId: context.sessionId,
+      expectedRevision: context.expectedRevision,
       parameters: parameters,
     ));
     final requestId = 'request-${dispatched.length}';
@@ -240,9 +249,13 @@ void main() {
     host.dispose();
   });
 
-  Future<ConversationController> open(String id, {bool running = false}) async {
+  Future<ConversationController> open(
+    String id, {
+    bool running = false,
+    String agent = 'codex',
+  }) async {
     if (running) client.running(id);
-    final controller = store.acquire(_session(id));
+    final controller = store.acquire(_session(id, agent: agent));
     await controller.initialize();
     expect(controller.error, isNull);
     client.readySession(id);
@@ -391,6 +404,48 @@ void main() {
       expect(parameters.containsKey('resourceIds'), false);
       expect(parameters.containsKey('attachmentIds'), false);
       if (operation == 'steer') expect(parameters['turnId'], 'turn-one');
+    });
+  }
+
+  for (final (operation, turnId, accepted) in [
+    ('steer', 'turn-one', true),
+    ('steer', 'turn-two', false),
+    ('queue-add', 'turn-one', false),
+  ]) {
+    test('managed Claude $operation after progress on $turnId', () async {
+      client.states['one'] = LiveState.fromJson({
+        ...client.stateFor('one').json,
+        'executionMode': 'claude-managed',
+      });
+      final controller = await open('one', running: true, agent: 'claude-code');
+      final originalRevision = controller.live!.revision;
+      final submission = controller.submitDraft(operation, 'Synthetic draft');
+      // The submit has captured its turn but still awaits draft validation.
+      client.states['one'] = LiveState.fromJson({
+        ...client.stateFor('one').json,
+        'revision': originalRevision + 32,
+        'turnId': turnId,
+      });
+      client.readySession('one');
+      expect(controller.live!.revision, originalRevision + 32);
+
+      if (accepted) {
+        expect((await submission).accepted, isTrue);
+        expect(client.dispatched.single.expectedRevision, originalRevision);
+        expect(client.dispatched.single.parameters['turnId'], 'turn-one');
+      } else {
+        await expectLater(
+          submission,
+          throwsA(
+            isA<ApiException>().having(
+              (error) => error.controlOutcome,
+              'controlOutcome',
+              'not-dispatched',
+            ),
+          ),
+        );
+        expect(client.dispatched, isEmpty);
+      }
     });
   }
 
