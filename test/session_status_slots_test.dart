@@ -625,6 +625,21 @@ void main() {
     });
   });
 
+  testWidgets('a conversation AgentKib does not control reads 仅可查看', (
+    tester,
+  ) async {
+    await openSession(
+      tester,
+      agent: 'cursor',
+      live: LiveState.fromJson({
+        ...idleLive(12).json,
+        'sendEnabled': false,
+      }),
+    );
+    expect(find.text('仅可查看'), findsOneWidget);
+    expect(find.text('电脑当前无法接收消息'), findsNothing);
+  });
+
   group('Slot A — delegation paused & computer offline', () {
     testWidgets(
       'shows 委派已暂停 + [2 条汇报] + 恢复 in Slot A without locking manual send, and resumes on tap',

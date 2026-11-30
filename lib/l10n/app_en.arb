@@ -1802,7 +1802,8 @@
     "description": "Limit of workers a Project Agent may open."
   },
   "projectAgentMaxAutoTurns": "Most automatic turns in a row",
-  "projectAgentStallMinutes": "Model inactivity threshold (minutes)",
+  "projectAgentStallMinutes": "Inactivity limit (minutes)",
+  "projectAgentStall": "Inactivity limit",
   "@projectAgentMaxAutoTurns": {
     "description": "Limit of turns a Project Agent may be started without the user."
   },

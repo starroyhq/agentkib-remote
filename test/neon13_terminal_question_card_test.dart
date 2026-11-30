@@ -94,7 +94,13 @@ void main() {
       expect(customTapped, 0);
       expect(submitted, 0);
 
-      // Next button works even while terminal-occupied!
+      // Next button works even while terminal-occupied, without the weight
+      // of a submission.
+      final next = tester.widget<OutlinedButton>(
+        find.byKey(const ValueKey('question-next-page')),
+      );
+      expect(next.style?.side?.resolve(const {}), BorderSide.none);
+      expect(next.onPressed, isNotNull);
       await tester.tap(find.byKey(const ValueKey('question-next-page')));
       await tester.pumpAndSettle();
 
