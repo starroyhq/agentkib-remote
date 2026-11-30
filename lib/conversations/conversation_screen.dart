@@ -2215,8 +2215,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             key: ValueKey(('approval', approval.requestId)),
             controller: controller,
             approval: approval,
-            title: approvalRequestTitle(s, approval),
-            subtitle: approval.toolName ?? approval.method,
             checkAutomatically: true,
             onDecide: (choice) => _performControl(
               context,

@@ -204,7 +204,6 @@ void main() {
             'turnId': 'turn-test',
             'method': 'item/commandExecution/requestApproval',
             'supported': true,
-            'toolName': 'exec_command',
             'command': 'flutter build ios',
             'availableDecisions': ['accept', 'decline'],
           },
@@ -214,6 +213,11 @@ void main() {
     final receipt = find.text('Allowed');
     final allow = find.text('Allow once');
     expect(_badge('1'), findsOneWidget);
+    expect(find.textContaining('Run a command'), findsOneWidget);
+    expect(
+      find.textContaining('item/commandExecution/requestApproval'),
+      findsNothing,
+    );
     await tester.tap(allow);
     await tester.pump();
     expect(client.approvals, 1);

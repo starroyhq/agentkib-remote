@@ -261,6 +261,10 @@ class HostRepository extends ChangeNotifier {
   /// Background read failures are diagnostic information, not page errors.
   Object? refreshError;
 
+  Object? _catalogReadError;
+  Object? get catalogReadError =>
+      access?.approved == true && current != null ? _catalogReadError : null;
+
   /// Presentation only: never use the last verified contents to grant actions.
   /// A cold disk snapshot, a different boot/device or ended access cannot pass.
   bool get canDisplayConnectedContent =>
@@ -1309,7 +1313,7 @@ class HostRepository extends ChangeNotifier {
         await _remember();
         if (epoch != generation) return;
         unawaited(refreshTaskSummary());
-        final data = await next.catalog();
+        final data = await _readCatalog(next, () => epoch == generation);
         if (epoch == generation) {
           await _receiveCatalog(data, result);
           if (epoch != generation) return;
@@ -1536,7 +1540,7 @@ class HostRepository extends ChangeNotifier {
         await _remember();
         if (!current()) return;
         if (!taskSummaryCurrent) unawaited(refreshTaskSummary());
-        final next = await connection.catalog();
+        final next = await _readCatalog(connection, current);
         if (current()) {
           await _receiveCatalog(next, identity);
           if (!current()) return;
@@ -1610,6 +1614,7 @@ class HostRepository extends ChangeNotifier {
     _hasVerifiedCatalog = false;
     _connectionFailures = 0;
     refreshError = null;
+    _catalogReadError = null;
     _recoveryIndicator?.cancel();
     _recoveryIndicator = null;
     _showRecovery = false;
@@ -1645,6 +1650,18 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
+  Future<ConversationCatalog> _readCatalog(
+    AgentKibClient connection,
+    bool Function() current,
+  ) async {
+    try {
+      return await connection.catalog();
+    } catch (error) {
+      if (!_disposed && current()) _catalogReadError = error;
+      rethrow;
+    }
+  }
+
   Future<void> _receiveCatalog(
     ConversationCatalog next,
     Access identity,
@@ -1652,6 +1669,7 @@ class HostRepository extends ChangeNotifier {
     final address = current!.address;
     final fetchedAt = DateTime.now().toUtc();
     catalog = next;
+    _catalogReadError = null;
     _hasVerifiedCatalog = true;
     catalogFetchedAt = fetchedAt;
     _catalogStale = _catalogCached = false;

@@ -5,14 +5,14 @@ import '../conversations/conversation_controller.dart';
 import '../conversations/request_prompts.dart';
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
+import '../ui/approval_card.dart' show approvalRequestTitle;
 import '../ui/common.dart';
 import '../ui/tokens.dart';
-import '../ui/verify_card.dart';
 import 'inbox_controller.dart';
 import 'inbox_task_groups.dart';
 
 /// "Needs you": the approvals and questions of the followed conversations,
-/// decisions the computer just accepted, and operations to verify.
+/// and decisions the computer just accepted.
 class InboxItems extends StatelessWidget {
   const InboxItems({super.key, required this.inbox, this.taskDirectory});
   final InboxController inbox;
@@ -110,19 +110,6 @@ class InboxItems extends StatelessWidget {
         ),
       );
     }
-    final represented = <String>{
-      for (final controller in inbox.sessions)
-        ...controller.visibleInteractionReceiptIds,
-    };
-    if (inbox.host.pending.any(
-      (entry) => !represented.contains(entry.requestId),
-    )) {
-      cards.add(
-        const VerifyCard.passive(
-          key: ValueKey('inbox-verify'),
-        ),
-      );
-    }
     if (cards.isEmpty && inbox.overflow == 0) return const SizedBox.shrink();
     final count = inbox.count;
     return Column(
@@ -193,7 +180,7 @@ class _ApprovalItem extends StatelessWidget {
     subtitle: _subtitle(
       context,
       controller,
-      approval.toolName ?? approval.method,
+      approvalRequestTitle(context.strings, approval),
     ),
     onDecide: (choice) =>
         perform(context, () => inbox.approve(controller, approval, choice)),

@@ -37,6 +37,34 @@ List<ApprovalDecision> _decisions(List<String> pressed) => [
 ];
 
 void main() {
+  testWidgets('approval headings use the category and hide wire methods', (
+    tester,
+  ) async {
+    const cases = [
+      ('item/commandExecution/requestApproval', null, 'Run a command'),
+      ('item/fileChange/requestApproval', null, 'Change files'),
+      ('item/permissions/requestApproval', null, 'Permissions'),
+      ('session/request_permission', null, 'Use a tool'),
+      ('native/future/requestApproval', 'files', 'Change files'),
+      ('native/future/requestApproval', null, 'Approval'),
+    ];
+    for (final (method, presentation, label) in cases) {
+      await pumpComponent(
+        tester,
+        ApprovalCard(
+          approval: _approval({
+            'method': method,
+            'toolName': method,
+            'presentation': presentation,
+          }),
+          decisions: const [],
+        ),
+      );
+      expect(find.text(label), findsOneWidget);
+      expect(find.text(method), findsNothing);
+    }
+  });
+
   group('decision roles', () {
     test('native options: refusals, one-time and broader grants', () {
       DecisionOption option(Map<String, Object?> json) =>

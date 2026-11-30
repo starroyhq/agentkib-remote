@@ -18,15 +18,15 @@ class ApprovalPrompt extends StatelessWidget {
     super.key,
     required this.controller,
     required this.approval,
-    required this.title,
-    required this.subtitle,
     required this.onDecide,
+    this.title,
+    this.subtitle,
     this.showRequest = false,
     this.checkAutomatically = false,
   });
   final ConversationController controller;
   final Approval approval;
-  final String title, subtitle;
+  final String? title, subtitle;
   final bool showRequest, checkAutomatically;
   final Future<void> Function(ApprovalChoice choice) onDecide;
 
@@ -62,7 +62,7 @@ class ApprovalPrompt extends StatelessWidget {
       approval: approval,
       agent: controller.session.agent,
       title: title,
-      subtitle: interaction?.toolName ?? subtitle,
+      subtitle: subtitle,
       statusLabel: terminalOccupied
           ? s.terminalOccupied
           : state == RequestCardState.checking
@@ -333,11 +333,3 @@ class QuestionPrompt extends StatelessWidget {
     );
   }
 }
-
-/// What an approval asks for, as the title of its card in a conversation.
-String approvalRequestTitle(AppLocalizations s, Approval approval) =>
-    switch (approval.method) {
-      'item/commandExecution/requestApproval' => s.requestCommand,
-      'item/fileChange/requestApproval' => s.requestFileChange,
-      _ => s.requestTool,
-    };
