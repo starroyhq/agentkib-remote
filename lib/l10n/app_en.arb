@@ -1179,7 +1179,6 @@
   "needsPairing": "Needs pairing",
   "continuePairing": "Continue pairing",
   "draftTooLong": "The message is too long to add this",
-  "turnCompleted": "Turn complete",
   "turnPlanProgress": "Plan {done}/{total}",
   "@turnPlanProgress": {
     "placeholders": {
@@ -1202,18 +1201,6 @@
       }
     }
   },
-  "turnChecks": "Checks",
-  "turnCheckPassed": "Passed",
-  "turnCheckUnknown": "Result unknown",
-  "turnFileEdits": "{n, plural, =1{1 file edit} other{{n} file edits}}",
-  "@turnFileEdits": {
-    "placeholders": {
-      "n": {
-        "type": "int"
-      }
-    }
-  },
-  "turnEnded": "Turn ended",
   "turnTook": "took {duration}",
   "@turnTook": {
     "placeholders": {
@@ -1249,7 +1236,6 @@
       }
     }
   },
-  "viewChanges": "View changes",
   "commandFailed": "Command failed",
   "fileChangeFailed": "File change failed",
   "toolFailed": "Tool call failed",

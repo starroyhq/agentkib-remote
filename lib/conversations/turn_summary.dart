@@ -3,62 +3,7 @@ import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 
 import '../core/strings.dart';
-import '../files/diff.dart';
 import '../ui/tool_activity.dart';
-
-/// What the conversation's latest turn did, worked out from the
-/// conversation itself. A value the computer did not report stays null
-/// instead of being estimated.
-///
-/// The turn is the run of items that share the last item's turn ID. Items
-/// without turn IDs, as in Claude Code histories, fall back to everything
-/// after the last message from the person.
-class TurnFacts {
-  const TurnFacts({
-    required this.items,
-    required this.fileChanges,
-    this.turnId,
-    this.duration,
-    this.endedAt,
-    this.distinctFiles,
-    this.additions,
-    this.deletions,
-    this.failure,
-    this.outcome,
-    this.report,
-  });
-
-  /// The turn's messages and tool calls, oldest first.
-  final List<ConversationItem> items;
-  final String? turnId;
-
-  /// From the first to the last timestamp of the items carrying the turn's
-  /// ID. Null without a turn ID, with fewer than two timestamps, or when all
-  /// timestamps are the same: a history read again can stamp every item
-  /// with the time of the read.
-  final Duration? duration;
-
-  /// The turn's last reported timestamp.
-  final DateTime? endedAt;
-
-  /// File-changing tool calls in the turn. A call can change several files
-  /// and a file can change more than once, so this counts calls, as the
-  /// folded tool row does.
-  final int fileChanges;
-
-  /// Number of distinct changed paths when each edit identifies its files.
-  final int? distinctFiles;
-
-  /// An explicit outcome and optional R30 summary from this turn's metadata.
-  final String? outcome;
-  final TurnSummaryReport? report;
-
-  /// Added and removed lines, when each observed edit reports line counts.
-  final int? additions, deletions;
-
-  /// The turn's last tool call, when it failed.
-  final ToolFailure? failure;
-}
 
 /// A failed tool call and what its reported content says about it. The
 /// content is whatever the computer passed on: often nothing, sometimes
@@ -112,9 +57,12 @@ bool _toolFailed(ConversationItem item) {
   return code != null && code != 0;
 }
 
-/// The facts of the latest turn in [items]. When it may have begun before
-/// the loaded page ([hasOlder]), only an explicit turn report can summarize it.
-TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
+/// Diagnoses the latest turn if its final tool failed. A partial page
+/// needs a report for the same turn before it can support a diagnosis.
+({String? turnId, String? outcome, ToolFailure failure})? latestTurnFailure(
+  List<ConversationItem> items, {
+  bool hasOlder = false,
+}) {
   if (items.isEmpty) return null;
   final turnId = items.last.turnId;
   final List<ConversationItem> turn;
@@ -134,126 +82,28 @@ TurnFacts? latestTurn(List<ConversationItem> items, {bool hasOlder = false}) {
     startsBeforePage = lastMessage < 0 && hasOlder;
     turn = items.sublist(lastMessage + 1);
   }
-  if (!turn.any(
-    (item) => item.kind != 'user-message' && !item.isCompactionBoundary,
-  )) {
-    return null;
-  }
+  final lastTool = turn.reversed.where(isToolItem).firstOrNull;
+  if (lastTool == null || !_toolFailed(lastTool)) return null;
 
   String? outcome;
-  TurnSummaryReport? report;
   ConversationTurnMeta? reportMeta;
   for (final item in turn.reversed) {
     final meta = item.turnMeta;
     outcome ??= meta?.outcome;
-    // Managed Claude history restores metadata onto its original item by ID
-    // without a turn ID. Use it in the latest user-bounded turn in that case.
-    if (report == null && item.turnId == turnId) {
-      report = TurnSummaryReport.fromJson(meta?.json['summary']);
-      if (report != null) reportMeta = meta;
+    // Managed Claude can restore its report to an item without a turn ID.
+    if (reportMeta == null &&
+        meta != null &&
+        item.turnId == turnId &&
+        TurnSummaryReport.fromJson(meta.json['summary']) != null) {
+      reportMeta = meta;
     }
-    if (outcome != null && report != null) break;
+    if (outcome != null && reportMeta != null) break;
   }
-  // R30's own report covers the whole turn even if part of its transcript is
-  // not loaded yet. Do not derive any legacy totals from that partial page.
-  if (startsBeforePage && report == null) return null;
-
-  Duration? duration;
-  // A page can contain a tool-only completion without its user message.
-  // Earlier metadata in that ID-less page cannot supply the report's duration.
-  final durationMs = switch (reportMeta?.durationMs) {
-    final value? when value >= 0 => value,
-    _ when reportMeta != null && turnId == null => null,
-    _ => turnDurationOf(turn),
-  };
-  if (durationMs != null) {
-    duration = Duration(milliseconds: durationMs);
-  } else if (!startsBeforePage && turnId != null) {
-    final times = [
-      for (final item in items)
-        if (item.turnId == turnId && item.timestamp != null) item.timestamp!,
-    ]..sort();
-    if (times.length >= 2 && times.last.isAfter(times.first)) {
-      duration = times.last.difference(times.first);
-    }
-  }
-  final stamps = [
-    for (final item in turn)
-      if (item.timestamp != null) item.timestamp!,
-  ]..sort();
-
-  final changes = [
-    if (!startsBeforePage)
-      for (final item in turn)
-        if (isToolItem(item) &&
-            !isFailed(item.toolStatus) &&
-            !const {
-              'declined',
-              'cancelled',
-              'running',
-            }.contains(item.toolStatus) &&
-            (toolKind(item) == ToolKind.fileChange ||
-                item.tool?.content.any(
-                      (entry) => entry is ConversationToolDiffContent,
-                    ) ==
-                    true))
-          item,
-  ];
-  final paths = <String>{};
-  var added = 0, removed = 0;
-  var completePaths = true, completeCounts = true;
-  for (final change in changes) {
-    final structured = change.tool?.content
-        .whereType<ConversationToolDiffContent>()
-        .toList();
-    if (structured != null && structured.isNotEmpty) {
-      for (final file in structured) {
-        final path = file.movePath ?? file.path;
-        if (path.isEmpty) completePaths = false;
-        paths.add(path);
-        if (!file.json.containsKey('added') ||
-            !file.json.containsKey('removed') ||
-            file.added < 0 ||
-            file.removed < 0 ||
-            (file.added == 0 && file.removed == 0 && file.preview == null)) {
-          completeCounts = false;
-        } else {
-          added += file.added;
-          removed += file.removed;
-        }
-      }
-      continue;
-    }
-    final files = change.truncated
-        ? const <DiffFile>[]
-        : parseUnifiedDiff(change.content);
-    if (files.isEmpty || files.any((file) => file.path.isEmpty)) {
-      completePaths = false;
-      completeCounts = false;
-    }
-    for (final file in files) {
-      paths.add(file.path);
-      if (file.binary) completeCounts = false;
-      added += file.additions;
-      removed += file.deletions;
-    }
-  }
-
-  final lastTool = turn.lastWhere(isToolItem, orElse: () => turn.first);
-  final failed = isToolItem(lastTool) && _toolFailed(lastTool);
-  return TurnFacts(
-    items: turn,
-    turnId: turnId,
-    duration: duration,
-    endedAt: stamps.lastOrNull,
-    fileChanges: changes.length,
-    distinctFiles: completePaths && !startsBeforePage ? paths.length : null,
-    additions: changes.isNotEmpty && completeCounts ? added : null,
-    deletions: changes.isNotEmpty && completeCounts ? removed : null,
-    failure: failed ? ToolFailure(lastTool) : null,
-    outcome: reportMeta?.outcome ?? outcome,
-    report: report,
-  );
+  if (startsBeforePage && reportMeta == null) return null;
+  final turnOutcome = reportMeta?.outcome ?? outcome;
+  // A reported completion keeps individual failures in the process history.
+  if (reportMeta != null && turnOutcome == 'completed') return null;
+  return (turnId: turnId, outcome: turnOutcome, failure: ToolFailure(lastTool));
 }
 
 /// [draft] with [text] added: the text alone when the draft is empty,

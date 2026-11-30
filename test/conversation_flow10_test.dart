@@ -5,6 +5,7 @@ import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -64,6 +65,19 @@ final _turn = [
     tool: 'apply_patch',
     status: 'completed',
     content: _patch,
+    detail: {
+      'kind': 'edit',
+      'content': [
+        {
+          'type': 'diff',
+          'path': 'lib/a.dart',
+          'change': 'update',
+          'added': 2,
+          'removed': 1,
+          'preview': _patch,
+        },
+      ],
+    },
   ),
   _event('m', 'agent-message', at: '2026-10-15T06:12:00Z', content: 'Done'),
 ];
@@ -188,6 +202,14 @@ void main() {
       .first;
   final summary = find.byKey(const ValueKey('turn-summary'));
   final failure = find.byKey(const ValueKey('turn-failure'));
+  final fileChanges = find.byKey(const ValueKey('turn-file-changes'));
+  final tail = find.byKey(const ValueKey('conversation-transcript-tail'));
+
+  void expectNoTurnSummary() {
+    expect(summary, findsNothing);
+    expect(find.byKey(const ValueKey('turn-archive')), findsNothing);
+    expect(find.byKey(const ValueKey('turn-changes')), findsNothing);
+  }
 
   void expectNoQuickReplyEntry() {
     expect(find.byKey(const ValueKey('quick-replies')), findsNothing);
@@ -195,28 +217,35 @@ void main() {
     expect(find.byKey(const ValueKey('quick-reply-field')), findsNothing);
   }
 
-  testWidgets('a turn seen finishing shows what it did', (tester) async {
-    await open(
+  for (final outcome in ['succeeded', 'failed', null, 'cancelled']) {
+    testWidgets('an ended turn ($outcome) shows one inline file summary', (
       tester,
-      events: _turn,
-      live: _live(status: 'running'),
-    );
-    expect(summary, findsNothing);
-    expectNoQuickReplyEntry();
-    await report(tester, _live(outcome: 'succeeded'));
-    await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
-    expect(find.text('Turn complete · took 12 min'), findsOneWidget);
-    expect(find.text('Changed 1 file'), findsWidgets);
-    expect(find.text('+2'), findsOneWidget);
-    expect(find.text('−1'), findsOneWidget);
-    expect(find.byKey(const ValueKey('turn-archive')), findsOneWidget);
-    expect(find.byKey(const ValueKey('turn-changes')), findsOneWidget);
-    expectNoQuickReplyEntry();
-    // The next run takes the card away.
-    await report(tester, _live(status: 'running'));
-    expect(summary, findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+    ) async {
+      await open(
+        tester,
+        events: _turn,
+        live: _live(status: 'running'),
+        size: const Size(420, 1000),
+      );
+      expectNoTurnSummary();
+      expectNoQuickReplyEntry();
+
+      await report(tester, _live(outcome: outcome));
+
+      expect(tail, findsOneWidget);
+      expectNoTurnSummary();
+      expect(failure, findsNothing);
+      expect(fileChanges, findsOneWidget);
+      for (final text in ['Changed 1 file', 'lib/a.dart', '+2', '-1']) {
+        expect(
+          find.descendant(of: fileChanges, matching: find.text(text)),
+          findsWidgets,
+        );
+      }
+      expectNoQuickReplyEntry();
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('an idle conversation opened later shows no summary or quick replies', (
     tester,
@@ -230,43 +259,94 @@ void main() {
     expectNoQuickReplyEntry();
   });
 
-  testWidgets('without a reported outcome the turn only ended', (tester) async {
-    await open(
-      tester,
-      events: _turn,
-      live: _live(status: 'running'),
-    );
-    await report(tester, _live());
-    await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
-    expect(find.text('Turn ended · took 12 min'), findsOneWidget);
-    expect(find.textContaining('Turn complete'), findsNothing);
-  });
-
-  testWidgets('a stopped turn shows no summary', (tester) async {
-    await open(
-      tester,
-      events: _turn,
-      live: _live(status: 'running'),
-    );
-    await report(tester, _live(outcome: 'cancelled'));
-    expect(summary, findsNothing);
-  });
-
-  testWidgets('archive and changes follow what the computer allows', (
+  testWidgets('an ended turn and new history preserve the reading position', (
     tester,
   ) async {
+    final events = <Map<String, Object?>>[
+      for (var i = 0; i < 20; i++)
+        _event(
+          'earlier-$i',
+          'agent-message',
+          turn: 'earlier-$i',
+          content: 'Earlier answer $i',
+        ),
+      ..._turn,
+    ];
     await open(
       tester,
-      events: _turn,
+      events: events,
       live: _live(status: 'running'),
-      device: {'organize': false, 'files': false},
+      size: const Size(420, 700),
     );
-    await report(tester, _live(outcome: 'succeeded'));
-    await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
-    for (final id in ['turn-archive', 'turn-changes']) {
-      final button = tester.widget<LiquidGlassButton>(find.byKey(ValueKey(id)));
-      expect(button.onPressed, isNull);
+    final anchor = find.text('Earlier answer 3');
+    await tester.scrollUntilVisible(anchor, -180, scrollable: conversation);
+    await tester.pumpAndSettle();
+    double anchorOffset() =>
+        tester.getTopLeft(anchor).dy - tester.getTopLeft(conversation).dy;
+    final before = anchorOffset();
+
+    final idle = _live(outcome: 'succeeded');
+    await report(tester, idle);
+    expect(anchorOffset(), closeTo(before, 1));
+
+    Future<void> appendAnswer(int seq, String text) async {
+      events.add(
+        _event(
+          'reply-$seq',
+          'agent-message',
+          turn: 'turn-$seq',
+          content: text,
+        ),
+      );
+      client.page = ConversationEventPage.fromJson({'events': events});
+      final event = SessionStreamEvent.fromJson({
+        'protocolVersion': 2,
+        'subscriptionId': 'sub-1',
+        'sessionId': 'session-test',
+        'runtimeBootId': 'boot-1',
+        'epoch': 'epoch-1',
+        'seq': seq,
+        'cursor': 'c$seq',
+        'type': 'invalidate',
+        'payload': {
+          'domains': ['history'],
+        },
+      });
+      final state = ConversationState(
+        sessionId: event.sessionId,
+        subscriptionId: event.subscriptionId,
+        runtimeBootId: event.runtimeBootId,
+        epoch: event.epoch,
+        seq: seq - 1,
+        live: idle,
+        ready: true,
+      );
+      client.updates.add(
+        ConversationUpdate(
+          state: reduceSessionEvent(state, event),
+          event: HostEvent(type: 'session-event', data: event.json),
+        ),
+      );
+      await tester.pumpAndSettle();
     }
+
+    await appendAnswer(1, 'Another answer');
+    expect(anchorOffset(), closeTo(before, 1));
+
+    await tester.scrollUntilVisible(
+      find.text('Another answer'),
+      180,
+      scrollable: conversation,
+    );
+    expect(find.text('Another answer'), findsOneWidget);
+
+    final position = tester.state<ScrollableState>(conversation).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    await appendAnswer(2, 'The latest answer');
+    expect(find.text('The latest answer'), findsOneWidget);
+    expect(position.extentAfter, closeTo(0, 1));
   });
 
   testWidgets('a failed last command offers a fix that only fills the draft', (
@@ -608,7 +688,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the reported summary includes the last failed check', (
+  testWidgets('a completed report keeps a failed check inline', (
     tester,
   ) async {
     await open(
@@ -620,7 +700,17 @@ void main() {
           'tool-summary',
           tool: 'exec_command',
           status: 'failed',
-          content: 'swift test --filter Example\nExit code: 1',
+          detail: {
+            'kind': 'execute',
+            'content': [
+              {
+                'type': 'terminal',
+                'command': 'swift test --filter Example',
+                'output': 'Assertion failed',
+                'exit_code': 1,
+              },
+            ],
+          },
         ),
         _event(
           'm',
@@ -642,19 +732,23 @@ void main() {
         ),
       ],
       live: _live(extra: {'turnId': null, 'completedTurnId': 'turn-a'}),
+      size: const Size(420, 1000),
     );
-    await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
-    expect(find.text('Turn complete · took 7 min'), findsOneWidget);
-    expect(find.text('+12'), findsOneWidget);
-    expect(find.text('−3'), findsOneWidget);
-    expect(find.text('swift test'), findsOneWidget);
+    expect(tail, findsOneWidget);
+    expectNoTurnSummary();
     expect(failure, findsNothing);
-    expect(find.text('Result unknown'), findsOneWidget);
-    final files = find.byKey(const ValueKey('turn-summary-files'));
-    await tester.ensureVisible(files);
-    await tester.tap(files);
+    expect(fileChanges, findsOneWidget);
+    expect(
+      find.descendant(of: fileChanges, matching: find.text('lib/a.dart')),
+      findsOneWidget,
+    );
+    final group = find.byType(ToolActivityGroup);
+    await tester.tap(
+      find.descendant(of: group, matching: find.byType(InkWell)).first,
+    );
     await tester.pumpAndSettle();
-    expect(find.text('lib/new.dart'), findsOneWidget);
+    expect(find.text('swift test --filter Example'), findsOneWidget);
+    expect(find.text('Exit code 1'), findsOneWidget);
   });
 
   testWidgets('failure uses the terminal command and the explicit exit code', (
@@ -732,7 +826,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the summary card fits 320 points at 1.8x text', (tester) async {
+  testWidgets('inline file changes fit 320 points at 1.8x text', (
+    tester,
+  ) async {
     await open(
       tester,
       events: _turn,
@@ -741,7 +837,13 @@ void main() {
       textScale: 1.8,
     );
     await report(tester, _live(outcome: 'succeeded'));
-    await tester.scrollUntilVisible(summary, 200, scrollable: conversation);
+    await tester.scrollUntilVisible(tail, 200, scrollable: conversation);
+    expectNoTurnSummary();
+    await tester.scrollUntilVisible(
+      fileChanges,
+      -100,
+      scrollable: conversation,
+    );
     expect(tester.takeException(), isNull);
   });
 }
