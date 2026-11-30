@@ -51,8 +51,6 @@ class InteractionScreen extends StatelessWidget {
                       controller: controller,
                       approval: approval,
                       showRequest: true,
-                      title: approvalRequestTitle(s, approval),
-                      subtitle: approval.toolName ?? approval.method,
                       onDecide: (choice) => perform(
                         context,
                         () => controller.approve(

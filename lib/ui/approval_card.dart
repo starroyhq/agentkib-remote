@@ -59,6 +59,36 @@ ApprovalDecisionRole approvalDecisionRole(Approval approval, String id) {
       : ApprovalDecisionRole.allow;
 }
 
+/// Category copy for both new hosts and older hosts that report only a method.
+String approvalRequestTitle(AppLocalizations s, Approval approval) {
+  final kind =
+      approval.json['presentation'] ??
+      switch (approval.method) {
+        'item/commandExecution/requestApproval' => 'command',
+        'item/fileChange/requestApproval' => 'files',
+        'item/permissions/requestApproval' => 'permissions',
+        'mcpServer/elicitation/request' => 'mcp',
+        'claude/can_use_tool' ||
+        'dsh/approval' ||
+        'session/request_permission' => 'tool',
+        _ => null,
+      };
+  return switch (kind) {
+    'command' || 'network' => s.requestCommand,
+    'files' => s.requestFileChange,
+    'permissions' => s.permission,
+    'mcp' || 'tool' => s.requestTool,
+    _ => s.approvalKind,
+  };
+}
+
+/// Keep parameters and offered decisions visible without the RPC routing key.
+String approvalRequestDetails(Approval approval) =>
+    const JsonEncoder.withIndent('  ').convert({
+      for (final entry in approval.json.entries)
+        if (entry.key != 'method') entry.key: entry.value,
+    });
+
 /// The one line a person must read before approving: the command, a tool
 /// input or the files about to change. The complete request stays available;
 /// this only keeps the decisive part from being buried in it.
@@ -123,7 +153,7 @@ class ApprovalCard extends StatelessWidget {
   final Approval approval;
   final List<ApprovalDecision> decisions;
 
-  /// Defaults to the tool or method name the computer reports.
+  /// Defaults to the approval category.
   final String? title;
   final String? subtitle;
 
@@ -195,7 +225,7 @@ class ApprovalCard extends StatelessWidget {
               state: displayState,
               awaitingLabel: s.awaitingApproval,
               statusLabel: statusLabel,
-              title: title ?? approval.toolName ?? approval.method,
+              title: title ?? approvalRequestTitle(s, approval),
               subtitle: subtitle,
               agent: agent,
             ),
@@ -261,7 +291,7 @@ class ApprovalCard extends StatelessWidget {
                 constraints: const BoxConstraints(maxHeight: 240),
                 child: SingleChildScrollView(
                   child: SelectableText(
-                    const JsonEncoder.withIndent('  ').convert(approval.json),
+                    approvalRequestDetails(approval),
                     style: appMono.copyWith(
                       fontSize: 12,
                       color: colors.textSecondary,

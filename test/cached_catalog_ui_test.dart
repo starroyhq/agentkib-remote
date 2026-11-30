@@ -5,6 +5,7 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/computer_switcher_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/search/search_screen.dart';
 import 'package:agentkib_remote/ui/common.dart';
@@ -78,9 +79,27 @@ class _CatalogUiHost extends HostRepository {
   }
 }
 
+class _CatalogReadClient extends FakeHostClient {
+  _CatalogReadClient(super.connection);
+
+  bool failRead = false, empty = false;
+  int catalogReads = 0;
+
+  @override
+  Future<ConversationCatalog> catalog() async {
+    ++catalogReads;
+    if (failRead) {
+      throw const ApiException('request_failed', statusCode: 503);
+    }
+    return empty
+        ? ConversationCatalog.fromJson({'sessions': []})
+        : super.catalog();
+  }
+}
+
 Future<GoRouter> _mount(
   WidgetTester tester,
-  _CatalogUiHost host, {
+  HostRepository host, {
   String page = '/sessions',
   bool settle = true,
 }) async {
@@ -139,6 +158,93 @@ Future<GoRouter> _mount(
 }
 
 void main() {
+  testWidgets('pending receipts alone take no space on Home or in Sessions', (
+    tester,
+  ) async {
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) => _CatalogReadClient(connection)
+        ..empty = true
+        ..pending = const [PendingControl(requestId: 'send-1', kind: 'send')],
+    );
+    await host.connect('https://cache.test');
+    final router = await _mount(tester, host, page: '/inbox');
+    final inbox = ProviderScope.containerOf(
+      tester.element(find.byType(InboxScreen)),
+    ).read(inboxProvider);
+    expect(host.pending, hasLength(1));
+    expect(inbox.count, 0);
+    expect(inbox.hasItems, isFalse);
+    expect(find.text('Needs you'), findsNothing);
+    expect(find.text('Outcome unconfirmed'), findsNothing);
+
+    router.go('/sessions');
+    await tester.pumpAndSettle();
+    expect(find.text('No conversations on this computer yet'), findsOneWidget);
+    expect(find.text('Outcome unconfirmed'), findsNothing);
+    expect(find.byKey(const ValueKey('catalog-verify')), findsNothing);
+  });
+
+  testWidgets(
+    'failed first catalog read shows retry and only success is empty',
+    (tester) async {
+      late final _CatalogReadClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            client = _CatalogReadClient(connection)
+              ..empty = true
+              ..failRead = true,
+      );
+      await expectLater(
+        host.connect('https://cache.test'),
+        throwsA(isA<ApiException>()),
+      );
+      await _mount(tester, host);
+      expect(find.text('Catalog not updated'), findsOneWidget);
+      expect(find.byKey(const ValueKey('catalog-cached')), findsNothing);
+      expect(find.text('No conversations on this computer yet'), findsNothing);
+      expect(host.catalogFetchedAt, isNull);
+
+      client.failRead = false;
+      await tester.tap(find.byKey(const ValueKey('error-refresh')));
+      await tester.pumpAndSettle();
+      expect(client.catalogReads, 2);
+      expect(find.text('Catalog not updated'), findsNothing);
+      expect(
+        find.text('No conversations on this computer yet'),
+        findsOneWidget,
+      );
+      expect(host.catalogFetchedAt, isNotNull);
+    },
+  );
+
+  testWidgets('failed catalog refresh keeps rows and their actual read time', (
+    tester,
+  ) async {
+    late final _CatalogReadClient client;
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) =>
+          client = _CatalogReadClient(connection),
+    );
+    await host.connect('https://cache.test');
+    final fetchedAt = host.catalogFetchedAt;
+    await _mount(tester, host);
+    expect(find.text('Synthetic conversation'), findsOneWidget);
+
+    client.failRead = true;
+    await expectLater(
+      host.refresh(background: true),
+      throwsA(isA<ApiException>()),
+    );
+    await tester.pump();
+    expect(find.text('Synthetic conversation'), findsOneWidget);
+    expect(find.text('Catalog not updated'), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-cached')), findsNothing);
+    expect(host.catalogFetchedAt, fetchedAt);
+  });
+
   testWidgets('cached catalog remains browsable after a failed refresh', (
     tester,
   ) async {

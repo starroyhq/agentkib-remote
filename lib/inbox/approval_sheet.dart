@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -62,13 +60,6 @@ Future<bool> confirmBroadGrant(BuildContext context, ApprovalChoice choice) {
   );
 }
 
-String _approvalSheetTitle(AppLocalizations s, Approval approval) =>
-    switch (approval.method) {
-      'item/commandExecution/requestApproval' => s.requestCommand,
-      'item/fileChange/requestApproval' => s.requestFileChange,
-      _ => approval.toolName ?? approval.method,
-    };
-
 /// The details of one approval with its full request and the scope of the
 /// grant, which starts at this request only. Returns the chosen decision; a
 /// broader grant is confirmed before it is returned.
@@ -79,7 +70,7 @@ Future<ApprovalChoice?> showApprovalSheet(
 }) async {
   final choice = await showAppSheet<ApprovalChoice>(
     context,
-    title: _approvalSheetTitle(context.strings, approval),
+    title: approvalRequestTitle(context.strings, approval),
     builder: (_) => _ApprovalSheet(controller: controller, approval: approval),
   );
   if (choice == null || !context.mounted) return null;
@@ -161,7 +152,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
       }
 
       return AppSheetPage(
-        title: _approvalSheetTitle(s, approval),
+        title: approvalRequestTitle(s, approval),
         actions: [
           for (final (index, deny) in choices.deny.indexed)
             LiquidGlassAction(
@@ -278,7 +269,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               constraints: const BoxConstraints(maxHeight: 280),
               child: SingleChildScrollView(
                 child: SelectableText(
-                  const JsonEncoder.withIndent('  ').convert(approval.json),
+                  approvalRequestDetails(approval),
                   style: appMono.copyWith(
                     fontSize: 12,
                     color: colors.textSecondary,

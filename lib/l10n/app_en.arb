@@ -9,8 +9,6 @@
   "scopeSessionHint": "This grants permission for this session",
   "scopePersistentHint": "This saves a persistent permission on the computer",
   "accepted": "Accepted by computer",
-  "pendingRequests": "Outcome unconfirmed",
-  "pendingHint": "Outcome unconfirmed",
   "unsupported": "This computer does not support this operation",
   "handoffHint": "Confirm that the desktop conversation is ready to transfer control. Other clients must stop sending new turns",
   "uploading": "Uploading…",
@@ -524,6 +522,7 @@
   "awaitingAnswer": "Awaiting answer",
   "awaitingPairing": "Awaiting approval",
   "connecting": "Connecting",
+  "catalogNotUpdated": "Catalog not updated",
   "cachedCatalogUpdated": "Last updated {time}",
   "@cachedCatalogUpdated": {
     "placeholders": {
@@ -610,6 +609,7 @@
   },
   "inboxLoadFailed": "Could not load this conversation",
   "questionKind": "Question",
+  "approvalKind": "Approval",
   "allowOnce": "Allow once",
   "doneAllowed": "Allowed",
   "doneDenied": "Denied",

@@ -146,7 +146,7 @@ void main() {
       return controller;
     }
 
-    testWidgets('shows the command first and still lists the whole request', (
+    testWidgets('shows the command first without exposing its routing method', (
       tester,
     ) async {
       await open(tester);
@@ -170,6 +170,10 @@ void main() {
           .join();
       expect(complete, contains('requestId'));
       expect(complete, contains('availableDecisions'));
+      expect(
+        complete,
+        isNot(contains('item/commandExecution/requestApproval')),
+      );
       expect(
         tester
             .widget<SelectableText>(

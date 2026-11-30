@@ -29,8 +29,8 @@ import '../conversations/read_state_repository.dart';
 
 /// The first tab: what needs the person on the current computer. Without a
 /// computer it explains how to connect one; while connecting it shows the
-/// pairing steps. A connected computer lists the approvals, questions and
-/// operations to verify, or shows that all is clear.
+/// pairing steps. A connected computer lists approvals and questions, or shows
+/// that all is clear.
 class InboxScreen extends ConsumerStatefulWidget {
   const InboxScreen({super.key});
 

@@ -12,7 +12,6 @@ import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/request_card.dart';
-import 'package:agentkib_remote/ui/verify_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -379,7 +378,7 @@ void main() {
   });
 
   testWidgets(
-    'running send keeps composer anchored with zero VerifyCard or Slot B',
+    'running send keeps the composer anchored without a receipt notice',
     (tester) async {
       final inFlight = Completer<ControlResult>();
       final client = await openConversation(
@@ -409,7 +408,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pump(const Duration(milliseconds: 120));
 
-      expect(find.byType(VerifyCard), findsNothing);
       expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(
         find.byKey(const ValueKey('conversation-not-dispatched')),
@@ -590,7 +588,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
 
       expect(client.sends, 1);
-      expect(find.byType(VerifyCard), findsNothing);
       expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(find.text('核对中'), findsNothing);
       expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsNothing);

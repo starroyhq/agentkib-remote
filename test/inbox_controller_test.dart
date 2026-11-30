@@ -611,7 +611,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.calls, hasLength(1));
     expect(host.pending, hasLength(1));
-    expect(find.byKey(const ValueKey('inbox-verify')), findsOneWidget);
+    expect(find.byKey(const ValueKey('inbox-verify')), findsNothing);
     expect(find.text('Allowed'), findsNothing);
     // With a pending control the conversation cannot act; nothing is resent.
     final allow = find.text('Allow once');

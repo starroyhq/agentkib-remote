@@ -149,7 +149,6 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// Whether there is anything to show under "Needs you".
   bool get hasItems =>
       _done.isNotEmpty ||
-      host.pending.isNotEmpty ||
       (host.taskSummary != null && _reportedWaiting(host.taskSummary!) > 0) ||
       overflow > 0 ||
       _sessions.values.any(
@@ -181,17 +180,16 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
   /// Decisions accepted in the last few seconds, keyed by their request.
   Map<Object, InboxDone> get done => Map.unmodifiable(_done);
 
-  /// Approvals, questions and operations to verify. A conversation counts
+  /// Approvals and questions. A conversation counts
   /// once until its live state has loaded, and so does each one beyond
   /// [limit]. A decision the computer has accepted no longer counts, even
   /// before its live state drops the request.
   int get count {
     final summary = host.taskSummary;
     if (summary != null) {
-      return _reportedWaiting(summary) + host.pending.length;
+      return _reportedWaiting(summary);
     }
-    return host.pending.length +
-        _sessions.values.fold<int>(0, (sum, c) {
+    return _sessions.values.fold<int>(0, (sum, c) {
           final live = c.live;
           if (live == null) {
             return sum + (c.valid && c.error == null && !checking(c) ? 1 : 0);
@@ -394,7 +392,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       if ((await client.pendingControls()).isNotEmpty) {
         await client.reconcilePending();
-        // 待核对卡片和角标用的是电脑这一层的记录。
+        // 更新电脑级回执，供仍需核验的操作使用。
         unawaited(host.refreshPending().catchError((Object _) {}));
       }
     } catch (_) {
@@ -614,7 +612,7 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
       }
       return result;
     } finally {
-      // An unknown outcome is recorded by the client; show it to verify.
+      // An unknown outcome is recorded by the client for receipt checks.
       if (!_disposed && generation == host.generation) {
         if (host.taskSummary != null) _sync();
         unawaited(host.refreshPending().catchError((Object _) {}));

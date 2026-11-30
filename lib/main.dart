@@ -488,7 +488,7 @@ class _AppShell extends ConsumerWidget {
         : location.startsWith('/sessions')
         ? 1
         : 0;
-    // Approvals, questions and operations to verify on the current computer.
+    // Approvals and questions on the current computer.
     final waiting = ref.watch(inboxProvider).count;
     final tabItems = [
       LiquidGlassTabItem(

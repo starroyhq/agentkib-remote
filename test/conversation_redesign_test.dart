@@ -231,11 +231,14 @@ void main() {
         tester,
         live: LiveState.fromJson({
           ...idleLive(3).json,
-          'approvals': [_approval()],
+          'approvals': [
+            {..._approval(), 'toolName': null},
+          ],
         }),
       );
       expect(inStrip('Waiting for approval'), findsOneWidget);
       expect(find.text('Run a command'), findsOneWidget);
+      expect(find.text('item/commandExecution/requestApproval'), findsNothing);
       expect(find.text('flutter build ios'), findsOneWidget);
       await tester.ensureVisible(find.text('Allow once'));
       await tester.tap(find.text('Allow once'));

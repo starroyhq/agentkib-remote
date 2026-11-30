@@ -20,7 +20,6 @@ import '../ui/fold_transition.dart';
 import '../ui/session_row.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
-import '../ui/verify_card.dart';
 import 'catalog_folds.dart';
 import 'delegation.dart';
 import 'new_conversation_screen.dart';
@@ -82,8 +81,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       host.routeState != ConnectionRouteState.recovering;
 
   Future<void> _refreshCatalog(HostRepository host) async {
-    // Cached conversations remain useful when the background refresh fails.
-    // The connection state and an explicit retry cover computers with no cache.
+    // Keep the existing entries while HostRepository retries the read.
     try {
       if (_canUseComputer(host)) {
         await host.refresh();
@@ -94,6 +92,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       // Keep the last catalog visible without interrupting browsing.
     }
   }
+
+  Widget _catalogReadNotice(HostRepository host) => ErrorNotice(
+    host.catalogReadError!,
+    key: const ValueKey('catalog-read-failed'),
+    message: context.strings.catalogNotUpdated,
+    retry: host.busy ? null : () => _refreshCatalog(host),
+  );
 
   Widget? _catalogSourceNotice(
     BuildContext context,
@@ -219,6 +224,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         ? context.computerName(current)
         : (hasComputers ? s.noComputer : null);
     final showCached =
+        host.catalogReadError == null &&
         (host.catalogIsStale || host.catalogIsCached) &&
         host.catalogFetchedAt != null;
     final String? statusWord = showCached
@@ -314,7 +320,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpace.gutter,
                     ),
-                    children: [currentComputerSection(host)],
+                    children: [
+                      if (host.catalogReadError != null)
+                        _catalogReadNotice(host)
+                      else
+                        currentComputerSection(host),
+                    ],
                   )
                 : EmptyState(
                     icon: Icons.computer,
@@ -422,14 +433,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   const DelayedSpinner(
                     padding: EdgeInsets.symmetric(vertical: 8),
                   ),
-                if (live && host.pending.isNotEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 12),
-                    child: VerifyCard.passive(
-                      key: ValueKey('catalog-verify'),
-                    ),
-                  ),
-                if (live) ?_catalogSourceNotice(context, host, catalog),
+                if (host.catalogReadError != null)
+                  _catalogReadNotice(host)
+                else if (live)
+                  ?_catalogSourceNotice(context, host, catalog),
                 _CatalogFilters(
                   archive: archive,
                   onArchive: (value) => setState(() => archive = value),
@@ -437,7 +444,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ],
             ),
           ),
-          if (sessions.isEmpty)
+          if (sessions.isEmpty && host.catalogReadError == null)
             SliverFillRemaining(
               hasScrollBody: false,
               child: _emptyCatalog(

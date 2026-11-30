@@ -11,7 +11,6 @@ import 'package:agentkib_remote/ui/session_row.dart';
 import 'package:agentkib_remote/ui/settings_row.dart';
 import 'package:agentkib_remote/ui/status_strip.dart';
 import 'package:agentkib_remote/ui/status_tag.dart';
-import 'package:agentkib_remote/ui/verify_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -115,7 +114,6 @@ Widget _gallery() => Column(
       onSubmit: (_) {},
       onCustomAnswer: () {},
     ),
-    VerifyCard(onVerify: () {}),
     AppGroup(
       header: 'Preferences',
       separatorIndent: SettingsRow.textInset,
@@ -444,31 +442,6 @@ void main() {
       expect(answerWithinLimits('界' * 2730), isTrue);
       expect(answerWithinLimits('界' * 2731), isFalse);
     });
-  });
-
-  testWidgets('a verify card uses the verify colours without manual verify buttons by default', (
-    tester,
-  ) async {
-    await pumpComponent(tester, const VerifyCard.passive());
-    expect(find.text('Outcome unconfirmed'), findsWidgets);
-    expect(find.byType(OutlinedButton), findsNothing);
-    final icon = tester.widget<Icon>(find.byIcon(Icons.help_outline));
-    expect(icon.color, AppColors.light.verify.main);
-    var acted = 0;
-    await pumpComponent(
-      tester,
-      VerifyCard(actionLabel: 'Retry', onVerify: () => acted++),
-    );
-    await tester.tap(find.text('Retry'));
-    expect(acted, 1);
-    await pumpComponent(
-      tester,
-      const VerifyCard(actionLabel: 'Retry', onVerify: null),
-    );
-    expect(
-      tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
-      isNull,
-    );
   });
 
   testWidgets('a tappable status strip keeps a 48 high target', (tester) async {
