@@ -182,10 +182,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// requests, such as an approval, leave the button without progress.
   bool _stopping = false, _sending = false;
 
-  /// Whether a turn was seen running on this page, and whether one then
-  /// finished here. The turn summary is shown only for a turn the person
-  /// watched finish, not for an idle conversation opened later.
-  bool _sawRun = false, _turnFinished = false;
   @override
   void initState() {
     super.initState();
@@ -669,25 +665,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _restoring = false;
   }
 
-  void _trackTurn() {
-    final live = controller.live;
-    if (live == null) return;
-    if (live.status != 'idle' || live.externalTurn?.running == true) {
-      _sawRun =
-          const {
-            'running',
-            'awaiting-approval',
-            'waiting-approval',
-            'waiting-input',
-          }.contains(live.status) ||
-          live.externalTurn?.running == true;
-      _turnFinished = false;
-    } else if (_sawRun) {
-      _sawRun = false;
-      _turnFinished = true;
-    }
-  }
-
   void _observeConnection() {
     if (controller.connected) _wasConnected = true;
     final availability = controller.composerAvailability;
@@ -846,7 +823,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _clearReadingProof();
     }
     _scheduleReadCheck();
-    _trackTurn();
     if (!_nearBottom) _captureReading();
     if (!controller.valid) composer.clear();
     if (_acknowledgement != controller.draftAcknowledgement) {
@@ -1908,10 +1884,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     setState(() {});
   }
 
-  /// The card after the conversation's last item: a failed last tool call
-  /// or a reported turn summary. Legacy hosts can summarize a turn that
-  /// finished while this page was open.
-  Widget? _endCard(BuildContext context) {
+  /// Diagnostics for the last failed tool in an ended turn.
+  Widget? _endFailureCard(BuildContext context) {
     final live = controller.live;
     if (live == null ||
         live.status != 'idle' ||
@@ -1922,7 +1896,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
     if (live.externalTurn?.running == true) return null;
     final sessionTurn = live.completedTurnId ?? live.turnId;
-    final historyTurn = latestTurn(
+    final historyTurn = latestTurnFailure(
       controller.items,
       hasOlder: controller.nextCursor != null,
     );
@@ -1932,122 +1906,52 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             sessionTurn != historyTurn.turnId)) {
       return null;
     }
-    final facts = historyTurn;
     final s = context.strings;
     String? time(DateTime? value) =>
         value == null ? null : displayTime(context, value.toIso8601String());
-    final outcome = facts.outcome ?? live.lastOutcome;
+    final outcome = historyTurn.outcome ?? live.lastOutcome;
     if ({'cancelled', 'aborted'}.contains(outcome)) return null;
-    final completed = outcome == 'succeeded' || outcome == 'completed';
-    final report = facts.report;
-    if (facts.failure case final failure?
-        when report == null || facts.outcome != 'completed') {
-      final tool = failure.item.toolName;
-      final kind = failure.kind;
-      final command = failure.command?.trim();
-      final namedCommand =
-          command != null &&
-              command.length <= 120 &&
-              !command.contains('\n') &&
-              !command.contains('\r')
-          ? command
-          : null;
-      final detail = [
-        if (failure.exitCode != null) s.exitCode(failure.exitCode!),
-        if (command == null || command.isEmpty) ?tool,
-        ?time(failure.item.timestamp),
-      ].join(' · ');
-      return FailureCard(
-        title: switch (kind) {
-          ToolKind.command => s.commandFailed,
-          ToolKind.fileChange => s.fileChangeFailed,
-          ToolKind.other => s.toolFailed,
-        },
-        subtitle: detail.isEmpty ? null : detail,
-        command: command,
-        output: failure.output,
-        onViewLog: failure.hasLog
-            ? () => showMessageDetails(
-                context,
-                failure.item,
-                controller: controller,
-              )
-            : null,
-        onFix: _canFillFix
-            ? () => _fillFix(switch (kind) {
-                ToolKind.command =>
-                  namedCommand == null || namedCommand.isEmpty
-                      ? s.fixCommandPrompt
-                      : s.fixNamedCommandPrompt(namedCommand),
-                ToolKind.fileChange => s.fixFileChangePrompt,
-                ToolKind.other => s.fixToolPrompt(tool ?? s.toolFailed),
-              })
-            : null,
-      );
-    }
-    if (!_turnFinished && report == null) return null;
-    final duration = facts.duration;
-    final files = controller.host.access?.device?.files == true;
-    final reportedFiles = report?.files;
-    final fileCount = reportedFiles?.length ?? facts.distinctFiles;
-    final (additions, deletions) = switch (reportedFiles) {
-      null => (facts.additions, facts.deletions),
-      final files
-          when report?.partial != true &&
-              files.every(
-                (file) => file.additions != null && file.deletions != null,
-              ) =>
-        (
-          files.fold(0, (total, file) => total + file.additions!),
-          files.fold(0, (total, file) => total + file.deletions!),
-        ),
-      _ => (null, null),
-    };
-    final changes = fileCount != null
-        ? fileCount > 0
-              ? s.toolFiles(fileCount)
-              : null
-        : facts.fileChanges > 0
-        ? s.turnFileEdits(facts.fileChanges)
+    final failure = historyTurn.failure;
+    final tool = failure.item.toolName;
+    final kind = failure.kind;
+    final command = failure.command?.trim();
+    final namedCommand =
+        command != null &&
+            command.length <= 120 &&
+            !command.contains('\n') &&
+            !command.contains('\r')
+        ? command
         : null;
-    final showArchive = !controls.session.archived && controls.has('archive');
-    return TurnSummaryCard(
-      completed: completed,
-      title: [
-        completed ? s.turnCompleted : s.turnEnded,
-        if (duration != null) s.turnTook(turnDuration(s, duration)),
-      ].join(' · '),
-      subtitle: [
-        agentName(widget.session.agent),
-        ?time(facts.endedAt),
-      ].join(' · '),
-      changes: changes,
-      additions: additions,
-      deletions: deletions,
-      files: files ? reportedFiles ?? const [] : const [],
-      checks: report?.checks ?? const [],
-      partial: report?.partial == true,
-      showArchive: showArchive,
-      onArchive: showArchive && controls.allowed('archive')
-          ? () => controls.toggleArchive(context)
+    final detail = [
+      if (failure.exitCode != null) s.exitCode(failure.exitCode!),
+      if (command == null || command.isEmpty) ?tool,
+      ?time(failure.item.timestamp),
+    ].join(' · ');
+    return FailureCard(
+      title: switch (kind) {
+        ToolKind.command => s.commandFailed,
+        ToolKind.fileChange => s.fileChangeFailed,
+        ToolKind.other => s.toolFailed,
+      },
+      subtitle: detail.isEmpty ? null : detail,
+      command: command,
+      output: failure.output,
+      onViewLog: failure.hasLog
+          ? () => showMessageDetails(
+              context,
+              failure.item,
+              controller: controller,
+            )
           : null,
-      onViewChanges: changes != null && files
-          ? () {
-              if (!controller.valid ||
-                  controller.host.access?.device?.files != true) {
-                return;
-              }
-              Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => FilesScreen(
-                    host: controller.host,
-                    workspaceId: widget.session.workspaceId,
-                    sessionId: widget.session.id,
-                  ),
-                ),
-              );
-            }
+      onFix: _canFillFix
+          ? () => _fillFix(switch (kind) {
+              ToolKind.command =>
+                namedCommand == null || namedCommand.isEmpty
+                    ? s.fixCommandPrompt
+                    : s.fixNamedCommandPrompt(namedCommand),
+              ToolKind.fileChange => s.fixFileChangePrompt,
+              ToolKind.other => s.fixToolPrompt(tool ?? s.toolFailed),
+            })
           : null,
     );
   }
@@ -2157,7 +2061,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             itemCount: blocks.length + 3,
             itemBuilder: (context, index) {
               if (index == blocks.length + 2) {
-                final card = _endCard(context);
+                final card = _endFailureCard(context);
                 return Column(
                   key: const ValueKey('conversation-transcript-tail'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
