@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'strings.dart';
 import 'diagnostics.dart';
 import '../hosts/host_repository.dart';
+import '../push/push_provider.dart';
 import '../ui/account_rows.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
@@ -37,6 +38,22 @@ final diagnosticHostRatesProvider =
         }
       },
     );
+
+/// Only whether each exists: tokens never reach the screen or the export.
+typedef DiagnosticPushStatus = ({
+  bool registered,
+  bool startToken,
+  bool liveActivities,
+});
+
+final diagnosticPushStatusProvider = Provider<DiagnosticPushStatus>((ref) {
+  final push = ref.watch(pushProvider), device = push.device;
+  return (
+    registered: push.registrationConfirmed,
+    startToken: device?.activityStartToken != null,
+    liveActivities: device?.liveActivitiesEnabled == true,
+  );
+});
 
 class DiagnosticsScreen extends ConsumerStatefulWidget {
   const DiagnosticsScreen({super.key, this.share});
@@ -128,6 +145,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   @override
   Widget build(BuildContext context) {
     final log = ref.watch(diagnosticsProvider), s = context.strings;
+    final push = ref.watch(diagnosticPushStatusProvider);
+    String presence(bool present) =>
+        present ? s.diagnosticPresent : s.diagnosticAbsent;
     final build = log.buildInfo, colors = AppColors.of(context);
     return Scaffold(
       appBar: appNavigationBar(
@@ -299,6 +319,25 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       DiagnosticBuildMode.profile => s.profile,
                       DiagnosticBuildMode.release => s.diagnosticRelease,
                     },
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpace.section),
+              AppGroup(
+                key: const Key('diagnostics-push'),
+                header: s.pushAlerts,
+                children: [
+                  SettingsRow(
+                    label: s.diagnosticPushRegistration,
+                    value: presence(push.registered),
+                  ),
+                  SettingsRow(
+                    label: s.diagnosticActivityStartToken,
+                    value: presence(push.startToken),
+                  ),
+                  SettingsRow(
+                    label: s.diagnosticLiveActivityPermission,
+                    value: presence(push.liveActivities),
                   ),
                 ],
               ),

@@ -6,6 +6,11 @@ import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/diagnostics_screen.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/push/push_controller.dart';
+import 'package:agentkib_remote/push/push_platform.dart';
+import 'package:agentkib_remote/push/push_provider.dart';
+import 'package:agentkib_remote/ui/settings_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -30,9 +35,18 @@ Future<void> pumpDiagnostics(
   DiagnosticShare? share,
   Future<List<HostRateDiagnostic>> Function()? loadHostRates,
   Locale locale = const Locale('en'),
+  DiagnosticPushStatus push = (
+    registered: false,
+    startToken: false,
+    liveActivities: false,
+  ),
+  List<Override> overrides = const [],
 }) => tester.pumpWidget(
   ProviderScope(
     overrides: [
+      ...overrides,
+      if (overrides.isEmpty)
+        diagnosticPushStatusProvider.overrideWithValue(push),
       diagnosticsProvider.overrideWithValue(log),
       diagnosticHostRatesProvider.overrideWithValue(
         loadHostRates ?? () async => const [],
@@ -593,6 +607,93 @@ void main() {
     });
   }
 
+  for (final locale in const [
+    Locale('en'),
+    Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+    Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+    Locale('ja'),
+  ]) {
+    testWidgets('push rows show only presence for $locale', (tester) async {
+      final log = AppDiagnostics();
+      addTearDown(log.dispose);
+      await pumpDiagnostics(
+        tester,
+        log,
+        locale: locale,
+        push: (registered: true, startToken: false, liveActivities: true),
+      );
+      await tester.pumpAndSettle();
+      final s = lookupAppLocalizations(locale);
+      final group = find.byKey(const Key('diagnostics-push'));
+      String valueOf(String label) => tester
+          .widget<SettingsRow>(
+            find.ancestor(
+              of: find.descendant(of: group, matching: find.text(label)),
+              matching: find.byType(SettingsRow),
+            ),
+          )
+          .value!;
+      expect(valueOf(s.diagnosticPushRegistration), s.diagnosticPresent);
+      expect(valueOf(s.diagnosticActivityStartToken), s.diagnosticAbsent);
+      expect(valueOf(s.diagnosticLiveActivityPermission), s.diagnosticPresent);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets(
+    'push rows follow the controller and never show or export a token',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final log = AppDiagnostics();
+      addTearDown(log.dispose);
+      final platform = _PushPlatform();
+      final preferences = Preferences(loadStore: SharedPreferences.getInstance);
+      await preferences.initialize();
+      final push = PushController(
+        platform: platform,
+        preferences: preferences,
+        accountId: () => 'owner',
+        register: (_) async => '11111111-1111-4111-8111-111111111111',
+        unregister: () async {},
+        computer: () => null,
+        apiOrigin: Uri.parse('https://api.example.test'),
+      );
+      // The provider scope owns and disposes the controller.
+      String? shared;
+      await pumpDiagnostics(
+        tester,
+        log,
+        overrides: [pushProvider.overrideWith((ref) => push)],
+        share: (document, _) async {
+          shared = document;
+          return DiagnosticShareOutcome.cancelled;
+        },
+      );
+      await tester.pumpAndSettle();
+      final group = find.byKey(const Key('diagnostics-push'));
+      expect(
+        find.descendant(of: group, matching: find.text('No')),
+        findsNWidgets(3),
+      );
+
+      await tester.runAsync(push.sync);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: group, matching: find.text('Yes')),
+        findsNWidgets(3),
+      );
+      expect(find.textContaining(_PushPlatform.startToken), findsNothing);
+      expect(find.textContaining(_PushPlatform.alertToken), findsNothing);
+      await tester.tap(find.byKey(const Key('export-diagnostics')));
+      await tester.pumpAndSettle();
+      expect(shared, isNot(contains(_PushPlatform.startToken)));
+      expect(shared, isNot(contains(_PushPlatform.alertToken)));
+      expect(shared, isNot(contains(_PushPlatform.reportKey)));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'export shares only after user action; cancellation keeps records',
     (tester) async {
@@ -1012,4 +1113,42 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+}
+
+/// Synthetic tokens only.
+class _PushPlatform implements PushPlatform {
+  static const alertToken = 'a1a1a1a1fixturealert';
+  static const startToken = 'b2b2b2b2fixturestart';
+  static const reportKey = 'c3c3c3c3fixturereport';
+
+  @override
+  Future<PushDeviceState?> state() async => const PushDeviceState(
+    permission: 'granted',
+    environment: 'development',
+    bundleId: 'ai.agentkib.remote.dev',
+    reportKey: reportKey,
+    alertToken: alertToken,
+    activityStartToken: startToken,
+    liveActivitiesSupported: true,
+    liveActivitiesEnabled: true,
+  );
+  @override
+  Future<bool> requestPermission() async => true;
+  @override
+  Future<void> configureReporter({
+    required Uri apiOrigin,
+    required String registration,
+  }) async {}
+  @override
+  Future<void> signedOut() async {}
+  @override
+  Future<void> setVisible({String? device, String? sessionId}) async {}
+  @override
+  Future<PushOpen?> takeOpen() async => null;
+  @override
+  Future<PushApprovalAction?> takeApproval() async => null;
+  @override
+  Future<void> finishApproval(String deliveryId, {required bool open}) async {}
+  @override
+  Stream<PushEvent> get events => const Stream.empty();
 }

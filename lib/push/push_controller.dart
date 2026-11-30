@@ -81,6 +81,11 @@ class PushController extends ChangeNotifier {
   /// later, or at the next launch.
   static const unsupportedRetryAfter = Duration(days: 1);
 
+  /// The relay drops a token APNs refuses without telling the phone, so the
+  /// same tokens are registered again once the relay's last confirmation is
+  /// this old.
+  static const reconfirmAfter = Duration(hours: 6);
+
   /// What iOS last reported; null where notifications are unavailable.
   PushDeviceState? device;
   Object? error;
@@ -92,7 +97,8 @@ class PushController extends ChangeNotifier {
   Future<void>? _running;
   bool _readingApprovals = false, _approvalPending = false;
   bool _again = false, _disposed = false, _asked = false;
-  String? _account, _registered;
+  String? _account, _registered, _desired;
+  DateTime? _confirmedAt;
   final _subscribed = <String, String>{};
   final _failed = <String, ({DateTime at, Object error, String? desired})>{};
 
@@ -122,6 +128,14 @@ class PushController extends ChangeNotifier {
       rethrow;
     }
   }
+
+  /// The relay confirmed the registration of the tokens iOS last reported,
+  /// and no later attempt failed.
+  bool get registrationConfirmed =>
+      _registered != null &&
+      _registered != 'none' &&
+      _registered == _desired &&
+      !_failed.containsKey('register');
 
   Future<void> start() async {
     _events = platform.events.listen((event) {
@@ -205,7 +219,8 @@ class PushController extends ChangeNotifier {
         // Another account must not inherit this one's reports or activities.
         if (_account != null) await platform.signedOut();
         _account = account;
-        _registered = null;
+        _registered = _desired = null;
+        _confirmedAt = null;
         _subscribed.clear();
         _failed.clear();
       }
@@ -271,15 +286,22 @@ class PushController extends ChangeNotifier {
           }
         }, desired: 'none');
       }
-      _registered = 'none';
+      _registered = _desired = 'none';
+      _confirmedAt = null;
       return;
     }
     final alertToken = alerts ? state.alertToken : null;
     final startToken = live ? state.activityStartToken : null;
     final reportKey = state.reportKey;
     // iOS hands tokens over shortly after launch; the registration stands
-    // until they come, as removing it would make computers back off.
-    if ((alertToken == null && startToken == null) || reportKey == null) return;
+    // until they come, as removing it would make computers back off. A
+    // registration replaces the relay's whole entry, so the alert token also
+    // waits for a start token that is still pending.
+    if ((alertToken == null && startToken == null) ||
+        reportKey == null ||
+        (live && startToken == null && state.activityStartTokenPending)) {
+      return;
+    }
     final fingerprint = [
       account,
       state.environment,
@@ -288,7 +310,14 @@ class PushController extends ChangeNotifier {
       startToken,
       reportKey,
     ].join('|');
-    if (fingerprint == _registered) return;
+    _desired = fingerprint;
+    // Resuming and reconnecting sync again, which renews a stale confirmation.
+    final confirmedAt = _confirmedAt;
+    if (fingerprint == _registered &&
+        confirmedAt != null &&
+        _now().difference(confirmedAt) < reconfirmAfter) {
+      return;
+    }
     // An older POST's transient failure must not defer a newly issued token.
     await _attempt('register', () async {
       final registration = await register(
@@ -306,6 +335,7 @@ class PushController extends ChangeNotifier {
         registration: registration,
       );
       _registered = fingerprint;
+      _confirmedAt = _now();
     }, desired: fingerprint);
   }
 
