@@ -4,8 +4,6 @@ import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/ui_harness.dart';
-
 final _now = DateTime(2026, 11, 16, 12);
 UsageLimit _limit(Map<String, Object?> fields) => UsageLimit.fromJson({
   'agent': 'claude-code',
@@ -46,157 +44,157 @@ void main() {
     );
   });
 
-  testWidgets('says nothing while the continue is on its way', (tester) async {
-    await pumpComponent(
-      tester,
-      UsageLimitNotice(
-        limit: _limit({'kind': 'weekly'}),
-        onCancel: () {},
-        now: _now,
-      ),
-    );
-    expect(find.byKey(const ValueKey('usage-limit-notice')), findsNothing);
-  });
+  LiveState live(Map<String, Object?> fields, {String status = 'idle'}) =>
+      LiveState.fromJson({
+        'sessionId': 'session',
+        'revision': 1,
+        'status': status,
+        'executionMode': 'claude-managed',
+        ...fields,
+      });
+  Map<String, Object?> limit(Map<String, Object?> fields) =>
+      _limit(fields).json;
 
-  testWidgets('armed: shows the limit, the reset and the cancel button', (
-    tester,
-  ) async {
-    var cancelled = 0;
-    await pumpComponent(
-      tester,
-      UsageLimitNotice(
-        limit: _limit({
-          'kind': 'five-hour',
-          'resetsAt': _at(DateTime(2026, 11, 16, 15, 30)),
-          'continueAt': _at(DateTime(2026, 11, 16, 15, 31)),
+  const locales = [
+    (Locale('en'), 'Waiting for quota · ', 'Quota exhausted', 'Retrying'),
+    (Locale('zh'), '等待额度 · ', '额度已用完', '重试中'),
+    (
+      Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      '等待額度 · ',
+      '額度已用完',
+      '重試中',
+    ),
+    (Locale('ja'), '利用枠の回復待ち · ', '利用枠切れ', '再試行中'),
+  ];
+
+  for (final (locale, waiting, exhausted, retrying) in locales) {
+    test('short states beside the title in $locale', () {
+      final s = lookupAppLocalizations(locale);
+      String? status(LiveState value) =>
+          sessionTurnStatus(s, locale, value, now: _now);
+      final today = _at(DateTime(2026, 11, 16, 18, 30));
+      final tomorrow = _at(DateTime(2026, 11, 17, 18, 30));
+      final future = _at(DateTime(2026, 11, 16, 15));
+      expect(
+        status(
+          live({
+            'usageLimit': limit({'continueAt': today}),
+          }),
+        ),
+        waiting + usageLimitTime(locale, today, now: _now),
+      );
+      // Across midnight the date is part of the time.
+      final nextDay = status(
+        live({
+          'usageLimit': limit({'continueAt': tomorrow}),
         }),
-        onCancel: () => cancelled++,
-        now: _now,
-      ),
-      locale: const Locale('zh'),
-    );
-    expect(find.text('已达到 5 小时使用上限，15:30 重置，重置后自动继续。'), findsOneWidget);
-    await tester.tap(find.text('不自动继续'));
-    expect(cancelled, 1);
-  });
+      );
+      expect(nextDay, waiting + usageLimitTime(locale, tomorrow, now: _now));
+      expect(nextDay, contains('17'));
+      for (final manual in [
+        'off',
+        'restarted',
+        'repeated',
+        'reset-too-far',
+        'cancelled',
+      ]) {
+        expect(
+          status(
+            live({
+              'usageLimit': limit({'resetsAt': future, 'manual': manual}),
+            }),
+          ),
+          exhausted,
+          reason: manual,
+        );
+      }
+      expect(
+        status(
+          live({
+            'usageLimit': limit({'kind': 'credits', 'manual': 'reset-unknown'}),
+          }),
+        ),
+        exhausted,
+      );
+      expect(
+        status(
+          live({
+            'apiRetry': {'attempt': 2, 'maxRetries': 10, 'status': 529},
+          }, status: 'running'),
+        ),
+        retrying,
+      );
+    });
+  }
 
-  testWidgets('no button without permission to send', (tester) async {
-    await pumpComponent(
-      tester,
-      UsageLimitNotice(
-        limit: _limit({'kind': 'weekly', 'continueAt': _at(_now)}),
-        onCancel: null,
-        now: _now,
-      ),
-    );
-    expect(find.text("Don't continue automatically"), findsNothing);
+  test('says nothing when the limit is over or nothing holds the session', () {
+    final s = lookupAppLocalizations(const Locale('zh'));
+    String? status(LiveState value) =>
+        sessionTurnStatus(s, const Locale('zh'), value, now: _now);
+    final passed = _at(DateTime(2026, 11, 16, 11));
+    expect(status(live({})), isNull);
+    // Neither armed nor stopped: AgentKib's continue is on its way.
     expect(
-      find.text(
-        "You've hit your weekly limit · continues automatically after the reset.",
-      ),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('off with a future reset offers to arm the continue', (
-    tester,
-  ) async {
-    var armed = 0;
-    await pumpComponent(
-      tester,
-      UsageLimitNotice(
-        limit: _limit({
-          'kind': 'five-hour',
-          'manual': 'off',
-          'resetsAt': _at(DateTime(2026, 11, 16, 15, 30)),
+      status(
+        live({
+          'usageLimit': limit({'kind': 'weekly'}),
         }),
-        onCancel: () {},
-        onArm: () => armed++,
-        now: _now,
       ),
-      locale: const Locale('zh'),
+      isNull,
     );
-    expect(find.text('已达到 5 小时使用上限，15:30 重置。重置后发送消息即可继续。'), findsOneWidget);
-    await tester.tap(find.text('重置后自动继续'));
-    expect(armed, 1);
-    expect(find.text('不自动继续'), findsNothing);
-  });
-
-  test('arm label follows the reasons and the reset', () {
-    final s = lookupAppLocalizations(const Locale('en'));
-    final future = _at(DateTime(2026, 11, 16, 15, 30));
-    String? arm(Map<String, Object?> f) =>
-        usageLimitNotice(s, const Locale('en'), _limit(f), now: _now)?.arm;
-    for (final m in [
-      'off',
-      'cancelled',
-      'reset-too-far',
-      'repeated',
-      'restarted',
-    ]) {
-      expect(
-        arm({'manual': m, 'resetsAt': future}),
-        'Continue automatically after the reset',
-      );
-      expect(arm({'manual': m}), isNull);
-      expect(
-        arm({'manual': m, 'resetsAt': _at(DateTime(2026, 11, 16, 9))}),
-        isNull,
-      );
-    }
-    expect(arm({'manual': 'reset-unknown', 'resetsAt': future}), isNull);
-    expect(arm({'continueAt': future, 'resetsAt': future}), isNull);
-  });
-
-  testWidgets('manual reasons, quota and a passed reset', (tester) async {
-    Future<void> show(
-      Map<String, Object?> fields,
-      String text, {
-      Locale locale = const Locale('en'),
-    }) async {
-      await pumpComponent(
-        tester,
-        UsageLimitNotice(limit: _limit(fields), onCancel: () {}, now: _now),
-        locale: locale,
-      );
-      expect(find.text(text), findsOneWidget);
-      expect(find.byKey(const ValueKey('usage-limit-cancel')), findsNothing);
-    }
-
-    await show({
-      'manual': 'reset-unknown',
-    }, "You've hit your usage limit. Try again later.");
-    await show({
-      'kind': 'quota',
-      'manual': 'reset-unknown',
-    }, 'Request quota exhausted.');
-    await show(
-      {'kind': 'quota', 'manual': 'reset-unknown'},
-      '当前请求的额度已用尽。',
-      locale: const Locale('zh'),
+    expect(
+      status(
+        live({
+          'usageLimit': limit({'manual': 'stale'}),
+        }),
+      ),
+      isNull,
     );
-    await show(
-      {'kind': 'model', 'scope': 'Opus', 'manual': 'repeated'},
-      "You've hit your Opus limit. Stopped continuing automatically after repeated limit hits.",
+    expect(
+      status(
+        live({
+          'usageLimit': limit({'resetsAt': passed, 'manual': 'off'}),
+        }),
+      ),
+      isNull,
     );
-    await show({
-      'manual': 'stale',
-    }, 'Your usage limit has reset. Send a message to continue.');
-    await show({
-      'manual': 'cancelled',
-      'resetsAt': _at(DateTime(2026, 11, 16, 9)),
-    }, 'Your usage limit has reset. Send a message to continue.');
-    // A reset in the past with `repeated` still says why it stopped.
-    await show(
-      {'manual': 'repeated', 'resetsAt': _at(DateTime(2026, 11, 16, 9))},
-      "You've hit your usage limit. Stopped continuing automatically after repeated limit hits.",
+    // Three limits in a row stay stopped after the reset.
+    expect(
+      status(
+        live({
+          'usageLimit': limit({'resetsAt': passed, 'manual': 'repeated'}),
+        }),
+      ),
+      '额度已用完',
     );
-    await show(
-      {
-        'manual': 'reset-too-far',
-        'resetsAt': _at(DateTime(2026, 11, 20, 9, 5)),
-      },
-      "You've hit your usage limit · resets Nov 20, 9:05 AM. Send a message after the reset to continue.",
+    // A running turn is not limited; a retry only counts for managed turns.
+    expect(
+      status(
+        live({
+          'usageLimit': limit({'manual': 'off'}),
+        }, status: 'running'),
+      ),
+      isNull,
+    );
+    expect(
+      status(
+        LiveState.fromJson({
+          'sessionId': 'session',
+          'revision': 1,
+          'status': 'running',
+          'executionMode': 'claude-follower',
+          'apiRetry': {'attempt': 1},
+        }),
+      ),
+      isNull,
+    );
+    expect(
+      status(
+        live({
+          'apiRetry': {'attempt': 1},
+        }),
+      ),
+      isNull,
     );
   });
 }
