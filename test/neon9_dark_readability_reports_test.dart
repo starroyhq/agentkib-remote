@@ -247,7 +247,7 @@ void main() {
 
   for (final agent in ['devin', 'antigravity']) {
     testWidgets(
-      'P0-3 $agent settings refresh and reload preserve agent flag and permissionMode form',
+      'P0-3 $agent settings follow a fresh controller read without changing the form',
       (tester) async {
         late _AgentSettingsClient client;
         final host = HostRepository(
@@ -319,15 +319,16 @@ void main() {
         expect(find.text('Mode'), findsNothing);
         expect(find.text('Permissions'), findsOneWidget);
 
-        // Simulate stale revision -> tap Reload draft -> triggers _reload()
+        // Move the live revision on. The open form uses a controller read.
+        final reads = client.settingsReads;
         client.revision = 2;
         client.state = idleLive(2);
         await controller.refreshLive();
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Reload form'));
-        await tester.pumpAndSettle();
+        expect(find.text('Reload form'), findsNothing);
+        expect(client.settingsReads, reads + 1);
 
-        // After _reload(), form MUST still keep devin/antigravity flag (still no Codex fields)
+        // Controller reads preserve the agent's own fields.
         expect(find.text('Service tier'), findsNothing);
         expect(find.text('Mode'), findsNothing);
         expect(find.text('Permissions'), findsOneWidget);

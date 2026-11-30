@@ -2,13 +2,16 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/outcome_status_slot.dart';
+import 'package:agentkib_remote/conversations/request_presentation.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:agentkib_remote/ui/request_card.dart';
 import 'package:agentkib_remote/ui/verify_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -110,6 +113,8 @@ void main() {
     LiveState? live,
     SessionCapabilities? capabilities,
     bool settle = true,
+    Duration frameDelay = const Duration(milliseconds: 200),
+    String agent = 'codex',
   }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -183,7 +188,7 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: ConversationScreen(session: testSession()),
+          home: ConversationScreen(session: testSession(agent: agent)),
         ),
       ),
     );
@@ -193,13 +198,141 @@ void main() {
       await tester.pumpAndSettle();
     } else {
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(frameDelay);
       client.ready();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(frameDelay);
     }
     return client;
   }
+
+  for (final (phase, title) in [
+    ('reconciling', '核对中'),
+    ('unconfirmed', '结果未确认'),
+  ]) {
+    testWidgets('host phase $phase is shown after 300 ms on cold open', (
+      tester,
+    ) async {
+      final live = idleLive().merge({
+        'executionMode': 'claude-managed',
+        'reconciliation': {'phase': phase},
+      });
+      final client = await openConversation(
+        tester,
+        live: live,
+        agent: 'claude-code',
+        settle: false,
+        frameDelay: Duration.zero,
+      );
+      final slot = find.byKey(const ValueKey('conversation-verify'));
+      final composer = find.byKey(const ValueKey('conversation-composer-body'));
+      final composeY = tester.getTopLeft(composer).dy;
+      await tester.pump(const Duration(milliseconds: 299));
+      expect(slot, findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(
+        find.descendant(of: slot, matching: find.text(title)),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('outcome-slot-spinner')),
+        phase == 'reconciling' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.descendant(of: slot, matching: find.byType(InkWell)),
+        findsNothing,
+      );
+      expect(tester.getTopLeft(composer).dy, closeTo(composeY, 0.5));
+
+      await tester.enterText(find.byType(TextField), 'Independent message');
+      await tester.pump();
+      expect(
+        tester
+            .widget<ComposerCircleButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(client.receiptChecks, 0);
+
+      final next = phase == 'reconciling'
+          ? ('unconfirmed', '结果未确认')
+          : ('reconciling', '核对中');
+      client.state = live.merge({
+        'revision': 2,
+        'reconciliation': {'phase': next.$1},
+      });
+      client.ready();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.descendant(of: slot, matching: find.text(next.$2)),
+        findsOneWidget,
+      );
+
+      // The explicit clear wins even while a legacy hint is still present.
+      client.state = live.merge({
+        'revision': 3,
+        'reason': 'control-outcome-unconfirmed',
+        'reconciliation': null,
+      });
+      client.ready();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(slot, findsNothing);
+      expect(find.text('结果未确认'), findsNothing);
+      expect(find.text('核对中'), findsNothing);
+    });
+  }
+
+  testWidgets('host phase absent preserves legacy outcome status', (
+    tester,
+  ) async {
+    await openConversation(
+      tester,
+      live: idleLive().merge({
+        'executionMode': 'claude-managed',
+        'reason': 'control-outcome-unconfirmed',
+      }),
+      agent: 'claude-code',
+    );
+    expect(find.text('结果未确认'), findsOneWidget);
+  });
+
+  testWidgets('host phase yields to retry for the current unsent draft', (
+    tester,
+  ) async {
+    final client = await openConversation(
+      tester,
+      live: idleLive().merge({
+        'executionMode': 'claude-managed',
+        'reconciliation': {'phase': 'unconfirmed'},
+      }),
+      agent: 'claude-code',
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    final slot = find.byKey(const ValueKey('conversation-verify'));
+    expect(
+      find.descendant(of: slot, matching: find.text('结果未确认')),
+      findsOneWidget,
+    );
+    client.onSend = () async {
+      throw const ApiException('busy', controlOutcome: 'not-dispatched');
+    };
+    await tester.enterText(find.byType(TextField), 'Current draft');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.pumpAndSettle();
+    expect(client.sends, 1);
+    expect(slot, findsNothing);
+    expect(find.text('未发送'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('conversation-not-dispatched-retry')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets(
     'running send keeps composer anchored with zero VerifyCard or Slot B',
@@ -576,6 +709,8 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pumpAndSettle();
+      client.ready();
+      await tester.pumpAndSettle();
 
       expect(client.checkedReceiptIds, contains('req-first-uncertain'));
       expect(client.sends, 2);
@@ -791,6 +926,379 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
       }
+    },
+  );
+
+  testWidgets(
+    'confirmed not-dispatched for draft B takes priority over prior unsettled A in Slot B while A keeps reading its original receipt ID',
+    (tester) async {
+      final client = await openConversation(tester);
+      client.onSend = () async {
+        client.pending = const [
+          PendingControl(
+            requestId: 'req-a-unsettled',
+            kind: 'send',
+            sessionId: 'session-test',
+          ),
+        ];
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: 'req-a-unsettled',
+        );
+      };
+      client.onReceipt = (_) async =>
+          ControlReceipt.fromJson(const {'found': false});
+
+      // 1. Draft A drops -> receipt returns found: false -> Slot B shows 结果未确认.
+      await tester.enterText(find.byType(TextField), '草稿 A 未知结果');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+
+      expect(client.sends, 1);
+      expect(find.byKey(const ValueKey('conversation-verify')), findsOneWidget);
+      expect(find.text('结果未确认'), findsOneWidget);
+
+      // 2. User edits draft to B and sends -> B explicitly receives not-dispatched
+      //    while A's pending entry still remains unsettled.
+      client.onSend = () async {
+        throw const ApiException(
+          'busy',
+          controlOutcome: 'not-dispatched',
+          requestId: 'req-b-refused',
+        );
+      };
+      await tester.enterText(find.byType(TextField), '草稿 B 明确未发送');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pumpAndSettle();
+
+      expect(client.sends, 2);
+      // B's confirmed 未发送 + 重试 takes priority over A's 结果未确认.
+      final notSentSlot = find.byKey(
+        const ValueKey('conversation-not-dispatched'),
+      );
+      expect(notSentSlot, findsOneWidget);
+      expect(
+        find.descendant(of: notSentSlot, matching: find.text('未发送')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: notSentSlot, matching: find.text('重试')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '草稿 B 明确未发送',
+      );
+
+      // 3. Background reconcile continues reading A's original receipt ID without
+      //    corrupting draft B or replaying A.
+      client.checkedReceiptIds.clear();
+      client.onReceipt = (id) async => ControlReceipt.fromJson({
+        'found': true,
+        'requestId': id,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      client.onReconcilePending = () async {
+        client.pending = const [];
+        return const [];
+      };
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      client.ready();
+      await tester.pumpAndSettle();
+
+      expect(client.checkedReceiptIds, contains('req-a-unsettled'));
+      expect(client.sends, 2);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '草稿 B 明确未发送',
+      );
+      expect(notSentSlot, findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'multiple approvals retain independent unconfirmed terminal state per native interaction key',
+    (tester) async {
+      final approvalA = Approval.fromJson({
+        'requestId': 'appr-a',
+        'turnId': 'turn-1',
+        'method': 'item/commandExecution/requestApproval',
+        'supported': true,
+        'toolName': 'Shell',
+        'command': 'echo A',
+        'availableDecisions': ['accept', 'decline'],
+      });
+      final approvalB = Approval.fromJson({
+        'requestId': 'appr-b',
+        'turnId': 'turn-1',
+        'method': 'item/commandExecution/requestApproval',
+        'supported': true,
+        'toolName': 'Shell',
+        'command': 'echo B',
+        'availableDecisions': ['accept', 'decline'],
+      });
+
+      late _OutcomeTestClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) {
+          client = _OutcomeTestClient(connection)
+            ..identity = approvedAccess()
+            ..state = LiveState.fromJson({
+              'sessionId': 'session-test',
+              'revision': 5,
+              'status': 'running',
+              'turnId': 'turn-1',
+              'sendEnabled': false,
+              'stopEnabled': true,
+              'approvals': [approvalA.json, approvalB.json],
+            })
+            ..onReceipt = (_) async =>
+                ControlReceipt.fromJson(const {'found': false});
+          return client;
+        },
+      );
+      await host.connect('https://synthetic.example.test');
+      final controller = ConversationController(
+        host,
+        testSession(),
+        watch: false,
+      );
+      addTearDown(() {
+        controller.dispose();
+        host.dispose();
+      });
+      await controller.initialize();
+      controller.connected = true;
+
+      // 1. Approval A enters unknown -> receipt returns found: false -> terminal 结果未确认.
+      client.onApprove = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'req-appr-a',
+      );
+      await expectLater(
+        controller.approve(approvalA, decision: 'accept'),
+        throwsA(isA<ApiException>()),
+      );
+      await controller.reconcile();
+      expect(controller.approvalChecking(approvalA), isTrue);
+      expect(controller.approvalUnconfirmed(approvalA), isTrue);
+      expect(controller.approvalCurrent(approvalA), isFalse);
+      expect(
+        approvalCardState(
+          controller,
+          approvalA,
+          choicesForApproval(controller, approvalA),
+        ),
+        RequestCardState.checking,
+      );
+      expect(controller.approvalCurrent(approvalB), isTrue);
+
+      // 2. Approval B enters unknown -> receipt returns found: false -> A MUST NOT revert to pending.
+      client.onApprove = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'req-appr-b',
+      );
+      await expectLater(
+        controller.approve(approvalB, decision: 'accept'),
+        throwsA(isA<ApiException>()),
+      );
+      await controller.reconcile();
+
+      expect(controller.approvalChecking(approvalA), isTrue);
+      expect(controller.approvalUnconfirmed(approvalA), isTrue);
+      expect(controller.approvalCurrent(approvalA), isFalse);
+      expect(
+        approvalCardState(
+          controller,
+          approvalA,
+          choicesForApproval(controller, approvalA),
+        ),
+        RequestCardState.checking,
+      );
+
+      expect(controller.approvalChecking(approvalB), isTrue);
+      expect(controller.approvalUnconfirmed(approvalB), isTrue);
+      expect(controller.approvalCurrent(approvalB), isFalse);
+      expect(
+        approvalCardState(
+          controller,
+          approvalB,
+          choicesForApproval(controller, approvalB),
+        ),
+        RequestCardState.checking,
+      );
+
+      expect(
+        controller.visibleInteractionReceiptIds,
+        containsAll(['req-appr-a', 'req-appr-b']),
+      );
+
+      // Re-submitting A is refused locally without dispatching another approve call.
+      final approvesBefore = client.approves;
+      expect(
+        () => controller.approve(approvalA, decision: 'accept'),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.controlOutcome,
+            'controlOutcome',
+            'not-dispatched',
+          ),
+        ),
+      );
+      expect(client.approves, approvesBefore);
+
+      // Render InteractionScreen and assert both cards show 结果未确认 with zero decision buttons.
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          theme: buildAppTheme(Brightness.light),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InteractionScreen(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('echo A'), findsOneWidget);
+      expect(find.text('echo B'), findsOneWidget);
+      expect(find.text('结果未确认'), findsAtLeastNWidgets(2));
+      expect(find.text('核对中'), findsNothing);
+      expect(find.text('允许一次'), findsNothing);
+    },
+  );
+
+  test(
+    'multiple questions retain independent unconfirmed terminal state per native interaction key',
+    () async {
+      final questionA = UserQuestionRequest.fromJson({
+        'requestId': 'q-a',
+        'turnId': 'turn-q',
+        'method': 'item/tool/requestUserInput',
+        'supported': true,
+        'questions': [
+          {
+            'id': 'q1',
+            'question': 'First question?',
+            'options': [
+              {'label': 'Yes'},
+            ],
+          },
+        ],
+      });
+      final questionB = UserQuestionRequest.fromJson({
+        'requestId': 'q-b',
+        'turnId': 'turn-q',
+        'method': 'item/tool/requestUserInput',
+        'supported': true,
+        'questions': [
+          {
+            'id': 'q2',
+            'question': 'Second question?',
+            'options': [
+              {'label': 'No'},
+            ],
+          },
+        ],
+      });
+
+      late _OutcomeTestClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) {
+          client = _OutcomeTestClient(connection)
+            ..identity = approvedAccess()
+            ..state = LiveState.fromJson({
+              'sessionId': 'session-test',
+              'revision': 6,
+              'status': 'running',
+              'turnId': 'turn-q',
+              'sendEnabled': false,
+              'stopEnabled': true,
+              'questions': [questionA.json, questionB.json],
+            })
+            ..onReceipt = (_) async =>
+                ControlReceipt.fromJson(const {'found': false});
+          return client;
+        },
+      );
+      await host.connect('https://synthetic.example.test');
+      final controller = ConversationController(
+        host,
+        testSession(),
+        watch: false,
+      );
+      addTearDown(() {
+        controller.dispose();
+        host.dispose();
+      });
+      await controller.initialize();
+      controller.connected = true;
+
+      client.onAnswer = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'req-q-a',
+      );
+      await expectLater(
+        controller.answer(questionA, const {'q1': ['Yes']}),
+        throwsA(isA<ApiException>()),
+      );
+      await controller.reconcile();
+      expect(controller.questionUnconfirmed(questionA), isTrue);
+      expect(controller.questionCurrent(questionA), isFalse);
+
+      client.onAnswer = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: 'req-q-b',
+      );
+      await expectLater(
+        controller.answer(questionB, const {'q2': ['No']}),
+        throwsA(isA<ApiException>()),
+      );
+      await controller.reconcile();
+
+      expect(controller.questionChecking(questionA), isTrue);
+      expect(controller.questionUnconfirmed(questionA), isTrue);
+      expect(controller.questionCurrent(questionA), isFalse);
+      expect(questionCardState(controller, questionA), RequestCardState.checking);
+
+      expect(controller.questionChecking(questionB), isTrue);
+      expect(controller.questionUnconfirmed(questionB), isTrue);
+      expect(controller.questionCurrent(questionB), isFalse);
+      expect(questionCardState(controller, questionB), RequestCardState.checking);
+
+      expect(
+        controller.visibleInteractionReceiptIds,
+        containsAll(['req-q-a', 'req-q-b']),
+      );
+
+      final answersBefore = client.answers;
+      expect(
+        () => controller.answer(questionA, const {'q1': ['Yes']}),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.controlOutcome,
+            'controlOutcome',
+            'not-dispatched',
+          ),
+        ),
+      );
+      expect(client.answers, answersBefore);
     },
   );
 }

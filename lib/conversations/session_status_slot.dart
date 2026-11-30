@@ -592,6 +592,26 @@ const _unconfirmedOutcomeReasons = {
   'turn-outcome-unknown',
 };
 
+enum HostReconciliationPhase {
+  inactive,
+  reconciling,
+  unconfirmed;
+
+  bool get active => this != inactive;
+
+  /// A missing field falls back to the status used by older hosts.
+  /// Explicit null clears the host's reconciliation status.
+  static HostReconciliationPhase? fromLive(LiveState? live, String sessionId) {
+    if (live == null || live.sessionId != sessionId) return null;
+    return switch (live.json['reconciliation']) {
+      {'phase': 'reconciling'} => reconciling,
+      {'phase': 'unconfirmed'} => unconfirmed,
+      null when live.json.containsKey('reconciliation') => inactive,
+      _ => null,
+    };
+  }
+}
+
 /// Resolves Slot B (above-composer dock bar) with strict single-row priority:
 /// 1. Automatic outcome checking / unconfirmed (`核对中` / `结果未确认 [队列]`,
 ///    zero manual verify buttons, never locks composer per U118)
@@ -611,19 +631,27 @@ SessionStatusSlotData? resolveComposerStatusSlot({
 }) {
   if (!controller.valid) return null;
   final live = controller.live;
+  final hostPhase = HostReconciliationPhase.fromLive(
+    live,
+    controller.session.id,
+  );
   final schedule = controls.schedule;
   final scheduleRequiresReconcile =
-      schedule?.paused == true && schedule!.requiresReconcile;
+      hostPhase?.active != true &&
+      schedule?.paused == true &&
+      schedule!.requiresReconcile;
   final schedulePaused =
       schedule?.paused == true && !schedule!.requiresReconcile;
-  final liveUnconfirmed = _unconfirmedOutcomeReasons.contains(live?.reason);
+  final liveUnconfirmed =
+      hostPhase == null && _unconfirmedOutcomeReasons.contains(live?.reason);
   final needsReconcile = scheduleRequiresReconcile || liveUnconfirmed;
   final scopePill = scheduleRequiresReconcile
       ? strings.statusSlotScopeQueue
       : null;
 
   // Priority 1: Automatic reconciliation in progress (no manual buttons, U118).
-  if (controls.reconcilingManaged || (needsReconcile && controller.reconciling)) {
+  if ((hostPhase == null && controls.reconcilingManaged) ||
+      (needsReconcile && controller.reconciling)) {
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-b'),
       placement: SessionStatusPlacement.composerDock,
