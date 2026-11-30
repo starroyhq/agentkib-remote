@@ -848,6 +848,69 @@ void main() {
     },
   );
 
+  testWidgets('build hashes and the old default version stay off the screen', (
+    tester,
+  ) async {
+    final log = AppDiagnostics(
+      buildInfo: DiagnosticBuildInfo(
+        appVersion: '1.0.0',
+        buildNumber: '10',
+        appSha: 'a' * 40,
+        componentSha: 'b' * 64,
+      ),
+    );
+    addTearDown(log.dispose);
+    await pumpDiagnostics(tester, log);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('a' * 7), findsNothing);
+    expect(find.textContaining('b' * 16), findsNothing);
+    expect(find.textContaining('SHA-256'), findsNothing);
+    expect(find.text('1.0.0 (10)'), findsOneWidget);
+    // The export keeps both.
+    expect(log.exportJson(), contains('a' * 40));
+    expect(log.exportJson(), contains('b' * 64));
+
+    final s = lookupAppLocalizations(const Locale('en'));
+    final unset = DiagnosticBuildInfo.environment();
+    expect(unset.appVersion, isNot('0.2.1'));
+    expect(
+      appVersionLabel(DiagnosticBuildInfo(appVersion: '', buildNumber: ''), s),
+      s.unknown,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('every recent connection error names its kind', (tester) async {
+    final log = AppDiagnostics(now: () => DateTime(2026, 11, 24, 8, 42, 9))
+      ..recordConnection(
+        hostKey: 'synthetic',
+        state: DiagnosticConnectionState.disconnected,
+        reason: DiagnosticDisconnectReason.fromWire('stream_closed'),
+      )
+      ..recordConnection(
+        hostKey: 'synthetic',
+        state: DiagnosticConnectionState.unavailable,
+        reason: DiagnosticDisconnectReason.fromWire('stream_connection_failed'),
+      )
+      ..recordError(
+        const ApiException('stream_invalid_event'),
+        source: DiagnosticErrorSource.conversation,
+      );
+    addTearDown(log.dispose);
+    await pumpDiagnostics(tester, log);
+    await tester.pumpAndSettle();
+    final recent = find.byKey(const Key('diagnostics-connection-errors'));
+    for (final word in ['Connection lost', 'Connection failed', 'Invalid data']) {
+      expect(
+        find.descendant(of: recent, matching: find.text(word)),
+        findsOneWidget,
+        reason: word,
+      );
+    }
+    expect(find.descendant(of: recent, matching: find.text('Failed')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the latest safe connection codes and times are visible', (
     tester,
   ) async {
@@ -880,7 +943,7 @@ void main() {
     );
     final newest = find.descendant(
       of: recent,
-      matching: find.text('Offline'),
+      matching: find.text('Connection lost'),
     );
     final older = find.descendant(
       of: recent,
@@ -944,7 +1007,7 @@ void main() {
     final recent = find.byKey(const Key('diagnostics-connection-errors'));
     expect(recent, findsOneWidget);
     expect(
-      find.descendant(of: recent, matching: find.text('Offline')),
+      find.descendant(of: recent, matching: find.text('Connection failed')),
       findsOneWidget,
     );
     expect(

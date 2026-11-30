@@ -37,11 +37,7 @@ class ComputerDetailsScreen extends ConsumerWidget {
         bottom: false,
         child: Column(
           children: [
-            AppPageHeader(
-              title: s.computerDetails,
-              detail: current == null ? null : context.computerName(current),
-              actions: (_) => const [],
-            ),
+            AppPageHeader(title: s.computerDetails, actions: (_) => const []),
             Expanded(
               child: current == null
                   ? EmptyState(icon: Icons.computer, message: s.noComputer)
@@ -174,19 +170,18 @@ class _Details extends StatelessWidget {
         AppGroup(
           header: s.connectionInfo,
           children: [
-            SettingsRow(
-              icon: Icons.computer,
-              label: s.computerName,
-              value: context.computerName(computer),
-              onTap:
-                  account != null &&
-                      accountDevice != null &&
-                      accountDevice.renamable &&
-                      !account.busy &&
-                      !account.uncertain
-                  ? () => renameAccountDevice(context, account, accountDevice)
-                  : null,
-            ),
+            // The name heads the page; the row stays only to rename it.
+            if (account != null &&
+                accountDevice != null &&
+                accountDevice.renamable)
+              SettingsRow(
+                icon: Icons.computer,
+                label: s.computerName,
+                value: context.computerName(computer),
+                onTap: !account.busy && !account.uncertain
+                    ? () => renameAccountDevice(context, account, accountDevice)
+                    : null,
+              ),
             _InfoRow(
               label: s.address,
               value: computer.address,

@@ -50,6 +50,18 @@ void main() {
   });
   tearDown(LicenseRegistry.reset);
 
+  testWidgets('licences keep their shape while they load', (tester) async {
+    await _pump(tester);
+    expect(
+      find.byKey(const ValueKey('about-licenses-loading')),
+      findsOneWidget,
+    );
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('about-licenses-loading')), findsNothing);
+    expect(find.byKey(const ValueKey('about-licenses')), findsOneWidget);
+  });
+
   testWidgets('about lists licences by package and opens the full text', (
     tester,
   ) async {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/diagnostics.dart';
+import '../core/diagnostics_screen.dart' show appVersionLabel;
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
@@ -135,7 +136,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${build.appVersion} (${build.buildNumber})',
+            appVersionLabel(build, s),
             key: const ValueKey('about-version'),
             textAlign: TextAlign.center,
             style: AppText.rowTitle.copyWith(
@@ -156,10 +157,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               }
               final packages = snapshot.data;
               if (packages == null) {
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: DelayedSpinner(),
-                );
+                return _LicensesSkeleton(header: material.licensesPageTitle);
               }
               return AppGroup(
                 key: const ValueKey('about-licenses'),
@@ -290,6 +288,53 @@ class _LicenseTextScreenState extends State<LicenseTextScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// The licence list's shape while it loads, so the page does not jump.
+class _LicensesSkeleton extends StatelessWidget {
+  const _LicensesSkeleton({required this.header});
+  final String header;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    Widget bar(double width) => Container(
+      width: width,
+      height: 12,
+      decoration: BoxDecoration(
+        color: colors.surface2,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+    );
+    return Semantics(
+      key: const ValueKey('about-licenses-loading'),
+      label: context.strings.loading,
+      child: ExcludeSemantics(
+        child: AppGroup(
+          header: header,
+          separatorIndent: SettingsRow.textInset,
+          children: [
+            for (final width in const [132.0, 96.0, 156.0, 112.0, 88.0, 140.0])
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 16,
+                ),
+                child: Row(
+                  children: [
+                    bar(20),
+                    const SizedBox(width: 14),
+                    bar(width),
+                    const Spacer(),
+                    bar(36),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
