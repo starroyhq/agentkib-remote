@@ -22,7 +22,6 @@ import '../ui/common.dart';
 import '../ui/computer_row.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
-import '../ui/popover_menu.dart';
 import '../push/notification_policy_screen.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
@@ -607,7 +606,7 @@ typedef _Connect =
     void Function(String address, {String? name, bool fromAccount});
 
 /// What the menu of an account computer offers.
-enum _DeviceAction { rename, revoke }
+enum _DeviceAction { rename, revoke, sectionRevoke }
 
 /// The computers this phone knows: the current one, which opens its
 /// details, the other paired ones and the account's computers, which
@@ -770,28 +769,38 @@ class _ComputersSection extends StatelessWidget {
                               color: colors.textSecondary,
                             ),
                             onPressed: () async {
+                              final canRename =
+                                  device.renamable && onRename != null;
+                              final revokeItem = LiquidGlassMenuItem(
+                                value: _DeviceAction.revoke,
+                                label: s.revoke,
+                                icon: Icons.link_off,
+                                sfSymbol: 'minus.circle',
+                                destructive: true,
+                              );
                               final choice =
-                                  await showPopoverMenu<_DeviceAction>(
-                                    context,
+                                  await showLiquidGlassMenu<_DeviceAction>(
+                                    context: context,
                                     anchorContext: anchor,
+                                    semanticLabel: s.accountDeviceName(device),
                                     width: 220,
-                                    sections: [
-                                      if (device.renamable && onRename != null)
-                                        [
-                                          PopoverMenuItem(
-                                            value: _DeviceAction.rename,
-                                            label: s.rename,
-                                            icon: Icons.edit_outlined,
-                                          ),
-                                        ],
-                                      [
-                                        PopoverMenuItem(
-                                          value: _DeviceAction.revoke,
-                                          label: s.revoke,
-                                          icon: Icons.link_off,
-                                          destructive: true,
+                                    fitContent: true,
+                                    items: [
+                                      if (canRename) ...[
+                                        LiquidGlassMenuItem(
+                                          value: _DeviceAction.rename,
+                                          label: s.rename,
+                                          icon: Icons.edit_outlined,
+                                          sfSymbol: 'pencil',
                                         ),
-                                      ],
+                                        LiquidGlassMenuItem(
+                                          value: _DeviceAction.sectionRevoke,
+                                          label: '',
+                                          displayInline: true,
+                                          children: [revokeItem],
+                                        ),
+                                      ] else
+                                        revokeItem,
                                     ],
                                   );
                               switch (choice) {
@@ -799,6 +808,7 @@ class _ComputersSection extends StatelessWidget {
                                   onRename?.call(device);
                                 case _DeviceAction.revoke:
                                   onRevoke?.call(device);
+                                case _DeviceAction.sectionRevoke:
                                 case null:
                               }
                             },

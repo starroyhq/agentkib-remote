@@ -924,7 +924,14 @@ void main() {
       await tester.pumpAndSettle();
       final stopItem = find.byKey(const ValueKey('worker-stop'));
       expect(stopItem, findsOneWidget);
-      expect(tester.widget<InkWell>(stopItem).onTap, isNull);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: stopItem, matching: find.byType(InkWell)),
+            )
+            .onTap,
+        isNull,
+      );
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
 

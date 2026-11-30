@@ -17,7 +17,6 @@ import '../ui/common.dart';
 import '../ui/computer_row.dart';
 import '../ui/form_fields.dart';
 import '../ui/group.dart';
-import '../ui/popover_menu.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
@@ -246,31 +245,34 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                         ? null
                                         : () async {
                                             final choice =
-                                                await showPopoverMenu<String>(
-                                                  context,
+                                                await showLiquidGlassMenu<
+                                                  String
+                                                >(
+                                                  context: context,
                                                   anchorContext: anchor,
                                                   semanticLabel:
                                                       s.accountDeviceName(
                                                         device,
                                                       ),
-                                                  sections: [
-                                                    [
-                                                      if (device.renamable)
-                                                        PopoverMenuItem(
-                                                          id: 'computer-rename-${device.id}',
-                                                          value: 'rename',
-                                                          label: s.rename,
-                                                          icon: Icons
-                                                              .edit_outlined,
-                                                        ),
-                                                      PopoverMenuItem(
-                                                        id: 'computer-revoke-${device.id}',
-                                                        value: 'revoke',
-                                                        label: s.revoke,
-                                                        icon: Icons.link_off,
-                                                        destructive: true,
+                                                  fitContent: true,
+                                                  items: [
+                                                    if (device.renamable)
+                                                      LiquidGlassMenuItem(
+                                                        value:
+                                                            'computer-rename-${device.id}',
+                                                        label: s.rename,
+                                                        icon: Icons
+                                                            .edit_outlined,
+                                                        sfSymbol: 'pencil',
                                                       ),
-                                                    ],
+                                                    LiquidGlassMenuItem(
+                                                      value:
+                                                          'computer-revoke-${device.id}',
+                                                      label: s.revoke,
+                                                      icon: Icons.link_off,
+                                                      sfSymbol: 'minus.circle',
+                                                      destructive: true,
+                                                    ),
                                                   ],
                                                 );
                                             if (!context.mounted ||
@@ -278,7 +280,8 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                                 choice == null) {
                                               return;
                                             }
-                                            if (choice == 'rename') {
+                                            if (choice ==
+                                                'computer-rename-${device.id}') {
                                               if (await renameAccountDevice(
                                                     context,
                                                     account,
