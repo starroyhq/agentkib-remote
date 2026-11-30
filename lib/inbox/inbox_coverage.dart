@@ -24,14 +24,13 @@ class InboxCoverage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final host = inbox.host, summary = host.taskSummary, s = context.strings;
-    final stale = host.supportsTaskSummary && !host.taskSummaryCurrent;
     final partial = summary != null
-        ? !summary.coverage.complete
-        : inbox.unreported;
-    if (host.access?.approved != true || !stale && !partial) {
+        ? host.taskSummaryCurrent && !summary.coverage.complete
+        : !host.supportsTaskSummary && inbox.unreported;
+    if (host.access?.approved != true || !partial) {
       return const SizedBox.shrink();
     }
-    final label = partial ? s.homeCoveragePartial : s.homeCoverageStale;
+    final label = s.homeCoveragePartial;
     return TextButton.icon(
       key: ValueKey(
         summary == null && inbox.unreported

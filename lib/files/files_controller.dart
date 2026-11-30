@@ -6,12 +6,14 @@ class FileWorkspacesController extends HostContentScope {
   FileWorkspacesController(super.host) : super(history: false);
   List<WorkspaceSummary> workspaces = [];
   bool busy = false;
+  bool loaded = false;
   int _request = 0;
   @override
   void clearPrivate() {
     _request++;
     workspaces = [];
     busy = false;
+    loaded = false;
     error = null;
   }
 
@@ -28,6 +30,7 @@ class FileWorkspacesController extends HostContentScope {
       final result = await client!.fileWorkspaces();
       if (request == _request && await verifyAccess() && request == _request) {
         workspaces = result;
+        loaded = true;
       }
     } catch (e) {
       if (request == _request) fail(e);
@@ -62,8 +65,13 @@ class FilesController extends HostContentScope {
   /// not a Git repository.
   DateTime? diffAt;
 
-  /// When the last folder listing or artifact page arrived.
+  /// When the last folder listing arrived.
   DateTime? entriesAt;
+
+  /// When the last artifact page arrived.
+  DateTime? artifactsAt;
+  String? _directoryId;
+  (String, String?)? _diffSource;
   bool busy = false;
   int _request = 0;
   @override
@@ -77,6 +85,9 @@ class FilesController extends HostContentScope {
     diffContext = const {};
     diffAt = null;
     entriesAt = null;
+    artifactsAt = null;
+    _directoryId = null;
+    _diffSource = null;
     busy = false;
     error = null;
   }
@@ -105,7 +116,11 @@ class FilesController extends HostContentScope {
   Future<bool> _accept(int request) async =>
       request == _request && await verifyAccess() && request == _request;
   Future<void> list({String? directoryId}) => _load((request) async {
-    listing = null;
+    if (_directoryId != directoryId) {
+      _directoryId = directoryId;
+      listing = null;
+      entriesAt = null;
+    }
     final result = await client!.listFiles(
       workspaceId,
       directoryId: directoryId,
@@ -117,10 +132,6 @@ class FilesController extends HostContentScope {
   });
   Future<void> loadArtifacts({bool more = false}) => _load((request) async {
     if (sessionId == null || more && cursor == null) return;
-    if (!more) {
-      artifacts = [];
-      cursor = null;
-    }
     final result = await client!.artifacts(
       workspaceId,
       sessionId!,
@@ -128,20 +139,24 @@ class FilesController extends HostContentScope {
     );
     if (await _accept(request)) {
       artifacts = {
-        for (final entry in [...artifacts, ...result.artifacts])
-          entry.id: entry,
+        if (more)
+          for (final entry in artifacts) entry.id: entry,
+        for (final entry in result.artifacts) entry.id: entry,
       }.values.toList();
       cursor = result.nextCursor;
-      entriesAt = DateTime.now();
+      artifactsAt = DateTime.now();
     }
   });
   Future<void> loadDiff({String kind = 'worktree', String? oid}) => _load((
     request,
   ) async {
-    patch = null;
-    diffFiles = const [];
-    diffContext = const {};
-    diffAt = null;
+    if (_diffSource != (kind, oid)) {
+      _diffSource = (kind, oid);
+      patch = null;
+      diffFiles = const [];
+      diffContext = const {};
+      diffAt = null;
+    }
     final result = await client!.diff(
       workspaceId,
       kind: kind,
@@ -151,6 +166,7 @@ class FilesController extends HostContentScope {
     if (await _accept(request)) {
       patch = result;
       diffFiles = result == null ? const [] : parseUnifiedDiff(result.patch);
+      diffContext = const {};
       if (result != null &&
           !result.truncated &&
           !result.binary &&

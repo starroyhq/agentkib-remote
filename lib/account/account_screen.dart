@@ -19,6 +19,7 @@ import '../core/diagnostics_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/page_refresh.dart';
 import '../ui/computer_row.dart';
 import '../ui/group.dart';
 import '../ui/pickers.dart';
@@ -100,7 +101,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     final refreshed = await perform(context, () async {
       await account.refresh(includeDevices: true);
       return true;
-    });
+    }, errorMessage: (_) => null);
     if (refreshed == true && mounted && identity.valid) {
       setState(() {
         _devices = Future.value(account.cachedDevices);
@@ -181,7 +182,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
       }
     }
     final profile = account.profile;
-    final content = ListView(
+    Widget buildList(BuildContext context, Widget loading) => ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
         AppSpace.gutter,
@@ -194,8 +195,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
           s.account,
           padding: const EdgeInsets.only(top: 12, bottom: 8),
         ),
-        if (account.busy || account.restoring)
-          const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 8)),
+        loading,
         if (account.error != null && !account.needsReauthentication)
           ErrorNotice(
             account.error!,
@@ -268,9 +268,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         ),
       ],
     );
-    return RefreshIndicator.adaptive(
+    return PageRefresh(
       onRefresh: _refreshComputers,
-      child: content,
+      initialLoading: account.restoring && profile == null,
+      builder: buildList,
     );
   }
 }
@@ -1535,48 +1536,49 @@ class _AccountListScreenState extends ConsumerState<AccountListScreen> {
         child: FutureBuilder<List<Json>>(
           future: _data,
           builder: (context, snapshot) {
-            if (!snapshot.hasError &&
-                (snapshot.connectionState != ConnectionState.done ||
-                    !snapshot.hasData)) {
-              return const DelayedSpinner();
-            }
             const padding = EdgeInsets.fromLTRB(
               AppSpace.gutter,
               8,
               AppSpace.gutter,
               40,
             );
-            final Widget list;
-            if (snapshot.hasError) {
-              list = ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: padding,
-                children: [
-                  ErrorNotice(snapshot.error!, retry: () => setState(_load)),
-                ],
-              );
-            } else if (snapshot.data!.isEmpty) {
-              list = LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
+            return PageRefresh(
+              onRefresh: _refresh,
+              initialLoading: !snapshot.hasData && !snapshot.hasError,
+              builder: (context, loading) {
+                final rows = snapshot.data;
+                if (rows != null && rows.isEmpty) {
+                  return LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: constraints.maxHeight,
+                        ),
+                        child: EmptyState(
+                          icon: Icons.history,
+                          message: s.empty,
+                        ),
+                      ),
                     ),
-                    child: EmptyState(icon: Icons.history, message: s.empty),
-                  ),
-                ),
-              );
-            } else {
-              list = ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: padding,
-                children: widget.sessions
-                    ? [_sessions(context, account, snapshot.data!)]
-                    : _activity(context, snapshot.data!),
-              );
-            }
-            return RefreshIndicator(onRefresh: _refresh, child: list);
+                  );
+                }
+                return ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: padding,
+                  children: [
+                    loading,
+                    if (snapshot.hasError)
+                      ErrorNotice(snapshot.error!, retry: _refresh)
+                    else if (rows != null)
+                      if (widget.sessions)
+                        _sessions(context, account, rows)
+                      else
+                        ..._activity(context, rows),
+                  ],
+                );
+              },
+            );
           },
         ),
       ),

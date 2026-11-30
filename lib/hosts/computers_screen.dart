@@ -14,6 +14,7 @@ import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
+import '../ui/page_refresh.dart';
 import '../ui/computer_row.dart';
 import '../ui/form_fields.dart';
 import '../ui/group.dart';
@@ -44,14 +45,18 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
 
   Future<void> _refresh() async {
     final account = ref.read(accountProvider);
-    if (account.profile != null) {
+    final devices = account.profile == null ? null : account.devices();
+    if (devices != null) {
       setState(() {
-        _devices = account.devices();
+        _devices = devices;
       });
     }
-    if (ref.read(hostProvider).client != null) {
-      await perform(context, ref.read(hostProvider).refresh);
-    }
+    final host = ref.read(hostProvider);
+    await Future.wait<void>([
+      if (devices != null) devices.then<void>((_) {}, onError: (Object _) {}),
+      if (host.client != null)
+        perform(context, host.refresh, errorMessage: (_) => null),
+    ]);
   }
 
   @override
@@ -94,276 +99,289 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
           ),
         ],
       ),
-      body: RefreshIndicator.adaptive(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpace.gutter,
-            8,
-            AppSpace.gutter,
-            40,
-          ),
-          children: [
-            if (host.busy)
-              const DelayedSpinner(padding: EdgeInsets.symmetric(vertical: 12)),
-            if (host.error != null)
-              ErrorNotice(
-                host.error!,
-                retry: () => perform(context, host.refresh),
-              ),
-            if (host.current == null && host.saved.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: AppGroup(
-                  header: o.onboardingStart,
-                  separatorIndent: SettingsRow.textInset,
-                  children: [
-                    if (account.profile == null)
+      body: FutureBuilder<List<AccountDevice>>(
+        key: ValueKey(_accountGeneration),
+        future: identity.valid ? _devices : null,
+        builder: (context, snapshot) => PageRefresh(
+          onRefresh: _refresh,
+          initialLoading:
+              host.current == null &&
+              host.saved.isEmpty &&
+              !account.hasDeviceDirectory &&
+              (host.busy ||
+                  host.restoringSelection ||
+                  snapshot.connectionState == ConnectionState.waiting),
+          loadingPadding: const EdgeInsets.symmetric(vertical: 12),
+          builder: (context, loading) => ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.gutter,
+              8,
+              AppSpace.gutter,
+              40,
+            ),
+            children: [
+              loading,
+              if (host.error != null)
+                ErrorNotice(
+                  host.error!,
+                  retry: () => perform(context, host.refresh),
+                ),
+              if (host.current == null && host.saved.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: AppGroup(
+                    header: o.onboardingStart,
+                    separatorIndent: SettingsRow.textInset,
+                    children: [
+                      if (account.profile == null)
+                        SettingsRow(
+                          key: const ValueKey('onboarding-login'),
+                          icon: Icons.account_circle_outlined,
+                          label: o.findComputers,
+                          onTap: () async {
+                            if (await openAccountAuthentication(context) &&
+                                mounted) {
+                              await connectByScan();
+                            }
+                          },
+                        ),
                       SettingsRow(
-                        key: const ValueKey('onboarding-login'),
-                        icon: Icons.account_circle_outlined,
-                        label: o.findComputers,
-                        onTap: () async {
-                          if (await openAccountAuthentication(context) &&
-                              mounted) {
-                            await connectByScan();
-                          }
-                        },
+                        key: const ValueKey('onboarding-scan'),
+                        icon: Icons.qr_code_scanner,
+                        label: s.scan,
+                        onTap: host.busy ? null : connectByScan,
                       ),
+                      SettingsRow(
+                        key: const ValueKey('onboarding-manual'),
+                        icon: Icons.link,
+                        label: o.manual,
+                        onTap: host.busy ? null : connectByAddress,
+                      ),
+                    ],
+                  ),
+                ),
+              if (host.current != null) currentComputerSection(host),
+              if (account.profile == null &&
+                  (host.current != null || host.saved.isNotEmpty)) ...[
+                const SizedBox(height: AppSpace.section),
+                AppGroup(
+                  children: [
                     SettingsRow(
-                      key: const ValueKey('onboarding-scan'),
-                      icon: Icons.qr_code_scanner,
-                      label: s.scan,
-                      onTap: host.busy ? null : connectByScan,
-                    ),
-                    SettingsRow(
-                      key: const ValueKey('onboarding-manual'),
-                      icon: Icons.link,
-                      label: o.manual,
-                      onTap: host.busy ? null : connectByAddress,
+                      icon: Icons.account_circle_outlined,
+                      label: s.login,
+                      onTap: () async {
+                        if (await openAccountAuthentication(context) &&
+                            mounted) {
+                          await connectByScan();
+                        }
+                      },
                     ),
                   ],
                 ),
-              ),
-            if (host.current != null) currentComputerSection(host),
-            if (account.profile == null &&
-                (host.current != null || host.saved.isNotEmpty)) ...[
-              const SizedBox(height: AppSpace.section),
-              AppGroup(
-                children: [
-                  SettingsRow(
-                    icon: Icons.account_circle_outlined,
-                    label: s.login,
-                    onTap: () async {
-                      if (await openAccountAuthentication(context) && mounted) {
-                        await connectByScan();
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ],
-            if (_devices != null && identity.valid) ...[
-              const SizedBox(height: AppSpace.section),
-              FutureBuilder<List<AccountDevice>>(
-                key: ValueKey(_accountGeneration),
-                future: _devices,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return ErrorNotice(snapshot.error!, retry: _refresh);
-                  }
-                  if (snapshot.connectionState != ConnectionState.done ||
-                      !snapshot.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: DelayedSpinner(),
-                    );
-                  }
-                  final items = account.hasDeviceDirectory
-                      ? account.cachedDevices
-                      : snapshot.data!;
-                  final header =
-                      '${s.computers} · ${account.profile?.deviceCount ?? 0}';
-                  if (items.isEmpty) {
-                    return AppGroup(
-                      header: header,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Text(
-                            o.noAccountDevices,
-                            style: AppText.rowSubtitle.copyWith(
-                              color: colors.textSecondary,
+              ],
+              if (_devices != null && identity.valid) ...[
+                const SizedBox(height: AppSpace.section),
+                Builder(
+                  builder: (context) {
+                    if (snapshot.hasError) {
+                      return ErrorNotice(snapshot.error!, retry: _refresh);
+                    }
+                    if (!account.hasDeviceDirectory && !snapshot.hasData) {
+                      return const SizedBox.shrink();
+                    }
+                    final items = account.hasDeviceDirectory
+                        ? account.cachedDevices
+                        : snapshot.data!;
+                    final header =
+                        '${s.computers} · ${account.profile?.deviceCount ?? 0}';
+                    if (items.isEmpty) {
+                      return AppGroup(
+                        header: header,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Text(
+                              o.noAccountDevices,
+                              style: AppText.rowSubtitle.copyWith(
+                                color: colors.textSecondary,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    );
-                  }
-                  return AppGroup(
-                    header: header,
-                    separatorIndent: ComputerRow.textInset,
-                    children: [
-                      for (final device in items)
-                        ComputerRow(
-                          name: s.accountDeviceName(device),
-                          icon: device.revoked
-                              ? Icons.desktop_access_disabled_outlined
-                              : Icons.laptop_mac_outlined,
-                          tone: !device.revoked && device.online
-                              ? StatusTone.completed
-                              : StatusTone.neutral,
-                          state: device.revoked
-                              ? s.revoked
-                              : device.online
-                              ? s.online
-                              : s.offline,
-                          detail: displayTime(context, device.lastSeenAt),
-                          onTap:
-                              device.revoked ||
-                                  device.connectionUri == null ||
-                                  host.busy
-                              ? null
-                              : () => connectTo(
-                                  device.connectionUri.toString(),
-                                  identity: identity,
-                                ),
-                          trailing: device.revoked
-                              ? null
-                              : Builder(
-                                  builder: (anchor) => IconButton(
-                                    key: ValueKey('computer-menu-${device.id}'),
-                                    tooltip: s.moreOptions,
-                                    icon: Icon(
-                                      Icons.more_horiz,
-                                      size: AppIconSize.small,
-                                      color: colors.textSecondary,
-                                    ),
-                                    onPressed:
-                                        account.busy || account.uncertain
-                                        ? null
-                                        : () async {
-                                            final choice =
-                                                await showLiquidGlassMenu<
-                                                  String
-                                                >(
-                                                  context: context,
-                                                  anchorContext: anchor,
-                                                  semanticLabel:
-                                                      s.accountDeviceName(
-                                                        device,
-                                                      ),
-                                                  fitContent: true,
-                                                  items: [
-                                                    if (device.renamable)
+                        ],
+                      );
+                    }
+                    return AppGroup(
+                      header: header,
+                      separatorIndent: ComputerRow.textInset,
+                      children: [
+                        for (final device in items)
+                          ComputerRow(
+                            name: s.accountDeviceName(device),
+                            icon: device.revoked
+                                ? Icons.desktop_access_disabled_outlined
+                                : Icons.laptop_mac_outlined,
+                            tone: !device.revoked && device.online
+                                ? StatusTone.completed
+                                : StatusTone.neutral,
+                            state: device.revoked
+                                ? s.revoked
+                                : device.online
+                                ? s.online
+                                : s.offline,
+                            detail: displayTime(context, device.lastSeenAt),
+                            onTap:
+                                device.revoked ||
+                                    device.connectionUri == null ||
+                                    host.busy
+                                ? null
+                                : () => connectTo(
+                                    device.connectionUri.toString(),
+                                    identity: identity,
+                                  ),
+                            trailing: device.revoked
+                                ? null
+                                : Builder(
+                                    builder: (anchor) => IconButton(
+                                      key: ValueKey(
+                                        'computer-menu-${device.id}',
+                                      ),
+                                      tooltip: s.moreOptions,
+                                      icon: Icon(
+                                        Icons.more_horiz,
+                                        size: AppIconSize.small,
+                                        color: colors.textSecondary,
+                                      ),
+                                      onPressed:
+                                          account.busy || account.uncertain
+                                          ? null
+                                          : () async {
+                                              final choice =
+                                                  await showLiquidGlassMenu<
+                                                    String
+                                                  >(
+                                                    context: context,
+                                                    anchorContext: anchor,
+                                                    semanticLabel: s
+                                                        .accountDeviceName(
+                                                          device,
+                                                        ),
+                                                    fitContent: true,
+                                                    items: [
+                                                      if (device.renamable)
+                                                        LiquidGlassMenuItem(
+                                                          value:
+                                                              'computer-rename-${device.id}',
+                                                          label: s.rename,
+                                                          icon: Icons
+                                                              .edit_outlined,
+                                                          sfSymbol: 'pencil',
+                                                        ),
                                                       LiquidGlassMenuItem(
                                                         value:
-                                                            'computer-rename-${device.id}',
-                                                        label: s.rename,
-                                                        icon: Icons
-                                                            .edit_outlined,
-                                                        sfSymbol: 'pencil',
+                                                            'computer-revoke-${device.id}',
+                                                        label: s.revoke,
+                                                        icon: Icons.link_off,
+                                                        sfSymbol:
+                                                            'minus.circle',
+                                                        destructive: true,
                                                       ),
-                                                    LiquidGlassMenuItem(
-                                                      value:
-                                                          'computer-revoke-${device.id}',
-                                                      label: s.revoke,
-                                                      icon: Icons.link_off,
-                                                      sfSymbol: 'minus.circle',
-                                                      destructive: true,
-                                                    ),
-                                                  ],
-                                                );
-                                            if (!context.mounted ||
-                                                !identity.valid ||
-                                                choice == null) {
-                                              return;
-                                            }
-                                            if (choice ==
-                                                'computer-rename-${device.id}') {
-                                              if (await renameAccountDevice(
+                                                    ],
+                                                  );
+                                              if (!context.mounted ||
+                                                  !identity.valid ||
+                                                  choice == null) {
+                                                return;
+                                              }
+                                              if (choice ==
+                                                  'computer-rename-${device.id}') {
+                                                if (await renameAccountDevice(
+                                                      context,
+                                                      account,
+                                                      device,
+                                                      identity: identity,
+                                                    ) &&
+                                                    mounted &&
+                                                    identity.valid) {
+                                                  await _refresh();
+                                                }
+                                                return;
+                                              }
+                                              if (!await confirmAction(
+                                                    context,
+                                                    s.revoke,
+                                                    device.id,
+                                                    destructive: true,
+                                                  ) ||
+                                                  !context.mounted ||
+                                                  !identity.valid) {
+                                                return;
+                                              }
+                                              if (!await verifyAccount(
                                                     context,
                                                     account,
-                                                    device,
                                                     identity: identity,
-                                                  ) &&
-                                                  mounted &&
-                                                  identity.valid) {
+                                                  ) ||
+                                                  !context.mounted ||
+                                                  !identity.valid) {
+                                                return;
+                                              }
+                                              final result = await perform(
+                                                context,
+                                                () => account.mutate(
+                                                  '/v1/account/devices/${Uri.encodeComponent(device.id)}',
+                                                  {},
+                                                  'DELETE',
+                                                ),
+                                              );
+                                              if (result != null &&
+                                                  identity.valid &&
+                                                  device.connectionUri !=
+                                                      null) {
+                                                await host
+                                                    .clearComputerSnapshot(
+                                                      device
+                                                          .connectionUri!
+                                                          .origin,
+                                                    );
+                                              }
+                                              if (mounted && identity.valid) {
                                                 await _refresh();
                                               }
-                                              return;
-                                            }
-                                            if (!await confirmAction(
-                                                  context,
-                                                  s.revoke,
-                                                  device.id,
-                                                  destructive: true,
-                                                ) ||
-                                                !context.mounted ||
-                                                !identity.valid) {
-                                              return;
-                                            }
-                                            if (!await verifyAccount(
-                                                  context,
-                                                  account,
-                                                  identity: identity,
-                                                ) ||
-                                                !context.mounted ||
-                                                !identity.valid) {
-                                              return;
-                                            }
-                                            final result = await perform(
-                                              context,
-                                              () => account.mutate(
-                                                '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-                                                {},
-                                                'DELETE',
-                                              ),
-                                            );
-                                            if (result != null &&
-                                                identity.valid &&
-                                                device.connectionUri != null) {
-                                              await host.clearComputerSnapshot(
-                                                device.connectionUri!.origin,
-                                              );
-                                            }
-                                            if (mounted && identity.valid) {
-                                              await _refresh();
-                                            }
-                                          },
+                                            },
+                                    ),
                                   ),
-                                ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+              if (others.isNotEmpty) ...[
+                const SizedBox(height: AppSpace.section),
+                AppGroup(
+                  header: s.paired,
+                  separatorIndent: ComputerRow.textInset,
+                  children: [
+                    for (final saved in others)
+                      ComputerRow(
+                        name: context.computerName(saved),
+                        tone: StatusTone.neutral,
+                        state: saved.authorized ? s.paired : s.notPaired,
+                        trailing: Icon(
+                          Icons.chevron_right,
+                          size: AppIconSize.small,
+                          color: colors.textTertiary,
                         ),
-                    ],
-                  );
-                },
-              ),
-            ],
-            if (others.isNotEmpty) ...[
-              const SizedBox(height: AppSpace.section),
-              AppGroup(
-                header: s.paired,
-                separatorIndent: ComputerRow.textInset,
-                children: [
-                  for (final saved in others)
-                    ComputerRow(
-                      name: context.computerName(saved),
-                      tone: StatusTone.neutral,
-                      state: saved.authorized ? s.paired : s.notPaired,
-                      trailing: Icon(
-                        Icons.chevron_right,
-                        size: AppIconSize.small,
-                        color: colors.textTertiary,
+                        onTap: host.busy
+                            ? null
+                            : () => connectTo(saved.address, name: saved.name),
                       ),
-                      onTap: host.busy
-                          ? null
-                          : () => connectTo(saved.address, name: saved.name),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

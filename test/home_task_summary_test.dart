@@ -53,6 +53,7 @@ class _HomeSummaryClient extends FakeHostClient {
   }
 
   JsonMap snapshot;
+  Completer<TaskSummary?>? summaryGate;
   final approvalResult = Completer<ControlResult>();
   int approvals = 0;
 
@@ -67,8 +68,10 @@ class _HomeSummaryClient extends FakeHostClient {
   });
 
   @override
-  Future<TaskSummary?> taskSummary({CancellationToken? cancellation}) async =>
-      TaskSummary.tryFromJson(snapshot);
+  Future<TaskSummary?> taskSummary({CancellationToken? cancellation}) async {
+    final gate = summaryGate;
+    return gate != null ? await gate.future : TaskSummary.tryFromJson(snapshot);
+  }
 
   @override
   Future<ControlResult> approve(
@@ -136,6 +139,36 @@ Finder _badge(String value) => find.descendant(
 );
 
 void main() {
+  testWidgets(
+    'a retained partial summary does not leave a stale header badge',
+    (tester) async {
+      final running = {
+        TaskKind.running: [_entry('running-one', 'Building release')],
+      };
+      final client = await _mount(
+        tester,
+        _summary('old-partial', running, complete: false),
+      );
+      final coverage = find.byKey(const ValueKey('home-task-coverage'));
+      expect(coverage, findsOneWidget);
+      expect(find.text('Building release'), findsOneWidget);
+
+      final gate = client.summaryGate = Completer<TaskSummary?>();
+      client.emit('catalog-invalidated', {'taskSummaryVersion': 'new-partial'});
+      await tester.pumpAndSettle();
+      expect(coverage, findsNothing);
+      expect(find.text('Building release'), findsOneWidget);
+
+      gate.complete(
+        TaskSummary.tryFromJson(
+          _summary('new-partial', running, complete: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(coverage, findsOneWidget);
+    },
+  );
+
   testWidgets('Home uses host counts and updates the badge after SSE', (
     tester,
   ) async {

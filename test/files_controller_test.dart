@@ -255,6 +255,41 @@ void main() {
       host.dispose();
     },
   );
+  test(
+    'directory refresh retains only the current directory listing',
+    () async {
+      final client = ContentClient();
+      final host = contentHost(client);
+      final model = FilesController(host, workspaceId: 'workspace-a');
+      final initial = ArtifactListing.fromJson({
+        'directoryId': 'root',
+        'entries': [contentEntry().json],
+      });
+      client.readFiles = (_) async => initial;
+      await model.list();
+
+      final response = Completer<ArtifactListing>();
+      client.readFiles = (_) => response.future;
+      final refresh = model.list();
+      expect(model.busy, isTrue);
+      expect(model.listing, same(initial));
+
+      final child = ArtifactListing.fromJson({
+        'directoryId': 'child',
+        'parentId': 'root',
+        'entries': [],
+      });
+      client.readFiles = (_) async => child;
+      final navigation = model.list(directoryId: 'child');
+      expect(model.listing, isNull);
+      await navigation;
+      response.complete(initial);
+      await refresh;
+      expect(model.listing, same(child));
+      model.dispose();
+      host.dispose();
+    },
+  );
   test('late directory response is discarded after host replacement', () async {
     final client = ContentClient(), response = Completer<ArtifactListing>();
     client.readFiles = (_) => response.future;
