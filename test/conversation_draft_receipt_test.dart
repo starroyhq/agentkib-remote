@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
@@ -239,6 +241,325 @@ void main() {
     );
   });
 
+  final correlation = jsonObject(
+    jsonDecode(
+      File(
+        'packages/agentkib_client/fixtures/conversation-input-correlation.json',
+      ).readAsStringSync(),
+    ),
+  );
+
+  Future<void> openClaude(String mode, {bool running = false}) async {
+    controller.dispose();
+    client.state = LiveState.fromJson({
+      ...idleLive().json,
+      'executionMode': mode,
+      if (running) 'status': 'running',
+      if (running) 'turnId': 'turn-a',
+    });
+    controller = ConversationController(
+      host,
+      testSession(agent: 'claude-code'),
+    );
+    await controller.initialize();
+    final ready = Completer<void>();
+    void onChange() {
+      if (controller.canControl && !ready.isCompleted) ready.complete();
+    }
+
+    controller.addListener(onChange);
+    client.ready();
+    onChange();
+    await ready.future;
+    controller.removeListener(onChange);
+  }
+
+  ControlReceipt fixtureReceipt(String key, String requestId) =>
+      ControlReceipt.fromJson({
+        ...jsonObject(correlation[key]),
+        'requestId': requestId,
+        'sessionId': 'session-test',
+      });
+
+  void mergeNative(JsonMap row) => controller.history.mergePage(
+    ConversationEventPage.fromJson({
+      'events': [...client.page.events.map((item) => item.json), row],
+    }),
+  );
+
+  for (final historyFirst in [false, true]) {
+    test(
+      'bridge hands off one input with history first = $historyFirst',
+      () async {
+        await openClaude('claude-follower');
+        const input = 'Inspect the attached diagram.';
+        client.onSend = () async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+        );
+        await sendWithoutReceipt(input);
+        final preview = controller.displayItems.last;
+        final requestId = controller.trackedUncertainSendRequestIds.single;
+        final receipt = fixtureReceipt('terminalReceipt', requestId);
+        final nativeId = jsonObject(receipt.json['ack'])['nativeMessageId'];
+        final row = {
+          'id': nativeId,
+          'kind': 'user-message',
+          'content': input,
+          'images': [
+            {'id': 'test-image', 'mime': 'image/png'},
+          ],
+        };
+        client.onReceipt = () async => receipt;
+        if (historyFirst) mergeNative(row);
+        await controller.reconcile();
+        expect(
+          controller.displayItems.where((item) => item.content == input),
+          hasLength(1),
+        );
+        if (!historyFirst) {
+          expect(controller.displayItems.last.id, preview.id);
+          mergeNative(row);
+        }
+        final native = controller.displayItems.last;
+        expect(native.id, nativeId);
+        expect(native.images.single.id, 'test-image');
+        expect(controller.messagePresentationId(native), preview.id);
+        expect(controller.hasUncertainSend, isFalse);
+        expect(client.sends, 1);
+      },
+    );
+  }
+
+  test('managed steer replaces the preview before its post returns', () async {
+    await openClaude('claude-managed', running: true);
+    final sent = Completer<ControlContext>();
+    final result = Completer<ControlResult>();
+    client.onSteer = (context) {
+      sent.complete(context);
+      return result.future;
+    };
+    final row = jsonObject(correlation['managedInsertion']);
+    final input = row['content']! as String;
+    final sending = controller.submitDraft('steer', input);
+    final request = await sent.future;
+    final preview = controller.displayItems.last;
+    expect(controller.draftSendingFor(preview), isTrue);
+    mergeNative({...row, 'clientUserMessageId': request.requestId});
+    expect(
+      controller.displayItems.where((item) => item.content == input),
+      hasLength(1),
+    );
+    expect(
+      controller.messagePresentationId(controller.displayItems.last),
+      preview.id,
+    );
+    result.complete(ControlResult.fromJson({'accepted': true}));
+    await sending;
+    expect(controller.displayItems.last.id, row['id']);
+    expect(controller.draftSendingFor(controller.displayItems.last), isFalse);
+  });
+
+  test(
+    'accepted steer hands off to history without removing the preview',
+    () async {
+      await openClaude('claude-managed', running: true);
+      final row = jsonObject(correlation['managedInsertion']);
+      final input = row['content']! as String;
+      ControlContext? request;
+      client.onSteer = (context) async {
+        request = context;
+        return ControlResult.fromJson({'accepted': true});
+      };
+      final read = Completer<ConversationEventPage>();
+      client.onEvents = (_) => read.future;
+      final sending = controller.submitDraft('steer', input);
+      final preview = controller.displayItems.last;
+      expect((await sending).accepted, isTrue);
+      expect(controller.displayItems.last.id, preview.id);
+      final displayed = Completer<void>();
+      void onChange() {
+        if (controller.displayItems.last.id == row['id'] &&
+            !displayed.isCompleted) {
+          displayed.complete();
+        }
+      }
+
+      controller.addListener(onChange);
+      read.complete(
+        ConversationEventPage.fromJson({
+          'events': [
+            ...client.page.events.map((item) => item.json),
+            {...row, 'clientUserMessageId': request!.requestId},
+          ],
+        }),
+      );
+      await displayed.future;
+      controller.removeListener(onChange);
+      expect(
+        controller.displayItems.where((item) => item.content == input),
+        hasLength(1),
+      );
+      expect(
+        controller.messagePresentationId(controller.displayItems.last),
+        preview.id,
+      );
+    },
+  );
+
+  test(
+    'accepted bridge reads its scoped receipt once without replaying the post',
+    () async {
+      await openClaude('claude-follower');
+      const input = 'Bridge message';
+      final receiptRead = Completer<String>();
+      final heldReceipt = Completer<ControlReceipt>();
+      client.onSend = () async => ControlResult.fromJson({'accepted': true});
+      client.onReceiptRequest = (id) {
+        receiptRead.complete(id);
+        return heldReceipt.future;
+      };
+      expect((await controller.send(input)).accepted, isTrue);
+      final requestId = await receiptRead.future;
+      final preview = controller.displayItems.last;
+      final receipt = fixtureReceipt('terminalReceipt', requestId);
+      final nativeId = jsonObject(receipt.json['ack'])['nativeMessageId'];
+      final changed = Completer<void>();
+      void onChange() {
+        if (!changed.isCompleted) changed.complete();
+      }
+
+      controller.addListener(onChange);
+      heldReceipt.complete(receipt);
+      await changed.future;
+      controller.removeListener(onChange);
+      expect(controller.displayItems.last.id, preview.id);
+      mergeNative({'id': nativeId, 'kind': 'user-message', 'content': input});
+      expect(
+        controller.displayItems.where((item) => item.content == input),
+        hasLength(1),
+      );
+      expect(
+        controller.messagePresentationId(controller.displayItems.last),
+        preview.id,
+      );
+      expect(client.receiptReads, [requestId]);
+      expect(client.sends, 1);
+    },
+  );
+
+  test(
+    'steer keeps its accepted outcome when the extra history read fails',
+    () async {
+      await openClaude('claude-managed', running: true);
+      client.onSteer = (_) async => ControlResult.fromJson({'accepted': true});
+      final history = Completer<ConversationEventPage>();
+      client.onEvents = (_) => history.future;
+      final readFailureFinished = Completer<void>();
+      const input = 'Legacy untagged insertion';
+      final result = await controller.submitDraft('steer', input);
+      expect(controller.displayItems.last.content, input);
+      void onChange() {
+        if (!controller.hasSubmittedDrafts &&
+            !readFailureFinished.isCompleted) {
+          readFailureFinished.complete();
+        }
+      }
+
+      controller.addListener(onChange);
+      history.completeError(const ApiException('request_failed'));
+      await readFailureFinished.future;
+      controller.removeListener(onChange);
+      expect(result.accepted, isTrue);
+      expect(controller.error, isNull);
+      expect(controller.hasUncertainSend, isFalse);
+      expect(
+        controller.displayItems.any((item) => item.content == input),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'a bridge receipt for a different session cannot claim a matching row',
+    () async {
+      await openClaude('claude-follower');
+      const input = 'Bridge message';
+      client.onSend = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+      );
+      await sendWithoutReceipt(input);
+      final preview = controller.displayItems.last;
+      final requestId = controller.trackedUncertainSendRequestIds.single;
+      final receipt = fixtureReceipt('terminalReceipt', requestId);
+      final nativeId = jsonObject(receipt.json['ack'])['nativeMessageId'];
+      final row = {'id': nativeId, 'kind': 'user-message', 'content': input};
+      client.onReceipt = () async => ControlReceipt.fromJson({
+        ...receipt.json,
+        'sessionId': 'unrelated-session',
+      });
+      mergeNative(row);
+      await controller.reconcile();
+      expect(controller.hasUncertainSend, isTrue);
+      expect(controller.messagePresentationId(controller.items.last), nativeId);
+      expect(
+        controller.displayItems.where((item) => item.content == input),
+        hasLength(2),
+      );
+      client.onReceipt = () async => receipt;
+      await controller.reconcile();
+      expect(
+        controller.displayItems.where((item) => item.content == input),
+        hasLength(1),
+      );
+      expect(
+        controller.messagePresentationId(controller.items.last),
+        preview.id,
+      );
+    },
+  );
+
+  test(
+    'an unknown slash result stays unknown when its native ID is null',
+    () async {
+      await openClaude('claude-managed');
+      const input = '/compact';
+      client.onSend = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+      );
+      await sendWithoutReceipt(input);
+      final requestId = controller.trackedUncertainSendRequestIds.single;
+      client.onReceipt = () async =>
+          fixtureReceipt('pendingReceipt', requestId);
+      await controller.reconcile();
+      expect(controller.displayItems.last.content, input);
+      client.onReceipt = () async =>
+          fixtureReceipt('exitedWriterReceipt', requestId);
+      await controller.reconcile();
+      expect(
+        controller.displayItems.any((item) => item.content == input),
+        isFalse,
+      );
+      expect(controller.trackedUncertainSendRequestIds, [requestId]);
+      expect(controller.hasUncertainSend, isTrue);
+      expect(controller.canSubmitDraft('send', text: input), isFalse);
+      client.onReceipt = () async => ControlReceipt.fromJson({
+        ...fixtureReceipt('exitedWriterReceipt', requestId).json,
+        'status': 'accepted',
+        'ack': {'accepted': true, 'nativeMessageId': null},
+      });
+      await controller.reconcile();
+      expect(controller.hasUncertainSend, isFalse);
+      expect(
+        controller.displayItems.any((item) => item.content == input),
+        isFalse,
+      );
+      expect(client.sends, 1);
+    },
+  );
+
   test(
     'a late accepted receipt preserves a reselected history reference',
     () async {
@@ -378,6 +699,10 @@ class _DraftClient extends FakeHostClient {
       ...identity!.json,
       'historySearch': true,
       'historySearchScope': 'draft-scope',
+      'device': {
+        ...jsonObject(identity!.json['device']),
+        'advancedControl': true,
+      },
     });
     onSend = () async => throw const ApiException(
       'network_unknown',
@@ -387,10 +712,23 @@ class _DraftClient extends FakeHostClient {
   }
 
   Future<ControlReceipt> Function()? onReceipt;
+  Future<ControlReceipt> Function(String)? onReceiptRequest;
+  Future<ControlResult> Function(ControlContext)? onSteer;
   Future<HistoryReferencesResult> Function(List<HistoryReference>)? onResolve;
   final receiptReads = <String>[];
 
   final deleted = <String>[];
+
+  @override
+  Future<ControlResult> sessionAction(
+    String operation,
+    ControlContext context, {
+    String agent = 'codex',
+    JsonMap parameters = const {},
+  }) {
+    expect(operation, 'steer');
+    return onSteer!(context);
+  }
 
   @override
   Future<void> deleteAttachment(
@@ -404,7 +742,9 @@ class _DraftClient extends FakeHostClient {
   @override
   Future<ControlReceipt> receipt(String requestId) async {
     receiptReads.add(requestId);
-    return onReceipt?.call() ?? _accepted();
+    return onReceiptRequest?.call(requestId) ??
+        onReceipt?.call() ??
+        _accepted();
   }
 
   @override
@@ -420,6 +760,7 @@ class _DraftClient extends FakeHostClient {
     'sessionId': sessionId,
     'features': {
       'resources': {'available': true},
+      'steer': {'available': true},
       'attachments': {
         'available': true,
         'attachmentKinds': {'image': true},

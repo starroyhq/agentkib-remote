@@ -2686,6 +2686,10 @@ class AgentKibClient {
       'reconciled': true,
       'requestId': id,
       'sessionId': ?previous.sessionId,
+      if (previous.ack?.nativeMessageId case final nativeId?)
+        'nativeMessageId': nativeId
+      else if (previous.ack?.endsNativeMessageWait == true)
+        'nativeMessageId': null,
     });
   }
 

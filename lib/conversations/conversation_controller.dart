@@ -719,20 +719,78 @@ class ConversationController extends ChangeNotifier {
       _settingsEpoch = 0,
       _historyReloadEpoch = 0;
   Future<void>? _historyReloadFlight;
+  bool _historyReloadReportsErrors = true;
   Object? _referenceFlight;
   bool _reconciling = false;
   bool get reconciling => _reconciling;
   int draftPresentationRevision = 0;
   final _submitted = <_SubmittedDraft>[];
+  final _nativePresentationIds = <String, String>{};
+  static const _nativeHandoffLimit = Duration(seconds: 2);
+  List<ConversationItem>? _nativeDraftSource;
+  int _nativeDraftRevision = -1;
+  Set<_SubmittedDraft> _nativeDrafts = const {};
   List<ConversationItem>? _displaySource, _displayCache;
   int _displayRevision = 0, _displaySeen = -1;
   bool get sendingDraft =>
       _submitted.any((draft) => draft.phase == _DraftPhase.sending);
   bool get hasSubmittedDrafts => _submitted.isNotEmpty;
 
-  // Without a proved native UUID the preview lasts through the send only.
-  // Native IDs must never be inferred from matching message text.
-  static const retainUnidentifiedAcceptedPreview = false;
+  // Keep the presentation key while the authoritative row takes over. Its
+  // actual ID and payload still belong to history (including image handles).
+  String messagePresentationId(ConversationItem item) {
+    if (item.kind != 'user-message' || item.ephemeral) return item.id;
+    _draftsInHistory();
+    return _nativePresentationIds[item.id] ?? item.id;
+  }
+
+  Set<_SubmittedDraft> _draftsInHistory() {
+    final source = items;
+    if (identical(_nativeDraftSource, source) &&
+        _nativeDraftRevision == _displayRevision) {
+      return _nativeDrafts;
+    }
+    _nativeDraftSource = source;
+    _nativeDraftRevision = _displayRevision;
+    if (_submitted.isEmpty) return _nativeDrafts = const {};
+    final byId = <String, ConversationItem>{};
+    final byRequest = <String, ConversationItem>{};
+    final ambiguous = <String>{};
+    for (final item in source) {
+      if (item.kind != 'user-message' || item.ephemeral) continue;
+      byId[item.id] = item;
+      if (item.clientUserMessageId case final request?) {
+        if (byRequest.containsKey(request)) ambiguous.add(request);
+        byRequest[request] = item;
+      }
+    }
+    for (final request in ambiguous) {
+      byRequest.remove(request);
+    }
+    final matched = <_SubmittedDraft>{};
+    final claimed = <String>{};
+    for (final draft in _submitted) {
+      final byNativeId = byId[draft.nativeMessageId];
+      final row =
+          byRequest[draft.requestId] ??
+          (byNativeId?.clientUserMessageId == null ||
+                  byNativeId?.clientUserMessageId == draft.requestId
+              ? byNativeId
+              : null);
+      if (row == null || !claimed.add(row.id)) continue;
+      _rememberNativeRow(row.id, draft.previewId);
+      matched.add(draft);
+    }
+    return _nativeDrafts = matched;
+  }
+
+  void _rememberNativeRow(String nativeId, String presentationId) {
+    if (nativeId == presentationId) return;
+    _nativePresentationIds[nativeId] = presentationId;
+    if (_nativePresentationIds.length > 256) {
+      _nativePresentationIds.remove(_nativePresentationIds.keys.first);
+    }
+  }
 
   List<ConversationItem> get displayItems {
     final source = items;
@@ -742,26 +800,22 @@ class ConversationController extends ChangeNotifier {
     }
     _displaySource = source;
     _displaySeen = _displayRevision;
-    final native = {
-      for (final item in source)
-        if (item.kind == 'user-message' && !item.ephemeral) item.id,
-    };
+    final native = _draftsInHistory();
     final anchored = <String, List<ConversationItem>>{};
     final tail = <ConversationItem>[];
-    final anchors = {for (final item in source) item.id};
+    final anchors = {
+      for (final item in source)
+        _nativePresentationIds[item.id] ?? item.id: item.id,
+    };
     for (final draft in _submitted) {
-      if (native.contains(draft.nativeMessageId) ||
-          anchors.contains(draft.previewId)) {
-        continue;
-      }
-      if (draft.phase == _DraftPhase.accepted &&
-          draft.nativeMessageId == null &&
-          !retainUnidentifiedAcceptedPreview) {
+      if (draft.nativeWaitEnded ||
+          native.contains(draft) ||
+          anchors.containsKey(draft.previewId)) {
         continue;
       }
       final preview = draft.preview();
-      final anchor = draft.anchor;
-      if (anchor != null && anchors.contains(anchor)) {
+      final anchor = anchors[draft.anchor];
+      if (anchor != null) {
         (anchored[anchor] ??= []).add(preview);
       } else {
         tail.add(preview);
@@ -773,12 +827,11 @@ class ConversationController extends ChangeNotifier {
     ];
   }
 
-  _SubmittedDraft? _submittedFor(ConversationItem item) => _submitted
-      .where(
-        (draft) =>
-            item.id == draft.previewId || item.id == draft.nativeMessageId,
-      )
-      .firstOrNull;
+  _SubmittedDraft? _submittedFor(ConversationItem item) {
+    if (_submitted.isEmpty || item.kind != 'user-message') return null;
+    final id = messagePresentationId(item);
+    return _submitted.where((draft) => id == draft.previewId).firstOrNull;
+  }
 
   bool draftSendingFor(ConversationItem item) =>
       _submittedFor(item)?.phase == _DraftPhase.sending;
@@ -842,13 +895,7 @@ class ConversationController extends ChangeNotifier {
     if (!valid || item.kind != 'user-message') return null;
     final sent = _submittedFor(item);
     if (sent?.phase == _DraftPhase.unknown) return sent?.messageReceiptDeadline;
-    final current = _uncertainSend;
-    final draft = current?.nativeMessageId == item.id
-        ? current
-        : _priorUncertainSends
-              .where((draft) => draft.nativeMessageId == item.id)
-              .firstOrNull;
-    return draft?.messageReceiptDeadline;
+    return null;
   }
 
   /// True after an uncertain send receipt is confirmed `not-dispatched` so the
@@ -1118,22 +1165,12 @@ class ConversationController extends ChangeNotifier {
       return;
     }
     _lastRetirementSource = source;
-    if (_submitted.any(
-      (draft) =>
-          draft.phase == _DraftPhase.accepted && draft.nativeMessageId != null,
-    )) {
-      final native = {
-        for (final item in source)
-          if (item.kind == 'user-message' && !item.ephemeral) item.id,
-      };
-      final previousLength = _submitted.length;
-      _submitted.removeWhere(
-        (draft) =>
-            draft.phase == _DraftPhase.accepted &&
-            native.contains(draft.nativeMessageId),
-      );
-      if (previousLength != _submitted.length) _displayRevision++;
-    }
+    final native = _draftsInHistory();
+    final previousLength = _submitted.length;
+    _submitted.removeWhere(
+      (draft) => draft.phase == _DraftPhase.accepted && native.contains(draft),
+    );
+    if (previousLength != _submitted.length) _displayRevision++;
     _lastRetirementRevision = _displayRevision;
   }
 
@@ -1189,6 +1226,9 @@ class ConversationController extends ChangeNotifier {
     _uncertainSend = null;
     _priorUncertainSends.clear();
     _submitted.clear();
+    _nativePresentationIds.clear();
+    _nativeDraftSource = null;
+    _nativeDrafts = const {};
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
@@ -1664,8 +1704,9 @@ class ConversationController extends ChangeNotifier {
     _recoveryRefresh = _controlRefresh = _receiptRecoveryRefresh = false;
   }
 
-  Future<void> _refreshHistory() {
+  Future<void> _refreshHistory({bool reportError = true}) {
     ++_historyReloadEpoch;
+    _historyReloadReportsErrors = reportError;
     if (_historyReloadFlight != null) return _historyReloadFlight!;
     late final Future<void> flight;
     flight = _reloadHistory().whenComplete(() {
@@ -1687,7 +1728,9 @@ class ConversationController extends ChangeNotifier {
         history.mergePage(page, generation: pageEpoch, latestRead: latestRead);
         _changed();
       } catch (e) {
-        if (_current(epoch) && request == _historyReloadEpoch) {
+        if (_current(epoch) &&
+            request == _historyReloadEpoch &&
+            _historyReloadReportsErrors) {
           error = e;
           _changed();
         }
@@ -2255,20 +2298,21 @@ class ConversationController extends ChangeNotifier {
         live?.executionMode == 'claude-managed' &&
         operation == 'send' &&
         !text.trimLeft().startsWith('/');
-    final draft =
-        _SubmittedDraft(
-            operation,
-            text,
-            [...attachments],
-            [...references],
-            [..._draftResources],
-            viaRelay: viaRelay,
-            resolved: [...resolvedReferences],
-            waitsForSettings: preparation != null,
-          )
-          ..requestId = const Uuid().v4()
-          ..anchor = displayItems.lastOrNull?.id;
+    final draft = _SubmittedDraft(
+      operation,
+      text,
+      [...attachments],
+      [...references],
+      [..._draftResources],
+      viaRelay: viaRelay,
+      resolved: [...resolvedReferences],
+      waitsForSettings: preparation != null,
+    )..requestId = const Uuid().v4();
     if (bindsNativeMessage) draft.nativeMessageId = draft.requestId;
+    draft.previewId = draft.nativeMessageId ?? 'submitted:${draft.requestId}';
+    if (displayItems.lastOrNull case final previous?) {
+      draft.anchor = messagePresentationId(previous);
+    }
     draft.messageReceiptDeadline = DateTime.now().add(
       const Duration(minutes: 2),
     );
@@ -2339,6 +2383,15 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        if (session.agent == 'claude-code' &&
+            (operation == 'send' || operation == 'steer')) {
+          draft.nativeHandoff = switch (current?.executionMode) {
+            'claude-follower' => _NativeInputHandoff.bridge,
+            'claude-managed' when operation == 'steer' =>
+              _NativeInputHandoff.steer,
+            _ => null,
+          };
+        }
         if (bindsNativeMessage) {
           // Match the desktop/Web receipt grace period, counted from dispatch.
           draft.messageReceiptDeadline = DateTime.now().add(
@@ -2389,6 +2442,11 @@ class ConversationController extends ChangeNotifier {
           historyReferences: draft.references,
         );
       });
+      if (_current(epoch) &&
+          (result.requestId == null || result.requestId == draft.requestId) &&
+          (result.sessionId == null || result.sessionId == session.id)) {
+        _applyNativeMessageEvidence(draft, result);
+      }
       if (result.accepted) {
         archivePreviousUncertain();
         _acknowledge(draft);
@@ -2494,12 +2552,83 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  void _applyNativeMessageEvidence(_SubmittedDraft draft, ControlResult? ack) {
+    if (session.agent != 'claude-code' ||
+        (draft.operation != 'send' && draft.operation != 'steer') ||
+        ack == null ||
+        draft.nativeWaitEnded) {
+      return;
+    }
+    if (ack.endsNativeMessageWait) {
+      draft.nativeWaitEnded = true;
+      _displayRevision++;
+    } else if (ack.nativeMessageId case final id?
+        when id != draft.nativeMessageId) {
+      draft.nativeMessageId = id;
+      _displayRevision++;
+    }
+  }
+
+  bool _receiptMatchesDraft(ControlReceipt receipt, _SubmittedDraft draft) =>
+      receipt.found &&
+      receipt.requestId == draft.requestId &&
+      receipt.json['recovery'] == null &&
+      receipt.sessionId == session.id &&
+      receipt.operation == draft.operation &&
+      (receipt.workspaceId == null ||
+          receipt.workspaceId == session.workspaceId);
+
+  Future<void> _completeNativeHandoff(_SubmittedDraft draft) async {
+    final epoch = _loadEpoch;
+    try {
+      if (draft.nativeHandoff == _NativeInputHandoff.bridge) {
+        // The bridge POST doesn't include the native UUID. A single scoped
+        // receipt read can supply it without replaying or delaying the POST.
+        final receipt = await client
+            .receipt(draft.requestId!)
+            .timeout(_nativeHandoffLimit);
+        if (_current(epoch) &&
+            receipt.status == 'accepted' &&
+            _receiptMatchesDraft(receipt, draft)) {
+          _applyNativeMessageEvidence(draft, receipt.ack);
+        }
+      } else {
+        // A steer POST acknowledges stdin, not the subsequent native row.
+        // Give history one bounded read to supply its tag before the legacy
+        // fallback. Normal stream updates can supply the tag in the meantime.
+        await (_historyReloadFlight ?? _refreshHistory(reportError: false))
+            .timeout(_nativeHandoffLimit);
+      }
+    } on ApiException {
+      // An enrichment read does not change the successful dispatch result.
+    } on FormatException {
+      // An invalid receipt cannot identify a native row.
+    } on TimeoutException {
+      // The authoritative history path can continue updating normally.
+    } finally {
+      if (valid && (draft.nativeMessageId == null || draft.nativeWaitEnded)) {
+        if (_submitted.remove(draft)) _displayRevision++;
+      }
+      _changed();
+    }
+  }
+
   void _acknowledge(_SubmittedDraft draft) {
     if (!valid) return;
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     draft.phase = _DraftPhase.accepted;
     _displayRevision++;
-    if (draft.nativeMessageId == null && !retainUnidentifiedAcceptedPreview) {
+    final inHistory = _draftsInHistory().contains(draft);
+    final completeHandoff =
+        !inHistory &&
+        !draft.nativeWaitEnded &&
+        draft.nativeMessageId == null &&
+        draft.nativeHandoff != null &&
+        draft.requestId != null &&
+        loadHistory &&
+        _current(_loadEpoch);
+    if (draft.nativeWaitEnded ||
+        (draft.nativeMessageId == null && !completeHandoff && !inHistory)) {
       _submitted.remove(draft);
     }
     for (final sent in draft.attachments) {
@@ -2515,6 +2644,7 @@ class ConversationController extends ChangeNotifier {
     draftAcknowledgement++;
     if (identical(_uncertainSend, draft)) _uncertainSend = null;
     _changed();
+    if (completeHandoff) unawaited(_completeNativeHandoff(draft));
   }
 
   bool _matchesDraftPayload(_SubmittedDraft draft, String text) =>
@@ -2552,9 +2682,8 @@ class ConversationController extends ChangeNotifier {
             );
           }
           _changed();
-        } else if (receipt.json['recovery'] == null &&
-            receipt.sessionId == session.id &&
-            receipt.operation == draft.operation) {
+        } else if (_receiptMatchesDraft(receipt, draft)) {
+          _applyNativeMessageEvidence(draft, receipt.ack);
           if (receipt.status == 'accepted') {
             _acknowledge(draft);
             if (attachments.isNotEmpty) {
@@ -2598,11 +2727,8 @@ class ConversationController extends ChangeNotifier {
         _retirePriorSend(prior);
         continue;
       }
-      if (receipt.json['recovery'] != null ||
-          receipt.sessionId != session.id ||
-          receipt.operation != prior.operation) {
-        continue;
-      }
+      if (!_receiptMatchesDraft(receipt, prior)) continue;
+      _applyNativeMessageEvidence(prior, receipt.ack);
       if (receipt.status == 'accepted') {
         _acknowledge(prior);
         _retirePriorSend(prior);
@@ -3336,6 +3462,8 @@ class _DraftResource {
 
 enum _DraftPhase { sending, unknown, accepted, failed }
 
+enum _NativeInputHandoff { bridge, steer }
+
 class _SubmittedDraft {
   _SubmittedDraft(
     this.operation,
@@ -3351,7 +3479,7 @@ class _SubmittedDraft {
   final List<ResolvedHistoryReference> resolved;
   _DraftPhase phase = _DraftPhase.sending;
   String? anchor;
-  String get previewId => nativeMessageId ?? 'submitted:$requestId';
+  late final String previewId;
   ConversationItem preview() => ConversationItem.fromJson({
     'id': previewId,
     'kind': 'user-message',
@@ -3369,6 +3497,8 @@ class _SubmittedDraft {
   final bool waitsForSettings;
   String? requestId;
   String? nativeMessageId;
+  _NativeInputHandoff? nativeHandoff;
+  bool nativeWaitEnded = false;
   DateTime? messageReceiptDeadline;
 }
 
