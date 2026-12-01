@@ -84,7 +84,12 @@ class _QueueDockState extends State<QueueDock> {
     final q = controls.queue;
     final items = q?.items ?? const <QueueItem>[];
     final paused = q?.paused == true || q?.requiresResume == true;
-    final showPausedInDock = paused && !widget.scheduleHandledBySlot;
+    final showPausedInDock =
+        paused &&
+        items.any(controls.pendingItem) &&
+        !widget.scheduleHandledBySlot &&
+        controls.queueFresh &&
+        controls.allowed('queue-resume', revision: controls.queueRevision);
     final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
     if (!c.valid ||
         !controls.queueReadable ||

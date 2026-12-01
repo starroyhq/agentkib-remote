@@ -4,6 +4,7 @@ import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -116,6 +117,8 @@ class _PlanClient extends FakeHostClient {
     return SessionSettings.fromJson(read);
   }
 
+  JsonMap Function(JsonMap parameters)? settingsAck;
+
   @override
   Future<ControlResult> sessionAction(
     String action,
@@ -143,7 +146,10 @@ class _PlanClient extends FakeHostClient {
         requestId: '12345678-1234-1234-1234-123456789abc',
       );
     }
-    return ControlResult.fromJson({'accepted': true, 'requestId': 'settings'});
+    return ControlResult.fromJson(
+      settingsAck?.call(parameters) ??
+          {'accepted': true, 'requestId': 'settings'},
+    );
   }
 
   /// The computer publishes [live] as the conversation's live state.
@@ -156,7 +162,11 @@ class _PlanClient extends FakeHostClient {
 void main() {
   late _PlanClient client;
 
-  Future<void> open(WidgetTester tester, {bool runningDsh = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool runningDsh = false,
+    bool claude = false,
+  }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -166,7 +176,32 @@ void main() {
       clientFactory: (connection, _, _) => client =
           _PlanClient(
               connection,
-              read: runningDsh ? _dshSettings(1) : _settings(),
+              read: runningDsh
+                  ? _dshSettings(1)
+                  : claude
+                  ? {
+                      ..._settings(),
+                      'current': {'modelId': 'model-a', 'effort': 'low'},
+                      'writable': {
+                        'model': {'available': true},
+                        'effort': {'available': true},
+                      },
+                      'options': {
+                        'models': [
+                          {
+                            'id': 'model-a',
+                            'name': 'Model A',
+                            'efforts': ['low', 'high'],
+                          },
+                          {
+                            'id': 'model-b',
+                            'name': 'Model B',
+                            'efforts': ['low', 'high'],
+                          },
+                        ],
+                      },
+                    }
+                  : _settings(),
             )
             ..state = runningDsh
                 ? _live().merge({
@@ -175,6 +210,11 @@ void main() {
                     'turnId': 'dsh-running-turn',
                     'sendEnabled': false,
                     'stopEnabled': true,
+                  })
+                : claude
+                ? _live().merge({
+                    'executionMode': 'claude-managed',
+                    'runtimeBootId': 'runtime',
                   })
                 : _live(),
     );
@@ -195,7 +235,11 @@ void main() {
           ),
           home: ConversationScreen(
             session: testSession(
-              agent: runningDsh ? 'deepseek-harness' : 'codex',
+              agent: runningDsh
+                  ? 'deepseek-harness'
+                  : claude
+                  ? 'claude-code'
+                  : 'codex',
             ),
           ),
         ),
@@ -205,6 +249,92 @@ void main() {
     client.ready();
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'managed Claude immediately shows and coalesces model selections',
+    (tester) async {
+      await open(tester, claude: true);
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-settings')));
+      await tester.pumpAndSettle();
+      final picker = find.byWidgetPredicate(
+        (widget) =>
+            widget is AppPickerRow<String> &&
+            '${widget.key}'.contains("'model:"),
+      );
+      tester.widget<AppPickerRow<String>>(picker).onChanged!('model-b');
+      await tester.pump();
+      expect(tester.widget<AppPickerRow<String>>(picker).value, 'model-b');
+      expect(client.actions, isEmpty);
+      tester.widget<AppPickerRow<String>>(picker).onChanged!('model-a');
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.pumpAndSettle();
+      expect(client.actions, hasLength(1));
+      expect(client.actions.single['model'], 'model-a');
+    },
+  );
+
+  testWidgets('a bound next-turn ACK preserves the pickers without rereading', (
+    tester,
+  ) async {
+    await open(tester, claude: true);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-settings')));
+    await tester.pumpAndSettle();
+    final readsBefore = client.reads;
+    client.settingsAck = (parameters) => {
+      'accepted': true,
+      'sessionId': 'session-test',
+      'revision': 2,
+      'appliesTo': 'next-turn',
+      'settings': {
+        'modelId': parameters['model'],
+        'effort': parameters['effort'],
+      },
+    };
+    final picker = find.byWidgetPredicate(
+      (widget) =>
+          widget is AppPickerRow<String> && '${widget.key}'.contains("'model:"),
+    );
+    tester.widget<AppPickerRow<String>>(picker).onChanged!('model-b');
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(client.actions.single['model'], 'model-b');
+    expect(client.reads, readsBefore);
+    final model = tester.widget<AppPickerRow<String>>(picker);
+    expect(model.value, 'model-b');
+    expect(model.onChanged, isNotNull);
+  });
+
+  testWidgets('choosing the computer effort default is shown before ACK', (
+    tester,
+  ) async {
+    await open(tester, claude: true);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-settings')));
+    await tester.pumpAndSettle();
+    final effort = find.byWidgetPredicate(
+      (widget) => widget is LiquidGlassSegmentedControl<String>,
+    );
+    expect(
+      tester.widget<LiquidGlassSegmentedControl<String>>(effort).selected,
+      'low',
+    );
+    tester.widget<LiquidGlassSegmentedControl<String>>(effort).onChanged!('');
+    await tester.pump();
+    expect(
+      tester.widget<LiquidGlassSegmentedControl<String>>(effort).selected,
+      '',
+    );
+    expect(client.actions, isEmpty);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(client.actions.single.containsKey('effort'), isTrue);
+    expect(client.actions.single['effort'], isNull);
+  });
 
   for (final (identifiedSummary, failFirstRead) in [
     (false, false),

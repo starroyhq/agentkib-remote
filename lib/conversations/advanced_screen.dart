@@ -55,7 +55,9 @@ Future<void> showSessionSettings(
       refresh: cached != null || c.session.agent == 'claude-code',
     ),
   );
-  if (c.valid) await c.refreshSettings();
+  if (c.valid && (c.session.agent != 'claude-code' || !c.stagesModelChoice)) {
+    await c.refreshSettings();
+  }
 }
 
 /// Every control is evaluated again immediately before dispatch. Forms may
@@ -415,7 +417,9 @@ class AdvancedSettingsDraft {
             .firstOrNull
             ?.id ??
         model;
-    effort = selected?.effort ?? current.effort ?? '';
+    effort = claude && selected?.json.containsKey('effort') == true
+        ? selected?.effort ?? ''
+        : selected?.effort ?? current.effort ?? '';
     mode = selected?.mode ?? current.mode ?? '';
     policy = selected?.policyId ?? current.policyId ?? '';
     tier = selected?.serviceTierId ?? current.serviceTierId ?? '';
@@ -585,18 +589,22 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   void _followSettings() {
     if (!mounted) return;
-    final next = c.settings;
+    final next = c.session.agent == 'claude-code'
+        ? c.composerModelSettings
+        : c.settings;
     if (c.valid &&
         next != null &&
         next.sessionId == c.session.id &&
-        next.revision == c.live?.revision &&
+        next.revision >= (c.live?.revision ?? 0) &&
         !identical(next, _followedSettings)) {
       _followedSettings = next;
       if (!identical(next, draft.settings)) {
         setState(() => draft = draft.follow(next));
       }
     }
-    if (c.valid && !loading && draft.settings.revision != c.live?.revision) {
+    if (c.valid &&
+        !loading &&
+        draft.settings.revision < (c.live?.revision ?? 0)) {
       c.calibrateSettingsForForm();
     }
     _syncBusy();
@@ -733,6 +741,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         readRevision: draft.settings.revision,
       );
 
+  bool _editableField(String field) =>
+      _editable ||
+      !loading &&
+          !c.acting &&
+          c.session.agent == 'claude-code' &&
+          (field == 'model' || field == 'effort') &&
+          c.stagesModelChoice &&
+          draft.settings.revision >= (c.live?.revision ?? 0);
+
   Map<String, String> _choices(
     List<NamedOption> options,
     String value, {
@@ -778,13 +795,32 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         if (!option.available) option.id,
     },
     riskyChoices: riskyChoices,
-    onChanged: _editable && draft.writable(field)
-        ? (value) => setState(() {
-            draft.edited.add(field);
-            change(value);
-          })
+    onChanged: _editableField(field) && draft.writable(field)
+        ? (value) {
+            setState(() {
+              draft.edited.add(field);
+              change(value);
+            });
+            _stageModelFields(field);
+          }
         : null,
   );
+
+  void _stageModelFields(String field) {
+    if (c.session.agent != 'claude-code' ||
+        !{'model', 'effort'}.contains(field) ||
+        !c.stagesModelChoice) {
+      return;
+    }
+    final fields = draft.parameters();
+    final selection = <String, Object?>{
+      for (final key in ['model', 'effort'])
+        if (fields.containsKey(key)) key: fields[key],
+    };
+    if (selection.isEmpty) return;
+    draft.edited.removeAll(selection.keys);
+    c.stageModelChoice(selection);
+  }
 
   /// The reasoning effort: a segmented control for a few levels, otherwise
   /// a menu like the other fields.
@@ -794,17 +830,21 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       for (final v in draft.modelOption?.efforts ?? <String>[])
         NamedOption.fromJson({'id': v}),
     ];
-    void change(String value) => setState(() {
-      draft.edited.add('effort');
-      draft.effort = value;
-    });
+    void change(String value) {
+      setState(() {
+        draft.edited.add('effort');
+        draft.effort = value;
+      });
+      _stageModelFields('effort');
+    }
+
     final choices = _choices(
       efforts,
       draft.effort,
       allowDefault: draft.claude,
       name: s.effortLabel,
     );
-    final enabled = _editable && draft.writable('effort');
+    final enabled = _editableField('effort') && draft.writable('effort');
     if (choices.length > 4 || choices.length < 2) {
       return _select(
         'effort',
@@ -852,7 +892,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           colors = AppColors.of(context),
           settings = draft.settings,
           options = settings.options;
-      final stale = settings.revision != c.live?.revision;
+      final stale = settings.revision < (c.live?.revision ?? 0);
       final canSave =
           !loading &&
           settings.available &&
@@ -921,7 +961,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 padding: EdgeInsets.only(bottom: 10),
                 child: Center(child: LiquidGlassActivityIndicator(size: 28)),
               ),
-            if (error != null) ErrorNotice(error!),
+            if (error ?? c.modelSettingsError case final modelError?)
+              ErrorNotice(modelError),
             if (!settings.available) notice(s.unsupported),
             // Settings shown from the last visit are replaced by the read in flight.
             if (stale && !loading)

@@ -687,14 +687,11 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   }
 
   // An automatic continuation takes the place of the resume action.
-  if (schedulePaused && !usageLimitTakesPriority) {
-    final pendingCount = controls.pendingQueue.length;
-    final reports = orchestration != null && orchestration.isLead
-        ? orchestration.reports
-        : 0;
-    final pill = pendingCount > 0
-        ? strings.statusSlotPendingQueueCount(pendingCount)
-        : (reports > 0 ? strings.statusSlotPendingReportsCount(reports) : null);
+  if (schedulePaused &&
+      !usageLimitTakesPriority &&
+      controls.queueFresh &&
+      controls.pendingQueue.isNotEmpty &&
+      (controls.canResumeSchedule || controls.resumingQueue)) {
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-b'),
       placement: SessionStatusPlacement.composerDock,
@@ -704,7 +701,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
       icon: Icons.pause_circle_outline,
       title: strings.statusSlotQueuePaused,
       busyTitle: strings.statusSlotResuming,
-      pill: pill,
+      pill: strings.statusSlotPendingQueueCount(controls.pendingQueue.length),
       busy: controls.resumingQueue,
       actions: [
         SessionStatusAction(

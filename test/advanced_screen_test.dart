@@ -20,6 +20,12 @@ class _Host extends Mock implements HostRepository {}
 class _Client extends Mock implements AgentKibClient {}
 
 class _Controller extends Mock implements ConversationController {
+  @override
+  bool get stagesModelChoice => false;
+
+  @override
+  SessionSettings? get composerModelSettings => this.settings;
+
   final changes = ChangeNotifier();
   @override
   void addListener(VoidCallback listener) => changes.addListener(listener);

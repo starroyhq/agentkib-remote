@@ -150,11 +150,178 @@ class ConversationController extends ChangeNotifier {
   LiveState? live;
   SessionCapabilities? capabilities;
   SessionSettings? settings;
+  SessionSettings? _acknowledgedModelSettings;
+  final _modelEdits = <String, (int, Object?)>{};
+  int _modelEdit = 0;
+  Timer? _modelEditTimer;
+  Future<void>? _modelWrite;
+  bool get _savingModel => _modelWrite != null;
+  Object? modelSettingsError;
+
+  bool get stagesModelChoice =>
+      canControl &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.settings == true &&
+      live?.status == 'idle' &&
+      live?.activity != 'compacting' &&
+      live?.executionMode == 'claude-managed' &&
+      capabilities?.sessionId == session.id &&
+      capabilities?.allows('settings') == true;
+
+  SessionSettings? get _baseModelSettings {
+    final accepted = _acknowledgedModelSettings;
+    return accepted != null && accepted.revision >= (live?.revision ?? 0)
+        ? accepted
+        : settings;
+  }
+
+  SessionSettings? get composerModelSettings {
+    final base = _baseModelSettings;
+    if (base == null || _modelEdits.isEmpty) return base;
+    final selected = <String, Object?>{...?base.selected?.json};
+    for (final MapEntry(key: field, value: (_, value)) in _modelEdits.entries) {
+      selected[field == 'model' ? 'modelId' : field] = value;
+    }
+    return SessionSettings.fromJson({...base.json, 'selected': selected});
+  }
+
+  void stageModelChoice(JsonMap fields) {
+    if (!stagesModelChoice || acting || fields.isEmpty) return;
+    modelSettingsError = null;
+    final edit = ++_modelEdit;
+    for (final MapEntry(key: field, :value) in fields.entries) {
+      _modelEdits[field] = (edit, value);
+    }
+    _modelEditTimer?.cancel();
+    _modelEditTimer = Timer(const Duration(milliseconds: 150), () {
+      _modelEditTimer = null;
+      unawaited(_commitModelChoice());
+    });
+    _changed();
+  }
+
+  Future<void> _commitModelChoice() {
+    if (_modelWrite case final active?) return active;
+    if (_modelEdits.isEmpty || !stagesModelChoice || acting) {
+      return Future.value();
+    }
+    late final Future<void> write;
+    write = _writeModelChoice().whenComplete(() {
+      if (identical(_modelWrite, write)) _modelWrite = null;
+      if (_disposed) return;
+      _changed();
+      if (_modelEdits.isNotEmpty && _modelEditTimer == null) {
+        unawaited(_commitModelChoice());
+      }
+    });
+    return _modelWrite = write;
+  }
+
+  Future<void> _writeModelChoice() async {
+    final epoch = _loadEpoch, runtime = live?.json['runtimeBootId'];
+    final fields = Map.of(_modelEdits);
+    bool current() => _current(epoch) && live?.json['runtimeBootId'] == runtime;
+    try {
+      final accepted = _acknowledgedModelSettings;
+      if (accepted != null && accepted.revision > (live?.revision ?? -1)) {
+        final next = await client.live(session.id);
+        if (!current() ||
+            next.sessionId != session.id ||
+            next.json['runtimeBootId'] != runtime ||
+            next.revision < accepted.revision) {
+          throw const ApiException(
+            'stale_state',
+            controlOutcome: 'not-dispatched',
+          );
+        }
+        if (next.revision >= (live?.revision ?? 0)) live = next;
+      }
+      if (!current() || !stagesModelChoice || acting) return;
+      final prior = _baseModelSettings;
+      final result = await client.sessionAction(
+        'settings',
+        controlContext,
+        agent: session.agent,
+        parameters: {
+          for (final entry in fields.entries) entry.key: entry.value.$2,
+        },
+      );
+      if (!current()) return;
+      final revision = result.json['revision'];
+      final applied = result.json['settings'];
+      if (result.accepted &&
+          result.sessionId == session.id &&
+          result.json['appliesTo'] == 'next-turn' &&
+          revision is int &&
+          revision >= (live?.revision ?? revision) &&
+          applied is Map &&
+          prior != null) {
+        final values = jsonObject(applied);
+        final model = values['modelId'] ?? values['model'];
+        final effort = values['effort'];
+        if ((fields.containsKey('model') &&
+                (!values.containsKey('modelId') &&
+                        !values.containsKey('model') ||
+                    model != null && model is! String)) ||
+            (fields.containsKey('effort') &&
+                (!values.containsKey('effort') ||
+                    effort != null && effort is! String))) {
+          await refreshSettings();
+          return;
+        }
+        _acknowledgedModelSettings = SessionSettings.fromJson({
+          ...prior.json,
+          'revision': revision,
+          'applicationStatus': 'pending',
+          'selected': {
+            ...?prior.selected?.json,
+            if (values.containsKey('model')) 'modelId': values['model'],
+            if (values.containsKey('modelId')) 'modelId': values['modelId'],
+            if (values.containsKey('effort')) 'effort': values['effort'],
+          },
+        });
+        ++_settingsEpoch;
+      } else if (result.accepted) {
+        await refreshSettings();
+      } else {
+        _controlRefresh = true;
+      }
+    } catch (e) {
+      if (current()) {
+        if (e is ApiException && e.controlOutcome == 'not-dispatched') {
+          if (fields.entries.any(
+            (entry) => _modelEdits[entry.key] == entry.value,
+          )) {
+            modelSettingsError = e;
+          }
+        } else {
+          // Only the receipt path may settle an unknown operation.
+          _controlRefresh = true;
+        }
+      }
+    } finally {
+      for (final entry in fields.entries) {
+        if (_modelEdits[entry.key] == entry.value) {
+          _modelEdits.remove(entry.key);
+        }
+      }
+    }
+  }
 
   /// Composer-only projection. Wire settings are lazy models and may contain
   /// malformed optional fields; none of those getters may escape into build.
   SessionSettings? get effectiveSettings {
     if (!valid || live == null) return null;
+    if (_modelEdits.isNotEmpty || _acknowledgedModelSettings != null) {
+      try {
+        final value = composerModelSettings;
+        if (value != null && value.sessionId == session.id) return value;
+      } on FormatException {
+        // Fall through to the validated live projection.
+      } on TypeError {
+        // Optional fields from older hosts may have an unknown shape.
+      }
+    }
     // Whether the live state carries settings at all; a malformed value does.
     var carried = true;
     try {
@@ -423,6 +590,7 @@ class ConversationController extends ChangeNotifier {
     _lastNotDispatchedOperation = null;
     _changed();
   }
+
   String get draftText => _draftText;
   bool get suspended => _suspended;
   bool get resuming => _resumeFlight != null;
@@ -695,6 +863,9 @@ class ConversationController extends ChangeNotifier {
     live = null;
     capabilities = null;
     settings = null;
+    _acknowledgedModelSettings = null;
+    _modelEditTimer?.cancel();
+    _modelEdits.clear();
     invalidAttachmentIds.clear();
     _pendingAttachmentValidationIds.clear();
     readingPosition.reset();
@@ -1285,6 +1456,8 @@ class ConversationController extends ChangeNotifier {
         (!loadHistory && !forForm) ||
         value == null ||
         _calibratingSettings ||
+        _savingModel ||
+        _modelEdits.isNotEmpty ||
         features?.features.containsKey('settings') != true) {
       return;
     }
@@ -1297,6 +1470,7 @@ class ConversationController extends ChangeNotifier {
     if ((value.status != 'idle' && !activeForm) ||
         (!forForm && _carriesOwnSettings(value)) ||
         settings?.revision == value.revision ||
+        _acknowledgedModelSettings?.revision == value.revision ||
         _settingsCalibration == observation) {
       return;
     }
@@ -1355,6 +1529,9 @@ class ConversationController extends ChangeNotifier {
         // The form needs the host's writable fields and full options, while
         // the composer reads only its validated projection.
         settings = value;
+        if (value.revision >= (_acknowledgedModelSettings?.revision ?? 0)) {
+          _acknowledgedModelSettings = null;
+        }
         host.rememberSessionSettings(value);
         _changed();
       }
@@ -1652,6 +1829,92 @@ class ConversationController extends ChangeNotifier {
     ),
   );
 
+  Future<ControlResult> _appendDraft(
+    ControlContext context,
+    JsonMap parameters,
+    int epoch,
+  ) async {
+    final before = live;
+    Future<ControlResult> attempt(ControlContext value) => client.sessionAction(
+      'queue-add',
+      value,
+      agent: session.agent,
+      parameters: parameters,
+    );
+    try {
+      return await attempt(context);
+    } on ApiException catch (error) {
+      if (error.controlOutcome != 'not-dispatched' ||
+          !{
+            'stale_state',
+            'stale-Claude-revision',
+          }.contains(error.reason ?? error.code) ||
+          before == null ||
+          before.json['queueAppendScope'] == null ||
+          before.json['runtimeBootId'] == null) {
+        rethrow;
+      }
+      bool current() =>
+          _current(epoch) &&
+          connected &&
+          host.isForeground &&
+          host.access?.bootId == context.bootId &&
+          host.access?.device?.advancedControl == true &&
+          capabilities?.allows('queue-add') == true &&
+          capabilities?.reason != 'control-outcome-unconfirmed' &&
+          host.catalog?.sessions.any(
+                (row) =>
+                    row.id == session.id &&
+                    row.agent == session.agent &&
+                    row.workspaceId == session.workspaceId,
+              ) ==
+              true;
+      if (!current()) rethrow;
+      final next = await _refreshQueueAppend(current, context.bootId);
+      if (next == null || !current() || !_sameQueueAppend(before, next)) {
+        rethrow;
+      }
+      return attempt(ControlContext.from(host.access!, next));
+    }
+  }
+
+  Future<LiveState?> _refreshQueueAppend(
+    bool Function() current,
+    String bootId,
+  ) async {
+    try {
+      final access = await client.access();
+      if (!current() ||
+          !access.approved ||
+          access.bootId != bootId ||
+          access.device?.id != _deviceId ||
+          access.device?.advancedControl != true) {
+        return null;
+      }
+      return await client.live(session.id);
+    } on ApiException {
+      return null;
+    }
+  }
+
+  bool _sameQueueAppend(LiveState before, LiveState next) =>
+      next.sessionId == before.sessionId &&
+      next.json['runtimeBootId'] == before.json['runtimeBootId'] &&
+      next.executionMode == before.executionMode &&
+      next.json['connectionGeneration'] ==
+          before.json['connectionGeneration'] &&
+      sameJson(
+        next.json['queueAppendScope'],
+        before.json['queueAppendScope'],
+      ) &&
+      (before.executionMode != 'claude-managed' ||
+          ({null, 'agentkib'}.contains(next.json['executionLocation']) &&
+              next.json['ownershipReason'] == null)) &&
+      next.status != 'outcome-unknown' &&
+      next.reason != 'control-outcome-unconfirmed' &&
+      next.revision >= 0 &&
+      next.revision <= 9007199254740991;
+
   Future<ControlResult> submitDraft(String operation, String text) async {
     if (!canSubmitDraft(operation, text: text)) {
       throw const ApiException(
@@ -1752,18 +2015,22 @@ class ConversationController extends ChangeNotifier {
           );
         }
         if (operation != 'send') {
+          final parameters = <String, Object?>{
+            'text': text,
+            if (operation == 'steer') 'turnId': turnId,
+            if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
+            if (draft.resources.isNotEmpty) 'resourceIds': draft.resources,
+            if (historyReferences.isNotEmpty)
+              'historyReferences': historyReferences,
+          };
+          if (operation == 'queue-add') {
+            return _appendDraft(context!, parameters, epoch);
+          }
           return client.sessionAction(
             operation,
             context!,
             agent: session.agent,
-            parameters: {
-              'text': text,
-              if (operation == 'steer') 'turnId': turnId,
-              if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
-              if (draft.resources.isNotEmpty) 'resourceIds': draft.resources,
-              if (historyReferences.isNotEmpty)
-                'historyReferences': historyReferences,
-            },
+            parameters: parameters,
           );
         }
         return client.send(
@@ -2688,6 +2955,7 @@ class ConversationController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _modelEditTimer?.cancel();
     if (_disposed) return;
     final unused = attachments
         .where((value) => _uncertainSend == null && !acting && pending.isEmpty)

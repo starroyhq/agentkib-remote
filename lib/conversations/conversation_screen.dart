@@ -2970,7 +2970,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   .firstOrNull
                   ?.name ??
               modelId;
-    final effort = (selected?.effort != null && selected!.effort!.isNotEmpty)
+    final followsComputerEffort =
+        controller.session.agent == 'claude-code' &&
+        selected?.json.containsKey('effort') == true &&
+        selected?.effort == null;
+    final effort = followsComputerEffort
+        ? null
+        : (selected?.effort != null && selected!.effort!.isNotEmpty)
         ? selected.effort
         : current?.effort;
     return [

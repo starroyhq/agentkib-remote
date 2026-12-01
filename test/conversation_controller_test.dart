@@ -378,6 +378,56 @@ void main() {
       expect(client.sends, 1);
     },
   );
+  for (final (outcome, nextScope, attempts) in [
+    ('not-dispatched', 'scope', 2),
+    ('not-dispatched', 'different-scope', 1),
+    ('unknown', 'scope', 1),
+  ]) {
+    test(
+      'queue append checks scope before stale retry: $outcome / $nextScope',
+      () async {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'device': {...client.identity!.device!.json, 'advancedControl': true},
+        });
+        await host.refresh();
+        client.queueAppend = true;
+        client.state = idleLive().merge({
+          'status': 'running',
+          'runtimeBootId': 'runtime',
+          'connectionGeneration': 2,
+          'executionMode': 'codex-managed',
+          'queueAppendScope': 'scope',
+        });
+        await ready();
+        final revisions = <int>[];
+        client.onQueueAppend = (context) async {
+          revisions.add(context.expectedRevision);
+          if (revisions.length == 1) {
+            client.state = client.state.merge({
+              'revision': 2,
+              'queueAppendScope': nextScope,
+            });
+            throw ApiException(
+              'stale_state',
+              controlOutcome: outcome,
+              requestId: 'append',
+            );
+          }
+          return ControlResult.fromJson({'accepted': true});
+        };
+        final result = controller.submitDraft('queue-add', 'Queue this once');
+        if (attempts == 2) {
+          expect((await result).accepted, isTrue);
+          expect(revisions, [1, 2]);
+        } else {
+          await expectLater(result, throwsA(isA<ApiException>()));
+          expect(revisions, [1]);
+        }
+      },
+    );
+  }
+
   Future<void> openRelay() async {
     controller.dispose();
     await host.connect('https://${'a' * 32}.control.remote.agentkib.com');
@@ -1545,6 +1595,24 @@ class ReviewClient extends FakeHostClient {
     return managedResult;
   }
 
+  bool queueAppend = false;
+  Future<ControlResult> Function(ControlContext)? onQueueAppend;
+
+  @override
+  Future<ControlResult> sessionAction(
+    String action,
+    ControlContext context, {
+    String agent = 'codex',
+    JsonMap parameters = const {},
+  }) => action == 'queue-add' && onQueueAppend != null
+      ? onQueueAppend!(context)
+      : super.sessionAction(
+          action,
+          context,
+          agent: agent,
+          parameters: parameters,
+        );
+
   int resolutions = 0;
   final deleted = <String>[];
   @override
@@ -1564,7 +1632,9 @@ class ReviewClient extends FakeHostClient {
     capabilityReads++;
     return SessionCapabilities.fromJson({
       'sessionId': sessionId,
+      if (queueAppend) 'queueActions': ['add'],
       'features': {
+        if (queueAppend) 'queue-add': {'available': true},
         'attachments': {'available': true},
         'resources': {'available': true},
       },
