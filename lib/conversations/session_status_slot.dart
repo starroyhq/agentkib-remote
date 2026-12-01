@@ -692,35 +692,34 @@ SessionStatusSlotData? resolveComposerStatusSlot({
       }.contains(schedule.reason);
   final scheduledQuotaContinuation =
       schedule.reason == 'usage-limit' && live?.usageLimit?.continueAt != null;
-  if (!awaitingReconciliation && scheduledQuotaContinuation) return null;
+  if (awaitingReconciliation || scheduledQuotaContinuation) return null;
   final hasPending = controls.hasPendingQueue;
-  if (!awaitingReconciliation && hasPending == false) return null;
+  if (hasPending == false) return null;
 
   final canResume = controls.canResumeSchedule;
+  final resuming =
+      controls.resumingQueue &&
+      controller.host.access?.device?.advancedControl == true;
+  if (!canResume && !resuming) return null;
   final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
   return SessionStatusSlotData(
     slotKey: const ValueKey('session-status-slot-b'),
     placement: SessionStatusPlacement.composerDock,
-    tone: controls.resumingQueue
-        ? SessionStatusTone.blue
-        : SessionStatusTone.amber,
+    tone: resuming ? SessionStatusTone.blue : SessionStatusTone.amber,
     icon: Icons.pause_circle_outline,
     title: strings.statusSlotQueuePaused,
     busyTitle: strings.statusSlotResuming,
     pill: pendingCount > 0
         ? strings.statusSlotPendingQueueCount(pendingCount)
         : null,
-    busy: controls.resumingQueue,
+    busy: resuming,
     actions: [
-      if (canResume ||
-          controls.resumingQueue &&
-              controller.host.access?.device?.advancedControl == true)
-        SessionStatusAction(
-          key: const ValueKey('slot-b-queue-resume'),
-          label: strings.resume,
-          style: SessionStatusActionStyle.primary,
-          onPressed: canResume ? onResumeSchedule : null,
-        ),
+      SessionStatusAction(
+        key: const ValueKey('slot-b-queue-resume'),
+        label: strings.resume,
+        style: SessionStatusActionStyle.primary,
+        onPressed: canResume ? onResumeSchedule : null,
+      ),
     ],
   );
 }

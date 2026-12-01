@@ -309,7 +309,7 @@ void main() {
 
   group('Slot B — reconcile & #514 schedule states', () {
     testWidgets(
-      'U140: shows the queue pause while reconciling the control in the background',
+      'U140: reconciles a queue control in the background without taking Slot B',
       (tester) async {
         final env = await openSession(
           tester,
@@ -334,9 +334,7 @@ void main() {
         );
 
         final slotB = find.byKey(const ValueKey('session-status-slot-b'));
-        expect(slotB, findsOneWidget);
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+        expect(slotB, findsNothing);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.byKey(const ValueKey('slot-b-reconcile')), findsNothing);
         expect(find.text('结果未确认'), findsNothing);
@@ -373,14 +371,14 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 360));
         expect(lookupStarted.isCompleted, isTrue);
-        expect(slotB, findsOneWidget);
+        expect(slotB, findsNothing);
         expect(find.byKey(const ValueKey('status-slot-spinner')), findsNothing);
         expect(find.text('核对中'), findsNothing);
 
         pendingFlight.complete(env.client.pending);
         await tester.pumpAndSettle();
 
-        expect(slotB, findsOneWidget);
+        expect(slotB, findsNothing);
         expect(find.text('结果未确认'), findsNothing);
         expect(find.text('核对'), findsNothing);
         expect(find.text('核对失败'), findsNothing);
@@ -525,34 +523,40 @@ void main() {
           },
         });
 
-    testWidgets('an empty queue still shows a pause after unconfirmed input', (
+    for (final reason in [
+      'scheduled-input-unconfirmed',
+      'scheduled-dispatch-unconfirmed',
+    ]) {
+      testWidgets('keeps $reason out of Slot B until it is actionable', (tester) async {
+        final env = await openSession(tester, live: pausedQueue(reason));
+        expect(find.text('排队已暂停'), findsNothing);
+        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+
+        env.client.state = pausedQueue('user-paused').merge({'revision': 13});
+        env.client.queueItems = const [
+          {'id': 'q1', 'text': 'Follow-up', 'status': 'pending'},
+        ];
+        env.client.ready();
+        await tester.pumpAndSettle();
+        expect(find.text('排队已暂停'), findsOneWidget);
+        final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+        expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+      });
+    }
+
+    testWidgets('a device without advanced control has no pause slot', (
       tester,
     ) async {
-      await openSession(
+      final env = await openSession(
         tester,
-        live: pausedQueue('scheduled-input-unconfirmed'),
+        live: pausedQueue('user-paused'),
+        deviceOverrides: {'advancedControl': false},
       );
-      expect(find.text('排队已暂停'), findsOneWidget);
-      expect(find.text('0 条待发'), findsNothing);
-      final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
-      expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+      expect(env.client.queueReads, 0);
+      expect(find.text('排队已暂停'), findsNothing);
+      expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+      expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
     });
-
-    testWidgets(
-      'a device without advanced control sees only the pause status',
-      (tester) async {
-        final env = await openSession(
-          tester,
-          live: pausedQueue('user-paused'),
-          deviceOverrides: {'advancedControl': false},
-        );
-        expect(env.client.queueReads, 0);
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(find.text('0 条待发'), findsNothing);
-        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
-        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
-      },
-    );
 
     testWidgets(
       'a failed queue read keeps the pause and the permitted resume',
@@ -609,7 +613,7 @@ void main() {
     });
 
     testWidgets(
-      'a quota continuation does not hide a pause awaiting reconciliation',
+      'a pause awaiting reconciliation stays out of the composer during quota wait',
       (tester) async {
         await openSession(
           tester,
@@ -621,7 +625,7 @@ void main() {
             },
           }),
         );
-        expect(find.text('排队已暂停'), findsOneWidget);
+        expect(find.text('排队已暂停'), findsNothing);
         expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
       },
     );
