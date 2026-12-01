@@ -361,6 +361,7 @@ void main() {
         controller.send(original),
         throwsA(isA<ApiException>()),
       );
+      controller.updateDraft(original);
       controller.attachments = client.visibleAttachments = [uploaded()];
       client.receiptValue = ControlReceipt.fromJson({
         'found': true,
@@ -431,7 +432,8 @@ void main() {
       await settle();
       expect(controller.hasUncertainSend, isTrue);
       expect(controller.canSend, isTrue);
-      expect(controller.draftText, draft);
+      expect(controller.draftText, isEmpty);
+      expect(controller.displayItems.last.content, draft);
 
       client.receiptValue = ControlReceipt.fromJson({
         'found': true,
@@ -566,7 +568,8 @@ void main() {
       await settle();
       expect(controller.hasUncertainSend, isTrue);
       expect(controller.canSend, isTrue);
-      expect(controller.draftText, draft);
+      expect(controller.draftText, isEmpty);
+      expect(controller.displayItems.last.content, draft);
     }
     expect(client.receiptReads, [requestId, requestId]);
     expect(client.sends, 1);
@@ -1414,6 +1417,7 @@ class ReviewClient extends FakeHostClient {
     List<String> resourceIds = const [],
     List<HistoryReference> historyReferences = const [],
     bool Function()? isCurrent,
+    String? requestId,
   }) async {
     expect(sessionId, 'session-test');
     expect(isCurrent?.call(), isTrue);

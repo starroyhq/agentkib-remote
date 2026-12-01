@@ -159,7 +159,8 @@ void main() {
     await tester.tap(send);
     await tester.pumpAndSettle();
     expect(client.sends, 1);
-    expect(tester.widget<TextField>(field).controller!.text, draft);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(find.text(draft), findsOneWidget);
     expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
 
     await tester.tap(send, warnIfMissed: false);
@@ -200,7 +201,7 @@ void main() {
   });
 
   testWidgets(
-    'uncertain send without a message binding preserves the draft and layout',
+    'uncertain send uses its local row and preserves the composer layout',
     (tester) async {
       await chat(tester);
       client.onSend = () async {
@@ -223,12 +224,13 @@ void main() {
       expect(client.sends, 1);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
-        'Only once',
+        isEmpty,
       );
+      expect(find.text('Only once'), findsOneWidget);
       expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
       expect(find.text('Outcome unconfirmed'), findsNothing);
-      expect(find.text('Checking'), findsNothing);
+      expect(find.text('Checking'), findsOneWidget);
       expect(
         find.textContaining('will not be sent again automatically'),
         findsNothing,
@@ -454,7 +456,7 @@ void main() {
         expect(find.byType(SnackBar), findsNothing);
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
-          edited ? 'new thought' : 'original',
+          edited ? 'new thought' : '',
         );
         client.receiptStatus = 'accepted';
         client.pending = [];
@@ -1615,6 +1617,7 @@ class ScreenClient extends FakeHostClient {
     List<String> resourceIds = const [],
     List<HistoryReference> historyReferences = const [],
     bool Function()? isCurrent,
+    String? requestId,
   }) async {
     expect(sessionId, 'session-test');
     expect(isCurrent?.call(), isTrue);

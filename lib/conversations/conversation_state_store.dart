@@ -16,8 +16,9 @@ final conversationStateProvider = Provider((ref) {
   return store;
 });
 
-/// Process-local only. Credentials and pending request identities retain their
-/// existing storage; message bodies and resolved references never go to disk.
+/// Reuses controllers in memory. Drafts and submitted message stubs use the
+/// conversation controller’s identity-scoped secure store. Resolved references
+/// and conversation history are kept in memory.
 class ConversationStateStore {
   ConversationStateStore(this.host) {
     host.addListener(_hostChanged);
@@ -87,6 +88,7 @@ class ConversationStateStore {
       if (keep.contains(entry.key) || _attached.contains(entry.value)) continue;
       entry.value.evictHistory();
       if (!entry.value.hasDraft &&
+          !entry.value.hasSubmittedDrafts &&
           !entry.value.hasUncertainSend &&
           entry.value.pending.isEmpty &&
           !entry.value.acting) {

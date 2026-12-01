@@ -1563,6 +1563,7 @@ class ControlContext {
     required this.bootId,
     required this.expectedRevision,
     this.turnId,
+    this.requestId,
   });
   factory ControlContext.from(Access access, LiveState live) => ControlContext(
     sessionId: live.sessionId,
@@ -1573,7 +1574,14 @@ class ControlContext {
   final String sessionId;
   final String bootId;
   final int expectedRevision;
-  final String? turnId;
+  final String? turnId, requestId;
+  ControlContext withRequestId(String id) => ControlContext(
+    sessionId: sessionId,
+    bootId: bootId,
+    expectedRevision: expectedRevision,
+    turnId: turnId,
+    requestId: id,
+  );
   JsonMap toJson() => {
     'sessionId': sessionId,
     'bootId': bootId,

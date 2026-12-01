@@ -264,7 +264,7 @@ void main() {
   }
 
   test(
-    'route release retains process-local draft and reading anchor but cancels SSE',
+    'route release keeps the draft in scoped secure storage and cancels SSE',
     () async {
       final controller = await open('one');
       controller.updateDraft('unsent private draft');
@@ -285,10 +285,12 @@ void main() {
       expect(restored.readingPosition.itemId, 'one-history');
       expect(restored.readingPosition.viewportOffset, -12);
       expect(
-        secrets.values.values.any(
-          (value) => value.contains('unsent private draft'),
+        secrets.values.entries.any(
+          (entry) =>
+              entry.key.startsWith('conversation-draft.v1.') &&
+              entry.value.contains('unsent private draft'),
         ),
-        false,
+        true,
       );
       await restored.initialize();
       expect(restored.canSend, false);
@@ -366,7 +368,8 @@ void main() {
         final restored = await open('one', running: operation != 'send');
         await _settle();
         expect(identical(restored, controller), true);
-        expect(restored.draftText, 'possibly submitted');
+        expect(restored.draftText, isEmpty);
+        expect(restored.displayItems.last.content, 'possibly submitted');
         expect(restored.hasUncertainSend, true);
         expect(restored.pending.single.requestId, 'request-1');
         expect(
@@ -472,7 +475,8 @@ void main() {
         hasLength(5),
       );
       expect(controllers.first.items, isEmpty);
-      expect(controllers.first.draftText, 'draft-0');
+      expect(controllers.first.draftText, isEmpty);
+      expect(controllers.first.displayItems.last.content, 'draft-0');
       expect(controllers.first.hasUncertainSend, true);
       expect(controllers.first.pending.single.requestId, 'request-1');
       expect(

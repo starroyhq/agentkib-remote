@@ -150,7 +150,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       scroll.hasClients &&
       scroll.position.userScrollDirection != ScrollDirection.idle;
   int _itemCount = 0;
-  int _acknowledgement = 0;
+  int _draftPresentation = 0;
   Map<String, String> _content = {};
   String _stream = '';
   List<ConversationItem>? _transcriptItems;
@@ -211,7 +211,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _nearBottom = controller.readingPosition.followLatest;
     _restoring = !_nearBottom && controller.items.isNotEmpty;
     _itemCount = controller.items.length;
-    _acknowledgement = controller.draftAcknowledgement;
+    _draftPresentation = controller.draftPresentationRevision;
     final resuming = controller.suspended;
     controller.addListener(_changed);
     _observeConnection();
@@ -800,10 +800,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _scheduleReadCheck();
     if (!_nearBottom) _captureReading();
     if (!controller.valid) composer.clear();
-    if (_acknowledgement != controller.draftAcknowledgement) {
-      _acknowledgement = controller.draftAcknowledgement;
-      if (composer.text == controller.acknowledgedDraft) composer.clear();
-    }
+    _syncDraftEditor();
     final newContent =
         controller.items.length != _itemCount ||
         _stream != controller.visibleStreamText ||
@@ -1064,16 +1061,25 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  void _syncDraftEditor() {
+    if (_draftPresentation == controller.draftPresentationRevision) return;
+    _draftPresentation = controller.draftPresentationRevision;
+    final text = controller.draftText;
+    if (composer.text == text) return;
+    composer.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
   Future<void> _send() async {
     final text = composer.text;
-    final result = await _performControl(
-      context,
-      () => controller.send(text),
-      showError: false,
-    );
-    if (!mounted || !controller.valid || result?.accepted != true) return;
-    if (composer.text == text) composer.clear();
-    _bottom();
+    await _performControl(context, () {
+      final command = controller.send(text);
+      _syncDraftEditor();
+      if (_nearBottom) _bottom();
+      return command;
+    }, showError: false);
   }
 
   Future<void> _submitAlternative(String operation) async {
@@ -1081,7 +1087,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final snapshot = _draftMenuSnapshot;
     _draftMenuSnapshot = null;
     if (!mounted || !controller.valid) return;
-    final result = await _performControl(context, () {
+    await _performControl(context, () {
       // A menu selection belongs to the turn/revision shown when it opened.
       // Never silently apply a stale choice to a newer execution state.
       if (snapshot == null ||
@@ -1096,10 +1102,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           controlOutcome: 'not-dispatched',
         );
       }
-      return controller.submitDraft(operation, text);
+      final command = controller.submitDraft(operation, text);
+      _syncDraftEditor();
+      if (_nearBottom) _bottom();
+      return command;
     }, showError: false);
-    if (!mounted || !controller.valid || result?.accepted != true) return;
-    if (composer.text == text) composer.clear();
   }
 
   /// The "+" menu: a file, a photo or a new one from the camera, workspace
@@ -1947,14 +1954,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final dockedKey = dockedQuestions.isEmpty
         ? ''
         : (dockedQuestions.toList()..sort()).join('\n');
-    if (!identical(_transcriptItems, controller.items) ||
+    if (!identical(_transcriptItems, controller.displayItems) ||
         _dockedQuestionKey != dockedKey) {
-      _transcriptItems = controller.items;
+      _transcriptItems = controller.displayItems;
       _dockedQuestionKey = dockedKey;
       // 隐藏被包装的工具项（其内部原生项会替代它显示）、纯空白消息（避免在「执行过程」里
       // 产生空白行或打断连续工具调用分组），以及当前由底部实时交互卡接管的待回答历史提问项。
       final visible = [
-        for (final item in controller.items)
+        for (final item in controller.displayItems)
           if (!isHiddenWrapperTool(item) &&
               !isHiddenBlankMessage(item) &&
               !dockedQuestions.contains(item.id))
@@ -2255,7 +2262,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _composer(BuildContext context, {bool readOnly = false}) {
     final s = context.strings;
-    final enabled = !readOnly && controller.valid && !controller.acting;
+    final enabled =
+        !readOnly &&
+        controller.valid &&
+        (!controller.acting || controller.sendingDraft);
     final alternatives = [
       for (final op in ['steer', 'queue-add'])
         if (controller.capabilities?.features.containsKey(op) == true) op,
@@ -2279,7 +2289,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             live.cancelling ||
             live.externalTurn?.running == true);
     final stopBusy = controller.acting && _stopping || live?.cancelling == true;
-    final sendBusy = controller.acting && _sending && !stopBusy;
+    final sendBusy =
+        controller.acting && _sending && !controller.sendingDraft && !stopBusy;
     final showStop =
         !sendBusy &&
         (stopBusy ||
@@ -3331,10 +3342,42 @@ class MessageCard extends StatelessWidget {
     );
     if (!user) return message;
     final receiptDeadline = conversation?.messageReceiptDeadline(item);
+    final sending = conversation?.draftSendingFor(item) == true;
+    final failed = conversation?.draftFailedFor(item) == true;
+    final canRestoreDraft = failed && conversation?.hasDraft == false;
     return Stack(
       children: [
         message,
-        if (receiptDeadline != null)
+        if (sending || failed)
+          PositionedDirectional(
+            end: 0,
+            bottom: 0,
+            height: receiptSpace,
+            child: sending
+                ? const SizedBox.square(
+                    dimension: receiptSpace,
+                    child: DelayedSpinner(
+                      key: ValueKey('message-send-spinner'),
+                      size: 12,
+                    ),
+                  )
+                : GestureDetector(
+                    onTap: canRestoreDraft
+                        ? () => conversation!.recoverDraft(item)
+                        : item.content.isEmpty
+                        ? null
+                        : () => unawaited(
+                            Clipboard.setData(ClipboardData(text: item.content)),
+                          ),
+                    child: Text(
+                      canRestoreDraft
+                          ? context.strings.restoreMessageDraft
+                          : context.strings.copy,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+          )
+        else if (receiptDeadline != null)
           PositionedDirectional(
             end: 0,
             bottom: 0,

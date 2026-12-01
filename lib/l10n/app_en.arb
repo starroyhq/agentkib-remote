@@ -853,6 +853,7 @@
   "unknownModel": "Model not reported",
   "pendingModel": "Pending application",
   "queueAdd": "Add to queue",
+  "restoreMessageDraft": "Restore draft",
   "draftActions": "Message actions",
   "artifacts": "Artifacts",
   "artifactsLoadMore": "Load more",
