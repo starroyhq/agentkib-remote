@@ -440,6 +440,43 @@ void main() {
       },
     );
 
+    for (final reason in ['manual-pause', 'previous-turn-unconfirmed']) {
+      testWidgets('a scheduled quota continuation leaves $reason resumable', (
+        tester,
+      ) async {
+        final continueAt = DateTime.now()
+            .add(const Duration(hours: 2))
+            .millisecondsSinceEpoch;
+        final env = await openSession(
+          tester,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'usageLimit': {
+              'agent': 'claude-code',
+              'kind': 'five-hour',
+              'resetsAt': continueAt,
+              'continueAt': continueAt,
+            },
+            'schedule': {'paused': true, 'reason': reason, 'revision': 3},
+          }),
+          queuePaused: true,
+          queueItems: const [
+            {'id': 'q1', 'text': 'Follow-up A', 'status': 'pending'},
+          ],
+        );
+
+        final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+        expect(find.text('排队已暂停'), findsOneWidget);
+        expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+
+        await tester.tap(resume);
+        await tester.pumpAndSettle();
+        expect(env.client.dispatched.single.$1, 'queue-resume');
+      });
+    }
+
     testWidgets('hides a paused schedule without an actionable queued item', (
       tester,
     ) async {

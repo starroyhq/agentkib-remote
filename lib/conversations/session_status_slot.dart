@@ -593,7 +593,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   required ConversationControls controls,
   SessionOrchestration? orchestration,
   required bool hasActiveRequestCard,
-  required bool usageLimitTakesPriority,
   required VoidCallback onResumeSchedule,
   required VoidCallback onTakeOver,
 }) {
@@ -686,7 +685,11 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     }
   }
 
-  // An automatic continuation takes the place of the resume action.
+  // The automatic continuation only resumes a queue paused for quota.
+  final usageLimitTakesPriority =
+      schedule?.reason == 'usage-limit' &&
+      live?.status == 'idle' &&
+      live?.usageLimit?.continueAt != null;
   if (schedulePaused &&
       !usageLimitTakesPriority &&
       controls.queueFresh &&
