@@ -249,7 +249,11 @@ void main() {
     ),
   );
 
-  Future<void> openClaude(String mode, {bool running = false}) async {
+  Future<void> openClaude(
+    String mode, {
+    bool running = false,
+    bool watch = true,
+  }) async {
     controller.dispose();
     client.state = LiveState.fromJson({
       ...idleLive().json,
@@ -260,6 +264,7 @@ void main() {
     controller = ConversationController(
       host,
       testSession(agent: 'claude-code'),
+      watch: watch,
     );
     await controller.initialize();
     final ready = Completer<void>();
@@ -483,7 +488,7 @@ void main() {
   test(
     'an accepted bridge receipt without the new field keeps legacy behavior',
     () async {
-      await openClaude('claude-follower');
+      await openClaude('claude-follower', watch: false);
       const input = 'Legacy bridge input';
       client.onSend = () async => throw const ApiException(
         'network_unknown',
