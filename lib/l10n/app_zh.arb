@@ -255,6 +255,7 @@
   "createPermissionChanged": "所选权限未生效，请重新选择",
   "permission": "权限",
   "inherit": "跟随电脑设置",
+  "effortDefault": "默认",
   "pause": "暂停",
   "resume": "恢复",
   "start": "开始",

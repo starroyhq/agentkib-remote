@@ -255,6 +255,7 @@
   "createPermissionChanged": "所選權限未生效，請重新選擇",
   "permission": "權限",
   "inherit": "跟隨電腦設定",
+  "effortDefault": "預設",
   "pause": "暫停",
   "resume": "繼續",
   "start": "開始",

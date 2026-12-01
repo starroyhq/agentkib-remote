@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -128,6 +130,7 @@ class _PlanClient extends FakeHostClient {
   JsonMap Function(JsonMap parameters)? settingsAck;
   Future<ControlResult> Function()? settingsFlight;
   final sendRevisions = <int>[];
+  final sendTexts = <String>[];
 
   @override
   Future<ControlResult> send(
@@ -138,6 +141,7 @@ class _PlanClient extends FakeHostClient {
     List<HistoryReference> historyReferences = const [],
   }) {
     sendRevisions.add(context.expectedRevision);
+    sendTexts.add(text);
     return super.send(
       context,
       text: text,
@@ -291,8 +295,62 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final outcome in ['accepted', 'not-dispatched', 'unknown']) {
-    test('immediate send waits for settings: $outcome', () async {
+  testWidgets('send moves the draft on tap while the model write is pending', (
+    tester,
+  ) async {
+    await open(tester, claude: true);
+    final screen = tester.element(find.byType(ConversationScreen));
+    final controller = ProviderScope.containerOf(screen)
+        .read(conversationStateProvider)
+        .attachedController(testSession(agent: 'claude-code'))!;
+    final editor = find.byType(TextField);
+    const first = 'Send this with the new model';
+    const next = 'Keep typing the next message';
+    await tester.enterText(editor, first);
+    await tester.pump();
+    client.settingsFlight = () => Future.delayed(
+      const Duration(seconds: 3),
+      () => ControlResult.fromJson({
+        'accepted': true,
+        'sessionId': 'session-test',
+        'revision': 2,
+        'appliesTo': 'next-turn',
+        'settings': {'modelId': 'model-b'},
+      }),
+    );
+    controller.stageModelChoice({'model': 'model-b'});
+    await tester.tap(find.byKey(const ValueKey('composer-send')));
+    await tester.pump();
+    expect(tester.widget<TextField>(editor).controller!.text, isEmpty);
+    expect(find.text(first), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('message-send-spinner')),
+        matching: find.byType(LiquidGlassActivityIndicator),
+      ),
+      findsOneWidget,
+    );
+    await tester.enterText(editor, next);
+    await tester.pump(const Duration(milliseconds: 2999));
+    expect(client.sendRevisions, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+    expect(client.actions.single, containsPair('model', 'model-b'));
+    expect(client.sendRevisions, [2]);
+    expect(client.sendTexts, [first]);
+    expect(controller.draftText, next);
+    expect(tester.widget<TextField>(editor).controller!.text, next);
+    expect(find.text(first), findsOneWidget);
+  });
+
+  for (final (outcome, edit) in [
+    ('accepted', false),
+    ('not-dispatched', false),
+    ('not-dispatched', true),
+    ('unknown', false),
+    ('unknown', true),
+  ]) {
+    test('send with settings $outcome, editing: $edit', () async {
       final host = HostRepository(
         MemorySecrets(),
         clientFactory: (connection, _, _) =>
@@ -319,15 +377,26 @@ void main() {
         started.complete();
         return receipt.future;
       };
-      c.updateDraft('Draft stays until settings finish');
+      const submitted = 'Draft sent after settings finish';
+      const next = 'Next draft';
+      c.updateDraft(submitted);
       c.stageModelChoice({'model': 'model-b'});
       final send = c.submitDraft('send', c.draftText);
       final result = outcome == 'accepted'
           ? send.then((value) => expect(value.accepted, isTrue))
-          : expectLater(send, throwsA(isA<ApiException>()));
-      await Future<void>.delayed(Duration.zero);
+          : expectLater(
+              send,
+              throwsA(
+                isA<ApiException>().having(
+                  (error) => error.controlOutcome,
+                  'controlOutcome',
+                  'not-dispatched',
+                ),
+              ),
+            );
+      await started.future;
       expect(client.sendRevisions, isEmpty);
-      expect(started.isCompleted, isTrue);
+      if (edit) c.updateDraft(next);
       if (outcome == 'accepted') {
         receipt.complete(
           ControlResult.fromJson({
@@ -350,7 +419,17 @@ void main() {
       await result;
       expect(client.sendRevisions, outcome == 'accepted' ? [2] : []);
       if (outcome != 'accepted') {
-        expect(c.draftText, 'Draft stays until settings finish');
+        expect(c.hasUncertainSend, isFalse);
+        expect(c.draftText, edit ? next : submitted);
+        if (edit) {
+          final failed = c.displayItems.singleWhere(
+            (item) => item.content == submitted,
+          );
+          expect(c.draftFailedFor(failed), isTrue);
+          c.updateDraft('');
+          expect(c.recoverDraft(failed), isTrue);
+          expect(c.draftText, submitted);
+        }
       }
       if (outcome == 'unknown') {
         await expectLater(c.send(c.draftText), throwsA(isA<ApiException>()));
@@ -371,6 +450,7 @@ void main() {
           },
         };
         await c.reconcile();
+        expect(client.sendRevisions, isEmpty);
         expect((await c.send(c.draftText)).accepted, isTrue);
         expect(client.sendRevisions, [2]);
         expect(client.actions, hasLength(1));
@@ -444,7 +524,15 @@ void main() {
         );
         final picker = tester.widget<AppPickerRow<String>>(effort);
         expect(picker.wrapValue, isTrue);
-        expect(picker.choices[''], isNotEmpty);
+        expect(picker.choices[''], switch ((
+          locale.languageCode,
+          locale.scriptCode,
+        )) {
+          ('ja', _) => 'デフォルト',
+          ('zh', 'Hant') => '預設',
+          ('zh', _) => '默认',
+          _ => 'Default',
+        });
         expect(tester.takeException(), isNull);
       },
     );
@@ -538,8 +626,10 @@ void main() {
           widget is AppPickerRow<String> &&
           '${widget.key}'.contains("'effort:"),
     );
-    expect(tester.widget<AppPickerRow<String>>(effort).value, 'low');
-    tester.widget<AppPickerRow<String>>(effort).onChanged!('');
+    final picker = tester.widget<AppPickerRow<String>>(effort);
+    expect(picker.value, 'low');
+    expect(picker.choices[''], 'Default');
+    picker.onChanged!('');
     await tester.pump();
     expect(tester.widget<AppPickerRow<String>>(effort).value, '');
     expect(client.actions, isEmpty);

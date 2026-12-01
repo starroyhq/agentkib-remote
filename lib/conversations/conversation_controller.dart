@@ -418,7 +418,7 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  Future<void>? _prepareComposerMutation() {
+  Future<void>? _prepareComposerMutation({bool draftSubmitted = false}) {
     if (_composerModelWait) {
       throw const ApiException(
         'operation_unavailable',
@@ -442,8 +442,14 @@ class ConversationController extends ChangeNotifier {
               current == null ||
               (before != current &&
                   !before.matchesModelSettingsExecution(current)) ||
-              editor !=
-                  (_referenceEpoch, attachments, references, _draftResources)) {
+              (!draftSubmitted &&
+                  editor !=
+                      (
+                        _referenceEpoch,
+                        attachments,
+                        references,
+                        _draftResources,
+                      ))) {
             throw const ApiException(
               'stale_state',
               controlOutcome: 'not-dispatched',
@@ -776,6 +782,8 @@ class ConversationController extends ChangeNotifier {
 
   bool draftSendingFor(ConversationItem item) =>
       _submittedFor(item)?.phase == _DraftPhase.sending;
+  bool draftWaitingForSettings(ConversationItem item) =>
+      _submittedFor(item)?.waitsForSettings == true;
   bool draftFailedFor(ConversationItem item) =>
       _submittedFor(item)?.phase == _DraftPhase.failed;
   bool recoverDraft(ConversationItem item) {
@@ -913,7 +921,8 @@ class ConversationController extends ChangeNotifier {
 
   bool canSubmitDraft(String operation, {String? text}) {
     final uncertain = _uncertainSend;
-    if (hasUploadingDrafts ||
+    if (_composerModelWait ||
+        hasUploadingDrafts ||
         uncertain != null && (text ?? _draftText).trim().isEmpty && !hasDraft ||
         hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
@@ -2230,14 +2239,13 @@ class ConversationController extends ChangeNotifier {
       next.revision <= 9007199254740991;
 
   Future<ControlResult> submitDraft(String operation, String text) async {
-    final preparation = _prepareComposerMutation();
-    if (preparation != null) await preparation;
     if (_submitted.length >= 100 || !canSubmitDraft(operation, text: text)) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',
       );
     }
+    final preparation = _prepareComposerMutation(draftSubmitted: true);
     final viaRelay = operation == 'send' && canSendViaRelaySnapshot;
     // The managed Claude runner uses the host request UUID for the native
     // user-message ID. Other routes do not promise that identity.
@@ -2256,6 +2264,7 @@ class ConversationController extends ChangeNotifier {
             [..._draftResources],
             viaRelay: viaRelay,
             resolved: [...resolvedReferences],
+            waitsForSettings: preparation != null,
           )
           ..requestId = const Uuid().v4()
           ..anchor = displayItems.lastOrNull?.id;
@@ -2263,14 +2272,7 @@ class ConversationController extends ChangeNotifier {
     draft.messageReceiptDeadline = DateTime.now().add(
       const Duration(minutes: 2),
     );
-    final turnId = live?.turnId, revision = live?.revision;
     final epoch = _loadEpoch;
-    final context = viaRelay
-        ? null
-        : _contextAfterModelSettings(
-            controlContext,
-            live!,
-          ).withRequestId(draft.requestId!);
     final previousUncertain = _uncertainSend;
     if (viaRelay) relaySendFailure = null;
     _lastNotDispatchedOperation = null;
@@ -2291,6 +2293,16 @@ class ConversationController extends ChangeNotifier {
     }
 
     try {
+      // The preview owns the submitted input. Edits made while the settings
+      // receipt settles belong to the next draft.
+      if (preparation != null) await preparation;
+      final turnId = live?.turnId, revision = live?.revision;
+      final context = viaRelay
+          ? null
+          : _contextAfterModelSettings(
+              controlContext,
+              live!,
+            ).withRequestId(draft.requestId!);
       final result = await _runOperation(() async {
         await _resolve(draft.references, text);
         final current = live;
@@ -2443,6 +2455,14 @@ class ConversationController extends ChangeNotifier {
             : null;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
         _changed();
+      }
+      if (!dispatched && e is ApiException && e.outcomeUnknown) {
+        // Reconciliation belongs to the settings request. This message never
+        // reached the host and must only be sent by a new explicit action.
+        throw const ApiException(
+          'operation_unavailable',
+          controlOutcome: 'not-dispatched',
+        );
       }
       rethrow;
     } finally {
@@ -3325,6 +3345,7 @@ class _SubmittedDraft {
     this.resourceSelections, {
     required this.viaRelay,
     this.resolved = const [],
+    this.waitsForSettings = false,
   });
   final String operation, text;
   final List<ResolvedHistoryReference> resolved;
@@ -3345,6 +3366,7 @@ class _SubmittedDraft {
     for (final resource in resourceSelections) resource.id,
   ];
   final bool viaRelay;
+  final bool waitsForSettings;
   String? requestId;
   String? nativeMessageId;
   DateTime? messageReceiptDeadline;

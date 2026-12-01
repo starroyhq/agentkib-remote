@@ -3362,11 +3362,14 @@ class MessageCard extends StatelessWidget {
             bottom: 0,
             height: receiptSpace,
             child: sending
-                ? const SizedBox.square(
+                ? SizedBox.square(
                     dimension: receiptSpace,
                     child: DelayedSpinner(
-                      key: ValueKey('message-send-spinner'),
+                      key: const ValueKey('message-send-spinner'),
                       size: 12,
+                      delay: conversation!.draftWaitingForSettings(item)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 300),
                     ),
                   )
                 : GestureDetector(

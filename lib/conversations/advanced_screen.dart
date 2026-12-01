@@ -754,6 +754,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     List<NamedOption> options,
     String value, {
     bool allowDefault = false,
+    String? defaultLabel,
     String Function(String id)? name,
   }) {
     final s = context.strings;
@@ -761,7 +762,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       for (final option in options)
         option.id: name?.call(option.id) ?? option.name,
     };
-    if (allowDefault) choices[''] = s.inherit;
+    if (allowDefault) choices[''] = defaultLabel ?? s.inherit;
     if (!choices.containsKey(value)) {
       choices[value] = value.isEmpty ? s.unknown : name?.call(value) ?? value;
     }
@@ -789,7 +790,13 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     label: label,
     wrapValue: draft.claude && field == 'effort',
     value: value,
-    choices: _choices(options, value, allowDefault: allowDefault, name: name),
+    choices: _choices(
+      options,
+      value,
+      allowDefault: allowDefault,
+      defaultLabel: field == 'effort' ? context.strings.effortDefault : null,
+      name: name,
+    ),
     disabledChoices: {
       ...disabledChoices,
       for (final option in options)
@@ -843,6 +850,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       efforts,
       draft.effort,
       allowDefault: draft.claude,
+      defaultLabel: s.effortDefault,
       name: s.effortLabel,
     );
     final enabled = _editableField('effort') && draft.writable('effort');
