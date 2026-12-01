@@ -1214,7 +1214,7 @@ void main() {
       );
       await tester.tap(find.text('暂停委派'));
       await tester.pumpAndSettle();
-      expect(find.text('已停用'), findsOneWidget);
+      expect(find.text('仅可查看'), findsOneWidget);
       verify(() => client.manageProjectAgent('s', 'pause')).called(1);
 
       // Unknown write reason -> 操作未完成, no replay, no desktop-only U35 text.
