@@ -29,6 +29,7 @@ import 'search/search_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
 import 'history/history_search_screen.dart';
+import 'conversations/photo_copies.dart';
 import 'ui/adaptive_layout.dart';
 import 'ui/app_theme.dart';
 import 'ui/chrome.dart';
@@ -53,6 +54,7 @@ void main() {
     return previousPlatformError?.call(error, stack) ?? false;
   };
   unawaited(appDiagnostics.initialize());
+  unawaited(PhotoCopies.sweep());
   runApp(const ProviderScope(child: AgentKibApp()));
 }
 

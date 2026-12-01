@@ -1353,6 +1353,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             compressed: compressed,
             previewFilePath: preview.filePath,
             previewBytes: preview.bytes,
+            photoCopy: photo.path,
           );
           if (!uploaded) return;
         }
@@ -1430,6 +1431,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         compressed: compressed,
         previewFilePath: preview.filePath,
         previewBytes: preview.bytes,
+        photoCopy: image.path,
       );
       if (!uploaded) return;
     }

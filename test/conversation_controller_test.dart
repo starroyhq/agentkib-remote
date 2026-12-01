@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -1596,6 +1597,94 @@ void main() {
       expect(controller.references.single.recordId, 'b');
     },
   );
+  group('photo picker copies', () {
+    late Directory folder;
+    setUp(() => folder = Directory.systemTemp.createTempSync('photo-copies-'));
+    tearDown(() => folder.deleteSync(recursive: true));
+    File copy([String name = 'image_picker_ABC.jpg']) =>
+        File('${folder.path}/$name')..writeAsBytesSync([1]);
+    // The copy is deleted on the file system's schedule, not the test's.
+    Future<bool> gone(File file) async {
+      for (var i = 0; i < 100 && file.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      return !file.existsSync();
+    }
+
+    Future<void> attach(File file) async {
+      expect(
+        await controller.startUpload(
+          'photo.jpg',
+          'image/jpeg',
+          openStream: () => Stream.value([1]),
+          size: 1,
+          previewFilePath: file.path,
+          photoCopy: file.path,
+        ),
+        isTrue,
+      );
+    }
+
+    test('deletes the copy once the send is accepted', () async {
+      await ready();
+      final file = copy();
+      await attach(file);
+      expect((await controller.send('With a photo')).accepted, isTrue);
+      expect(await gone(file), isTrue);
+    });
+    test(
+      'keeps the copy when the send fails or its result is unknown',
+      () async {
+        await ready();
+        final file = copy();
+        await attach(file);
+        client.onSend = () async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: 'unknown-photo-send',
+        );
+        await expectLater(
+          controller.send('With a photo'),
+          throwsA(isA<ApiException>()),
+        );
+        await settle();
+        expect(file.existsSync(), isTrue);
+      },
+    );
+    test('deletes the copy when the photo is removed from the draft', () async {
+      await ready();
+      final file = copy();
+      await attach(file);
+      await controller.removeAttachment(controller.attachments.single);
+      expect(await gone(file), isTrue);
+    });
+    test('deletes the copy of a dismissed failed upload', () async {
+      await ready();
+      final file = copy();
+      client.onUpload = () async => throw const ApiException('upload_failed');
+      expect(
+        await controller.startUpload(
+          'photo.jpg',
+          'image/jpeg',
+          openStream: () => Stream.value([1]),
+          size: 1,
+          photoCopy: file.path,
+        ),
+        isFalse,
+      );
+      expect(file.existsSync(), isTrue);
+      controller.removeDraftUpload(controller.draftUploads.single.id);
+      expect(await gone(file), isTrue);
+    });
+    test('never deletes a file the photo picker did not make', () async {
+      await ready();
+      final file = copy('notes.jpg');
+      await attach(file);
+      await controller.removeAttachment(controller.attachments.single);
+      await settle();
+      expect(file.existsSync(), isTrue);
+    });
+  });
   test('cancelled upload completion cleans unused attachment once', () async {
     await ready();
     final delayed = Completer<UploadedAttachment>();

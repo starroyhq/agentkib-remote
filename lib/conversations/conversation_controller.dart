@@ -7,6 +7,7 @@ import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
 import '../core/reason_codes.dart';
 import 'composer_attachments.dart';
+import 'photo_copies.dart';
 
 enum DraftUploadStatus { uploading, failed }
 
@@ -27,6 +28,7 @@ class DraftAttachmentUpload {
     this.previewFilePath,
     this.previewBytes,
     this.contentPreview,
+    this.photoCopy,
     this.status = DraftUploadStatus.uploading,
     this.progress = 0,
     this.error,
@@ -42,6 +44,9 @@ class DraftAttachmentUpload {
   final String? previewFilePath;
   final Uint8List? previewBytes;
   final AttachmentContentPreview? contentPreview;
+
+  /// The photo picker's temporary copy behind this upload; see [PhotoCopies].
+  final String? photoCopy;
   DraftUploadStatus status;
   double? progress;
   Object? error;
@@ -3113,6 +3118,7 @@ class ConversationController extends ChangeNotifier {
       attachmentImagePreviews.remove(sent.id);
       attachmentContentPreviews.remove(sent.id);
       compressedAttachmentIds.remove(sent.id);
+      unawaited(PhotoCopies.discard(_photoCopies.remove(sent.id)));
     }
     acknowledgedDraft = _draftText == draft.text && hasDraft
         ? null
@@ -3461,6 +3467,9 @@ class ConversationController extends ChangeNotifier {
   /// can say so.
   final compressedAttachmentIds = <String>{};
 
+  /// The photo picker's temporary copy behind each uploaded attachment.
+  final _photoCopies = <String, String>{};
+
   /// Starts an attachment upload tracked as a card on the composer strip
   /// (uploading progress ring -> uploaded card, or inline failed card).
   /// Pass [openStream] when the source can be reopened for retry, or a one-shot
@@ -3475,6 +3484,7 @@ class ConversationController extends ChangeNotifier {
     String? previewFilePath,
     Uint8List? previewBytes,
     AttachmentContentPreview? contentPreview,
+    String? photoCopy,
   }) async {
     assert(openStream != null || stream != null);
     if (!canUpload || !_acceptsAttachment(mime)) return false;
@@ -3488,6 +3498,7 @@ class ConversationController extends ChangeNotifier {
       previewFilePath: previewFilePath,
       previewBytes: previewFilePath == null ? previewBytes : null,
       contentPreview: contentPreview,
+      photoCopy: photoCopy,
     );
     draftUploads = [...draftUploads, entry];
     return _runDraftUpload(entry, initialStream: stream);
@@ -3516,6 +3527,7 @@ class ConversationController extends ChangeNotifier {
     if (entry == null) return;
     entry.cancellation?.cancel();
     draftUploads = draftUploads.where((item) => item.id != id).toList();
+    unawaited(PhotoCopies.discard(entry.photoCopy));
     _changed();
   }
 
@@ -3551,6 +3563,7 @@ class ConversationController extends ChangeNotifier {
         draftUploads = draftUploads.where((item) => item != entry).toList();
         attachments = [...attachments, result];
         if (entry.compressed) compressedAttachmentIds.add(result.id);
+        if (entry.photoCopy != null) _photoCopies[result.id] = entry.photoCopy!;
         if (entry.previewFilePath != null) {
           attachmentImagePaths[result.id] = entry.previewFilePath!;
         } else if (entry.previewBytes != null) {
@@ -3601,8 +3614,10 @@ class ConversationController extends ChangeNotifier {
       attachmentImagePaths.remove(value.id);
       attachmentImagePreviews.remove(value.id);
       attachmentContentPreviews.remove(value.id);
+      final copy = _photoCopies.remove(value.id);
       attachments = attachments.where((item) => item.id != value.id).toList();
       _changed();
+      await PhotoCopies.discard(copy);
     }
   }
 
