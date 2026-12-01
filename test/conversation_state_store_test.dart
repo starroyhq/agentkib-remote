@@ -264,7 +264,7 @@ void main() {
   }
 
   test(
-    'route release keeps the draft in scoped secure storage and cancels SSE',
+    'route release retains process-local draft and reading anchor but cancels SSE',
     () async {
       final controller = await open('one');
       controller.updateDraft('unsent private draft');
@@ -285,12 +285,10 @@ void main() {
       expect(restored.readingPosition.itemId, 'one-history');
       expect(restored.readingPosition.viewportOffset, -12);
       expect(
-        secrets.values.entries.any(
-          (entry) =>
-              entry.key.startsWith('conversation-draft.v1.') &&
-              entry.value.contains('unsent private draft'),
+        secrets.values.values.any(
+          (value) => value.contains('unsent private draft'),
         ),
-        true,
+        false,
       );
       await restored.initialize();
       expect(restored.canSend, false);

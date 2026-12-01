@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
-import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
@@ -310,7 +309,8 @@ class ConversationController extends ChangeNotifier {
   final _interactionReceipts =
       <(String, Object, String), ({String id, bool unconfirmed})>{};
   bool get hasUncertainInteraction => _interactionReceipts.isNotEmpty;
-  String? get interactionReceiptId => _interactionReceipts.values.lastOrNull?.id;
+  String? get interactionReceiptId =>
+      _interactionReceipts.values.lastOrNull?.id;
   Set<String> get visibleInteractionReceiptIds => {
     for (final approval in live?.approvals ?? const <Approval>[])
       if (_interactionReceipts[('approve', approval.requestId, approval.turnId)]
@@ -385,21 +385,6 @@ class ConversationController extends ChangeNotifier {
   Object? _referenceFlight;
   bool _reconciling = false;
   bool get reconciling => _reconciling;
-  late final _draftKey =
-      'conversation-draft.v1.${sha256.convert(utf8.encode(jsonEncode([client.connection.storageKey, _deviceId, host.current?.login?.toJson(), session.agent, session.id])))}';
-  static final _draftWrites = <String, Future<void>>{};
-  Future<void>? _draftLoad;
-  bool _draftLoaded = false;
-  String? _savedDraft;
-  (
-    String,
-    List<UploadedAttachment>,
-    List<HistoryReference>,
-    List<_DraftResource>,
-  )?
-  _savedEditor;
-  List<(_SubmittedDraft, _DraftPhase, String?, DateTime?)> _savedSubmissions =
-      [];
   int draftPresentationRevision = 0;
   final _submitted = <_SubmittedDraft>[];
   List<ConversationItem>? _displaySource, _displayCache;
@@ -472,107 +457,10 @@ class ConversationController extends ChangeNotifier {
     }
     _restoreDraft(draft);
     _submitted.remove(draft);
-    _revalidateRestoredReferences();
+    _displayRevision++;
     unawaited(_revalidateAttachments(_loadEpoch));
     _changed();
     return true;
-  }
-
-  Future<void> _loadDraft() => _draftLoad ??= () async {
-    if (_deviceId == null || !loadHistory) return;
-    try {
-      await _draftWrites[_draftKey];
-      final saved = await host.store.read(_draftKey);
-      if (!valid) return;
-      if (saved != null) {
-        final value = jsonObject(jsonDecode(saved));
-        if (!hasDraft && value['draft'] is Map) {
-          _restoreDraft(_SubmittedDraft.fromJson(jsonObject(value['draft'])));
-        }
-        for (final entry in (value['submitted'] as List? ?? const []).take(
-          100,
-        )) {
-          final draft = _SubmittedDraft.fromJson(jsonObject(entry));
-          if (draft.phase == _DraftPhase.sending) {
-            draft.phase = _DraftPhase.unknown;
-          }
-          if (draft.phase == _DraftPhase.unknown && draft.requestId != null) {
-            _uncertainSend = draft;
-            _priorUncertainSends.add(draft);
-          }
-          _submitted.add(draft);
-        }
-        _priorUncertainSends.remove(_uncertainSend);
-      }
-    } catch (_) {
-      // A corrupt local draft does not block reading this conversation.
-    } finally {
-      _draftLoaded = true;
-      if (valid) _changed();
-    }
-  }();
-
-  Future<void> _persistDraft() async {
-    if (!_draftLoaded || !valid || _deviceId == null || !loadHistory) return;
-    final editor = (_draftText, attachments, references, _draftResources);
-    final submissions = [
-      for (final draft in _submitted)
-        (draft, draft.phase, draft.requestId, draft.messageReceiptDeadline),
-    ];
-    if (_savedEditor == editor && listEquals(_savedSubmissions, submissions)) {
-      await _draftWrites[_draftKey];
-      return;
-    }
-    _savedEditor = editor;
-    _savedSubmissions = submissions;
-    final draft = _SubmittedDraft(
-      'send',
-      _draftText,
-      attachments,
-      references,
-      _draftResources,
-      viaRelay: false,
-    );
-    final encoded = jsonEncode({
-      if (hasDraft) 'draft': draft.toJson(),
-      'submitted': _submitted.map((draft) => draft.toJson()).toList(),
-    });
-    if (_savedDraft == encoded) {
-      await _draftWrites[_draftKey];
-      return;
-    }
-    _savedDraft = encoded;
-    final previous = _draftWrites[_draftKey];
-    late final Future<void> write;
-    write =
-        () async {
-          if (previous != null) {
-            try {
-              await previous;
-            } catch (_) {
-              /* A later snapshot can still persist. */
-            }
-          }
-          try {
-            if (encoded == '{"submitted":[]}') {
-              await host.store.delete(_draftKey);
-            } else {
-              await host.store.write(_draftKey, encoded);
-            }
-          } catch (_) {
-            if (_savedDraft == encoded) {
-              _savedDraft = null;
-              _savedEditor = null;
-            }
-            rethrow;
-          }
-        }().whenComplete(() {
-          if (identical(_draftWrites[_draftKey], write)) {
-            _draftWrites.remove(_draftKey);
-          }
-        });
-    _draftWrites[_draftKey] = write;
-    await write;
   }
 
   void _restoreDraft(_SubmittedDraft draft) {
@@ -587,29 +475,12 @@ class ConversationController extends ChangeNotifier {
     ++draftPresentationRevision;
   }
 
-  void _revalidateRestoredReferences() {
-    final epoch = _loadEpoch;
-    if (references.isEmpty || resolvedReferences.isNotEmpty) return;
-    final selection = references;
-    final text = _draftText;
-    unawaited(() async {
-      try {
-        final resolved = await _resolve(selection, text);
-        if (!_current(epoch) || !identical(references, selection)) return;
-        resolvedReferences = resolved;
-        _changed();
-      } on ApiException {
-        // Keep the selected references. The send gate needs fresh proof.
-      }
-    }());
-  }
-
   void _refuseDraft(_SubmittedDraft draft) {
     draft.phase = _DraftPhase.failed;
+    _displayRevision++;
     if (!hasDraft) {
       _restoreDraft(draft);
       _submitted.remove(draft);
-      _revalidateRestoredReferences();
     }
   }
 
@@ -891,24 +762,39 @@ class ConversationController extends ChangeNotifier {
 
   void _changed() {
     if (_disposed) return;
-    _displayRevision++;
+    _retireConfirmedSubmissions();
+    notifyListeners();
+    _scheduleConnectedRefresh();
+  }
+
+  List<ConversationItem>? _lastRetirementSource;
+  int _lastRetirementRevision = -1;
+
+  void _retireConfirmedSubmissions() {
+    if (_submitted.isEmpty) return;
+    final source = items;
+    if (identical(_lastRetirementSource, source) &&
+        _lastRetirementRevision == _displayRevision) {
+      return;
+    }
+    _lastRetirementSource = source;
     if (_submitted.any(
       (draft) =>
           draft.phase == _DraftPhase.accepted && draft.nativeMessageId != null,
     )) {
       final native = {
-        for (final item in items)
+        for (final item in source)
           if (item.kind == 'user-message' && !item.ephemeral) item.id,
       };
+      final previousLength = _submitted.length;
       _submitted.removeWhere(
         (draft) =>
             draft.phase == _DraftPhase.accepted &&
             native.contains(draft.nativeMessageId),
       );
+      if (previousLength != _submitted.length) _displayRevision++;
     }
-    unawaited(_persistDraft().catchError((Object _) {}));
-    notifyListeners();
-    _scheduleConnectedRefresh();
+    _lastRetirementRevision = _displayRevision;
   }
 
   bool _current(int epoch) => valid && !_suspended && epoch == _loadEpoch;
@@ -958,6 +844,8 @@ class ConversationController extends ChangeNotifier {
     _uncertainSend = null;
     _priorUncertainSends.clear();
     _submitted.clear();
+    _displaySource = _displayCache = _lastRetirementSource = null;
+    _displayRevision++;
     _lastNotDispatchedOperation = null;
     _interactionReceipts.clear();
     _draftText = '';
@@ -1041,9 +929,6 @@ class ConversationController extends ChangeNotifier {
     _subscription = null;
     await previous?.cancel();
     try {
-      await _loadDraft();
-      if (!_current(epoch)) return;
-      _revalidateRestoredReferences();
       if (watch && client.supportsControl) {
         _subscription = client
             .watchSession(session.id)
@@ -1451,11 +1336,7 @@ class ConversationController extends ChangeNotifier {
         final page = await client.events(session.id);
         if (!_current(epoch)) return;
         if (request != _historyReloadEpoch) continue;
-        history.mergePage(
-          page,
-          generation: pageEpoch,
-          latestRead: latestRead,
-        );
+        history.mergePage(page, generation: pageEpoch, latestRead: latestRead);
         _changed();
       } catch (e) {
         if (_current(epoch) && request == _historyReloadEpoch) {
@@ -1746,7 +1627,6 @@ class ConversationController extends ChangeNotifier {
     if (_draftText != text) {
       _draftText = text;
       ++_referenceEpoch;
-      unawaited(_persistDraft().catchError((Object _) {}));
       if (_lastNotDispatchedOperation != null) {
         _lastNotDispatchedOperation = null;
         _changed();
@@ -1949,6 +1829,7 @@ class ConversationController extends ChangeNotifier {
     _lastNotDispatchedOperation = null;
     var dispatched = false;
     _submitted.add(draft);
+    _displayRevision++;
     _restoreDraft(_SubmittedDraft('send', '', [], [], [], viaRelay: false));
     _changed();
     void archivePreviousUncertain() {
@@ -1964,14 +1845,6 @@ class ConversationController extends ChangeNotifier {
 
     try {
       final result = await _runOperation(() async {
-        try {
-          await _persistDraft();
-        } catch (_) {
-          throw const ApiException(
-            'pending_storage_unavailable',
-            controlOutcome: 'not-dispatched',
-          );
-        }
         await _resolve(draft.references, text);
         final current = live;
         final sameManagedSteer =
@@ -2059,6 +1932,7 @@ class ConversationController extends ChangeNotifier {
       } else {
         archivePreviousUncertain();
         draft.phase = _DraftPhase.unknown;
+        _displayRevision++;
         draft.requestId = result.requestId ?? draft.requestId;
         _uncertainSend = draft;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.unknown);
@@ -2085,6 +1959,7 @@ class ConversationController extends ChangeNotifier {
           for (final prior in _priorUncertainSends) ?prior.requestId,
         };
         draft.phase = _DraftPhase.unknown;
+        _displayRevision++;
         if (e is ApiException && e.requestId != null) {
           draft.requestId = e.requestId;
         }
@@ -2152,6 +2027,7 @@ class ConversationController extends ChangeNotifier {
     if (!valid) return;
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     draft.phase = _DraftPhase.accepted;
+    _displayRevision++;
     if (draft.nativeMessageId == null && !retainUnidentifiedAcceptedPreview) {
       _submitted.remove(draft);
     }
@@ -2608,8 +2484,7 @@ class ConversationController extends ChangeNotifier {
       return false;
     } catch (e) {
       if (_current(epoch) && draftUploads.contains(entry)) {
-        if (token.isCancelled ||
-            (e is ApiException && e.code == 'cancelled')) {
+        if (token.isCancelled || (e is ApiException && e.code == 'cancelled')) {
           draftUploads = draftUploads.where((item) => item != entry).toList();
         } else {
           entry
@@ -2791,10 +2666,7 @@ class ConversationController extends ChangeNotifier {
       if (valid && error.code == 'interaction_expired') {
         _expiredInteractions[key] = binding;
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
-        _interactionReceipts[key] = (
-          id: error.requestId!,
-          unconfirmed: false,
-        );
+        _interactionReceipts[key] = (id: error.requestId!, unconfirmed: false);
         if (watch && !connectionRestoring) _controlRefresh = true;
       }
       rethrow;
@@ -2953,8 +2825,19 @@ class ConversationController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
-    // Persisted attachment references are still in use after a screen closes.
-    if (valid) unawaited(_persistDraft().catchError((Object _) {}));
+    if (valid && !acting && pending.isEmpty) {
+      final submittedIds = {
+        for (final draft in _submitted)
+          for (final attachment in draft.attachments) attachment.id,
+      };
+      unawaited(
+        _cleanupAttachments(
+          attachments
+              .where((attachment) => !submittedIds.contains(attachment.id))
+              .toList(),
+        ),
+      );
+    }
     _end();
     _disposed = true;
     host.removeListener(_hostChanged);
@@ -2980,31 +2863,6 @@ class _SubmittedDraft {
     required this.viaRelay,
     this.resolved = const [],
   });
-  factory _SubmittedDraft.fromJson(JsonMap value) =>
-      _SubmittedDraft(
-          value['operation'] as String,
-          value['text'] as String,
-          [
-            for (final attachment in value['attachments'] as List)
-              UploadedAttachment.fromJson(jsonObject(attachment)),
-          ],
-          [
-            for (final reference in value['references'] as List)
-              HistoryReference.fromJson(jsonObject(reference)),
-          ],
-          [
-            for (final id in value['resources'] as List)
-              _DraftResource(id as String),
-          ],
-          viaRelay: value['relay'] == true,
-        )
-        ..requestId = value['requestId'] as String?
-        ..nativeMessageId = value['nativeMessageId'] as String?
-        ..anchor = value['anchor'] as String?
-        ..phase = _DraftPhase.values.byName(value['phase'] as String)
-        ..messageReceiptDeadline = DateTime.tryParse(
-          value['deadline'] as String? ?? '',
-        );
   final String operation, text;
   final List<ResolvedHistoryReference> resolved;
   _DraftPhase phase = _DraftPhase.sending;
@@ -3017,19 +2875,6 @@ class _SubmittedDraft {
     'attachment_count':
         attachments.length + references.length + resourceSelections.length,
   });
-  JsonMap toJson() => {
-    'operation': operation,
-    'text': text,
-    'attachments': attachments.map((value) => value.json).toList(),
-    'references': references.map((value) => value.json).toList(),
-    'resources': resources,
-    'relay': viaRelay,
-    'phase': phase.name,
-    'requestId': ?requestId,
-    'nativeMessageId': ?nativeMessageId,
-    'anchor': ?anchor,
-    'deadline': ?messageReceiptDeadline?.toIso8601String(),
-  };
   final List<UploadedAttachment> attachments;
   final List<HistoryReference> references;
   final List<_DraftResource> resourceSelections;

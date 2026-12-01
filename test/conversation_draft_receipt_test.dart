@@ -8,13 +8,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 
 void main() {
+  late MemorySecrets secrets;
   late HostRepository host;
   late _DraftClient client;
   late ConversationController controller;
 
   setUp(() async {
+    secrets = MemorySecrets();
     host = HostRepository(
-      MemorySecrets(),
+      secrets,
       clientFactory: (connection, _, _) => client = _DraftClient(connection),
     );
     await host.connect('https://draft.example.test');
@@ -68,25 +70,115 @@ void main() {
   );
 
   test(
-    'restores the new draft and checks the old receipt after reopening',
+    'keeps private draft material in memory for the whole send lifecycle',
     () async {
+      final writes = <String>[];
+      secrets.beforeWrite = (_, value) async {
+        writes.add(value);
+      };
+      controller.attachments = [
+        UploadedAttachment.fromJson({
+          'id': 'draft-upload',
+          'name': 'private-attachment.png',
+          'mime': 'image/png',
+          'version': 'version-1',
+        }),
+      ];
+      await controller.addReference(_reference('private-reference'));
+      controller.toggleResource('private-workspace-file');
+      await sendWithoutReceipt('private draft text');
+      controller.updateDraft('new private draft text');
       client.onReceipt = () async => ControlReceipt.fromJson({'found': false});
-      await sendWithoutReceipt('Submitted once');
-      controller.updateDraft('Keep editing');
-      controller.toggleResource('another-file');
-      controller.dispose();
-
-      controller = ConversationController(host, testSession());
+      controller.suspend();
       await controller.initialize();
       client.ready();
       await controller.reconcile();
 
-      expect(controller.draftText, 'Keep editing');
-      expect(controller.resourceIds, ['another-file']);
-      expect(controller.displayItems.last.content, 'Submitted once');
-      expect(controller.hasUncertainSend, isTrue);
+      expect(controller.draftText, 'new private draft text');
+      expect(controller.displayItems.last.content, 'private draft text');
       expect(client.receiptReads, contains('original-send'));
       expect(client.sends, 1);
+      for (final secret in [
+        'private draft text',
+        'private-attachment.png',
+        'private-reference',
+        'private-workspace-file',
+      ]) {
+        expect(
+          [...writes, ...secrets.values.values].join(),
+          isNot(contains(secret)),
+        );
+      }
+
+      controller.dispose();
+      controller = ConversationController(host, testSession());
+      await controller.initialize();
+      expect(controller.draftText, isEmpty);
+      expect(
+        controller.displayItems.any(
+          (item) => item.content == 'private draft text',
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'a failed preview keeps the same display list over 200 live updates',
+    () async {
+      final held = Completer<ControlResult>();
+      final posted = Completer<void>();
+      client.onSend = () {
+        posted.complete();
+        return held.future;
+      };
+      final sending = expectLater(
+        controller.send('Failed draft'),
+        throwsA(isA<ApiException>()),
+      );
+      await posted.future;
+      controller.updateDraft('Next draft');
+      held.completeError(
+        const ApiException(
+          'send_unavailable',
+          controlOutcome: 'not-dispatched',
+        ),
+      );
+      await sending;
+      final display = controller.displayItems;
+      final history = controller.items;
+      final seen = Completer<void>();
+      var updates = 0;
+      controller.addListener(() {
+        if (++updates == 200) seen.complete();
+      });
+      for (var revision = 2; revision < 202; revision++) {
+        client.state = idleLive(revision);
+        client.ready();
+      }
+      await seen.future;
+      expect(controller.items, same(history));
+      expect(controller.displayItems, same(display));
+      expect(controller.draftFailedFor(display.last), isTrue);
+    },
+  );
+
+  test(
+    'dispose cleans unused editor attachments and keeps submitted attachments',
+    () async {
+      UploadedAttachment attachment(String id) => UploadedAttachment.fromJson({
+        'id': id,
+        'name': '$id.png',
+        'mime': 'image/png',
+        'version': 'v1',
+      });
+      client.onReceipt = () async => ControlReceipt.fromJson({'found': false});
+      controller.attachments = [attachment('submitted')];
+      await sendWithoutReceipt('One pending submission');
+      controller.attachments = [attachment('submitted'), attachment('unused')];
+
+      controller.dispose();
+      expect(client.deleted, ['unused']);
     },
   );
 
@@ -298,6 +390,17 @@ class _DraftClient extends FakeHostClient {
   Future<HistoryReferencesResult> Function(List<HistoryReference>)? onResolve;
   final receiptReads = <String>[];
 
+  final deleted = <String>[];
+
+  @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String id, {
+    String? version,
+  }) async {
+    deleted.add(id);
+  }
+
   @override
   Future<ControlReceipt> receipt(String requestId) async {
     receiptReads.add(requestId);
@@ -317,6 +420,10 @@ class _DraftClient extends FakeHostClient {
     'sessionId': sessionId,
     'features': {
       'resources': {'available': true},
+      'attachments': {
+        'available': true,
+        'attachmentKinds': {'image': true},
+      },
     },
   });
 }
