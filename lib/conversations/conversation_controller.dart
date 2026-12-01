@@ -735,6 +735,7 @@ class ConversationController extends ChangeNotifier {
   int _nativeDraftRevision = -1;
   bool _nativeDraftOnline = false;
   int _latestHistoryRead = 0;
+  int? _emptyLatestHistoryGeneration;
   List<ConversationItem>? _displaySource, _displayCache;
   int _displayRevision = 0, _displaySeen = -1;
   bool get sendingDraft =>
@@ -816,13 +817,12 @@ class ConversationController extends ChangeNotifier {
                     !draft.nativeWaitEnded &&
                     draft.nativeMessageId == null &&
                     draft.phase != _DraftPhase.failed &&
-                    draft.dispatchedAt != null,
+                    draft.dispatchBoundary != null,
               )
               .toList()
         : const <_SubmittedDraft>[];
-    final now = DateTime.now();
     final nativeOrder = <String, int>{};
-    final nativeInputs = <({String id, int index, DateTime at})>[];
+    final nativeInputs = <(int, ConversationItem)>[];
     if (needingOverlap.isNotEmpty) {
       for (var index = 0; index < source.length; index++) {
         final row = source[index];
@@ -834,22 +834,20 @@ class ConversationController extends ChangeNotifier {
             _usedOverlapRows.contains(row.id)) {
           continue;
         }
-        if (row.timestamp case final at? when !at.isAfter(now)) {
-          nativeInputs.add((id: row.id, index: index, at: at));
-        }
+        nativeInputs.add((index, row));
       }
     }
     final overlapping = <_SubmittedDraft>{};
     for (final draft in needingOverlap) {
-      final anchor = nativeOrder[draft.dispatchAnchor] ?? -1;
+      final boundary = draft.dispatchBoundary!;
+      final anchor = nativeOrder[boundary.id];
       // Legacy inputs cannot claim a row. Limit how long a newer, unmatched
       // user row overlaps the preview without guessing which input it belongs to.
       final match = nativeInputs.indexWhere(
-        (input) =>
-            input.index > anchor && input.at.isAfter(draft.dispatchedAt!),
+        (input) => _newerNativeRow(input, boundary, anchor),
       );
       if (match < 0) continue;
-      final rowId = nativeInputs.removeAt(match).id;
+      final rowId = nativeInputs.removeAt(match).$2.id;
       overlapping.add(draft);
       final previous = _nativeOverlapTimers[draft];
       if (previous?.rowId == rowId) continue;
@@ -1833,6 +1831,27 @@ class ConversationController extends ChangeNotifier {
   int _beginLatestHistoryRead() =>
       _latestHistoryRead = history.beginLatestPageRead();
 
+  _DraftHistoryBoundary? _draftHistoryBoundary() {
+    for (final row in items.reversed) {
+      if (!row.ephemeral) return (id: row.id, timestamp: row.timestamp);
+    }
+    return _emptyLatestHistoryGeneration == history.generation
+        ? (id: null, timestamp: null)
+        : null;
+  }
+
+  bool _newerNativeRow(
+    (int, ConversationItem) entry,
+    _DraftHistoryBoundary boundary,
+    int? anchor,
+  ) {
+    if (anchor != null) return entry.$1 > anchor;
+    if (boundary.id == null) return true; // A successful latest read was empty.
+    // The anchor may have paged out. Both timestamps came from this host.
+    final at = boundary.timestamp;
+    return at != null && entry.$2.timestamp?.isAfter(at) == true;
+  }
+
   bool _mergeLatestHistory(
     ConversationEventPage page, {
     int? generation,
@@ -1850,12 +1869,21 @@ class ConversationController extends ChangeNotifier {
   }
 
   void _retireDraftsOutsideLatestPage(ConversationEventPage page, int read) {
+    if (!history.isLatestPageRead(read)) return;
+    final complete = page.warnings.isEmpty;
+    _emptyLatestHistoryGeneration =
+        complete &&
+            items.isEmpty &&
+            page.nextCursor == null &&
+            page.events.isEmpty
+        ? history.generation
+        : null;
     if (!host.isForeground ||
-        !history.isLatestPageRead(read) ||
-        page.warnings.isNotEmpty ||
+        !complete ||
         !_submitted.any(
           (draft) =>
-              draft.acceptance != null &&
+              draft.acceptedRead != null &&
+              draft.acceptedBoundary != null &&
               !draft.nativeWaitEnded &&
               draft.nativeMessageId != null,
         )) {
@@ -1863,20 +1891,17 @@ class ConversationController extends ChangeNotifier {
     }
     _bindLoadedDrafts();
     final rows = page.events.where((row) => !row.ephemeral).toList();
-    final now = DateTime.now();
     for (final draft in _submitted) {
-      final accepted = draft.acceptance;
+      final acceptedRead = draft.acceptedRead;
+      final boundary = draft.acceptedBoundary;
       if (draft.nativeWaitEnded ||
           draft.nativeMessageId == null ||
-          accepted == null ||
-          read <= accepted.read) {
+          acceptedRead == null ||
+          boundary == null ||
+          read <= acceptedRead) {
         continue;
       }
-      // A tail read started after acceptance still needs positive evidence
-      // that history advanced. Missing or future timestamps cannot prove that.
-      final anchor = rows.lastIndexWhere(
-        (row) => row.id == draft.dispatchAnchor,
-      );
+      final anchor = rows.lastIndexWhere((row) => row.id == boundary.id);
       final containsDraft = rows.any(
         (row) =>
             row.id == draft.nativeMessageId ||
@@ -1884,10 +1909,10 @@ class ConversationController extends ChangeNotifier {
                 row.clientUserMessageId == draft.requestId,
       );
       if (!containsDraft &&
-          rows.skip(anchor + 1).any((row) {
-            final at = row.timestamp;
-            return at != null && at.isAfter(accepted.at) && !at.isAfter(now);
-          })) {
+          rows.indexed.any(
+            (entry) =>
+                _newerNativeRow(entry, boundary, anchor < 0 ? null : anchor),
+          )) {
         _finishDraftPreview(draft);
       }
     }
@@ -2568,11 +2593,8 @@ class ConversationController extends ChangeNotifier {
         dispatched = true;
         if (session.agent == 'claude-code' &&
             (operation == 'send' || operation == 'steer')) {
-          draft.dispatchedAt = DateTime.now();
-          draft.dispatchAnchor = items.reversed
-              .where((row) => !row.ephemeral)
-              .firstOrNull
-              ?.id;
+          draft.tracksNativeInput = true;
+          draft.dispatchBoundary = _draftHistoryBoundary();
           draft.nativeHandoff = switch (current?.executionMode) {
             'claude-follower' => _NativeInputHandoff.bridge,
             'claude-managed' when operation == 'steer' =>
@@ -2841,7 +2863,11 @@ class ConversationController extends ChangeNotifier {
     if (!valid) return;
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     draft.phase = _DraftPhase.accepted;
-    draft.acceptance = (read: _latestHistoryRead, at: DateTime.now());
+    if (draft.tracksNativeInput) {
+      draft.acceptedRead = _latestHistoryRead;
+      draft.acceptedBoundary =
+          _draftHistoryBoundary() ?? draft.dispatchBoundary;
+    }
     _displayRevision++;
     _bindLoadedDrafts();
     final readEvidence =
@@ -2853,7 +2879,7 @@ class ConversationController extends ChangeNotifier {
         draft.requestId != null &&
         loadHistory &&
         _current(_loadEpoch);
-    if (draft.nativeWaitEnded || draft.dispatchedAt == null) {
+    if (draft.nativeWaitEnded || !draft.tracksNativeInput) {
       _submitted.remove(draft);
     }
     for (final sent in draft.attachments) {
@@ -3726,11 +3752,13 @@ class _SubmittedDraft {
   _NativeInputHandoff? nativeHandoff;
   bool nativeWaitEnded = false;
   bool overlapRetired = false;
-  DateTime? dispatchedAt;
-  String? dispatchAnchor;
-  ({int read, DateTime at})? acceptance;
+  bool tracksNativeInput = false;
+  _DraftHistoryBoundary? dispatchBoundary, acceptedBoundary;
+  int? acceptedRead;
   DateTime? messageReceiptDeadline;
 }
+
+typedef _DraftHistoryBoundary = ({String? id, DateTime? timestamp});
 
 bool _validReference(HistoryReference value) =>
     value.json.length == 7 &&

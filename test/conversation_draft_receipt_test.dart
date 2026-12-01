@@ -318,69 +318,86 @@ void main() {
     },
   );
 
-  test(
-    'only a successful latest read started after acceptance may retire an absent UUID',
-    () async {
-      await openClaude('claude-managed', watch: false);
-      final posted = Completer<void>();
-      final ack = Completer<ControlResult>();
-      client.onSend = () {
-        posted.complete();
-        return ack.future;
-      };
-      const input = 'Accepted before the new tail';
-      final send = controller.send(input);
-      await posted.future;
-      final oldPage = Completer<ConversationEventPage>();
-      client.onEvents = (_) => oldPage.future;
-      final stale = controller.readLatestForReceipt();
-      ack.complete(ControlResult.fromJson({'accepted': true}));
-      expect((await send).accepted, isTrue);
-      final replacement = ConversationEventPage.fromJson({
-        'events': [
-          {
-            'id': 'later-user',
-            'kind': 'user-message',
-            'content': 'A newer native entry',
-            'timestamp': DateTime.now().toIso8601String(),
-          },
-        ],
-        'next_cursor': 'older-page',
-      });
-      oldPage.complete(replacement);
-      await stale;
-      expect(shown(input), hasLength(1));
+  for (final keepAnchor in [false, true]) {
+    test(
+      'only a newer latest read retires an absent UUID (anchor on page: $keepAnchor)',
+      () async {
+        final anchor = {
+          'id': 'dispatch-anchor',
+          'kind': 'user-message',
+          'timestamp': '2099-01-02T00:00:00Z',
+        };
+        client.page = ConversationEventPage.fromJson({
+          'events': [anchor],
+        });
+        await openClaude('claude-managed', watch: false);
+        final posted = Completer<void>();
+        final ack = Completer<ControlResult>();
+        client.onSend = () {
+          posted.complete();
+          return ack.future;
+        };
+        const input = 'Accepted before the new tail';
+        final send = controller.send(input);
+        await posted.future;
+        final oldPage = Completer<ConversationEventPage>();
+        client.onEvents = (_) => oldPage.future;
+        final stale = controller.readLatestForReceipt();
+        ack.complete(ControlResult.fromJson({'accepted': true}));
+        expect((await send).accepted, isTrue);
+        final replacement = ConversationEventPage.fromJson({
+          'events': [
+            if (keepAnchor) anchor,
+            {
+              'id': 'later-user',
+              'kind': 'user-message',
+              'content': 'A newer native entry',
+              'timestamp': keepAnchor
+                  ? '2000-01-01T00:00:00Z'
+                  : '2099-01-03T00:00:00Z',
+            },
+          ],
+          'next_cursor': 'older-page',
+        });
+        oldPage.complete(replacement);
+        await stale;
+        expect(shown(input), hasLength(1));
 
-      client.onEvents = (_) async => ConversationEventPage.fromJson({
-        'events': [
-          {
-            'id': 'earlier-user',
-            'kind': 'user-message',
-            'timestamp': '2025-01-01T00:00:00Z',
-          },
-        ],
-      });
-      await controller.readLatestForReceipt();
-      expect(shown(input), hasLength(1));
+        client.onEvents = (_) async => ConversationEventPage.fromJson({
+          'events': [
+            {
+              'id': 'earlier-user',
+              'kind': 'user-message',
+              'timestamp': keepAnchor
+                  ? '2099-01-03T00:00:00Z'
+                  : '2099-01-01T00:00:00Z',
+            },
+            if (keepAnchor) anchor,
+          ],
+        });
+        await controller.readLatestForReceipt();
+        expect(shown(input), hasLength(1));
 
-      client.onEvents = (_) async => throw const ApiException('request_failed');
-      await expectLater(
-        controller.readLatestForReceipt(),
-        throwsA(isA<ApiException>()),
-      );
-      expect(shown(input), hasLength(1));
+        client.onEvents = (_) async =>
+            throw const ApiException('request_failed');
+        await expectLater(
+          controller.readLatestForReceipt(),
+          throwsA(isA<ApiException>()),
+        );
+        expect(shown(input), hasLength(1));
 
-      client.onEvents = (_) async => replacement;
-      await controller.readLatestForReceipt();
-      expect(shown(input), isEmpty);
-      controller.suspend();
-      controller.evictHistory();
-      client.onEvents = null;
-      await controller.initialize();
-      expect(shown(input), isEmpty);
-      expect(client.sends, 1);
-    },
-  );
+        client.onEvents = (_) async => replacement;
+        await controller.readLatestForReceipt();
+        expect(shown(input), isEmpty);
+        controller.suspend();
+        controller.evictHistory();
+        client.onEvents = null;
+        await controller.initialize();
+        expect(shown(input), isEmpty);
+        expect(client.sends, 1);
+      },
+    );
+  }
 
   test('the 257th handoff retains the loaded reading anchor', () async {
     await openClaude('claude-follower', watch: false);
@@ -745,40 +762,46 @@ void main() {
     });
   }
 
-  testWidgets(
-    'an accepted legacy bridge only ends the preview after a newer native input overlaps',
-    (tester) async {
-      await openClaude('claude-follower', watch: false);
-      const input = 'Legacy bridge input';
-      client.onSend = () async => throw const ApiException(
-        'network_unknown',
-        controlOutcome: 'unknown',
-      );
-      await sendWithoutReceipt(input);
-      final requestId = controller.trackedUncertainSendRequestIds.single;
-      client.onReceipt = () async => ControlReceipt.fromJson({
-        ...fixtureReceipt('terminalReceipt', requestId).json,
-        'ack': {'accepted': true},
-      });
-      await controller.reconcile();
-      expect(controller.hasUncertainSend, isFalse);
-      await tester.pump(const Duration(seconds: 5));
-      expect(shown(input), hasLength(1));
-      mergeNative({
-        'id': 'legacy-native',
-        'kind': 'user-message',
-        'content': input,
-        'timestamp': DateTime.now().toIso8601String(),
-      });
-      expect(shown(input), hasLength(2));
-      await tester.pump(const Duration(milliseconds: 1999));
-      expect(shown(input), hasLength(2));
-      await tester.pump(const Duration(milliseconds: 1));
-      expect(shown(input).single.id, 'legacy-native');
-      expect(client.receiptReads, [requestId]);
-      expect(client.sends, 1);
-    },
-  );
+  for (final hostTime in [
+    '2000-01-01T00:00:00Z',
+    '2099-01-01T00:00:00Z',
+    null,
+  ]) {
+    testWidgets(
+      'an accepted legacy bridge only retires a newer row by order (host time: $hostTime)',
+      (tester) async {
+        await openClaude('claude-follower', watch: false);
+        const input = 'Legacy bridge input';
+        client.onSend = () async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+        );
+        await sendWithoutReceipt(input);
+        final requestId = controller.trackedUncertainSendRequestIds.single;
+        client.onReceipt = () async => ControlReceipt.fromJson({
+          ...fixtureReceipt('terminalReceipt', requestId).json,
+          'ack': {'accepted': true},
+        });
+        await controller.reconcile();
+        expect(controller.hasUncertainSend, isFalse);
+        await tester.pump(const Duration(seconds: 5));
+        expect(shown(input), hasLength(1));
+        mergeNative({
+          'id': 'legacy-native',
+          'kind': 'user-message',
+          'content': input,
+          'timestamp': ?hostTime,
+        });
+        expect(shown(input), hasLength(2));
+        await tester.pump(const Duration(milliseconds: 1999));
+        expect(shown(input), hasLength(2));
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(shown(input).single.id, 'legacy-native');
+        expect(client.receiptReads, [requestId]);
+        expect(client.sends, 1);
+      },
+    );
+  }
 
   testWidgets('one unbound native row cannot retire two bridge previews', (
     tester,
