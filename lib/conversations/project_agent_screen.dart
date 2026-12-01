@@ -429,7 +429,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final form = _form;
     if (form == null) {
       return [
-        if (eligibility != null) ...[
+        if (eligibility != null &&
+            _LeadStatusBadges.hasContent(eligibility)) ...[
           AppGroup(
             children: [
               Padding(
@@ -596,7 +597,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                   ].join(' · '),
                   style: AppText.rowTitle.copyWith(color: colors.textPrimary),
                 ),
-                if (status.eligibility case final eligibility?) ...[
+                if (status.eligibility case final eligibility?
+                    when _LeadStatusBadges.hasContent(eligibility)) ...[
                   const SizedBox(height: 8),
                   _LeadStatusBadges(eligibility: eligibility),
                 ],
@@ -1107,6 +1109,9 @@ class _LeadStatusBadges extends StatelessWidget {
 
   final ProjectAgentLeadEligibility eligibility;
 
+  static bool hasContent(ProjectAgentLeadEligibility eligibility) =>
+      !eligibility.availability.available || eligibility.toolsReady == false;
+
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
@@ -1115,27 +1120,6 @@ class _LeadStatusBadges extends StatelessWidget {
     final availabilityPhrase = !eligibility.availability.available
         ? projectAgentReasonPhrase(locale, eligibility.availability.reason)
         : null;
-    final (toolsLabel, toolsBg, toolsBorder, toolsFg) =
-        switch (eligibility.toolsReady) {
-          true => (
-            s.projectAgentToolsReady,
-            colors.completed.soft,
-            colors.completed.main.withValues(alpha: 0.3),
-            colors.completed.text,
-          ),
-          false => (
-            s.projectAgentToolsNotReady,
-            colors.waiting.soft,
-            colors.waiting.main.withValues(alpha: 0.3),
-            colors.waiting.text,
-          ),
-          null => (
-            s.projectAgentToolsUnknown,
-            colors.status(StatusTone.verify).soft,
-            colors.status(StatusTone.verify).main.withValues(alpha: 0.3),
-            colors.status(StatusTone.verify).text,
-          ),
-        };
     return Wrap(
       key: const ValueKey('project-agent-lead-badges'),
       spacing: 6,
@@ -1149,13 +1133,14 @@ class _LeadStatusBadges extends StatelessWidget {
             border: colors.waiting.main.withValues(alpha: 0.3),
             foreground: colors.waiting.text,
           ),
-        _BadgePill(
-          key: const ValueKey('project-agent-lead-tools-ready'),
-          label: toolsLabel,
-          background: toolsBg,
-          border: toolsBorder,
-          foreground: toolsFg,
-        ),
+        if (eligibility.toolsReady == false)
+          _BadgePill(
+            key: const ValueKey('project-agent-lead-tools-ready'),
+            label: s.projectAgentToolsNotReady,
+            background: colors.waiting.soft,
+            border: colors.waiting.main.withValues(alpha: 0.3),
+            foreground: colors.waiting.text,
+          ),
       ],
     );
   }

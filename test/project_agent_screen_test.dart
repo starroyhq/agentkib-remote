@@ -727,8 +727,46 @@ void main() {
     },
   );
 
+  for (final configured in [false, true]) {
+    for (final toolsReady in <bool?>[true, false, null]) {
+      testWidgets(
+        'only shows a tools badge for false (configured=$configured, toolsReady=$toolsReady)',
+        (tester) async {
+          when(() => client.projectAgent('s')).thenAnswer(
+            (_) async => ProjectAgentStatus.fromJson({
+              'capable': true,
+              'eligibility': {
+                'availability': {'available': true},
+                'toolsReady': toolsReady,
+              },
+              'lead': configured ? _lead : null,
+            }),
+          );
+          await pump(tester);
+
+          final badges = find.byKey(const ValueKey('project-agent-lead-badges'));
+          final label = find.text('Tools not ready');
+          expect(badges, toolsReady == false ? findsOneWidget : findsNothing);
+          expect(label, toolsReady == false ? findsOneWidget : findsNothing);
+          expect(find.text('Tools ready'), findsNothing);
+          expect(find.text('Tools unconfirmed'), findsNothing);
+          if (!configured) {
+            final designate = find.widgetWithText(
+              LiquidGlassButton,
+              'Make Project Agent…',
+            );
+            expect(
+              tester.widget<LiquidGlassButton>(designate).onPressed,
+              isNotNull,
+            );
+          }
+        },
+      );
+    }
+  }
+
   testWidgets(
-    'distinguishes lead availability from tri-state toolsReady (null -> 工具待确认) and blocks unavailable designate',
+    'keeps the eligibility reason and designate disabled for an unavailable lead',
     (tester) async {
       when(() => client.projectAgent('s')).thenAnswer(
         (_) async => ProjectAgentStatus.fromJson({
@@ -755,7 +793,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('未连接'), findsOneWidget);
-      expect(find.text('工具待确认'), findsOneWidget);
+      expect(find.text('工具待确认'), findsNothing);
       expect(find.text('工具已就绪'), findsNothing);
       final designate = find.widgetWithText(
         LiquidGlassButton,
@@ -891,8 +929,10 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      // Lead toolsReady null -> 工具待确认.
-      expect(find.text('工具待确认'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('project-agent-lead-badges')),
+        findsNothing,
+      );
       // Role badge separate from current task title.
       expect(
         find.byKey(const ValueKey('worker-role-badge-codex-1')),
