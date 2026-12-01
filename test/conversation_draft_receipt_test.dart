@@ -292,6 +292,96 @@ void main() {
     }),
   );
 
+  List<ConversationItem> shown(String text) =>
+      controller.displayItems.where((item) => item.content == text).toList();
+
+  testWidgets(
+    'an accepted managed send stays visible until history takes over',
+    (tester) async {
+      await openClaude('claude-managed', watch: false);
+      client.onSend = () async => ControlResult.fromJson({'accepted': true});
+      const input = 'Slow native CLI startup';
+      expect((await controller.send(input)).accepted, isTrue);
+      final preview = shown(input).single;
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(shown(input).single, same(preview));
+
+      mergeNative({'id': preview.id, 'kind': 'user-message', 'content': input});
+      final native = shown(input).single;
+      expect(native, same(controller.items.last));
+      expect(controller.messagePresentationId(native), preview.id);
+      expect(client.sends, 1);
+      controller.suspend();
+      controller.evictHistory();
+      expect(shown(input), isEmpty);
+    },
+  );
+
+  test(
+    'only a successful latest read started after acceptance may retire an absent UUID',
+    () async {
+      await openClaude('claude-managed', watch: false);
+      final posted = Completer<void>();
+      final ack = Completer<ControlResult>();
+      client.onSend = () {
+        posted.complete();
+        return ack.future;
+      };
+      const input = 'Accepted before the new tail';
+      final send = controller.send(input);
+      await posted.future;
+      final oldPage = Completer<ConversationEventPage>();
+      client.onEvents = (_) => oldPage.future;
+      final stale = controller.readLatestForReceipt();
+      ack.complete(ControlResult.fromJson({'accepted': true}));
+      expect((await send).accepted, isTrue);
+      final replacement = ConversationEventPage.fromJson({
+        'events': [
+          {
+            'id': 'later-user',
+            'kind': 'user-message',
+            'content': 'A newer native entry',
+            'timestamp': DateTime.now().toIso8601String(),
+          },
+        ],
+        'next_cursor': 'older-page',
+      });
+      oldPage.complete(replacement);
+      await stale;
+      expect(shown(input), hasLength(1));
+
+      client.onEvents = (_) async => ConversationEventPage.fromJson({
+        'events': [
+          {
+            'id': 'earlier-user',
+            'kind': 'user-message',
+            'timestamp': '2025-01-01T00:00:00Z',
+          },
+        ],
+      });
+      await controller.readLatestForReceipt();
+      expect(shown(input), hasLength(1));
+
+      client.onEvents = (_) async => throw const ApiException('request_failed');
+      await expectLater(
+        controller.readLatestForReceipt(),
+        throwsA(isA<ApiException>()),
+      );
+      expect(shown(input), hasLength(1));
+
+      client.onEvents = (_) async => replacement;
+      await controller.readLatestForReceipt();
+      expect(shown(input), isEmpty);
+      controller.suspend();
+      controller.evictHistory();
+      client.onEvents = null;
+      await controller.initialize();
+      expect(shown(input), isEmpty);
+      expect(client.sends, 1);
+    },
+  );
+
   test('the 257th handoff retains the loaded reading anchor', () async {
     await openClaude('claude-follower', watch: false);
     final rows = <JsonMap>[];
@@ -438,7 +528,7 @@ void main() {
         await controller.reconcile();
         expect(
           controller.displayItems.where((item) => item.content == input),
-          hasLength(historyFirst ? 1 : 0),
+          hasLength(1),
         );
         if (!historyFirst) {
           mergeNative(row);
@@ -555,19 +645,21 @@ void main() {
       heldReceipt.complete(receipt);
       await changed.future;
       controller.removeListener(onChange);
-      expect(controller.hasSubmittedDrafts, isFalse);
-      expect(
-        controller.displayItems.where((item) => item.content == input),
-        isEmpty,
-      );
+      expect(controller.hasSubmittedDrafts, isTrue);
+      expect(shown(input).single.id, preview.id);
       controller.suspend();
       controller.evictHistory();
       await controller.initialize();
       expect(
         controller.displayItems.where((item) => item.content == input),
-        isEmpty,
+        hasLength(1),
       );
-      mergeNative({'id': nativeId, 'kind': 'user-message', 'content': input});
+      client.page = ConversationEventPage.fromJson({
+        'events': [
+          {'id': nativeId, 'kind': 'user-message', 'content': input},
+        ],
+      });
+      await controller.readLatestForReceipt();
       expect(
         controller.displayItems.where((item) => item.content == input),
         hasLength(1),
@@ -588,12 +680,12 @@ void main() {
       client.onSteer = (_) async => ControlResult.fromJson({'accepted': true});
       final history = Completer<ConversationEventPage>();
       client.onEvents = (_) => history.future;
-      final readFailureFinished = Completer<void>();
       const input = 'Legacy untagged insertion';
       final result = await controller.submitDraft('steer', input);
       expect(controller.displayItems.last.content, input);
+      final readFailureFinished = Completer<void>();
       void onChange() {
-        if (!controller.hasSubmittedDrafts &&
+        if (client.handoffCancellation!.isCancelled &&
             !readFailureFinished.isCompleted) {
           readFailureFinished.complete();
         }
@@ -608,7 +700,7 @@ void main() {
       expect(controller.hasUncertainSend, isFalse);
       expect(
         controller.displayItems.any((item) => item.content == input),
-        isFalse,
+        isTrue,
       );
     },
   );
@@ -641,19 +733,21 @@ void main() {
       expect(token.isCancelled, isTrue);
       expect(
         controller.displayItems.where((item) => item.content == input),
-        isEmpty,
+        hasLength(1),
       );
       held.complete(fixtureReceipt('terminalReceipt', requestId));
       await tester.pump();
-      expect(controller.hasSubmittedDrafts, isFalse);
+      if (suspend) await controller.initialize();
+      expect(shown(input), hasLength(1));
+      expect(controller.hasSubmittedDrafts, isTrue);
       expect(controller.hasUncertainSend, isFalse);
       expect(client.sends, 1);
     });
   }
 
-  test(
-    'an accepted bridge receipt without the new field keeps legacy behavior',
-    () async {
+  testWidgets(
+    'an accepted legacy bridge only ends the preview after a newer native input overlaps',
+    (tester) async {
       await openClaude('claude-follower', watch: false);
       const input = 'Legacy bridge input';
       client.onSend = () async => throw const ApiException(
@@ -668,14 +762,51 @@ void main() {
       });
       await controller.reconcile();
       expect(controller.hasUncertainSend, isFalse);
-      expect(
-        controller.displayItems.any((item) => item.content == input),
-        isFalse,
-      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(shown(input), hasLength(1));
+      mergeNative({
+        'id': 'legacy-native',
+        'kind': 'user-message',
+        'content': input,
+        'timestamp': DateTime.now().toIso8601String(),
+      });
+      expect(shown(input), hasLength(2));
+      await tester.pump(const Duration(milliseconds: 1999));
+      expect(shown(input), hasLength(2));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(shown(input).single.id, 'legacy-native');
       expect(client.receiptReads, [requestId]);
       expect(client.sends, 1);
     },
   );
+
+  testWidgets('one unbound native row cannot retire two bridge previews', (
+    tester,
+  ) async {
+    await openClaude('claude-follower', watch: false);
+    client.onSend = () async =>
+        ControlResult.fromJson({'accepted': true, 'reconciled': true});
+    const input = 'Two separately sent messages';
+    expect((await controller.send(input)).accepted, isTrue);
+    expect((await controller.send(input)).accepted, isTrue);
+    final previews = shown(input).map((item) => item.id).toList();
+    expect(previews, hasLength(2));
+    mergeNative({
+      'id': 'one-legacy-native',
+      'kind': 'user-message',
+      'content': input,
+      'timestamp': DateTime.now().toIso8601String(),
+    });
+    expect(shown(input), hasLength(3));
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      shown(input).map((item) => item.id),
+      unorderedEquals(['one-legacy-native', previews.last]),
+    );
+    await tester.pump(const Duration(seconds: 5));
+    expect(shown(input), hasLength(2));
+    expect(client.sends, 2);
+  });
 
   test(
     'a bridge receipt for a different session cannot claim a matching row',
