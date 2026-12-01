@@ -933,6 +933,7 @@ class HostRepository extends ChangeNotifier {
   bool _initializing = false;
   List<SavedHost> _initialEntries = const [];
   Future<void> initialize() => _initialization = _initialize();
+  Future<void> get savedComputersReady => _initialization ?? Future.value();
   Future<void> _initialize() async {
     _initializing = true;
     final epoch = generation;

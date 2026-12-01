@@ -150,6 +150,12 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         visible = nil
       }
       result(nil)
+    case "setLiveActivityComputerCount":
+      if let count = arguments["count"] as? Int {
+        // A missing group (unsigned simulator, for example) simply keeps the name hidden.
+        try? LiveActivityShared.setPairedComputerCount(count)
+      }
+      result(nil)
     case "takeOpen":
       result(pendingOpen)
       pendingOpen = nil
@@ -359,12 +365,16 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
 
   /// WidgetKit opens the same inbox without a host or a session identifier.
   func openWidgetInbox() {
-    let open: [String: Any] = ["type": "open", "inbox": true]
-    if let events {
-      events(open)
-    } else {
-      pendingOpen = open
-    }
+    openNotification(["type": "open", "inbox": true])
+  }
+
+  func openLiveActivity(_ link: LiveActivityLink) {
+    var open: [String: Any] = [
+      "type": "open", "liveActivity": true, "device": link.device,
+      "focusInteraction": link.focus, "refreshInbox": link.refresh,
+    ]
+    if let session = link.sessionId { open["sessionId"] = session }
+    openNotification(open)
   }
 
   /// The APNs gateway the device token belongs to: the signing profile's `aps-environment`.

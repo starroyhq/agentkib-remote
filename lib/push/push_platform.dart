@@ -78,10 +78,22 @@ class PushDeviceState {
 /// widget opens the inbox of the current selection.
 @immutable
 class PushOpen {
-  const PushOpen({required String this.device, this.sessionId});
-  const PushOpen.inbox() : device = null, sessionId = null;
+  const PushOpen({
+    required String this.device,
+    this.sessionId,
+    this.liveActivity = false,
+    this.focusInteraction = false,
+    this.refreshInbox = false,
+  });
+  const PushOpen.inbox()
+    : device = null,
+      sessionId = null,
+      liveActivity = false,
+      focusInteraction = false,
+      refreshInbox = false;
   final String? device;
   final String? sessionId;
+  final bool liveActivity, focusInteraction, refreshInbox;
 }
 
 sealed class PushEvent {
@@ -133,6 +145,17 @@ class MethodChannelPushPlatform implements PushPlatform {
   static const _events = EventChannel('ai.agentkib.remote/push/events');
 
   bool get _available => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  Future<void> setLiveActivityComputerCount(int count) async {
+    if (!_available) return;
+    try {
+      await _methods.invokeMethod<void>('setLiveActivityComputerCount', {
+        'count': count,
+      });
+    } on MissingPluginException {
+      // Older app shells still render the count-only activity.
+    }
+  }
 
   @override
   Future<PushDeviceState?> state() async => _available
@@ -214,6 +237,9 @@ class MethodChannelPushPlatform implements PushPlatform {
     return PushOpen(
       device: device,
       sessionId: session is String && session.isNotEmpty ? session : null,
+      liveActivity: value['liveActivity'] == true,
+      focusInteraction: value['focusInteraction'] == true,
+      refreshInbox: value['refreshInbox'] == true,
     );
   }
 }

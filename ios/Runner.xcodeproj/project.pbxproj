@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A16800000000000000000002 /* LiveActivityShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16800000000000000000001 /* LiveActivityShared.swift */; };
+		A16800000000000000000003 /* LiveActivityShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16800000000000000000001 /* LiveActivityShared.swift */; };
+		A16800000000000000000004 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
+		A16800000000000000000005 /* PushKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		2EEB12C845A070CA7A9BD48C /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = C2C0A6962F041C2C6C657CB2 /* InfoPlist.strings */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -36,6 +40,16 @@
 		0D31355EC7ED01C74EF3ABF2 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
 		138D4D83EA67C646A46EE9FF /* ComputerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */; };
 		1480241A774EDA82259D9F8F /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB57A19CDCF61876D3FF7109 /* Localizable.strings */; };
+		A16801000000000000000011 /* antigravity.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000001 /* antigravity.png */; };
+		A16801000000000000000012 /* claude-code.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000002 /* claude-code.png */; };
+		A16801000000000000000013 /* codex.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000003 /* codex.png */; };
+		A16801000000000000000014 /* cursor.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000004 /* cursor.png */; };
+		A16801000000000000000015 /* deepseek-harness.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000005 /* deepseek-harness.png */; };
+		A16801000000000000000016 /* devin.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000006 /* devin.png */; };
+		A16801000000000000000017 /* grok-build.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000007 /* grok-build.png */; };
+		A16801000000000000000018 /* hermes.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000008 /* hermes.png */; };
+		A16801000000000000000019 /* open-claw.png in Resources */ = {isa = PBXBuildFile; fileRef = A16801000000000000000009 /* open-claw.png */; };
+		A1680100000000000000001A /* opencode.png in Resources */ = {isa = PBXBuildFile; fileRef = A1680100000000000000000A /* opencode.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -95,6 +109,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A16800000000000000000001 /* LiveActivityShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityShared.swift; sourceTree = "<group>"; };
 		08C69B618EEF058B35AE4D75 /* Profile-dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Profile-dev.xcconfig"; path = "Flutter/Profile-dev.xcconfig"; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -172,6 +187,16 @@
 		17026A96590C63F742E76564 /* NotificationService.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		0AFC37D52F8D74DDDDF47EFC /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		065E521E36108E8ECE6771A5 /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		A16801000000000000000001 /* antigravity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "antigravity.png"; sourceTree = "<group>"; };
+		A16801000000000000000002 /* claude-code.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "claude-code.png"; sourceTree = "<group>"; };
+		A16801000000000000000003 /* codex.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "codex.png"; sourceTree = "<group>"; };
+		A16801000000000000000004 /* cursor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "cursor.png"; sourceTree = "<group>"; };
+		A16801000000000000000005 /* deepseek-harness.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "deepseek-harness.png"; sourceTree = "<group>"; };
+		A16801000000000000000006 /* devin.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "devin.png"; sourceTree = "<group>"; };
+		A16801000000000000000007 /* grok-build.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "grok-build.png"; sourceTree = "<group>"; };
+		A16801000000000000000008 /* hermes.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hermes.png"; sourceTree = "<group>"; };
+		A16801000000000000000009 /* open-claw.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "open-claw.png"; sourceTree = "<group>"; };
+		A1680100000000000000000A /* opencode.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "opencode.png"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -363,6 +388,7 @@
 				B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */,
 				6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */,
 				D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */,
+				A16800000000000000000001 /* LiveActivityShared.swift */,
 			);
 			name = Shared;
 			path = Shared;
@@ -375,6 +401,7 @@
 				56F2A0C39A7E4F71BA5C89F1 /* LiveActivity.entitlements */,
 				DDE8D4BB442F5CB85DA8CBF7 /* ComputerLiveActivity.swift */,
 				AB57A19CDCF61876D3FF7109 /* Localizable.strings */,
+				A16801000000000000000000 /* Agent icons */,
 			);
 			name = LiveActivity;
 			path = LiveActivity;
@@ -387,6 +414,24 @@
 			);
 			name = iOS;
 			sourceTree = "<group>";
+		};
+		A16801000000000000000000 /* Agent icons */ = {
+			isa = PBXGroup;
+			children = (
+				A16801000000000000000001 /* antigravity.png */,
+				A16801000000000000000002 /* claude-code.png */,
+				A16801000000000000000003 /* codex.png */,
+				A16801000000000000000004 /* cursor.png */,
+				A16801000000000000000005 /* deepseek-harness.png */,
+				A16801000000000000000006 /* devin.png */,
+				A16801000000000000000007 /* grok-build.png */,
+				A16801000000000000000008 /* hermes.png */,
+				A16801000000000000000009 /* open-claw.png */,
+				A1680100000000000000000A /* opencode.png */,
+			);
+			name = "Agent icons";
+			path = ../assets/agents;
+			sourceTree = SOURCE_ROOT;
 		};
 /* End PBXGroup section */
 
@@ -577,6 +622,16 @@
 			buildActionMask = 2147483647;
 			files = (
 				1480241A774EDA82259D9F8F /* Localizable.strings in Resources */,
+				A16801000000000000000011 /* antigravity.png in Resources */,
+				A16801000000000000000012 /* claude-code.png in Resources */,
+				A16801000000000000000013 /* codex.png in Resources */,
+				A16801000000000000000014 /* cursor.png in Resources */,
+				A16801000000000000000015 /* deepseek-harness.png in Resources */,
+				A16801000000000000000016 /* devin.png in Resources */,
+				A16801000000000000000017 /* grok-build.png in Resources */,
+				A16801000000000000000018 /* hermes.png in Resources */,
+				A16801000000000000000019 /* open-claw.png in Resources */,
+				A1680100000000000000001A /* opencode.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -724,6 +779,7 @@
 				138D4D83EA67C646A46EE9FF /* ComputerActivityAttributes.swift in Sources */,
 				E09CA8F04001FB45503853F0 /* PushKeychain.swift in Sources */,
 				1CC5656B196A39389D7789F3 /* PushEnvelope.swift in Sources */,
+				A16800000000000000000002 /* LiveActivityShared.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -751,6 +807,9 @@
 			files = (
 				6C56BE1C7F96781DD4FC2CF1 /* ComputerLiveActivity.swift in Sources */,
 				A48EEB3BC02140B284C5DDD4 /* ComputerActivityAttributes.swift in Sources */,
+				A16800000000000000000003 /* LiveActivityShared.swift in Sources */,
+				A16800000000000000000004 /* PushEnvelope.swift in Sources */,
+				A16800000000000000000005 /* PushKeychain.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

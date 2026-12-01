@@ -204,4 +204,71 @@ final class PushEnvelopeTests: XCTestCase {
     tampered[100] = tampered[100] == "A" ? "B" : "A"
     XCTAssertThrowsError(try PushEnvelope.open(String(tampered), with: key, deviceId: device))
   }
+
+  // Synthetic v2 JSON under the existing version-1 transport framing.
+  private let liveActivityEnvelope =
+    "Ac6NOtHMtjPse3DBeBSlx27NApaFBQ00R0W6BYcOWH1ZAwMDAwMDAwMDAwMDS1nt2y8jz4jAvTSCb-gPOENzBi793_h7Y65wir5d"
+    + "CTPk--fUA64vbbavAMgw7rumTPgsbm21ocynlFzQNR8bjiqo01UVi3JTdEj-nikKhqeu5bJQl2nwgAVmZcy9LAWuT5EKNCuvB25H"
+    + "MjcOXpMFF7SWegfMmXUfx9dhH8AWm5qi6WqS3dfgx4q6OIQO9Rx2nFynFtiUQ91we2d2LNzS7nDQ8vniocsCbH6FJ0a7Nkt9UV_Z"
+    + "Oe0tXjT3quaPGSC9oXutlYF1Uzl1a_wYL3co-3-IbNGWT-ktWQT4uGeI2gbuUy8XBv8i1GLrTkwNopDxuY3y4ND0cxwzjxjyfcfv"
+    + "jw0jdLHhV7eJYm0yw5xjsueudYlf7OLdatI_CwZ8eKK1Tw72zDDbOCj4_KwB7pkqSKbQc1INVOxoi1TvevCBs1hESDzyZvtPkhhu"
+    + "AqEi6vZGRmsqNYHIT5zF01YZc-ZbGCVBrzzHch_HYybaUNrXZSbUG6TZKTFnyV-y4hhmeabCktOFNILkoco6DvD4sRTk7su-GS6w"
+    + "OzVp6p2nwvIsMInGYb9EJHPPN0doR4Ezlb21t6iO6tyZ5Bx2fYIMOp2IgnR3JXHP17Z-EyR_Ttn-O33nesruFvQ0KZElAkdlqVg7"
+    + "69-flMisfVk"
+
+  func testOpensLiveActivityV2ForTheBoundComputer() throws {
+    let value = try PushEnvelope.openActivity(liveActivityEnvelope, with: key, deviceId: device)
+    XCTAssertEqual(value.c, "desk-studio")
+    XCTAssertEqual(value.p?.k, "approval")
+    XCTAssertEqual(value.p?.m, "pytest tests/test_csv_export.py -q")
+    XCTAssertEqual(value.r?.first?.w, 4)
+    XCTAssertEqual(value.r?.count, 3)
+    XCTAssertEqual(value.rm, 2)
+    XCTAssertThrowsError(
+      try PushEnvelope.openActivity(liveActivityEnvelope, with: key, deviceId: "another"))
+    XCTAssertThrowsError(
+      try PushEnvelope.openActivity(liveActivityEnvelope, with: .init(), deviceId: device))
+    XCTAssertThrowsError(try PushEnvelope.openActivity(envelope, with: key, deviceId: device))
+    XCTAssertThrowsError(
+      try PushEnvelope.openActivity(
+        String(repeating: "A", count: 2_049),
+        with: key, deviceId: device))
+  }
+
+  func testLegacyAndMalformedActivityDetailsLeaveCountsAvailable() throws {
+    guard #available(iOS 16.1, *) else {
+      throw XCTSkip("ActivityKit content state requires iOS 16.1")
+    }
+    for optional in ["", ",\"activityEnvelope\":12", ",\"activityEnvelope\":null"] {
+      let payload =
+        "{\"running\":2,\"waiting\":3,\"need\":\"question\",\"startedAt\":12" + optional + "}"
+      let state = try JSONDecoder().decode(
+        ComputerActivityAttributes.ContentState.self,
+        from: Data(payload.utf8))
+      XCTAssertEqual(state.running, 2)
+      XCTAssertEqual(state.waiting, 3)
+      XCTAssertEqual(state.need, .question)
+      XCTAssertNil(state.activityEnvelope)
+    }
+  }
+
+  func testLiveActivityLinkIsNavigationOnly() throws {
+    for link in [
+      LiveActivityLink(device: device),
+      LiveActivityLink(device: device, refresh: true),
+      LiveActivityLink(device: device, sessionId: "session_123", focus: true),
+    ] {
+      XCTAssertEqual(LiveActivityLink.parse(try XCTUnwrap(link.url)), link)
+    }
+    for invalid in [
+      "agentkib://approve?host=" + device,
+      "agentkib://inbox?host=" + device + "&host=" + device,
+      "agentkib://conversation/one%2Ftwo?host=" + device,
+      "agentkib://conversation/one?host=" + device + "&focus=approve",
+      "agentkib://inbox/?host=" + device,
+      "agentkib://inbox?host=unpaired.invalid",
+    ] {
+      XCTAssertNil(LiveActivityLink.parse(try XCTUnwrap(URL(string: invalid))), invalid)
+    }
+  }
 }

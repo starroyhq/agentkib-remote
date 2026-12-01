@@ -23,8 +23,13 @@ enum PushKeychain {
 
   /// Approval previews need an existing key the service extension can read as well.
   static var hasSharedAgreementKey: Bool {
-    guard let group, let data = read("agreement-key", group: group) else { return false }
-    return (try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)) != nil
+    sharedAgreementKey() != nil
+  }
+
+  /// Live Activity rendering may only read this existing key in the shared group.
+  static func sharedAgreementKey() -> Curve25519.KeyAgreement.PrivateKey? {
+    guard let group, let data = read("agreement-key", group: group) else { return nil }
+    return try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)
   }
 
   /// 32 random bytes the relay knows only as a hash; see `ActivityReporter`.

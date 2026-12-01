@@ -86,6 +86,7 @@ class ConversationScreen extends ConsumerStatefulWidget {
     this.firstImages = const [],
     this.initialDraft,
     this.reviewState,
+    this.focusInteraction = false,
   });
   final SessionSummary session;
 
@@ -102,6 +103,7 @@ class ConversationScreen extends ConsumerStatefulWidget {
   /// without auto-sending.
   final String? initialDraft;
   final ConversationReadState? reviewState;
+  final bool focusInteraction;
   @override
   ConsumerState<ConversationScreen> createState() => _ConversationScreenState();
 }
@@ -131,6 +133,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   final _topSlotKey = GlobalKey();
   final _footerKey = GlobalKey();
   final _footerControlsKey = GlobalKey();
+  FocusNode? _activityRequestFocus;
+  bool _focusedActivityRequest = false;
   double _topSlotHeight = 0, _footerHeight = 0, _footerControlsHeight = 0;
   bool _footerMeasureScheduled = false;
   bool _reconnecting = false, _resumingDelegation = false;
@@ -1455,6 +1459,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     controls.dispose();
     stateStore.release(controller);
     composer.dispose();
+    _activityRequestFocus?.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -1729,7 +1734,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                       children: [
                         // Loose flex also bounds a tall request on the initial
                         // frame, before the controls have been measured.
-                        if (requests != null) Flexible(child: requests),
+                        if (requests != null)
+                          Flexible(child: _focusActivityRequest(requests)),
                         Column(
                           key: _footerControlsKey,
                           mainAxisSize: MainAxisSize.min,
@@ -2118,6 +2124,22 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       builder: (_) => InteractionScreen(controller: controller),
     ),
   );
+
+  Widget _focusActivityRequest(Widget requests) {
+    if (!widget.focusInteraction) return requests;
+    final focus = _activityRequestFocus ??= FocusNode(
+      debugLabel: 'Live Activity request',
+    );
+    if (!_focusedActivityRequest) {
+      _focusedActivityRequest = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          focus.requestFocus();
+        }
+      });
+    }
+    return Focus(focusNode: focus, child: requests);
+  }
 
   /// Slot B keeps retry available for a draft proven not to have been sent.
   Widget? _notSentSlot(

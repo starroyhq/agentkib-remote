@@ -63,6 +63,7 @@ class AgentKibApp extends ConsumerStatefulWidget {
 
 class _AgentKibAppState extends ConsumerState<AgentKibApp>
     with WidgetsBindingObserver {
+  int _liveActivityOpenEpoch = 0;
   final rootObserver = LiquidGlassNavigatorObserver(),
       shellObserver = LiquidGlassNavigatorObserver();
   late final GoRouter router = GoRouter(
@@ -117,6 +118,8 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
             key: ValueKey('${state.pageKey.value}:$id'),
             sessionId: id,
             initialSession: _routeSession(state),
+            focusInteraction:
+                state.uri.queryParameters['focus'] == 'interaction',
             reviewState:
                 launch is ConversationReviewLaunch && launch.session.id == id
                 ? launch.readState
@@ -238,12 +241,18 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       if (!mounted) return;
       final push = ref.read(pushProvider)..onOpen = _openNotification;
       unawaited(push.start());
+      _syncActivityComputerCount(ref.read(hostProvider).saved);
     });
   }
 
   /// Notifications can open a computer's inbox or a session. The task center
   /// widget keeps the current computer selected.
   Future<void> _openNotification(PushOpen open) async {
+    final epoch = ++_liveActivityOpenEpoch;
+    if (open.liveActivity) {
+      await _openLiveActivity(open, epoch);
+      return;
+    }
     final device = open.device;
     final session = open.sessionId;
     if (device == null) {
@@ -294,6 +303,95 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       router.push(
         '/conversation/${Uri.encodeComponent(session)}',
         extra: cached,
+      ),
+    );
+  }
+
+  Future<void> _openLiveActivity(PushOpen open, int epoch) async {
+    final host = ref.read(hostProvider);
+    final account = ref.read(accountProvider);
+    final accountGeneration = account.identityGeneration;
+    bool current() =>
+        mounted &&
+        _liveActivityOpenEpoch == epoch &&
+        account.identityGeneration == accountGeneration;
+    try {
+      await Future.wait([
+        host.savedComputersReady,
+        awaitPushAccountRestoration(account),
+      ]);
+    } on TimeoutException {
+      return;
+    }
+    if (!current()) return;
+    final login = await host.accountLogin?.call();
+    if (!current() || login == null) return;
+    final computer = host.saved.where((saved) {
+      final origin = Uri.tryParse(saved.address);
+      return saved.authorized &&
+          saved.login == login &&
+          origin != null &&
+          HostRepository.isOfficialRelay(origin) &&
+          origin.host == '${open.device}.control.remote.agentkib.com';
+    }).firstOrNull;
+    if (computer == null) return;
+
+    try {
+      if (host.current?.address != computer.address) {
+        await host.connect(computer.address, name: computer.name);
+      } else if (open.refreshInbox || open.sessionId != null) {
+        await host.ensureConnected();
+      }
+    } catch (_) {
+      // The inbox shows its own reconnect or pairing state.
+      if (current() && host.current?.address == computer.address) {
+        router.go('/inbox');
+      }
+      return;
+    }
+    if (!current() || host.current?.address != computer.address) return;
+    router.go('/inbox');
+    final session = host.catalog?.sessions
+        .where((row) => row.id == open.sessionId && isSessionVisible(row))
+        .firstOrNull;
+    if (session == null ||
+        !session.readable ||
+        host.isSessionExcluded(session.id) ||
+        host.access?.approved != true) {
+      return;
+    }
+    if (open.focusInteraction) {
+      final generation = host.generation;
+      try {
+        final live = await host.client?.live(session.id);
+        if (live == null ||
+            live.sessionId != session.id ||
+            live.approvals.isEmpty && live.questions.isEmpty) {
+          return;
+        }
+      } catch (_) {
+        return;
+      }
+      if (!current() ||
+          host.generation != generation ||
+          host.access?.approved != true ||
+          host.isSessionExcluded(session.id)) {
+        return;
+      }
+    }
+    unawaited(
+      router.push(
+        '/conversation/${Uri.encodeComponent(session.id)}'
+        '${open.focusInteraction ? '?focus=interaction' : ''}',
+        extra: session,
+      ),
+    );
+  }
+
+  void _syncActivityComputerCount(List<SavedHost> saved) {
+    unawaited(
+      MethodChannelPushPlatform().setLiveActivityComputerCount(
+        saved.where((host) => host.authorized).length,
       ),
     );
   }
@@ -360,6 +458,9 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(hostProvider.select((host) => host.saved), (_, next) {
+      _syncActivityComputerCount(next);
+    });
     ref.listen(hostProvider.select((host) => host.catalog), (_, next) {
       final path = router.routeInformationProvider.value.uri.pathSegments;
       if (path.length == 2 &&

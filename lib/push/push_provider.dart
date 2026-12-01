@@ -18,7 +18,7 @@ final pushProvider = ChangeNotifierProvider<PushController>((ref) {
     apiOrigin: ref.watch(configProvider).apiOrigin,
     accountId: () => account.profile?.id,
     approve: (action) async {
-      await _restoredAccount(account);
+      await awaitPushAccountRestoration(account);
       final owner = account.profile?.id;
       if (owner == null || account.needsReauthentication) {
         throw const ApiException(
@@ -58,7 +58,7 @@ final pushProvider = ChangeNotifierProvider<PushController>((ref) {
   );
 });
 
-Future<void> _restoredAccount(AccountRepository account) async {
+Future<void> awaitPushAccountRestoration(AccountRepository account) async {
   if (!account.restoring || account.profile != null) return;
   final ready = Completer<void>();
   void check() {
@@ -69,6 +69,7 @@ Future<void> _restoredAccount(AccountRepository account) async {
 
   account.addListener(check);
   try {
+    check();
     await ready.future.timeout(const Duration(seconds: 4));
   } finally {
     account.removeListener(check);
