@@ -129,6 +129,7 @@ class ConversationController extends ChangeNotifier {
   ConversationState? _historyProofScope;
   late final history = ConversationHistory(
     onPageApplied: (page) => _rememberHistoryBlocks(page.events),
+    onHistoryReplaced: _replaceDraftHistory,
   );
 
   void _rememberHistoryBlocks(List<ConversationItem> rows) {
@@ -726,16 +727,10 @@ class ConversationController extends ChangeNotifier {
   final _submitted = <_SubmittedDraft>[];
   final _nativePresentationIds = <String, String>{};
   final _handoffCancellations = <_SubmittedDraft, CancellationToken>{};
-  final _nativeOverlapTimers =
-      <_SubmittedDraft, ({String rowId, Timer timer})>{};
-  final _usedOverlapRows = <String>{};
-  static const _nativeHandoffReadLimit = Duration(seconds: 2);
-  static const _legacyOverlapLimit = Duration(seconds: 2);
+  static const _nativeHandoffLimit = Duration(seconds: 2);
+  int _draftHistoryGeneration = 0, _confirmedDraftHistoryGeneration = 0;
   List<ConversationItem>? _nativeDraftSource;
   int _nativeDraftRevision = -1;
-  bool _nativeDraftOnline = false;
-  int _latestHistoryRead = 0;
-  int? _emptyLatestHistoryGeneration;
   List<ConversationItem>? _displaySource, _displayCache;
   int _displayRevision = 0, _displaySeen = -1;
   bool get sendingDraft =>
@@ -752,16 +747,13 @@ class ConversationController extends ChangeNotifier {
 
   void _bindLoadedDrafts() {
     final source = items;
-    final online = valid && connected && !_suspended && host.isForeground;
     if (identical(_nativeDraftSource, source) &&
-        _nativeDraftRevision == _displayRevision &&
-        _nativeDraftOnline == online) {
+        _nativeDraftRevision == _displayRevision) {
       return;
     }
     _nativeDraftSource = source;
-    _nativeDraftOnline = online;
+    _nativeDraftRevision = _displayRevision;
     if (_submitted.isEmpty) {
-      _nativeDraftRevision = _displayRevision;
       _prunePresentationAliases(source);
       return;
     }
@@ -781,7 +773,7 @@ class ConversationController extends ChangeNotifier {
     }
     final claimed = <String>{};
     for (final draft in _submitted) {
-      if (draft.nativeWaitEnded && !draft.overlapRetired) {
+      if (draft.nativeWaitEnded) {
         if (draft.nativeMessageId case final id?) claimed.add(id);
         continue;
       }
@@ -797,89 +789,10 @@ class ConversationController extends ChangeNotifier {
       // Once history has taken over, eviction or a transcript reset cannot
       // put the preview back. The receipt still owns the dispatch outcome.
       draft.nativeMessageId = row.id;
-      draft.overlapRetired = false;
-      _finishDraftPreview(draft);
+      draft.nativeWaitEnded = true;
+      _handoffCancellations[draft]?.cancel();
     }
-    _limitLegacyDraftOverlap(source, claimed, online: online);
-    _nativeDraftRevision = _displayRevision;
     _prunePresentationAliases(source);
-  }
-
-  void _limitLegacyDraftOverlap(
-    List<ConversationItem> source,
-    Set<String> claimed, {
-    required bool online,
-  }) {
-    final needingOverlap = online
-        ? _submitted
-              .where(
-                (draft) =>
-                    !draft.nativeWaitEnded &&
-                    draft.nativeMessageId == null &&
-                    draft.phase != _DraftPhase.failed &&
-                    draft.dispatchBoundary != null,
-              )
-              .toList()
-        : const <_SubmittedDraft>[];
-    final nativeOrder = <String, int>{};
-    final nativeInputs = <(int, ConversationItem)>[];
-    if (needingOverlap.isNotEmpty) {
-      for (var index = 0; index < source.length; index++) {
-        final row = source[index];
-        if (row.ephemeral) continue;
-        nativeOrder[row.id] = index;
-        if (row.kind != 'user-message' ||
-            row.clientUserMessageId != null ||
-            claimed.contains(row.id) ||
-            _usedOverlapRows.contains(row.id)) {
-          continue;
-        }
-        nativeInputs.add((index, row));
-      }
-    }
-    final overlapping = <_SubmittedDraft>{};
-    for (final draft in needingOverlap) {
-      final boundary = draft.dispatchBoundary!;
-      final anchor = nativeOrder[boundary.id];
-      // Legacy inputs cannot claim a row. Limit how long a newer, unmatched
-      // user row overlaps the preview without guessing which input it belongs to.
-      final match = nativeInputs.indexWhere(
-        (input) => _newerNativeRow(input, boundary, anchor),
-      );
-      if (match < 0) continue;
-      final rowId = nativeInputs.removeAt(match).$2.id;
-      overlapping.add(draft);
-      final previous = _nativeOverlapTimers[draft];
-      if (previous?.rowId == rowId) continue;
-      previous?.timer.cancel();
-      _nativeOverlapTimers[draft] = (
-        rowId: rowId,
-        timer: Timer(_legacyOverlapLimit, () {
-          _nativeOverlapTimers.remove(draft);
-          if (!valid || _suspended || !connected || !host.isForeground) return;
-          _usedOverlapRows.add(rowId);
-          if (_usedOverlapRows.length > 256) {
-            _usedOverlapRows.remove(_usedOverlapRows.first);
-          }
-          draft.overlapRetired = true;
-          _finishDraftPreview(draft);
-          _changed();
-        }),
-      );
-    }
-    for (final draft in _nativeOverlapTimers.keys.toList()) {
-      if (!overlapping.contains(draft)) {
-        _nativeOverlapTimers.remove(draft)!.timer.cancel();
-      }
-    }
-  }
-
-  void _finishDraftPreview(_SubmittedDraft draft) {
-    if (draft.nativeWaitEnded) return;
-    draft.nativeWaitEnded = true;
-    _nativeOverlapTimers.remove(draft)?.timer.cancel();
-    _handoffCancellations[draft]?.cancel();
-    _displayRevision++;
   }
 
   void _rememberNativeRow(String nativeId, String presentationId) {
@@ -907,8 +820,8 @@ class ConversationController extends ChangeNotifier {
       return _displayCache!;
     }
     _displaySource = source;
-    _bindLoadedDrafts();
     _displaySeen = _displayRevision;
+    _bindLoadedDrafts();
     final anchored = <String, List<ConversationItem>>{};
     final tail = <ConversationItem>[];
     final anchors = {
@@ -976,11 +889,6 @@ class ConversationController extends ChangeNotifier {
   }
 
   void _refuseDraft(_SubmittedDraft draft) {
-    _nativeOverlapTimers.remove(draft)?.timer.cancel();
-    if (draft.overlapRetired) {
-      draft.nativeWaitEnded = false;
-      draft.overlapRetired = false;
-    }
     draft.phase = _DraftPhase.failed;
     _displayRevision++;
     if (!hasDraft) {
@@ -1270,6 +1178,10 @@ class ConversationController extends ChangeNotifier {
   List<ConversationItem>? _lastRetirementSource;
   int _lastRetirementRevision = -1;
 
+  bool _previewIsRetired(_SubmittedDraft draft) =>
+      draft.nativeWaitEnded ||
+      draft.historyGeneration < _confirmedDraftHistoryGeneration;
+
   void _retireConfirmedSubmissions() {
     if (_submitted.isEmpty) return;
     _bindLoadedDrafts();
@@ -1280,9 +1192,13 @@ class ConversationController extends ChangeNotifier {
     }
     _lastRetirementSource = source;
     final previousLength = _submitted.length;
-    _submitted.removeWhere(
-      (draft) => draft.phase == _DraftPhase.accepted && draft.nativeWaitEnded,
-    );
+    _submitted.removeWhere((draft) {
+      if (draft.phase != _DraftPhase.accepted || !_previewIsRetired(draft)) {
+        return false;
+      }
+      _handoffCancellations[draft]?.cancel();
+      return true;
+    });
     if (previousLength != _submitted.length) _displayRevision++;
     _lastRetirementRevision = _displayRevision;
   }
@@ -1341,7 +1257,6 @@ class ConversationController extends ChangeNotifier {
     _priorUncertainSends.clear();
     _submitted.clear();
     _nativePresentationIds.clear();
-    _usedOverlapRows.clear();
     _nativeDraftSource = null;
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
@@ -1465,7 +1380,7 @@ class ConversationController extends ChangeNotifier {
       await Future.wait<void>([
         if (loadHistory)
           () async {
-            final latestRead = _beginLatestHistoryRead();
+            final latestRead = history.beginLatestPageRead();
             final page = await client.events(session.id);
             if (!_current(epoch)) return;
             _mergeLatestHistory(
@@ -1558,7 +1473,7 @@ class ConversationController extends ChangeNotifier {
   Future<ConversationEventPage?> readLatestForReceipt() async {
     if (!valid || _suspended || loading) return null;
     final epoch = _loadEpoch, pageEpoch = history.generation;
-    final latestRead = _beginLatestHistoryRead();
+    final latestRead = history.beginLatestPageRead();
     final page = await client.events(session.id);
     if (!_current(epoch) ||
         !_mergeLatestHistory(
@@ -1828,29 +1743,7 @@ class ConversationController extends ChangeNotifier {
     return _historyReloadFlight = flight;
   }
 
-  int _beginLatestHistoryRead() =>
-      _latestHistoryRead = history.beginLatestPageRead();
-
-  _DraftHistoryBoundary? _draftHistoryBoundary() {
-    for (final row in items.reversed) {
-      if (!row.ephemeral) return (id: row.id, timestamp: row.timestamp);
-    }
-    return _emptyLatestHistoryGeneration == history.generation
-        ? (id: null, timestamp: null)
-        : null;
-  }
-
-  bool _newerNativeRow(
-    (int, ConversationItem) entry,
-    _DraftHistoryBoundary boundary,
-    int? anchor,
-  ) {
-    if (anchor != null) return entry.$1 > anchor;
-    if (boundary.id == null) return true; // A successful latest read was empty.
-    // The anchor may have paged out. Both timestamps came from this host.
-    final at = boundary.timestamp;
-    return at != null && entry.$2.timestamp?.isAfter(at) == true;
-  }
+  void _replaceDraftHistory() => _draftHistoryGeneration++;
 
   bool _mergeLatestHistory(
     ConversationEventPage page, {
@@ -1864,58 +1757,20 @@ class ConversationController extends ChangeNotifier {
     )) {
       return false;
     }
-    _retireDraftsOutsideLatestPage(page, latestRead);
+    _confirmDraftHistory(page, latestRead);
     return true;
   }
 
-  void _retireDraftsOutsideLatestPage(ConversationEventPage page, int read) {
-    if (!history.isLatestPageRead(read)) return;
-    final complete = page.warnings.isEmpty;
-    _emptyLatestHistoryGeneration =
-        complete &&
-            items.isEmpty &&
-            page.nextCursor == null &&
-            page.events.isEmpty
-        ? history.generation
-        : null;
-    if (!host.isForeground ||
-        !complete ||
-        !_submitted.any(
-          (draft) =>
-              draft.acceptedRead != null &&
-              draft.acceptedBoundary != null &&
-              !draft.nativeWaitEnded &&
-              draft.nativeMessageId != null,
-        )) {
+  void _confirmDraftHistory(ConversationEventPage page, int latestRead) {
+    // Retire accepted previews only after the replacement latest page applies.
+    // A failed read or a reconnect within the same history leaves them visible.
+    if (_confirmedDraftHistoryGeneration == _draftHistoryGeneration ||
+        !history.isLatestPageRead(latestRead) ||
+        page.warnings.isNotEmpty) {
       return;
     }
-    _bindLoadedDrafts();
-    final rows = page.events.where((row) => !row.ephemeral).toList();
-    for (final draft in _submitted) {
-      final acceptedRead = draft.acceptedRead;
-      final boundary = draft.acceptedBoundary;
-      if (draft.nativeWaitEnded ||
-          draft.nativeMessageId == null ||
-          acceptedRead == null ||
-          boundary == null ||
-          read <= acceptedRead) {
-        continue;
-      }
-      final anchor = rows.lastIndexWhere((row) => row.id == boundary.id);
-      final containsDraft = rows.any(
-        (row) =>
-            row.id == draft.nativeMessageId ||
-            row.clientUserMessageId != null &&
-                row.clientUserMessageId == draft.requestId,
-      );
-      if (!containsDraft &&
-          rows.indexed.any(
-            (entry) =>
-                _newerNativeRow(entry, boundary, anchor < 0 ? null : anchor),
-          )) {
-        _finishDraftPreview(draft);
-      }
-    }
+    _confirmedDraftHistoryGeneration = _draftHistoryGeneration;
+    _displayRevision++;
   }
 
   Future<void> _reloadHistory() async {
@@ -1923,7 +1778,7 @@ class ConversationController extends ChangeNotifier {
       final epoch = _loadEpoch,
           request = _historyReloadEpoch,
           pageEpoch = history.generation,
-          latestRead = _beginLatestHistoryRead();
+          latestRead = history.beginLatestPageRead();
       try {
         final page = await client.events(session.id);
         if (!_current(epoch)) return;
@@ -1944,8 +1799,9 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  void suspend() {
+  void suspend({bool leavingConversation = false}) {
     if (_disposed) return;
+    if (leavingConversation) _replaceDraftHistory();
     final flush = _flushModelOnDeparture();
     if (flush != null) unawaited(flush);
     _suspended = true;
@@ -2143,7 +1999,7 @@ class ConversationController extends ChangeNotifier {
             rethrow;
           }
           restarted = true;
-          final latestRead = _beginLatestHistoryRead();
+          final latestRead = history.beginLatestPageRead();
           final latest = await client.events(session.id);
           if (!_current(epoch) ||
               history.generation != pageEpoch ||
@@ -2162,7 +2018,7 @@ class ConversationController extends ChangeNotifier {
           )) {
             return;
           }
-          _retireDraftsOutsideLatestPage(latest, latestRead);
+          _confirmDraftHistory(latest, latestRead);
           pageEpoch = history.generation;
           cursor = history.nextCursor;
           _changed();
@@ -2591,10 +2447,9 @@ class ConversationController extends ChangeNotifier {
           );
         }
         dispatched = true;
+        draft.historyGeneration = _draftHistoryGeneration;
         if (session.agent == 'claude-code' &&
             (operation == 'send' || operation == 'steer')) {
-          draft.tracksNativeInput = true;
-          draft.dispatchBoundary = _draftHistoryBoundary();
           draft.nativeHandoff = switch (current?.executionMode) {
             'claude-follower' => _NativeInputHandoff.bridge,
             'claude-managed' when operation == 'steer' =>
@@ -2766,18 +2621,15 @@ class ConversationController extends ChangeNotifier {
     if (session.agent != 'claude-code' ||
         (draft.operation != 'send' && draft.operation != 'steer') ||
         ack == null ||
-        (draft.nativeWaitEnded && !draft.overlapRetired)) {
+        draft.nativeWaitEnded) {
       return;
     }
     if (ack.endsNativeMessageWait) {
-      draft.overlapRetired = false;
-      _finishDraftPreview(draft);
+      draft.nativeWaitEnded = true;
+      _displayRevision++;
     } else if (ack.nativeMessageId case final id?
         when id != draft.nativeMessageId) {
       draft.nativeMessageId = id;
-      draft.nativeWaitEnded = false;
-      draft.overlapRetired = false;
-      _nativeOverlapTimers.remove(draft)?.timer.cancel();
       _displayRevision++;
     }
   }
@@ -2793,17 +2645,12 @@ class ConversationController extends ChangeNotifier {
     for (final cancellation in _handoffCancellations.values) {
       cancellation.cancel();
     }
-    for (final pending in _nativeOverlapTimers.values) {
-      pending.timer.cancel();
-    }
-    _nativeOverlapTimers.clear();
-    _nativeDraftSource = null;
   }
 
   Future<void> _completeNativeHandoff(_SubmittedDraft draft) async {
     final epoch = _loadEpoch;
     final cancellation = _handoffCancellations[draft] = CancellationToken();
-    final deadline = Timer(_nativeHandoffReadLimit, cancellation.cancel);
+    final deadline = Timer(_nativeHandoffLimit, cancellation.cancel);
     try {
       await Future.any<void>([
         cancellation.whenCancelled,
@@ -2813,7 +2660,14 @@ class ConversationController extends ChangeNotifier {
       deadline.cancel();
       cancellation.cancel();
       _handoffCancellations.remove(draft);
-      if (_current(epoch)) _changed();
+      if (valid) {
+        _bindLoadedDrafts();
+        if (draft.nativeMessageId == null) {
+          draft.nativeWaitEnded = true;
+          if (_submitted.remove(draft)) _displayRevision++;
+        }
+        _changed();
+      }
     }
   }
 
@@ -2863,15 +2717,11 @@ class ConversationController extends ChangeNotifier {
     if (!valid) return;
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     draft.phase = _DraftPhase.accepted;
-    if (draft.tracksNativeInput) {
-      draft.acceptedRead = _latestHistoryRead;
-      draft.acceptedBoundary =
-          _draftHistoryBoundary() ?? draft.dispatchBoundary;
-    }
     _displayRevision++;
     _bindLoadedDrafts();
+    final retired = _previewIsRetired(draft);
     final readEvidence =
-        !draft.nativeWaitEnded &&
+        !retired &&
         draft.nativeMessageId == null &&
         (draft.nativeHandoff == _NativeInputHandoff.steer ||
             draft.nativeHandoff == _NativeInputHandoff.bridge &&
@@ -2879,7 +2729,7 @@ class ConversationController extends ChangeNotifier {
         draft.requestId != null &&
         loadHistory &&
         _current(_loadEpoch);
-    if (draft.nativeWaitEnded || !draft.tracksNativeInput) {
+    if (retired || !readEvidence && draft.nativeMessageId == null) {
       _submitted.remove(draft);
     }
     for (final sent in draft.attachments) {
@@ -3751,14 +3601,9 @@ class _SubmittedDraft {
   String? nativeMessageId;
   _NativeInputHandoff? nativeHandoff;
   bool nativeWaitEnded = false;
-  bool overlapRetired = false;
-  bool tracksNativeInput = false;
-  _DraftHistoryBoundary? dispatchBoundary, acceptedBoundary;
-  int? acceptedRead;
+  int historyGeneration = 0;
   DateTime? messageReceiptDeadline;
 }
-
-typedef _DraftHistoryBoundary = ({String? id, DateTime? timestamp});
 
 bool _validReference(HistoryReference value) =>
     value.json.length == 7 &&

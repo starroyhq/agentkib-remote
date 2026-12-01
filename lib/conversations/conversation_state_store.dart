@@ -72,9 +72,9 @@ class ConversationStateStore {
 
   void release(ConversationController controller) {
     if (_disposed) return;
-    _attached.remove(controller);
+    final wasAttached = _attached.remove(controller);
     if (controller.valid) {
-      controller.suspend();
+      controller.suspend(leavingConversation: wasAttached);
     } else {
       controller.dispose();
     }
