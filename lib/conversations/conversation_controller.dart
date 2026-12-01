@@ -1265,6 +1265,7 @@ class ConversationController extends ChangeNotifier {
     _subscription = null;
     await previous?.cancel();
     try {
+      if (!_current(epoch)) return;
       if (watch && client.supportsControl) {
         _subscription = client
             .watchSession(session.id)
