@@ -47,6 +47,7 @@ Object? _freeze(Object? value) {
 /// diagnostics/native projections, while application code uses typed getters.
 abstract class WireModel {
   WireModel(JsonMap value) : json = jsonObject(value);
+  WireModel._fromFrozen(this.json);
   final JsonMap json;
   JsonMap toJson() => json;
   String string(String key, [String fallback = '']) =>
@@ -387,6 +388,7 @@ class SessionSummary extends WireModel {
   ConversationReadState? get readState =>
       object('readState', ConversationReadState.fromJson);
   SessionSummary.fromJson(super.value);
+  SessionSummary._fromFrozen(super.json) : super._fromFrozen();
   String get id => string('id');
   String get workspaceId => string('workspace_id');
   String get agent => string('agent');
@@ -822,6 +824,7 @@ class ExternalTurn extends WireModel {
 
 class WorkspaceSummary extends WireModel {
   WorkspaceSummary.fromJson(super.value);
+  WorkspaceSummary._fromFrozen(super.json) : super._fromFrozen();
   String get id => string('id');
   String get name => string('name');
   String get path => string('path');
@@ -856,11 +859,30 @@ class ConversationCatalogSourceIssue extends WireModel {
 
 class ConversationCatalog extends WireModel {
   ConversationCatalog.fromJson(super.value);
-  List<SessionSummary> get sessions =>
-      list('sessions', (v) => SessionSummary.fromJson(jsonObject(v)));
-  List<WorkspaceSummary>? get workspaces => json.containsKey('workspaces')
-      ? list('workspaces', (v) => WorkspaceSummary.fromJson(jsonObject(v)))
+  late final List<SessionSummary> _sessions = list(
+    'sessions',
+    (row) => SessionSummary._fromFrozen(_row(row)),
+  );
+  late final List<WorkspaceSummary>? _workspaces =
+      json.containsKey('workspaces')
+      ? list('workspaces', (row) => WorkspaceSummary._fromFrozen(_row(row)))
       : null;
+  List<SessionSummary> get sessions => _sessions;
+  List<WorkspaceSummary>? get workspaces => _workspaces;
+
+  static JsonMap _row(Object? value) {
+    if (value is! JsonMap) {
+      throw const FormatException('Expected a catalog row');
+    }
+    return value;
+  }
+
+  /// Materializes the typed rows before a catalog crosses from a worker isolate.
+  void prepareRows() {
+    _sessions;
+    _workspaces;
+  }
+
   bool get indexEnabled => flag('indexEnabled');
 
   /// False while one or more visible source scopes still need verification.

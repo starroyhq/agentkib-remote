@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io' show Cookie, HttpClient, HttpDate, SecurityContext;
+import 'dart:isolate' show Isolate;
 import 'dart:math' show Random, min;
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
@@ -91,6 +92,8 @@ class HostRequestBackoff {
 /// instance when changing hosts; no credential is ever sent to preview URLs.
 class AgentKibClient {
   static const _defaultResponseLimit = 8 * 1024 * 1024;
+  static const _catalogResponseLimit = 12 * 1024 * 1024;
+  static const _inlineCatalogDecodeLimit = 256 * 1024;
   static const _taskSummaryResponseLimit = 32 * 1024 * 1024;
 
   AgentKibClient({
@@ -2068,6 +2071,7 @@ class AgentKibClient {
     void Function()? checkPushApproval,
   }) async {
     await _restore();
+    final decodeCatalog = path == _routes['catalog'] && query == null;
     final writes = body != null && mutation;
     _checkHostBackoff(writes: writes);
     _checkRequest(
@@ -2122,7 +2126,10 @@ class AgentKibClient {
               generation: generation,
               routeEpoch: writes ? null : routeEpoch,
               accessRead: accessRead,
-              responseLimit: responseLimit,
+              responseLimit: decodeCatalog
+                  ? _catalogResponseLimit
+                  : responseLimit,
+              decodeCatalog: decodeCatalog,
               isCancelled: () =>
                   abort.isCancelled || cancellation?.isCancelled == true,
             );
@@ -2236,6 +2243,7 @@ class AgentKibClient {
     int? accessRead,
     bool Function()? isCancelled,
     int responseLimit = _defaultResponseLimit,
+    bool decodeCatalog = false,
   }) async {
     if (response.statusCode == 429) {
       _noteHostBackoff(response.headers['retry-after'], streamSlots: false);
@@ -2271,37 +2279,52 @@ class AgentKibClient {
       }
       bytes.add(chunk);
     }
-    if (_closed) {
-      throw ApiException(
-        'client_closed',
-        controlOutcome: mutation ? _outcomes['unknown'] : null,
-        requestId: requestId,
-      );
+    void verifyCurrent() {
+      if (_closed) {
+        throw ApiException(
+          'client_closed',
+          controlOutcome: mutation ? _outcomes['unknown'] : null,
+          requestId: requestId,
+        );
+      }
+      if (isCancelled?.call() == true) {
+        throw ApiException(
+          'request_cancelled',
+          controlOutcome: mutation ? _outcomes['unknown'] : null,
+          requestId: requestId,
+        );
+      }
+      if (generation != null && generation != _identityGeneration) {
+        throw ApiException(
+          'stale_response',
+          controlOutcome: mutation ? _outcomes['unknown'] : null,
+          requestId: requestId,
+        );
+      }
+      if (routeEpoch != null && routeEpoch != _routeEpoch) {
+        throw const ApiException('stale_response');
+      }
+      if (accessRead != null && accessRead != _accessReads) {
+        throw const ApiException('stale_response');
+      }
     }
-    if (isCancelled?.call() == true) {
-      throw ApiException(
-        'request_cancelled',
-        controlOutcome: mutation ? _outcomes['unknown'] : null,
-        requestId: requestId,
-      );
-    }
-    if (generation != null && generation != _identityGeneration) {
-      throw ApiException(
-        'stale_response',
-        controlOutcome: mutation ? _outcomes['unknown'] : null,
-        requestId: requestId,
-      );
-    }
-    if (routeEpoch != null && routeEpoch != _routeEpoch) {
-      throw const ApiException('stale_response');
-    }
-    if (accessRead != null && accessRead != _accessReads) {
-      throw const ApiException('stale_response');
-    }
+
+    verifyCurrent();
     Object? value;
     if (bytes.isNotEmpty) {
       try {
-        value = jsonDecode(utf8.decode(bytes.takeBytes()));
+        if (decodeCatalog &&
+            response.statusCode >= 200 &&
+            response.statusCode < 300 &&
+            bytes.length >= _inlineCatalogDecodeLimit) {
+          try {
+            value = await _decodeLargeCatalog(bytes.takeBytes());
+          } finally {
+            verifyCurrent();
+          }
+        } else {
+          value = jsonDecode(utf8.decode(bytes.takeBytes()));
+        }
       } on FormatException {
         throw ApiException(
           'invalid_response',
@@ -2343,8 +2366,25 @@ class AgentKibClient {
     return value;
   }
 
-  Future<ConversationCatalog> catalog() async =>
-      ConversationCatalog.fromJson(await _object(_routes['catalog']!));
+  // Flutter's native compute also uses Isolate.run. Keep this SDK usable
+  // without Flutter and move both JSON and row construction off the UI isolate.
+  static Future<ConversationCatalog> _decodeLargeCatalog(Uint8List bytes) =>
+      Isolate.run(() {
+        final value = jsonDecode(utf8.decode(bytes));
+        if (value is! JsonMap) {
+          throw const FormatException('Expected a catalog object');
+        }
+        return ConversationCatalog.fromJson(value)..prepareRows();
+      });
+
+  Future<ConversationCatalog> catalog() async {
+    final value = await _request(_routes['catalog']!);
+    return value is ConversationCatalog
+        ? value
+        : ConversationCatalog.fromJson(
+            value == null ? const {} : jsonObject(value),
+          );
+  }
 
   /// Changes the host's pin state for a session in the paired workspace.
   Future<bool> setSessionPinned(String sessionId, bool pinned) async {

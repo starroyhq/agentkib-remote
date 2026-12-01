@@ -872,6 +872,33 @@ void main() {
     },
   );
 
+  test('catalog accepts over 8 MiB but rejects more than 12 MiB', () async {
+    const mib = 1024 * 1024;
+    var titleLength = 3 * mib;
+    final h = Harness(
+      handler: (request) async => response({
+        'sessions': [
+          {'id': 's', 'title': '錄' * titleLength},
+        ],
+        'workspaces': [
+          {'id': 'workspace', 'name': 'Example'},
+        ],
+      }),
+    );
+    addTearDown(h.client.closeAndWait);
+    await h.client.connect();
+    final catalog = await h.client.catalog();
+    expect(catalog.sessions.single.id, 's');
+    expect(catalog.sessions.single.title.length, 3 * mib);
+    expect(catalog.workspaces!.single.name, 'Example');
+    expect(catalog.sessions, same(catalog.sessions));
+    titleLength = 4 * mib;
+    await expectLater(
+      h.client.catalog(),
+      throwsA(apiError('response_too_large')),
+    );
+  });
+
   test('late response cannot restore cookies after logout', () async {
     final pending = Completer<http.Response>();
     final store = MemoryCredentialStore();

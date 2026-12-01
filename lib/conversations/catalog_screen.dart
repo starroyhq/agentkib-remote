@@ -93,12 +93,21 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     }
   }
 
-  Widget _catalogReadNotice(HostRepository host) => ErrorNotice(
-    host.catalogReadError!,
-    key: const ValueKey('catalog-read-failed'),
-    message: context.strings.catalogNotUpdated,
-    retry: host.busy ? null : () => _refreshCatalog(host),
-  );
+  Widget _catalogReadNotice(HostRepository host) {
+    final error = host.catalogReadError!;
+    return ErrorNotice(
+      error,
+      key: const ValueKey('catalog-read-failed'),
+      message: error is ApiException && error.code == 'response_too_large'
+          ? resolveReasonCode(
+              error,
+              Localizations.localeOf(context),
+              scope: ReasonScope.catalog,
+            ).phrase
+          : context.strings.catalogNotUpdated,
+      retry: host.busy ? null : () => _refreshCatalog(host),
+    );
+  }
 
   Widget? _catalogSourceNotice(
     BuildContext context,

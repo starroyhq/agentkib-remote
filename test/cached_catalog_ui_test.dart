@@ -83,13 +83,14 @@ class _CatalogReadClient extends FakeHostClient {
   _CatalogReadClient(super.connection);
 
   bool failRead = false, empty = false;
+  ApiException failure = const ApiException('request_failed', statusCode: 503);
   int catalogReads = 0;
 
   @override
   Future<ConversationCatalog> catalog() async {
     ++catalogReads;
     if (failRead) {
-      throw const ApiException('request_failed', statusCode: 503);
+      throw failure;
     }
     return empty
         ? ConversationCatalog.fromJson({'sessions': []})
@@ -218,6 +219,37 @@ void main() {
       expect(host.catalogFetchedAt, isNotNull);
     },
   );
+
+  testWidgets('an oversized first directory offers Retry and is not empty', (
+    tester,
+  ) async {
+    late final _CatalogReadClient client;
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) =>
+          client = _CatalogReadClient(connection)
+            ..failRead = true
+            ..failure = const ApiException(
+              'response_too_large',
+              statusCode: 413,
+            ),
+    );
+    await expectLater(
+      host.connect('https://cache.test'),
+      throwsA(isA<ApiException>()),
+    );
+    await _mount(tester, host);
+    const message = 'Conversation list exceeds the read limit';
+    expect(find.text(message), findsOneWidget);
+    expect(find.text('No conversations on this computer yet'), findsNothing);
+
+    client.failRead = false;
+    await tester.tap(find.byKey(const ValueKey('error-refresh')));
+    await tester.pumpAndSettle();
+    expect(find.text('Synthetic conversation'), findsOneWidget);
+    expect(find.text(message), findsNothing);
+    expect(client.catalogReads, 2);
+  });
 
   testWidgets('failed catalog refresh keeps rows and their actual read time', (
     tester,
