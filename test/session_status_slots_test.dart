@@ -512,14 +512,14 @@ void main() {
       expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
     });
 
-    LiveState pausedQueue(String reason, {bool requiresReconcile = false}) =>
+    LiveState pausedQueue(String reason, {bool? requiresReconcile}) =>
         idleLive(12).merge({
           'executionMode': 'claude-managed',
           'schedule': {
             'paused': true,
             'revision': 3,
             'reason': reason,
-            'requiresReconcile': requiresReconcile,
+            'requiresReconcile': ?requiresReconcile,
           },
         });
 
@@ -527,21 +527,37 @@ void main() {
       'scheduled-input-unconfirmed',
       'scheduled-dispatch-unconfirmed',
     ]) {
-      testWidgets('keeps $reason out of Slot B until it is actionable', (tester) async {
-        final env = await openSession(tester, live: pausedQueue(reason));
-        expect(find.text('排队已暂停'), findsNothing);
-        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+      testWidgets(
+        'offers resume for $reason once the host stops requiring reconciliation',
+        (tester) async {
+          final env = await openSession(
+            tester,
+            live: pausedQueue(reason, requiresReconcile: true),
+            queueItems: const [
+              {'id': 'q1', 'text': 'Follow-up', 'status': 'pending'},
+            ],
+          );
+          final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+          expect(find.text('排队已暂停'), findsNothing);
+          expect(resume, findsNothing);
 
-        env.client.state = pausedQueue('user-paused').merge({'revision': 13});
-        env.client.queueItems = const [
-          {'id': 'q1', 'text': 'Follow-up', 'status': 'pending'},
-        ];
-        env.client.ready();
-        await tester.pumpAndSettle();
-        expect(find.text('排队已暂停'), findsOneWidget);
-        final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
-        expect(tester.widget<InkWell>(resume).onTap, isNotNull);
-      });
+          env.client.state = pausedQueue(reason).merge({'revision': 13});
+          expect(
+            env.client.state.schedule!.json.containsKey('requiresReconcile'),
+            isFalse,
+          );
+          env.client.ready();
+          await tester.pumpAndSettle();
+          expect(find.text('排队已暂停'), findsOneWidget);
+          expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+
+          await tester.tap(resume);
+          await tester.pumpAndSettle();
+          expect(env.client.dispatched.single.$1, 'queue-resume');
+          expect(env.client.dispatched.single.$2, 13);
+          expect(find.text('排队已暂停'), findsNothing);
+        },
+      );
     }
 
     testWidgets('a device without advanced control has no pause slot', (

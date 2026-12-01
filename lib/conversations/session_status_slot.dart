@@ -683,16 +683,12 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     }
   }
 
-  if (schedule?.paused != true) return null;
-  final awaitingReconciliation =
-      schedule!.requiresReconcile ||
-      const {
-        'scheduled-input-unconfirmed',
-        'scheduled-dispatch-unconfirmed',
-      }.contains(schedule.reason);
+  if (schedule == null || !schedule.paused || schedule.requiresReconcile) {
+    return null;
+  }
   final scheduledQuotaContinuation =
       schedule.reason == 'usage-limit' && live?.usageLimit?.continueAt != null;
-  if (awaitingReconciliation || scheduledQuotaContinuation) return null;
+  if (scheduledQuotaContinuation) return null;
   final hasPending = controls.hasPendingQueue;
   if (hasPending == false) return null;
 
