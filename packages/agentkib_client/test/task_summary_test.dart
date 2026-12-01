@@ -136,10 +136,10 @@ void main() {
     expect(host.requests, hasLength(requests));
   });
 
-  test('a summary GET can exceed the ordinary response limit', () async {
+  test('a summary GET can exceed the ordinary catalog limit', () async {
     final body = jsonEncode({
       ..._envelope,
-      'futureField': 'x' * (9 * 1024 * 1024),
+      'futureField': 'x' * (13 * 1024 * 1024),
     });
     final host = Harness(
       access: _access,
