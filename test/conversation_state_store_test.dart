@@ -366,7 +366,8 @@ void main() {
         final restored = await open('one', running: operation != 'send');
         await _settle();
         expect(identical(restored, controller), true);
-        expect(restored.draftText, 'possibly submitted');
+        expect(restored.draftText, isEmpty);
+        expect(restored.displayItems.last.content, 'possibly submitted');
         expect(restored.hasUncertainSend, true);
         expect(restored.pending.single.requestId, 'request-1');
         expect(
@@ -472,7 +473,8 @@ void main() {
         hasLength(5),
       );
       expect(controllers.first.items, isEmpty);
-      expect(controllers.first.draftText, 'draft-0');
+      expect(controllers.first.draftText, isEmpty);
+      expect(controllers.first.displayItems.last.content, 'draft-0');
       expect(controllers.first.hasUncertainSend, true);
       expect(controllers.first.pending.single.requestId, 'request-1');
       expect(

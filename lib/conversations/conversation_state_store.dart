@@ -87,6 +87,7 @@ class ConversationStateStore {
       if (keep.contains(entry.key) || _attached.contains(entry.value)) continue;
       entry.value.evictHistory();
       if (!entry.value.hasDraft &&
+          !entry.value.hasSubmittedDrafts &&
           !entry.value.hasUncertainSend &&
           entry.value.pending.isEmpty &&
           !entry.value.acting) {

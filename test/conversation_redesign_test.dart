@@ -307,7 +307,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
       expect(find.text('Outcome unconfirmed'), findsNothing);
-      expect(find.text('Checking'), findsNothing);
+      expect(find.text('Checking'), findsOneWidget);
       expect(inStrip('Unverified'), findsNothing);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
       await tester.enterText(find.byType(TextField), 'Only once, edited');

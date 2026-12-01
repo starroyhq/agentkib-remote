@@ -180,8 +180,9 @@ void main() {
     controller.suspend();
     await ready();
     expect(controller.hasUncertainSend, isTrue);
-    expect(controller.draftText, 'Original draft');
-    expect(controller.attachments.single.version, 'v1');
+    expect(controller.draftText, isEmpty);
+    expect(controller.attachments, isEmpty);
+    expect(controller.displayItems.last.content, 'Original draft');
     expect(controller.canSubmitDraft('send', text: 'Original draft'), isFalse);
     expect(controller.canSubmitDraft('send', text: 'Independent draft'), isTrue);
     expect(client.attachmentReads, 0);
