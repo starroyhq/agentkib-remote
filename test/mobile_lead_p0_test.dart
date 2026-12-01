@@ -11,6 +11,7 @@ import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -487,7 +488,7 @@ void main() {
 
   group('Item 4: Sending >300ms spinner and unconfirmed send state', () {
     testWidgets(
-      'send button stays silent under 300ms, spins after 300ms, and never shows a received toast',
+      'pending message spins after 300ms and never shows a received toast',
       (tester) async {
         final sendFlight = Completer<ControlResult>();
         await open(tester, onSend: () => sendFlight.future);
@@ -508,10 +509,17 @@ void main() {
         button = tester.widget<ComposerCircleButton>(sendFinder);
         expect(button.loading, isFalse);
 
-        // Past 300ms -> in-place spinner appears.
+        // Past 300ms the message carries the spinner and the button stays quiet.
         await tester.pump(const Duration(milliseconds: 60));
         button = tester.widget<ComposerCircleButton>(sendFinder);
-        expect(button.loading, isTrue);
+        expect(button.loading, isFalse);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('message-send-spinner')),
+            matching: find.byType(LiquidGlassActivityIndicator),
+          ),
+          findsOneWidget,
+        );
 
         sendFlight.complete(
           ControlResult.fromJson({'accepted': true, 'requestId': 'req-1'}),
@@ -525,7 +533,7 @@ void main() {
     );
 
     testWidgets(
-      'unconfirmed send preserves the editable draft after reconnect without replay',
+      'unconfirmed send keeps its message and an editable composer after reconnect',
       (tester) async {
         await open(
           tester,
@@ -545,7 +553,7 @@ void main() {
         expect(client.sends, 1);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.text('Outcome unconfirmed'), findsNothing);
-        expect(find.text('Checking'), findsNothing);
+        expect(find.text('Checking'), findsOneWidget);
         expect(
           find.textContaining('will not be sent again automatically'),
           findsNothing,
@@ -553,7 +561,8 @@ void main() {
         // The editor remains usable while the original payload is protected.
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.enabled, isTrue);
-        expect(field.controller!.text, 'Keep this draft');
+        expect(field.controller!.text, isEmpty);
+        expect(find.text('Keep this draft'), findsOneWidget);
         // The original draft cannot be resent while its receipt is unsettled.
         expect(
           find.byKey(const ValueKey('uncertain-send-unlock')),
@@ -575,7 +584,7 @@ void main() {
         expect(client.sends, 1);
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
-          'Keep this draft',
+          isEmpty,
         );
         expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
         client.onSend = null;

@@ -554,7 +554,7 @@ void main() {
 
   group('PR #55 polish & terminology cleanup', () {
     testWidgets(
-      'terminal approval keeps its notice while an unbound send receipt stays silent',
+      'terminal approval keeps its notice while the receipt stays on the message',
       (tester) async {
         await openConversation(
           tester,
@@ -607,7 +607,7 @@ void main() {
 
         expect(client.receiptRequests, contains('req-missing'));
         expect(client.sends, 1);
-        expect(find.text('Checking'), findsNothing);
+        expect(find.text('Checking'), findsOneWidget);
         expect(find.text('Draft kept'), findsNothing);
         expect(
           find.textContaining('will not be sent again automatically'),
@@ -629,7 +629,7 @@ void main() {
         expect(client.sends, 1);
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
-          'Pending draft',
+          isEmpty,
         );
         expect(
           find.byKey(const ValueKey('uncertain-send-unlock')),

@@ -34,6 +34,26 @@ class _OutcomeTestClient extends FakeHostClient {
   int answers = 0;
   final List<String> checkedReceiptIds = [];
 
+  String? sentRequestId;
+
+  @override
+  Future<ControlResult> send(
+    ControlContext context, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) {
+    sentRequestId = context.requestId;
+    return super.send(
+      context,
+      text: text,
+      attachmentIds: attachmentIds,
+      resourceIds: resourceIds,
+      historyReferences: historyReferences,
+    );
+  }
+
   void publishMessages(List<JsonMap> items) {
     final event = SessionStreamEvent.fromJson({
       'protocolVersion': 2,
@@ -432,7 +452,7 @@ void main() {
   testWidgets('receipt status follows only the exact native Claude message', (
     tester,
   ) async {
-    const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    late String requestId;
     const otherId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const content = 'Same text on two messages';
     final client = await openConversation(
@@ -444,6 +464,7 @@ void main() {
     final firstReceipt = Completer<ControlReceipt>();
     client.onReceipt = (_) => firstReceipt.future;
     client.onSend = () async {
+      requestId = client.sentRequestId!;
       client.publishMessages([
         {
           'id': otherId,
@@ -458,7 +479,7 @@ void main() {
           'content': content,
         },
       ]);
-      throw const ApiException(
+      throw ApiException(
         'request_timeout',
         controlOutcome: 'unknown',
         requestId: requestId,
@@ -467,8 +488,6 @@ void main() {
 
     final composer = find.byKey(const ValueKey('conversation-composer-body'));
     final slot = find.byKey(const ValueKey('session-status-slot-b'));
-    final badge = find.byKey(const ValueKey('message-receipt:$requestId'));
-    final bubble = find.byKey(const ValueKey('user-message-bubble:$requestId'));
     final unrelatedBadge = find.byKey(
       const ValueKey('message-receipt:$otherId'),
     );
@@ -479,6 +498,8 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
     expect(client.sends, 1);
+    final badge = find.byKey(ValueKey('message-receipt:$requestId'));
+    final bubble = find.byKey(ValueKey('user-message-bubble:$requestId'));
     expect(client.checkedReceiptIds, [requestId]);
     expect(
       find.byKey(const ValueKey('user-message-bubble:$otherId')),
@@ -545,7 +566,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(client.checkedReceiptIds, [requestId, requestId]);
+    expect(client.checkedReceiptIds.toSet(), {requestId});
     expect(pendingStarted.isCompleted, isTrue);
     expect(badge, findsNothing);
     expect(unrelatedBadge, findsNothing);
@@ -558,7 +579,7 @@ void main() {
   });
 
   testWidgets(
-    'U140: an unbound receipt leaves Slot B silent and preserves the original draft fence',
+    'U140: local receipt row leaves Slot B silent and prevents replay',
     (tester) async {
       final firstReceipt = Completer<ControlReceipt>();
       final client = await openConversation(tester);
@@ -589,11 +610,12 @@ void main() {
 
       expect(client.sends, 1);
       expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-      expect(find.text('核对中'), findsNothing);
+      expect(find.text('核对中'), findsOneWidget);
       expect(find.byKey(const ValueKey('outcome-slot-spinner')), findsNothing);
       expect(find.textContaining('不会自动重发'), findsNothing);
       expect(tester.widget<TextField>(field).enabled, isTrue);
-      expect(tester.widget<TextField>(field).controller!.text, original);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text(original), findsOneWidget);
       expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
       expect(tester.getRect(composerFinder).top, closeTo(before.top, 0.5));
       expect(

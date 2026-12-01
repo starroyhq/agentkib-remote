@@ -2957,6 +2957,7 @@ class AgentKibClient {
     List<String> resourceIds = const [],
     List<HistoryReference> historyReferences = const [],
     bool Function()? isCurrent,
+    String? requestId,
   }) async {
     final notReady = ApiException(
       'control_not_ready',
@@ -3043,7 +3044,9 @@ class AgentKibClient {
     }
 
     return _send(
-      ControlContext.from(original, snapshot),
+      requestId == null
+          ? ControlContext.from(original, snapshot)
+          : ControlContext.from(original, snapshot).withRequestId(requestId),
       text: text,
       attachmentIds: attachmentIds,
       resourceIds: resourceIds,
@@ -3088,14 +3091,22 @@ class AgentKibClient {
         controlOutcome: _outcomes['notDispatched'],
       );
     }
-    return _control(_routes['send']!, 'send', {
-      ...context.toJson(),
-      'text': text,
-      if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
-      if (resourceIds.isNotEmpty) 'resourceIds': resourceIds,
-      if (historyReferences.isNotEmpty)
-        'historyReferences': historyReferences.map((v) => v.toJson()).toList(),
-    }, checkHttpSend: checkHttpSend);
+    return _control(
+      _routes['send']!,
+      'send',
+      {
+        ...context.toJson(),
+        'text': text,
+        if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
+        if (resourceIds.isNotEmpty) 'resourceIds': resourceIds,
+        if (historyReferences.isNotEmpty)
+          'historyReferences': historyReferences
+              .map((v) => v.toJson())
+              .toList(),
+      },
+      checkHttpSend: checkHttpSend,
+      fixedRequestId: context.requestId,
+    );
   }
 
   Future<ControlResult> stop(ControlContext context) {
@@ -3998,13 +4009,19 @@ class AgentKibClient {
     final path = usesCodexAlias
         ? '${(legacy['prefix'] as String).substring(1)}$action'
         : _routes['managedAction']!;
-    return _control(path, action, {
-      ...parameters,
-      ...context.toJson(),
-      if (action == 'handover-terminal') 'turnId': ?context.turnId,
-      if (!usesCodexAlias) 'agent': agent,
-      if (!usesCodexAlias) 'operation': action,
-    }, agent: agent);
+    return _control(
+      path,
+      action,
+      {
+        ...parameters,
+        ...context.toJson(),
+        if (action == 'handover-terminal') 'turnId': ?context.turnId,
+        if (!usesCodexAlias) 'agent': agent,
+        if (!usesCodexAlias) 'operation': action,
+      },
+      agent: agent,
+      fixedRequestId: context.requestId,
+    );
   }
 
   Future<List<UploadedAttachment>> attachments(String sessionId) async {

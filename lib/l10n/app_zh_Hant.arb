@@ -510,6 +510,7 @@
   "unknownModel": "電腦尚未回報模型",
   "pendingModel": "待套用",
   "queueAdd": "加入佇列",
+  "restoreMessageDraft": "還原草稿",
   "draftActions": "訊息操作",
   "artifacts": "產物",
   "artifactsLoadMore": "載入更多",

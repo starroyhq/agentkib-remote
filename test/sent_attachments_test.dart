@@ -19,7 +19,13 @@ class _Client extends Mock implements AgentKibClient {}
 
 class _Host extends Mock implements HostRepository {}
 
-class _Controller extends Mock implements ConversationController {}
+class _Controller extends Mock implements ConversationController {
+  @override
+  bool draftSendingFor(ConversationItem item) => false;
+
+  @override
+  bool draftFailedFor(ConversationItem item) => false;
+}
 
 /// Minimal valid 1x1 PNG payload for thumbnail and full-screen preview tests.
 const _png1x1Base64 =
@@ -451,45 +457,46 @@ void main() {
       },
     );
 
-    testWidgets('localized sentAttachments semantics label covers all 4 locales', (
-      tester,
-    ) async {
-      final item = ConversationItem.fromJson({
-        'id': 'msg-l10n',
-        'kind': 'user-message',
-        'content': 'Hi',
-        'attachment_count': 1,
-        'attachments': [
-          {
-            'name': 'log.txt',
-            'kind': 'file',
-            'mimeType': 'text/plain',
-            'size': 122,
-            'available': true,
-          },
-        ],
-        'truncated': false,
-      });
-      final expected = <(Locale, String)>[
-        (const Locale('zh'), '已发送的附件'),
-        (
-          const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
-          '已傳送的附件',
-        ),
-        (const Locale('ja'), '送信済みの添付ファイル'),
-        (const Locale('en'), 'Sent attachments'),
-      ];
-      for (final (locale, label) in expected) {
-        await tester.pumpWidget(
-          wrap(
-            MessageCard(item: item, controller: controller, paneWidth: 358),
-            locale: locale,
+    testWidgets(
+      'localized sentAttachments semantics label covers all 4 locales',
+      (tester) async {
+        final item = ConversationItem.fromJson({
+          'id': 'msg-l10n',
+          'kind': 'user-message',
+          'content': 'Hi',
+          'attachment_count': 1,
+          'attachments': [
+            {
+              'name': 'log.txt',
+              'kind': 'file',
+              'mimeType': 'text/plain',
+              'size': 122,
+              'available': true,
+            },
+          ],
+          'truncated': false,
+        });
+        final expected = <(Locale, String)>[
+          (const Locale('zh'), '已发送的附件'),
+          (
+            const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+            '已傳送的附件',
           ),
-        );
-        await tester.pump();
-        expect(find.bySemanticsLabel(label), findsOneWidget);
-      }
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+          (const Locale('ja'), '送信済みの添付ファイル'),
+          (const Locale('en'), 'Sent attachments'),
+        ];
+        for (final (locale, label) in expected) {
+          await tester.pumpWidget(
+            wrap(
+              MessageCard(item: item, controller: controller, paneWidth: 358),
+              locale: locale,
+            ),
+          );
+          await tester.pump();
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 }

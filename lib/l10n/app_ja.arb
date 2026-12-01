@@ -510,6 +510,7 @@
   "unknownModel": "モデル情報は未取得",
   "pendingModel": "適用待ち",
   "queueAdd": "キューに追加",
+  "restoreMessageDraft": "下書きを復元",
   "draftActions": "メッセージ操作",
   "artifacts": "成果物",
   "artifactsLoadMore": "さらに読み込む",
