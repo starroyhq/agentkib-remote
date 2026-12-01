@@ -1177,8 +1177,8 @@ class ConversationController extends ChangeNotifier {
   int _lastRetirementRevision = -1;
 
   void _retireConfirmedSubmissions() {
-    _bindLoadedDrafts();
     if (_submitted.isEmpty) return;
+    _bindLoadedDrafts();
     final source = items;
     if (identical(_lastRetirementSource, source) &&
         _lastRetirementRevision == _displayRevision) {
