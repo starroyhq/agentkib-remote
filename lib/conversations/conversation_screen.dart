@@ -609,7 +609,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       if (render is! RenderBox || !render.hasSize) continue;
       final offset = render.localToGlobal(Offset.zero).dy - top;
       if (offset + render.size.height > 0 && offset < bounds.height) {
-        position.itemId = id;
+        position.itemId = item.id;
         position.viewportOffset = offset;
         break;
       }
@@ -619,14 +619,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   void _restoreReading({bool initial = false}) {
     if (!mounted || !scroll.hasClients || !controller.valid) return;
     final position = controller.readingPosition;
+    final anchorId = position.itemId;
+    final anchor = anchorId == null
+        ? null
+        : controller.items.where((item) => item.id == anchorId).firstOrNull;
     if (position.historyCacheEpoch != null &&
             position.historyCacheEpoch !=
                 controller.history.historyCacheEpoch ||
-        position.itemId != null &&
-            !controller.items.any(
-              (item) =>
-                  controller.messagePresentationId(item) == position.itemId,
-            )) {
+        anchorId != null && anchor == null) {
       position.reset();
       _nearBottom = true;
     }
@@ -644,7 +644,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) => _restoreReading());
       return;
     }
-    final render = _messageKeys[position.itemId]?.currentContext
+    final key = anchor == null ? null : controller.messagePresentationId(anchor);
+    final render = _messageKeys[key]?.currentContext
         ?.findRenderObject();
     final viewport = _viewport.currentContext?.findRenderObject();
     if (render is RenderBox &&

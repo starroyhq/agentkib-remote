@@ -719,17 +719,16 @@ class ConversationController extends ChangeNotifier {
       _settingsEpoch = 0,
       _historyReloadEpoch = 0;
   Future<void>? _historyReloadFlight;
-  bool _historyReloadReportsErrors = true;
   Object? _referenceFlight;
   bool _reconciling = false;
   bool get reconciling => _reconciling;
   int draftPresentationRevision = 0;
   final _submitted = <_SubmittedDraft>[];
   final _nativePresentationIds = <String, String>{};
+  final _handoffCancellations = <_SubmittedDraft, CancellationToken>{};
   static const _nativeHandoffLimit = Duration(seconds: 2);
   List<ConversationItem>? _nativeDraftSource;
   int _nativeDraftRevision = -1;
-  Set<_SubmittedDraft> _nativeDrafts = const {};
   List<ConversationItem>? _displaySource, _displayCache;
   int _displayRevision = 0, _displaySeen = -1;
   bool get sendingDraft =>
@@ -740,19 +739,22 @@ class ConversationController extends ChangeNotifier {
   // actual ID and payload still belong to history (including image handles).
   String messagePresentationId(ConversationItem item) {
     if (item.kind != 'user-message' || item.ephemeral) return item.id;
-    _draftsInHistory();
+    _bindLoadedDrafts();
     return _nativePresentationIds[item.id] ?? item.id;
   }
 
-  Set<_SubmittedDraft> _draftsInHistory() {
+  void _bindLoadedDrafts() {
     final source = items;
     if (identical(_nativeDraftSource, source) &&
         _nativeDraftRevision == _displayRevision) {
-      return _nativeDrafts;
+      return;
     }
     _nativeDraftSource = source;
     _nativeDraftRevision = _displayRevision;
-    if (_submitted.isEmpty) return _nativeDrafts = const {};
+    if (_submitted.isEmpty) {
+      _prunePresentationAliases(source);
+      return;
+    }
     final byId = <String, ConversationItem>{};
     final byRequest = <String, ConversationItem>{};
     final ambiguous = <String>{};
@@ -767,9 +769,12 @@ class ConversationController extends ChangeNotifier {
     for (final request in ambiguous) {
       byRequest.remove(request);
     }
-    final matched = <_SubmittedDraft>{};
     final claimed = <String>{};
     for (final draft in _submitted) {
+      if (draft.nativeWaitEnded) {
+        if (draft.nativeMessageId case final id?) claimed.add(id);
+        continue;
+      }
       final byNativeId = byId[draft.nativeMessageId];
       final row =
           byRequest[draft.requestId] ??
@@ -779,16 +784,30 @@ class ConversationController extends ChangeNotifier {
               : null);
       if (row == null || !claimed.add(row.id)) continue;
       _rememberNativeRow(row.id, draft.previewId);
-      matched.add(draft);
+      // Once history has taken over, eviction or a transcript reset cannot
+      // put the preview back. The receipt still owns the dispatch outcome.
+      draft.nativeMessageId = row.id;
+      draft.nativeWaitEnded = true;
+      _handoffCancellations[draft]?.cancel();
     }
-    return _nativeDrafts = matched;
+    _prunePresentationAliases(source);
   }
 
   void _rememberNativeRow(String nativeId, String presentationId) {
     if (nativeId == presentationId) return;
     _nativePresentationIds[nativeId] = presentationId;
-    if (_nativePresentationIds.length > 256) {
-      _nativePresentationIds.remove(_nativePresentationIds.keys.first);
+  }
+
+  void _prunePresentationAliases(List<ConversationItem> source) {
+    const retainedOffPage = 256;
+    if (_nativePresentationIds.length <= retainedOffPage) return;
+    final loaded = source.map((item) => item.id).toSet();
+    final offPage = _nativePresentationIds.keys
+        .where((id) => !loaded.contains(id))
+        .toList();
+    if (offPage.length <= retainedOffPage) return;
+    for (final id in offPage.take(offPage.length - retainedOffPage)) {
+      _nativePresentationIds.remove(id);
     }
   }
 
@@ -800,17 +819,17 @@ class ConversationController extends ChangeNotifier {
     }
     _displaySource = source;
     _displaySeen = _displayRevision;
-    final native = _draftsInHistory();
+    _bindLoadedDrafts();
     final anchored = <String, List<ConversationItem>>{};
     final tail = <ConversationItem>[];
     final anchors = {
-      for (final item in source)
-        _nativePresentationIds[item.id] ?? item.id: item.id,
+      for (final item in source) ...{
+        item.id: item.id,
+        ?_nativePresentationIds[item.id]: item.id,
+      },
     };
     for (final draft in _submitted) {
-      if (draft.nativeWaitEnded ||
-          native.contains(draft) ||
-          anchors.containsKey(draft.previewId)) {
+      if (draft.nativeWaitEnded || anchors.containsKey(draft.previewId)) {
         continue;
       }
       final preview = draft.preview();
@@ -1158,6 +1177,7 @@ class ConversationController extends ChangeNotifier {
   int _lastRetirementRevision = -1;
 
   void _retireConfirmedSubmissions() {
+    _bindLoadedDrafts();
     if (_submitted.isEmpty) return;
     final source = items;
     if (identical(_lastRetirementSource, source) &&
@@ -1165,10 +1185,9 @@ class ConversationController extends ChangeNotifier {
       return;
     }
     _lastRetirementSource = source;
-    final native = _draftsInHistory();
     final previousLength = _submitted.length;
     _submitted.removeWhere(
-      (draft) => draft.phase == _DraftPhase.accepted && native.contains(draft),
+      (draft) => draft.phase == _DraftPhase.accepted && draft.nativeWaitEnded,
     );
     if (previousLength != _submitted.length) _displayRevision++;
     _lastRetirementRevision = _displayRevision;
@@ -1187,6 +1206,7 @@ class ConversationController extends ChangeNotifier {
     if (_ended || _disposed) return;
     _ended = true;
     _historyProofScope = null;
+    _cancelNativeHandoffs();
     _cancelConnectedRefresh();
     _resumeRequested = false;
     _resumeRetryPending = false;
@@ -1228,7 +1248,6 @@ class ConversationController extends ChangeNotifier {
     _submitted.clear();
     _nativePresentationIds.clear();
     _nativeDraftSource = null;
-    _nativeDrafts = const {};
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
@@ -1704,9 +1723,8 @@ class ConversationController extends ChangeNotifier {
     _recoveryRefresh = _controlRefresh = _receiptRecoveryRefresh = false;
   }
 
-  Future<void> _refreshHistory({bool reportError = true}) {
+  Future<void> _refreshHistory() {
     ++_historyReloadEpoch;
-    _historyReloadReportsErrors = reportError;
     if (_historyReloadFlight != null) return _historyReloadFlight!;
     late final Future<void> flight;
     flight = _reloadHistory().whenComplete(() {
@@ -1728,9 +1746,7 @@ class ConversationController extends ChangeNotifier {
         history.mergePage(page, generation: pageEpoch, latestRead: latestRead);
         _changed();
       } catch (e) {
-        if (_current(epoch) &&
-            request == _historyReloadEpoch &&
-            _historyReloadReportsErrors) {
+        if (_current(epoch) && request == _historyReloadEpoch) {
           error = e;
           _changed();
         }
@@ -1744,6 +1760,7 @@ class ConversationController extends ChangeNotifier {
     final flush = _flushModelOnDeparture();
     if (flush != null) unawaited(flush);
     _suspended = true;
+    _cancelNativeHandoffs();
     _historyProofScope = null;
     _cancelConnectedRefresh();
     _resumeRequested = false;
@@ -2282,7 +2299,8 @@ class ConversationController extends ChangeNotifier {
       next.revision <= 9007199254740991;
 
   Future<ControlResult> submitDraft(String operation, String text) async {
-    if (_submitted.length >= 100 || !canSubmitDraft(operation, text: text)) {
+    if (_submitted.where((draft) => !draft.nativeWaitEnded).length >= 100 ||
+        !canSubmitDraft(operation, text: text)) {
       throw const ApiException(
         'operation_unavailable',
         controlOutcome: 'not-dispatched',
@@ -2311,7 +2329,7 @@ class ConversationController extends ChangeNotifier {
     if (bindsNativeMessage) draft.nativeMessageId = draft.requestId;
     draft.previewId = draft.nativeMessageId ?? 'submitted:${draft.requestId}';
     if (displayItems.lastOrNull case final previous?) {
-      draft.anchor = messagePresentationId(previous);
+      draft.anchor = previous.id;
     }
     draft.messageReceiptDeadline = DateTime.now().add(
       const Duration(minutes: 2),
@@ -2562,9 +2580,10 @@ class ConversationController extends ChangeNotifier {
     if (ack.endsNativeMessageWait) {
       draft.nativeWaitEnded = true;
       _displayRevision++;
-    } else if (ack.nativeMessageId case final id?
-        when id != draft.nativeMessageId) {
+    } else if (ack.nativeMessageId case final id?) {
       draft.nativeMessageId = id;
+      draft.nativeWaitEnded = true;
+      _rememberNativeRow(id, draft.previewId);
       _displayRevision++;
     }
   }
@@ -2576,38 +2595,76 @@ class ConversationController extends ChangeNotifier {
       receipt.sessionId == session.id &&
       receipt.operation == draft.operation;
 
-  Future<void> _completeNativeHandoff(_SubmittedDraft draft) async {
+  void _cancelNativeHandoffs() {
+    for (final cancellation in _handoffCancellations.values) {
+      cancellation.cancel();
+    }
+  }
+
+  Future<void> _completeNativeHandoff(
+    _SubmittedDraft draft, {
+    required bool readEvidence,
+  }) async {
     final epoch = _loadEpoch;
+    final cancellation = _handoffCancellations[draft] = CancellationToken();
+    final deadline = Timer(_nativeHandoffLimit, cancellation.cancel);
+    try {
+      await Future.any<void>([
+        cancellation.whenCancelled,
+        if (readEvidence) _readHandoffEvidence(draft, epoch, cancellation),
+      ]);
+    } finally {
+      deadline.cancel();
+      cancellation.cancel();
+      _handoffCancellations.remove(draft);
+      if (valid) {
+        _bindLoadedDrafts();
+        draft.nativeWaitEnded = true;
+        if (_submitted.remove(draft)) _displayRevision++;
+        _changed();
+      }
+    }
+  }
+
+  Future<void> _readHandoffEvidence(
+    _SubmittedDraft draft,
+    int epoch,
+    CancellationToken cancellation,
+  ) async {
     try {
       if (draft.nativeHandoff == _NativeInputHandoff.bridge) {
         // The bridge POST doesn't include the native UUID. A single scoped
         // receipt read can supply it without replaying or delaying the POST.
-        final receipt = await client
-            .receipt(draft.requestId!)
-            .timeout(_nativeHandoffLimit);
-        if (_current(epoch) &&
+        final receipt = await client.handoffReceipt(
+          draft.requestId!,
+          cancellation,
+        );
+        if (!cancellation.isCancelled &&
+            _current(epoch) &&
             receipt.status == 'accepted' &&
             _receiptMatchesDraft(receipt, draft)) {
           _applyNativeMessageEvidence(draft, receipt.ack);
         }
       } else {
-        // A steer POST acknowledges stdin, not the subsequent native row.
-        // Give history one bounded read to supply its tag before the legacy
-        // fallback. Normal stream updates can supply the tag in the meantime.
-        await (_historyReloadFlight ?? _refreshHistory(reportError: false))
-            .timeout(_nativeHandoffLimit);
+        // A normal history read has its own owner and may outlive this preview.
+        if (_historyReloadFlight case final flight?) {
+          await flight;
+          return;
+        }
+        final before = items, generation = history.generation;
+        final reload = _historyReloadEpoch;
+        final page = await client.handoffEvents(session.id, cancellation);
+        if (!cancellation.isCancelled &&
+            _current(epoch) &&
+            reload == _historyReloadEpoch &&
+            identical(before, items)) {
+          history.mergePage(page, generation: generation);
+        }
       }
     } on ApiException {
       // An enrichment read does not change the successful dispatch result.
     } on FormatException {
       // An invalid receipt cannot identify a native row.
-    } on TimeoutException {
-      // The authoritative history path can continue updating normally.
-    } finally {
-      if (valid && (draft.nativeMessageId == null || draft.nativeWaitEnded)) {
-        if (_submitted.remove(draft)) _displayRevision++;
-      }
-      _changed();
     }
   }
 
@@ -2616,9 +2673,8 @@ class ConversationController extends ChangeNotifier {
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     draft.phase = _DraftPhase.accepted;
     _displayRevision++;
-    final inHistory = _draftsInHistory().contains(draft);
-    final completeHandoff =
-        !inHistory &&
+    _bindLoadedDrafts();
+    final readEvidence =
         !draft.nativeWaitEnded &&
         draft.nativeMessageId == null &&
         (draft.nativeHandoff == _NativeInputHandoff.steer ||
@@ -2627,8 +2683,11 @@ class ConversationController extends ChangeNotifier {
         draft.requestId != null &&
         loadHistory &&
         _current(_loadEpoch);
-    if (draft.nativeWaitEnded ||
-        (draft.nativeMessageId == null && !completeHandoff && !inHistory)) {
+    final waitForHistory =
+        !draft.nativeWaitEnded &&
+        (readEvidence || draft.nativeMessageId != null) &&
+        _current(_loadEpoch);
+    if (!waitForHistory) {
       _submitted.remove(draft);
     }
     for (final sent in draft.attachments) {
@@ -2643,8 +2702,10 @@ class ConversationController extends ChangeNotifier {
         : draft.text;
     draftAcknowledgement++;
     if (identical(_uncertainSend, draft)) _uncertainSend = null;
+    if (waitForHistory) {
+      unawaited(_completeNativeHandoff(draft, readEvidence: readEvidence));
+    }
     _changed();
-    if (completeHandoff) unawaited(_completeNativeHandoff(draft));
   }
 
   bool _matchesDraftPayload(_SubmittedDraft draft, String text) =>
@@ -3423,6 +3484,7 @@ class ConversationController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed || _disposeAfterModel) return;
+    _cancelNativeHandoffs();
     final flush = _flushModelOnDeparture();
     if (flush != null) {
       _disposeAfterModel = true;
