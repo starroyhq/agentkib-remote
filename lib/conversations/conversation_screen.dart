@@ -1649,12 +1649,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           live,
           maxHeight: math.max(available * .45, available - 160),
         );
-        // Only a scheduled continue stands in for the paused queue's resume;
-        // without one the person resumes it.
-        final usageLimitTakesPriority =
-            live?.status == 'idle' &&
-            live?.usageLimit?.continueAt != null &&
-            schedule?.requiresReconcile != true;
         final topSlot = resolveTopStatusSlot(
           strings: s,
           valid: controller.valid,
@@ -1680,7 +1674,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 controls: controls,
                 orchestration: orchestration,
                 hasActiveRequestCard: requests != null,
-                usageLimitTakesPriority: usageLimitTakesPriority,
                 onResumeSchedule: () =>
                     unawaited(controls.resumeSchedule(context)),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
