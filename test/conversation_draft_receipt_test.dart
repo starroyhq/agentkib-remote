@@ -348,14 +348,25 @@ void main() {
   );
 
   test(
-    'reopening a conversation uses the new latest page for accepted previews',
+    'reopening the same history keeps the accepted preview until its row arrives',
     () async {
       final store = ConversationStateStore(host);
       addTearDown(store.dispose);
-      await openClaude('claude-managed', store: store);
-      client.onSend = () async => ControlResult.fromJson({'accepted': true});
+      const source = 'aaaaaaaaaaaaaaaaaaaaaa';
+      const nativeId = '00000000-0000-4000-8000-000000000001';
+      final previous = client.page.events.map((item) => item.json).toList();
+      client.page = ConversationEventPage.fromJson({
+        'block_source_scope': source,
+        'events': previous,
+      });
+      await openClaude('claude-follower', store: store);
+      client.onSend = () async => ControlResult.fromJson({
+        'accepted': true,
+        'nativeMessageId': nativeId,
+      });
       const input = 'Accepted before leaving the page';
       expect((await controller.send(input)).accepted, isTrue);
+      final preview = shown(input).single;
       controller.updateDraft('Unsent editor text');
       final session = controller.session;
 
@@ -367,7 +378,20 @@ void main() {
 
       client.onEvents = null;
       await controller.initialize();
-      expect(shown(input), isEmpty);
+      expect(shown(input).single.id, preview.id);
+      expect(controller.hasSubmittedDrafts, isTrue);
+
+      client.page = ConversationEventPage.fromJson({
+        'block_source_scope': source,
+        'events': [
+          ...previous,
+          {'id': nativeId, 'kind': 'user-message', 'content': input},
+        ],
+      });
+      await controller.readLatestForReceipt();
+      final native = shown(input).single;
+      expect(native.id, nativeId);
+      expect(controller.messagePresentationId(native), preview.id);
       expect(controller.hasSubmittedDrafts, isFalse);
       expect(controller.draftText, 'Unsent editor text');
       expect(client.sends, 1);

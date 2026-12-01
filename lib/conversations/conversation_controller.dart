@@ -1799,9 +1799,8 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  void suspend({bool leavingConversation = false}) {
+  void suspend() {
     if (_disposed) return;
-    if (leavingConversation) _replaceDraftHistory();
     final flush = _flushModelOnDeparture();
     if (flush != null) unawaited(flush);
     _suspended = true;
