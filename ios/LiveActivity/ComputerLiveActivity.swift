@@ -655,11 +655,15 @@ private struct SensitiveActivityText: View {
   @Environment(\.redactionReasons) private var redaction
 
   var body: some View {
-    Text(value)
-      .lineLimit(1)
-      .privacySensitive()
-      .redacted(reason: redaction.contains(.privacy) ? .placeholder : [])
-      .accessibilityHidden(redaction.contains(.privacy))
+    if redaction.contains(.privacy) {
+      // The masked view never contains the source string, even in its accessibility tree.
+      Text(verbatim: "••••••••••••")
+        .lineLimit(1)
+        .redacted(reason: .placeholder)
+        .accessibilityHidden(true)
+    } else {
+      Text(value).lineLimit(1).privacySensitive()
+    }
   }
 }
 
