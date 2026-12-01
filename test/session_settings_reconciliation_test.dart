@@ -1,10 +1,12 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -117,7 +119,33 @@ class _PlanClient extends FakeHostClient {
     return SessionSettings.fromJson(read);
   }
 
+  JsonMap modelReceipt = const {'found': false};
+
+  @override
+  Future<ControlReceipt> receipt(String requestId) async =>
+      ControlReceipt.fromJson(modelReceipt);
+
   JsonMap Function(JsonMap parameters)? settingsAck;
+  Future<ControlResult> Function()? settingsFlight;
+  final sendRevisions = <int>[];
+
+  @override
+  Future<ControlResult> send(
+    ControlContext context, {
+    String text = '',
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) {
+    sendRevisions.add(context.expectedRevision);
+    return super.send(
+      context,
+      text: text,
+      attachmentIds: attachmentIds,
+      resourceIds: resourceIds,
+      historyReferences: historyReferences,
+    );
+  }
 
   @override
   Future<ControlResult> sessionAction(
@@ -131,6 +159,9 @@ class _PlanClient extends FakeHostClient {
       'revision': context.expectedRevision,
       ...parameters,
     });
+    if (action == 'settings' && settingsFlight != null) {
+      return settingsFlight!();
+    }
     if (failSettings) {
       pending = const [
         PendingControl(
@@ -166,6 +197,8 @@ void main() {
     WidgetTester tester, {
     bool runningDsh = false,
     bool claude = false,
+    Locale locale = const Locale('en'),
+    double textScale = 1,
   }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -181,8 +214,13 @@ void main() {
                   : claude
                   ? {
                       ..._settings(),
-                      'current': {'modelId': 'model-a', 'effort': 'low'},
+                      'current': {
+                        'modelId': 'model-a',
+                        'effort': 'low',
+                        'permissionMode': 'default',
+                      },
                       'writable': {
+                        'permissionMode': {'available': true},
                         'model': {'available': true},
                         'effort': {'available': true},
                       },
@@ -226,11 +264,14 @@ void main() {
       ProviderScope(
         overrides: [hostProvider.overrideWith((_) => host)],
         child: MaterialApp(
-          locale: const Locale('en'),
+          locale: locale,
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              textScaler: TextScaler.linear(textScale),
+            ),
             child: child!,
           ),
           home: ConversationScreen(
@@ -249,6 +290,182 @@ void main() {
     client.ready();
     await tester.pumpAndSettle();
   }
+
+  for (final outcome in ['accepted', 'not-dispatched', 'unknown']) {
+    test('immediate send waits for settings: $outcome', () async {
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            client = _PlanClient(connection, read: _settings()),
+      );
+      await host.connect('https://trial.example.test');
+      client.state = _live().merge({
+        'executionMode': 'claude-managed',
+        'runtimeBootId': 'old-runtime',
+        'connectionGeneration': 1,
+        'execution': {'owner': 'agentkib'},
+      });
+      final c = ConversationController(host, testSession(agent: 'claude-code'));
+      addTearDown(() {
+        c.dispose();
+        host.dispose();
+      });
+      await c.initialize();
+      client.ready();
+      await Future<void>.delayed(Duration.zero);
+      final receipt = Completer<ControlResult>();
+      final started = Completer<void>();
+      client.settingsFlight = () {
+        started.complete();
+        return receipt.future;
+      };
+      c.updateDraft('Draft stays until settings finish');
+      c.stageModelChoice({'model': 'model-b'});
+      final send = c.submitDraft('send', c.draftText);
+      final result = outcome == 'accepted'
+          ? send.then((value) => expect(value.accepted, isTrue))
+          : expectLater(send, throwsA(isA<ApiException>()));
+      await Future<void>.delayed(Duration.zero);
+      expect(client.sendRevisions, isEmpty);
+      expect(started.isCompleted, isTrue);
+      if (outcome == 'accepted') {
+        receipt.complete(
+          ControlResult.fromJson({
+            'accepted': true,
+            'sessionId': 'session-test',
+            'revision': 2,
+            'appliesTo': 'next-turn',
+            'settings': {'modelId': 'model-b'},
+          }),
+        );
+      } else {
+        receipt.completeError(
+          ApiException(
+            'settings_refused',
+            controlOutcome: outcome,
+            requestId: 'settings-id',
+          ),
+        );
+      }
+      await result;
+      expect(client.sendRevisions, outcome == 'accepted' ? [2] : []);
+      if (outcome != 'accepted') {
+        expect(c.draftText, 'Draft stays until settings finish');
+      }
+      if (outcome == 'unknown') {
+        await expectLater(c.send(c.draftText), throwsA(isA<ApiException>()));
+        expect(client.sendRevisions, isEmpty);
+        expect(client.actions, hasLength(1));
+        client.modelReceipt = {
+          'found': true,
+          'requestId': 'settings-id',
+          'operation': 'settings',
+          'sessionId': 'session-test',
+          'status': 'accepted',
+          'ack': {
+            'accepted': true,
+            'sessionId': 'session-test',
+            'revision': 2,
+            'appliesTo': 'next-turn',
+            'settings': {'modelId': 'model-b'},
+          },
+        };
+        await c.reconcile();
+        expect((await c.send(c.draftText)).accepted, isTrue);
+        expect(client.sendRevisions, [2]);
+        expect(client.actions, hasLength(1));
+      }
+    });
+  }
+
+  for (final departure in ['suspend', 'dispose']) {
+    test(
+      'flushes an unsent choice for its own session on $departure',
+      () async {
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) =>
+              client = _PlanClient(connection, read: _settings()),
+        );
+        await host.connect('https://trial.example.test');
+        client.state = _live().merge({'executionMode': 'claude-managed'});
+        final c = ConversationController(
+          host,
+          testSession(agent: 'claude-code'),
+        );
+        addTearDown(() {
+          c.dispose();
+          host.dispose();
+        });
+        await c.initialize();
+        client.ready();
+        await Future<void>.delayed(Duration.zero);
+        c.stageModelChoice({'model': 'model-b'});
+        expect(client.actions, isEmpty);
+        if (departure == 'suspend') {
+          c.suspend();
+        } else {
+          c.dispose();
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(client.actions.single, containsPair('model', 'model-b'));
+      },
+    );
+  }
+
+  testWidgets(
+    'an immediate settings form offers Done without permission edits',
+    (tester) async {
+      await open(tester, claude: true);
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-settings')));
+      await tester.pumpAndSettle();
+      expect(sheetActionEnabled(tester, 'settings-done'), isTrue);
+      await tapSheetAction(tester, 'settings-done');
+      await tester.pumpAndSettle();
+      expect(find.text('Conversation settings'), findsNothing);
+    },
+  );
+
+  for (final locale in AppLocalizations.supportedLocales) {
+    testWidgets(
+      'maximum text uses an effort menu and a readable default: $locale',
+      (tester) async {
+        await open(tester, claude: true, locale: locale, textScale: 3.1);
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('menu-settings')));
+        await tester.pumpAndSettle();
+        final effort = find.byWidgetPredicate(
+          (widget) =>
+              widget is AppPickerRow<String> &&
+              '${widget.key}'.contains("'effort:"),
+        );
+        final picker = tester.widget<AppPickerRow<String>>(effort);
+        expect(picker.wrapValue, isTrue);
+        expect(picker.choices[''], isNotEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('a permission edit changes Done to Save', (tester) async {
+    await open(tester, claude: true);
+    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('menu-settings')));
+    await tester.pumpAndSettle();
+    expect(sheetActionEnabled(tester, 'settings-done'), isTrue);
+    final permission = find.byWidgetPredicate(
+      (widget) =>
+          widget is AppPickerRow<String> &&
+          '${widget.key}'.contains("'permissionMode:"),
+    );
+    tester.widget<AppPickerRow<String>>(permission).onChanged!('plan');
+    await tester.pump();
+    expect(sheetActionEnabled(tester, 'settings-save'), isTrue);
+  });
 
   testWidgets(
     'managed Claude immediately shows and coalesces model selections',
@@ -317,18 +534,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('menu-settings')));
     await tester.pumpAndSettle();
     final effort = find.byWidgetPredicate(
-      (widget) => widget is LiquidGlassSegmentedControl<String>,
+      (widget) =>
+          widget is AppPickerRow<String> &&
+          '${widget.key}'.contains("'effort:"),
     );
-    expect(
-      tester.widget<LiquidGlassSegmentedControl<String>>(effort).selected,
-      'low',
-    );
-    tester.widget<LiquidGlassSegmentedControl<String>>(effort).onChanged!('');
+    expect(tester.widget<AppPickerRow<String>>(effort).value, 'low');
+    tester.widget<AppPickerRow<String>>(effort).onChanged!('');
     await tester.pump();
-    expect(
-      tester.widget<LiquidGlassSegmentedControl<String>>(effort).selected,
-      '',
-    );
+    expect(tester.widget<AppPickerRow<String>>(effort).value, '');
     expect(client.actions, isEmpty);
     await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpAndSettle();

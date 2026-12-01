@@ -848,7 +848,8 @@ class ConversationCatalogSourceIssue extends WireModel {
     strings('reasons').where(
       (reason) =>
           reason.isNotEmpty &&
-          reason != AgentKibRemoteContract.remoteErrorCodes['antigravityAcpDisabled'],
+          reason !=
+              AgentKibRemoteContract.remoteErrorCodes['antigravityAcpDisabled'],
     ),
   );
 }
@@ -1081,10 +1082,8 @@ class QuestionnaireQuestion extends WireModel {
   String get question => string('question');
   String? get header => optionalString('header');
   bool get multiSelect => flag('multiSelect');
-  List<QuestionnaireOption> get options => list(
-    'options',
-    (v) => QuestionnaireOption.fromJson(jsonObject(v)),
-  );
+  List<QuestionnaireOption> get options =>
+      list('options', (v) => QuestionnaireOption.fromJson(jsonObject(v)));
   QuestionnaireAnswer? get answer =>
       object('answer', QuestionnaireAnswer.fromJson);
 }
@@ -1096,10 +1095,8 @@ class ConversationQuestionnaire extends WireModel {
 
   /// `pending`、`answered` 或 `closed`。
   String get status => string('status');
-  List<QuestionnaireQuestion> get questions => list(
-    'questions',
-    (v) => QuestionnaireQuestion.fromJson(jsonObject(v)),
-  );
+  List<QuestionnaireQuestion> get questions =>
+      list('questions', (v) => QuestionnaireQuestion.fromJson(jsonObject(v)));
   String? get imageQuestionId => optionalString('imageQuestionId');
 }
 
@@ -1375,6 +1372,23 @@ class LiveState extends WireModel {
       target.expectedRevision >= 0 &&
       target.expectedRevision < revision;
 
+  bool matchesModelSettingsExecution(LiveState next) =>
+      sessionId == next.sessionId &&
+      json['runtimeBootId'] is String &&
+      json['runtimeBootId'] == next.json['runtimeBootId'] &&
+      executionMode == next.executionMode &&
+      executionLocation == next.executionLocation &&
+      ownershipReason == next.ownershipReason &&
+      _executionOwner == next._executionOwner &&
+      json['connectionGeneration'] == next.json['connectionGeneration'] &&
+      status == next.status &&
+      turnId == next.turnId;
+
+  Object? get _executionOwner {
+    final execution = json['execution'];
+    return execution is Map ? execution['owner'] : null;
+  }
+
   /// A narrower limit for the active execution route, if any.
   int? get messageTextLimitBytes => _messageTextLimit(json);
 
@@ -1564,7 +1578,8 @@ class ControlContext {
     required this.expectedRevision,
     this.turnId,
     this.requestId,
-  });
+    LiveState? confirmedSettingsBinding,
+  }) : _confirmedSettingsBinding = confirmedSettingsBinding;
   factory ControlContext.from(Access access, LiveState live) => ControlContext(
     sessionId: live.sessionId,
     bootId: access.bootId,
@@ -1575,12 +1590,40 @@ class ControlContext {
   final String bootId;
   final int expectedRevision;
   final String? turnId, requestId;
+  final LiveState? _confirmedSettingsBinding;
+
+  /// A bound settings ACK can be newer than the most recent streamed state.
+  ControlContext withConfirmedSettingsRevision(
+    int revision,
+    LiveState binding,
+  ) => ControlContext(
+    sessionId: sessionId,
+    bootId: bootId,
+    expectedRevision: revision,
+    turnId: turnId,
+    requestId: requestId,
+    confirmedSettingsBinding: binding,
+  );
+
+  bool acceptsObservedRevision(LiveState observed) {
+    final binding = _confirmedSettingsBinding;
+    if (binding == null) return observed.revision == expectedRevision;
+    return binding.matchesModelSettingsExecution(observed) &&
+        observed.revision >= binding.revision &&
+        observed.revision <= expectedRevision;
+  }
+
+  bool allowsSteerProgress(LiveState observed) =>
+      _confirmedSettingsBinding == null &&
+      observed.hasProgressForManagedClaudeSteer(this);
+
   ControlContext withRequestId(String id) => ControlContext(
     sessionId: sessionId,
     bootId: bootId,
     expectedRevision: expectedRevision,
     turnId: turnId,
     requestId: id,
+    confirmedSettingsBinding: _confirmedSettingsBinding,
   );
   JsonMap toJson() => {
     'sessionId': sessionId,

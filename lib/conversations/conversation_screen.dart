@@ -2776,7 +2776,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     JsonMap parameters,
     String? keptDraft,
   ) async {
-    final result = await controls.run(context, action, parameters: parameters);
+    final result = await controls.run(
+      context, action, parameters: parameters, composerCommand: true,
+    );
     if (result != null) _afterCommand(keptDraft);
   }
 

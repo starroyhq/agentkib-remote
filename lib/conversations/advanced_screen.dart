@@ -787,6 +787,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   }) => AppPickerRow<String>(
     key: ValueKey('$field:${draft.settings.revision}:$value'),
     label: label,
+    wrapValue: draft.claude && field == 'effort',
     value: value,
     choices: _choices(options, value, allowDefault: allowDefault, name: name),
     disabledChoices: {
@@ -845,42 +846,63 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       name: s.effortLabel,
     );
     final enabled = _editableField('effort') && draft.writable('effort');
-    if (choices.length > 4 || choices.length < 2) {
-      return _select(
-        'effort',
-        s.effort,
-        draft.effort,
-        efforts,
-        (v) => draft.effort = v,
-        allowDefault: draft.claude,
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            s.effort,
-            // Dimmed like the other rows when it cannot change.
-            style: AppText.rowTitle.copyWith(
-              color: AppColors.of(
-                context,
-              ).textPrimary.withValues(alpha: enabled ? 1 : .48),
-            ),
-          ),
-          const SizedBox(height: 10),
-          LiquidGlassSegmentedControl<String>(
-            key: ValueKey('effort:${draft.settings.revision}'),
-            segments: [
-              for (final entry in choices.entries)
-                LiquidGlassSegment(value: entry.key, label: entry.value),
+    Widget menu() => _select(
+      'effort',
+      s.effort,
+      draft.effort,
+      efforts,
+      (v) => draft.effort = v,
+      allowDefault: draft.claude,
+      name: s.effortLabel,
+    );
+    if (choices.length > 4 || choices.length < 2) return menu();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Native segments divide the available width equally. Reserve margins
+        // and label insets before measuring with the user's text scale.
+        final width = (constraints.maxWidth - 32) / choices.length - 24;
+        final labels = TextPainter(
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        );
+        final fits = choices.values.every((label) {
+          labels.text = TextSpan(
+            text: label,
+            style: const TextStyle(fontSize: 16),
+          );
+          labels.layout();
+          return labels.width <= width;
+        });
+        labels.dispose();
+        if (!fits) return menu();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                s.effort,
+                style: AppText.rowTitle.copyWith(
+                  color: AppColors.of(
+                    context,
+                  ).textPrimary.withValues(alpha: enabled ? 1 : .48),
+                ),
+              ),
+              const SizedBox(height: 10),
+              LiquidGlassSegmentedControl<String>(
+                key: ValueKey('effort:${draft.settings.revision}'),
+                segments: [
+                  for (final entry in choices.entries)
+                    LiquidGlassSegment(value: entry.key, label: entry.value),
+                ],
+                selected: draft.effort,
+                onChanged: enabled ? change : null,
+              ),
             ],
-            selected: draft.effort,
-            onChanged: enabled ? change : null,
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -939,11 +961,22 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               label: s.restoreDefaults,
               onPressed: canSave ? () => _save(restore: true) : null,
             ),
-          LiquidGlassAction(
-            id: 'settings-save',
-            label: s.save,
-            onPressed: canSave && draft.parameters().isNotEmpty ? _save : null,
-          ),
+          if (draft.claude &&
+              c.live?.executionMode == 'claude-managed' &&
+              draft.parameters().isEmpty)
+            LiquidGlassAction(
+              id: 'settings-done',
+              label: s.done,
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          else
+            LiquidGlassAction(
+              id: 'settings-save',
+              label: s.save,
+              onPressed: canSave && draft.parameters().isNotEmpty
+                  ? _save
+                  : null,
+            ),
         ],
         children: [
           Text(
