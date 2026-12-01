@@ -151,11 +151,348 @@ class ConversationController extends ChangeNotifier {
   LiveState? live;
   SessionCapabilities? capabilities;
   SessionSettings? settings;
+  SessionSettings? _acknowledgedModelSettings;
+  final _modelEdits = <String, (int, Object?)>{};
+  LiveState? _stagedModelBinding;
+  (LiveState, int)? _confirmedModelRevision;
+  (String?, LiveState, JsonMap)? _uncertainModelSettings;
+  int _modelEdit = 0;
+  Timer? _modelEditTimer;
+  Future<void>? _modelWrite;
+  Future<void>? _modelDeparture;
+  bool _leavingModel = false;
+  bool _disposeAfterModel = false;
+  bool _composerModelWait = false;
+  bool get _savingModel => _modelWrite != null;
+  Object? modelSettingsError;
+
+  bool get stagesModelChoice =>
+      canControl &&
+      _uncertainModelSettings == null &&
+      !_leavingModel &&
+      _canWriteModelSettings;
+
+  bool get _canWriteModelSettings =>
+      valid &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.settings == true &&
+      live?.status == 'idle' &&
+      live?.activity != 'compacting' &&
+      live?.executionMode == 'claude-managed' &&
+      capabilities?.sessionId == session.id &&
+      capabilities?.allows('settings') == true;
+
+  SessionSettings? get _baseModelSettings {
+    final accepted = _acknowledgedModelSettings;
+    return accepted != null &&
+            live != null &&
+            _confirmedModelRevision?.$1.matchesModelSettingsExecution(live!) ==
+                true &&
+            accepted.revision >= live!.revision
+        ? accepted
+        : settings;
+  }
+
+  SessionSettings? get composerModelSettings {
+    final base = _baseModelSettings;
+    if (base == null || _modelEdits.isEmpty) return base;
+    final selected = <String, Object?>{...?base.selected?.json};
+    for (final MapEntry(key: field, value: (_, value)) in _modelEdits.entries) {
+      selected[field == 'model' ? 'modelId' : field] = value;
+    }
+    return SessionSettings.fromJson({...base.json, 'selected': selected});
+  }
+
+  void stageModelChoice(JsonMap fields) {
+    if (!stagesModelChoice || fields.isEmpty) return;
+    modelSettingsError = null;
+    _stagedModelBinding = live;
+    final edit = ++_modelEdit;
+    for (final MapEntry(key: field, :value) in fields.entries) {
+      _modelEdits[field] = (edit, value);
+    }
+    _modelEditTimer?.cancel();
+    _modelEditTimer = Timer(const Duration(milliseconds: 150), () {
+      _modelEditTimer = null;
+      unawaited(_commitModelChoice());
+    });
+    _changed();
+  }
+
+  ControlContext _contextAfterModelSettings(
+    ControlContext context,
+    LiveState current,
+  ) {
+    final confirmed = _confirmedModelRevision;
+    return confirmed != null &&
+            confirmed.$1.matchesModelSettingsExecution(current) &&
+            current.revision >= confirmed.$1.revision &&
+            current.revision <= confirmed.$2
+        ? context.withConfirmedSettingsRevision(confirmed.$2, confirmed.$1)
+        : context;
+  }
+
+  Future<void> _commitModelChoice() {
+    if (_modelWrite case final active?) return active;
+    if (_modelEdits.isEmpty || _uncertainModelSettings != null) {
+      return Future.value();
+    }
+    late final Future<void> write;
+    write = _writeModelChoice().whenComplete(() {
+      if (identical(_modelWrite, write)) _modelWrite = null;
+      if (!_disposed) _changed();
+    });
+    return _modelWrite = write;
+  }
+
+  Future<void> _writeModelChoice() async {
+    final fields = Map.of(_modelEdits);
+    final binding = live;
+    final staged = _stagedModelBinding;
+    final parameters = {
+      for (final entry in fields.entries) entry.key: entry.value.$2,
+    };
+    try {
+      if (binding == null ||
+          staged == null ||
+          (binding != staged &&
+              !staged.matchesModelSettingsExecution(binding)) ||
+          !_canWriteModelSettings ||
+          (!_leavingModel && !canControl)) {
+        throw const ApiException(
+          'stale_state',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      final result = await client.sessionAction(
+        'settings',
+        _contextAfterModelSettings(
+          ControlContext.from(host.access!, binding),
+          binding,
+        ),
+        agent: session.agent,
+        parameters: parameters,
+      );
+      if (!valid) return;
+      if (!result.accepted) {
+        _rememberUncertainModel(result.requestId, binding, parameters);
+      } else {
+        await _applyModelResult(result, binding, parameters);
+      }
+    } catch (e) {
+      if (valid) {
+        if (e is ApiException && e.controlOutcome == 'not-dispatched') {
+          if (fields.entries.any(
+            (entry) => _modelEdits[entry.key] == entry.value,
+          )) {
+            modelSettingsError = e;
+          }
+        } else if (binding != null) {
+          _rememberUncertainModel(
+            e is ApiException ? e.requestId : null,
+            binding,
+            parameters,
+          );
+        }
+      }
+    } finally {
+      for (final entry in fields.entries) {
+        if (_modelEdits[entry.key] == entry.value) {
+          _modelEdits.remove(entry.key);
+        }
+      }
+      if (!_leavingModel &&
+          !_composerModelWait &&
+          _modelEdits.isNotEmpty &&
+          _uncertainModelSettings == null &&
+          _modelEditTimer == null) {
+        _modelEditTimer = Timer(Duration.zero, () {
+          _modelEditTimer = null;
+          unawaited(_commitModelChoice());
+        });
+      }
+    }
+  }
+
+  void _rememberUncertainModel(String? id, LiveState binding, JsonMap fields) {
+    _uncertainModelSettings = (id, binding, fields);
+    _controlRefresh = true;
+  }
+
+  Future<void> _applyModelResult(
+    ControlResult result,
+    LiveState binding,
+    JsonMap fields,
+  ) async {
+    final current = live;
+    // An old ACK may settle its request but cannot seed a new execution.
+    if (!valid ||
+        current == null ||
+        (current != binding &&
+            !binding.matchesModelSettingsExecution(current))) {
+      return;
+    }
+    final revision = result.json['revision'];
+    final applied = result.json['settings'];
+    final prior = _baseModelSettings;
+    if (binding.matchesModelSettingsExecution(current) &&
+        result.sessionId == session.id &&
+        result.json['appliesTo'] == 'next-turn' &&
+        revision is int &&
+        revision >= current.revision &&
+        revision <= 9007199254740991 &&
+        applied is Map) {
+      final values = jsonObject(applied);
+      final model = values['modelId'] ?? values['model'];
+      final effort = values['effort'];
+      if ((!fields.containsKey('model') || model is String) &&
+          (!fields.containsKey('effort') ||
+              values.containsKey('effort') &&
+                  (effort == null || effort is String))) {
+        _confirmedModelRevision = (binding, revision);
+        if (prior != null) {
+          _acknowledgedModelSettings = SessionSettings.fromJson({
+            ...prior.json,
+            'revision': revision,
+            'applicationStatus': 'pending',
+            'selected': {
+              ...?prior.selected?.json,
+              if (model is String) 'modelId': model,
+              if (values.containsKey('effort')) 'effort': effort,
+            },
+          });
+          ++_settingsEpoch;
+        }
+        return;
+      }
+    }
+    await refreshSettings();
+  }
+
+  Future<void> _checkModelReceipt() async {
+    final pending = _uncertainModelSettings;
+    if (pending == null || pending.$1 == null || !valid || _suspended) return;
+    final receipt = await client.receipt(pending.$1!);
+    if (!valid ||
+        _suspended ||
+        _uncertainModelSettings != pending ||
+        !receipt.found ||
+        receipt.requestId != pending.$1 ||
+        receipt.sessionId != session.id ||
+        receipt.operation != 'settings') {
+      return;
+    }
+    if (receipt.status == 'accepted') {
+      _uncertainModelSettings = null;
+      if (receipt.ack case final ack?) {
+        await _applyModelResult(ack, pending.$2, pending.$3);
+      } else {
+        await refreshSettings();
+      }
+    } else if (receipt.status == 'not-dispatched') {
+      _uncertainModelSettings = null;
+      modelSettingsError = const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+  }
+
+  void _cancelModelTimer() {
+    _modelEditTimer?.cancel();
+    _modelEditTimer = null;
+  }
+
+  Future<void> _drainModelChoices() async {
+    _cancelModelTimer();
+    while (_uncertainModelSettings == null &&
+        (_savingModel || _modelEdits.isNotEmpty)) {
+      await _commitModelChoice();
+      if (modelSettingsError case final failure?) throw failure;
+    }
+    if (_uncertainModelSettings != null) {
+      throw const ApiException(
+        'control_outcome_unconfirmed',
+        controlOutcome: 'unknown',
+      );
+    }
+  }
+
+  Future<void>? _prepareComposerMutation({bool draftSubmitted = false}) {
+    if (_composerModelWait) {
+      throw const ApiException(
+        'operation_unavailable',
+        controlOutcome: 'not-dispatched',
+      );
+    }
+    if (!_savingModel &&
+        _modelEdits.isEmpty &&
+        _uncertainModelSettings == null) {
+      return null;
+    }
+    final before = live;
+    final epoch = _loadEpoch;
+    final editor = (_referenceEpoch, attachments, references, _draftResources);
+    _composerModelWait = true;
+    return _drainModelChoices()
+        .then((_) {
+          final current = live;
+          if (!_current(epoch) ||
+              before == null ||
+              current == null ||
+              (before != current &&
+                  !before.matchesModelSettingsExecution(current)) ||
+              (!draftSubmitted &&
+                  editor !=
+                      (
+                        _referenceEpoch,
+                        attachments,
+                        references,
+                        _draftResources,
+                      ))) {
+            throw const ApiException(
+              'stale_state',
+              controlOutcome: 'not-dispatched',
+            );
+          }
+        })
+        .whenComplete(() {
+          _composerModelWait = false;
+          if (_modelEdits.isNotEmpty &&
+              !_leavingModel &&
+              _uncertainModelSettings == null) {
+            unawaited(_commitModelChoice());
+          }
+        });
+  }
+
+  Future<void>? _flushModelOnDeparture() {
+    if (_modelDeparture case final active?) return active;
+    if (!valid || (!_savingModel && _modelEdits.isEmpty)) return null;
+    _leavingModel = true;
+    return _modelDeparture = _drainModelChoices()
+        .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+        .whenComplete(() {
+          _leavingModel = false;
+          _modelDeparture = null;
+          if (!_disposed) _changed();
+        });
+  }
 
   /// Composer-only projection. Wire settings are lazy models and may contain
   /// malformed optional fields; none of those getters may escape into build.
   SessionSettings? get effectiveSettings {
     if (!valid || live == null) return null;
+    if (_modelEdits.isNotEmpty || _acknowledgedModelSettings != null) {
+      try {
+        final value = composerModelSettings;
+        if (value != null && value.sessionId == session.id) return value;
+      } on FormatException {
+        // Fall through to the validated live projection.
+      } on TypeError {
+        // Optional fields from older hosts may have an unknown shape.
+      }
+    }
     // Whether the live state carries settings at all; a malformed value does.
     var carried = true;
     try {
@@ -445,6 +782,8 @@ class ConversationController extends ChangeNotifier {
 
   bool draftSendingFor(ConversationItem item) =>
       _submittedFor(item)?.phase == _DraftPhase.sending;
+  bool draftWaitingForSettings(ConversationItem item) =>
+      _submittedFor(item)?.waitsForSettings == true;
   bool draftFailedFor(ConversationItem item) =>
       _submittedFor(item)?.phase == _DraftPhase.failed;
   bool recoverDraft(ConversationItem item) {
@@ -582,7 +921,8 @@ class ConversationController extends ChangeNotifier {
 
   bool canSubmitDraft(String operation, {String? text}) {
     final uncertain = _uncertainSend;
-    if (hasUploadingDrafts ||
+    if (_composerModelWait ||
+        hasUploadingDrafts ||
         uncertain != null && (text ?? _draftText).trim().isEmpty && !hasDraft ||
         hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
@@ -761,7 +1101,7 @@ class ConversationController extends ChangeNotifier {
   }
 
   void _changed() {
-    if (_disposed) return;
+    if (_disposed || _disposeAfterModel) return;
     _retireConfirmedSubmissions();
     notifyListeners();
     _scheduleConnectedRefresh();
@@ -832,6 +1172,11 @@ class ConversationController extends ChangeNotifier {
     live = null;
     capabilities = null;
     settings = null;
+    _acknowledgedModelSettings = null;
+    _cancelModelTimer();
+    _modelEdits.clear();
+    _uncertainModelSettings = null;
+    _confirmedModelRevision = null;
     invalidAttachmentIds.clear();
     _pendingAttachmentValidationIds.clear();
     readingPosition.reset();
@@ -1010,6 +1355,7 @@ class ConversationController extends ChangeNotifier {
             }
             if (!_current(epoch)) return;
             await _checkUncertainDraft();
+            await _checkModelReceipt();
             if (!_current(epoch)) return;
             await _checkInteractionReceipt();
             if (!_current(epoch)) return;
@@ -1238,6 +1584,7 @@ class ConversationController extends ChangeNotifier {
       pending.isNotEmpty ||
       hasUncertainSend ||
       _priorUncertainSends.isNotEmpty ||
+      _uncertainModelSettings != null ||
       hasUncertainInteraction;
 
   bool get _hasConnectedRefresh =>
@@ -1351,6 +1698,8 @@ class ConversationController extends ChangeNotifier {
 
   void suspend() {
     if (_disposed) return;
+    final flush = _flushModelOnDeparture();
+    if (flush != null) unawaited(flush);
     _suspended = true;
     _historyProofScope = null;
     _cancelConnectedRefresh();
@@ -1421,6 +1770,8 @@ class ConversationController extends ChangeNotifier {
         (!loadHistory && !forForm) ||
         value == null ||
         _calibratingSettings ||
+        _savingModel ||
+        _modelEdits.isNotEmpty ||
         features?.features.containsKey('settings') != true) {
       return;
     }
@@ -1433,6 +1784,7 @@ class ConversationController extends ChangeNotifier {
     if ((value.status != 'idle' && !activeForm) ||
         (!forForm && _carriesOwnSettings(value)) ||
         settings?.revision == value.revision ||
+        _acknowledgedModelSettings?.revision == value.revision ||
         _settingsCalibration == observation) {
       return;
     }
@@ -1491,6 +1843,9 @@ class ConversationController extends ChangeNotifier {
         // The form needs the host's writable fields and full options, while
         // the composer reads only its validated projection.
         settings = value;
+        if (value.revision >= (_acknowledgedModelSettings?.revision ?? 0)) {
+          _acknowledgedModelSettings = null;
+        }
         host.rememberSessionSettings(value);
         _changed();
       }
@@ -1779,7 +2134,7 @@ class ConversationController extends ChangeNotifier {
   Future<ControlResult> commandAction(
     String action, {
     JsonMap parameters = const {},
-  }) => run(
+  }) => runComposerAction(
     (context) => client.sessionAction(
       action,
       context,
@@ -1788,6 +2143,101 @@ class ConversationController extends ChangeNotifier {
     ),
   );
 
+  Future<ControlResult> runComposerAction(
+    Future<ControlResult> Function(ControlContext context) action,
+  ) async {
+    final preparation = _prepareComposerMutation();
+    if (preparation != null) await preparation;
+    final context = _contextAfterModelSettings(controlContext, live!);
+    return _runOperation(() => action(context));
+  }
+
+  Future<ControlResult> _appendDraft(
+    ControlContext context,
+    JsonMap parameters,
+    int epoch,
+  ) async {
+    final before = live;
+    Future<ControlResult> attempt(ControlContext value) => client.sessionAction(
+      'queue-add',
+      value,
+      agent: session.agent,
+      parameters: parameters,
+    );
+    try {
+      return await attempt(context);
+    } on ApiException catch (error) {
+      if (error.controlOutcome != 'not-dispatched' ||
+          !{
+            'stale_state',
+            'stale-Claude-revision',
+          }.contains(error.reason ?? error.code) ||
+          before == null ||
+          before.json['queueAppendScope'] == null ||
+          before.json['runtimeBootId'] == null) {
+        rethrow;
+      }
+      bool current() =>
+          _current(epoch) &&
+          connected &&
+          host.isForeground &&
+          host.access?.bootId == context.bootId &&
+          host.access?.device?.advancedControl == true &&
+          capabilities?.allows('queue-add') == true &&
+          capabilities?.reason != 'control-outcome-unconfirmed' &&
+          host.catalog?.sessions.any(
+                (row) =>
+                    row.id == session.id &&
+                    row.agent == session.agent &&
+                    row.workspaceId == session.workspaceId,
+              ) ==
+              true;
+      if (!current()) rethrow;
+      final next = await _refreshQueueAppend(current, context.bootId);
+      if (next == null || !current() || !_sameQueueAppend(before, next)) {
+        rethrow;
+      }
+      return attempt(ControlContext.from(host.access!, next));
+    }
+  }
+
+  Future<LiveState?> _refreshQueueAppend(
+    bool Function() current,
+    String bootId,
+  ) async {
+    try {
+      final access = await client.access();
+      if (!current() ||
+          !access.approved ||
+          access.bootId != bootId ||
+          access.device?.id != _deviceId ||
+          access.device?.advancedControl != true) {
+        return null;
+      }
+      return await client.live(session.id);
+    } on ApiException {
+      return null;
+    }
+  }
+
+  bool _sameQueueAppend(LiveState before, LiveState next) =>
+      next.sessionId == before.sessionId &&
+      next.json['runtimeBootId'] == before.json['runtimeBootId'] &&
+      next.executionMode == before.executionMode &&
+      next.json['connectionGeneration'] ==
+          before.json['connectionGeneration'] &&
+      sameJson(
+        next.json['queueAppendScope'],
+        before.json['queueAppendScope'],
+      ) &&
+      (before.executionMode != 'claude-managed' ||
+          ({null, 'agentkib'}.contains(next.json['executionLocation']) &&
+              next.json['ownershipReason'] == null)) &&
+      next.status != 'outcome-unknown' &&
+      next.reason != 'control-outcome-unconfirmed' &&
+      next.revision >= 0 &&
+      next.revision <= 9007199254740991;
+
   Future<ControlResult> submitDraft(String operation, String text) async {
     if (_submitted.length >= 100 || !canSubmitDraft(operation, text: text)) {
       throw const ApiException(
@@ -1795,6 +2245,7 @@ class ConversationController extends ChangeNotifier {
         controlOutcome: 'not-dispatched',
       );
     }
+    final preparation = _prepareComposerMutation(draftSubmitted: true);
     final viaRelay = operation == 'send' && canSendViaRelaySnapshot;
     // The managed Claude runner uses the host request UUID for the native
     // user-message ID. Other routes do not promise that identity.
@@ -1813,6 +2264,7 @@ class ConversationController extends ChangeNotifier {
             [..._draftResources],
             viaRelay: viaRelay,
             resolved: [...resolvedReferences],
+            waitsForSettings: preparation != null,
           )
           ..requestId = const Uuid().v4()
           ..anchor = displayItems.lastOrNull?.id;
@@ -1820,11 +2272,7 @@ class ConversationController extends ChangeNotifier {
     draft.messageReceiptDeadline = DateTime.now().add(
       const Duration(minutes: 2),
     );
-    final turnId = live?.turnId, revision = live?.revision;
     final epoch = _loadEpoch;
-    final context = viaRelay
-        ? null
-        : controlContext.withRequestId(draft.requestId!);
     final previousUncertain = _uncertainSend;
     if (viaRelay) relaySendFailure = null;
     _lastNotDispatchedOperation = null;
@@ -1845,6 +2293,16 @@ class ConversationController extends ChangeNotifier {
     }
 
     try {
+      // The preview owns the submitted input. Edits made while the settings
+      // receipt settles belong to the next draft.
+      if (preparation != null) await preparation;
+      final turnId = live?.turnId, revision = live?.revision;
+      final context = viaRelay
+          ? null
+          : _contextAfterModelSettings(
+              controlContext,
+              live!,
+            ).withRequestId(draft.requestId!);
       final result = await _runOperation(() async {
         await _resolve(draft.references, text);
         final current = live;
@@ -1905,18 +2363,22 @@ class ConversationController extends ChangeNotifier {
           );
         }
         if (operation != 'send') {
+          final parameters = <String, Object?>{
+            'text': text,
+            if (operation == 'steer') 'turnId': turnId,
+            if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
+            if (draft.resources.isNotEmpty) 'resourceIds': draft.resources,
+            if (historyReferences.isNotEmpty)
+              'historyReferences': historyReferences,
+          };
+          if (operation == 'queue-add') {
+            return _appendDraft(context!, parameters, epoch);
+          }
           return client.sessionAction(
             operation,
             context!,
             agent: session.agent,
-            parameters: {
-              'text': text,
-              if (operation == 'steer') 'turnId': turnId,
-              if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
-              if (draft.resources.isNotEmpty) 'resourceIds': draft.resources,
-              if (historyReferences.isNotEmpty)
-                'historyReferences': historyReferences,
-            },
+            parameters: parameters,
           );
         }
         return client.send(
@@ -1993,6 +2455,14 @@ class ConversationController extends ChangeNotifier {
             : null;
         _recordDraftResult(draft, DiagnosticReceiptOutcome.notDispatched);
         _changed();
+      }
+      if (!dispatched && e is ApiException && e.outcomeUnknown) {
+        // Reconciliation belongs to the settings request. This message never
+        // reached the host and must only be sent by a new explicit action.
+        throw const ApiException(
+          'operation_unavailable',
+          controlOutcome: 'not-dispatched',
+        );
       }
       rethrow;
     } finally {
@@ -2170,6 +2640,7 @@ class ConversationController extends ChangeNotifier {
     _changed();
     try {
       await _checkUncertainDraft();
+      await _checkModelReceipt();
       await _checkInteractionReceipt();
       if (!_current(epoch)) return;
       final value = await client.reconcilePending();
@@ -2825,7 +3296,19 @@ class ConversationController extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (_disposed) return;
+    if (_disposed || _disposeAfterModel) return;
+    final flush = _flushModelOnDeparture();
+    if (flush != null) {
+      _disposeAfterModel = true;
+      unawaited(flush.whenComplete(_disposeNow));
+    } else {
+      _disposeNow();
+    }
+    super.dispose();
+  }
+
+  void _disposeNow() {
+    _cancelModelTimer();
     if (valid && !acting && pending.isEmpty) {
       final submittedIds = {
         for (final draft in _submitted)
@@ -2842,7 +3325,6 @@ class ConversationController extends ChangeNotifier {
     _end();
     _disposed = true;
     host.removeListener(_hostChanged);
-    super.dispose();
   }
 }
 
@@ -2863,6 +3345,7 @@ class _SubmittedDraft {
     this.resourceSelections, {
     required this.viaRelay,
     this.resolved = const [],
+    this.waitsForSettings = false,
   });
   final String operation, text;
   final List<ResolvedHistoryReference> resolved;
@@ -2883,6 +3366,7 @@ class _SubmittedDraft {
     for (final resource in resourceSelections) resource.id,
   ];
   final bool viaRelay;
+  final bool waitsForSettings;
   String? requestId;
   String? nativeMessageId;
   DateTime? messageReceiptDeadline;

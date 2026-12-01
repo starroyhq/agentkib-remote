@@ -440,38 +440,32 @@ void main() {
       },
     );
 
-    testWidgets(
-      'dims 恢复 silently (U16) when queue-resume capability is unavailable',
-      (tester) async {
-        await openSession(
-          tester,
-          live: LiveState.fromJson({
-            ...idleLive(12).json,
-            'executionMode': 'claude-managed',
-            'sendEnabled': true,
-            'schedule': {'paused': true, 'reason': 'manual-pause', 'revision': 3},
-          }),
-          capabilities: SessionCapabilities.fromJson({
-            'sessionId': 'session-test',
-            'executionMode': 'claude-managed',
-            'status': 'idle',
-            'queueActions': ['list', 'resume'],
-            'features': {
-              'queue-list': {'available': true},
-              'queue-resume': {'available': false},
-            },
-          }),
-        );
+    testWidgets('hides a paused schedule without an actionable queued item', (
+      tester,
+    ) async {
+      await openSession(
+        tester,
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          'schedule': {'paused': true, 'reason': 'manual-pause', 'revision': 3},
+        }),
+        capabilities: SessionCapabilities.fromJson({
+          'sessionId': 'session-test',
+          'executionMode': 'claude-managed',
+          'status': 'idle',
+          'queueActions': ['list', 'resume'],
+          'features': {
+            'queue-list': {'available': true},
+            'queue-resume': {'available': false},
+          },
+        }),
+      );
 
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(
-          tester
-              .widget<InkWell>(find.byKey(const ValueKey('slot-b-queue-resume')))
-              .onTap,
-          isNull,
-        );
-      },
-    );
+      expect(find.text('排队已暂停'), findsNothing);
+      expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+    });
 
     for (final locale in const [
       Locale('zh'),

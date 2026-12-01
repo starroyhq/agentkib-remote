@@ -119,6 +119,7 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
     required this.choices,
     required this.onChanged,
     this.icon,
+    this.wrapValue = false,
     this.disabledChoices = const {},
     this.riskyChoices = const {},
   });
@@ -126,6 +127,7 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
   final T? value;
   final Map<T, String> choices;
   final ValueChanged<T>? onChanged;
+  final bool wrapValue;
 
   /// Leads the row like a `SettingsRow` icon, for groups that mix both.
   final IconData? icon;
@@ -209,8 +211,10 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
                     ),
                     value: Text(
                       shown ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: wrapValue ? null : 1,
+                      overflow: wrapValue
+                          ? TextOverflow.clip
+                          : TextOverflow.ellipsis,
                       textAlign: TextAlign.end,
                       style: AppText.rowTitle.copyWith(
                         fontWeight: FontWeight.w400,
@@ -305,12 +309,17 @@ extension on AppPickerRow {
       maxLines: 1,
     )..layout();
     final labelWidth = painter.width;
+    var valueWidth = shown == null || shown.isEmpty ? 0.0 : 72.0;
+    if (wrapValue && valueWidth > 0) {
+      painter.text = TextSpan(text: shown, style: AppText.rowTitle);
+      painter.layout();
+      valueWidth = painter.width;
+    }
     painter.dispose();
     // Padding, the icon, the gap and the unfold mark.
     final fixed = (icon == null ? 16 : 14 + 20 + 12) + 12 + 12 + 4 + 20;
     // The value keeps at least a short word's width beside the label.
-    return labelWidth + fixed + (shown == null || shown.isEmpty ? 0 : 72) >
-        constraints.maxWidth;
+    return labelWidth + fixed + valueWidth > constraints.maxWidth;
   }
 }
 

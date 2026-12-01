@@ -2717,9 +2717,9 @@ class AgentKibClient {
     }
     final current = _live[context.sessionId];
     if (current != null &&
-        current.revision != context.expectedRevision &&
+        !context.acceptsObservedRevision(current) &&
         !(allowManagedClaudeSteerProgress &&
-            current.hasProgressForManagedClaudeSteer(context))) {
+            context.allowsSteerProgress(current))) {
       throw ApiException(
         'revision_conflict',
         statusCode: 409,
@@ -3687,9 +3687,8 @@ class AgentKibClient {
     final data = await _object(
       _routes['managedProjectAgent']!,
       query: {
-        'operation':
-            AgentKibRemoteContract
-                .remoteProjectAgentAssignmentContract['optionsOperation']!,
+        'operation': AgentKibRemoteContract
+            .remoteProjectAgentAssignmentContract['optionsOperation']!,
         'sessionId': sessionId,
       },
       mutation: false,

@@ -2776,7 +2776,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     JsonMap parameters,
     String? keptDraft,
   ) async {
-    final result = await controls.run(context, action, parameters: parameters);
+    final result = await controls.run(
+      context, action, parameters: parameters, composerCommand: true,
+    );
     if (result != null) _afterCommand(keptDraft);
   }
 
@@ -2981,7 +2983,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   .firstOrNull
                   ?.name ??
               modelId;
-    final effort = (selected?.effort != null && selected!.effort!.isNotEmpty)
+    final followsComputerEffort =
+        controller.session.agent == 'claude-code' &&
+        selected?.json.containsKey('effort') == true &&
+        selected?.effort == null;
+    final effort = followsComputerEffort
+        ? null
+        : (selected?.effort != null && selected!.effort!.isNotEmpty)
         ? selected.effort
         : current?.effort;
     return [
@@ -3354,11 +3362,14 @@ class MessageCard extends StatelessWidget {
             bottom: 0,
             height: receiptSpace,
             child: sending
-                ? const SizedBox.square(
+                ? SizedBox.square(
                     dimension: receiptSpace,
                     child: DelayedSpinner(
-                      key: ValueKey('message-send-spinner'),
+                      key: const ValueKey('message-send-spinner'),
                       size: 12,
+                      delay: conversation!.draftWaitingForSettings(item)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 300),
                     ),
                   )
                 : GestureDetector(

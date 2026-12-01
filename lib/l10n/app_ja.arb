@@ -255,6 +255,7 @@
   "createPermissionChanged": "選択した権限が適用されませんでした",
   "permission": "権限",
   "inherit": "パソコンの設定に従う",
+  "effortDefault": "デフォルト",
   "pause": "一時停止",
   "resume": "再開",
   "start": "開始",

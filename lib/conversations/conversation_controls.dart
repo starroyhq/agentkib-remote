@@ -272,7 +272,9 @@ class ConversationControls extends ChangeNotifier {
     }
     final scheduleReconcile =
         schedule?.paused == true && schedule!.requiresReconcile;
-    if (_hadScheduleReconcile && !scheduleReconcile && managedReconciled == false) {
+    if (_hadScheduleReconcile &&
+        !scheduleReconcile &&
+        managedReconciled == false) {
       managedReconciled = null;
     }
     _hadScheduleReconcile = scheduleReconcile;
@@ -347,11 +349,13 @@ class ConversationControls extends ChangeNotifier {
     String action, {
     JsonMap parameters = const {},
     int? revision,
+    bool composerCommand = false,
   }) async {
     if (!allowed(action, revision: revision)) return null;
+    final run = composerCommand ? c.runComposerAction : c.run;
     final result = await perform(
       context,
-      () => c.run((ctx) {
+      () => run((ctx) {
         if (revision != null && ctx.expectedRevision != revision) {
           throw const ApiException(
             'stale_revision',

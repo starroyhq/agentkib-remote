@@ -180,6 +180,48 @@ void main() {
   });
 
   test(
+    'confirmed settings revision keeps the wire CAS bound to its execution',
+    () async {
+      final h = Harness(
+        live: {
+          ...fixture('live'),
+          'runtimeBootId': 'runtime',
+          'connectionGeneration': 1,
+          'executionMode': 'claude-managed',
+          'executionLocation': 'agentkib',
+          'execution': {'owner': 'worker-a'},
+        },
+      );
+      addTearDown(h.client.close);
+      final live = LiveState.fromJson(h.liveValue);
+      final context = (await h.ready()).withConfirmedSettingsRevision(8, live);
+      await h.client.send(context, text: 'fixture');
+      expect(requestBody(h.requests.last), containsPair('expectedRevision', 8));
+
+      for (final changed in [
+        {'runtimeBootId': 'new-runtime'},
+        {'connectionGeneration': 2},
+        {'executionMode': 'claude-follower'},
+        {'executionLocation': 'terminal'},
+        {
+          'execution': {'owner': 'worker-b'},
+        },
+        {'turnId': 'new-turn'},
+      ]) {
+        // Even an equal numeric revision does not belong to another execution.
+        h.liveValue = {...live.json, 'revision': 8, ...changed};
+        await h.client.live('s1');
+        final before = h.requests.length;
+        expect(
+          () => h.client.send(context, text: 'fixture'),
+          throwsA(apiError('revision_conflict', outcome: 'not-dispatched')),
+        );
+        expect(h.requests, hasLength(before));
+      }
+    },
+  );
+
+  test(
     'Claude stop follows progress within the same turn and sends once',
     () async {
       final arrived = Completer<void>();
