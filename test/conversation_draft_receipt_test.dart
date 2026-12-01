@@ -481,6 +481,32 @@ void main() {
   );
 
   test(
+    'an accepted bridge receipt without the new field keeps legacy behavior',
+    () async {
+      await openClaude('claude-follower');
+      const input = 'Legacy bridge input';
+      client.onSend = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+      );
+      await sendWithoutReceipt(input);
+      final requestId = controller.trackedUncertainSendRequestIds.single;
+      client.onReceipt = () async => ControlReceipt.fromJson({
+        ...fixtureReceipt('terminalReceipt', requestId).json,
+        'ack': {'accepted': true},
+      });
+      await controller.reconcile();
+      expect(controller.hasUncertainSend, isFalse);
+      expect(
+        controller.displayItems.any((item) => item.content == input),
+        isFalse,
+      );
+      expect(client.receiptReads, [requestId]);
+      expect(client.sends, 1);
+    },
+  );
+
+  test(
     'a bridge receipt for a different session cannot claim a matching row',
     () async {
       await openClaude('claude-follower');

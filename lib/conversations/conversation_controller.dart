@@ -2449,7 +2449,7 @@ class ConversationController extends ChangeNotifier {
       }
       if (result.accepted) {
         archivePreviousUncertain();
-        _acknowledge(draft);
+        _acknowledge(draft, receiptChecked: result.reconciled);
       } else {
         archivePreviousUncertain();
         draft.phase = _DraftPhase.unknown;
@@ -2574,9 +2574,7 @@ class ConversationController extends ChangeNotifier {
       receipt.requestId == draft.requestId &&
       receipt.json['recovery'] == null &&
       receipt.sessionId == session.id &&
-      receipt.operation == draft.operation &&
-      (receipt.workspaceId == null ||
-          receipt.workspaceId == session.workspaceId);
+      receipt.operation == draft.operation;
 
   Future<void> _completeNativeHandoff(_SubmittedDraft draft) async {
     final epoch = _loadEpoch;
@@ -2613,7 +2611,7 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  void _acknowledge(_SubmittedDraft draft) {
+  void _acknowledge(_SubmittedDraft draft, {bool receiptChecked = false}) {
     if (!valid) return;
     _recordDraftResult(draft, DiagnosticReceiptOutcome.accepted);
     draft.phase = _DraftPhase.accepted;
@@ -2623,7 +2621,9 @@ class ConversationController extends ChangeNotifier {
         !inHistory &&
         !draft.nativeWaitEnded &&
         draft.nativeMessageId == null &&
-        draft.nativeHandoff != null &&
+        (draft.nativeHandoff == _NativeInputHandoff.steer ||
+            draft.nativeHandoff == _NativeInputHandoff.bridge &&
+                !receiptChecked) &&
         draft.requestId != null &&
         loadHistory &&
         _current(_loadEpoch);
@@ -2685,7 +2685,7 @@ class ConversationController extends ChangeNotifier {
         } else if (_receiptMatchesDraft(receipt, draft)) {
           _applyNativeMessageEvidence(draft, receipt.ack);
           if (receipt.status == 'accepted') {
-            _acknowledge(draft);
+            _acknowledge(draft, receiptChecked: true);
             if (attachments.isNotEmpty) {
               _pendingAttachmentValidationIds.addAll(
                 attachments.map((item) => item.id),
@@ -2730,7 +2730,7 @@ class ConversationController extends ChangeNotifier {
       if (!_receiptMatchesDraft(receipt, prior)) continue;
       _applyNativeMessageEvidence(prior, receipt.ack);
       if (receipt.status == 'accepted') {
-        _acknowledge(prior);
+        _acknowledge(prior, receiptChecked: true);
         _retirePriorSend(prior);
       } else if (receipt.status == 'not-dispatched') {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.notDispatched);
