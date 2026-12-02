@@ -1116,7 +1116,7 @@
   "statusSlotScopeSettings": "設定",
   "statusSlotScopeSend": "送信",
   "statusSlotScopeApproval": "承認",
-  "statusSlotQueuePaused": "キュー一時停止中",
+  "statusSlotQueuePaused": "キュー一時停止",
   "statusSlotPendingQueueCount": "{count} 件待機中",
   "statusSlotPendingReportsCount": "{count} 件の報告",
   "statusSlotResuming": "再開中",
