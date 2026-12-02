@@ -19,7 +19,7 @@ import 'support/fakes.dart';
 class _Client extends FakeHostClient {
   _Client(super.connection);
 
-  int accessReads = 0, catalogReads = 0, receiptChecks = 0;
+  int accessReads = 0, catalogReads = 0, receiptChecks = 0, patchWatches = 0;
   String catalogTitle = 'Initial';
   Completer<void>? accessBarrier, catalogBarrier, receiptBarrier;
   Object? catalogError;
@@ -52,10 +52,16 @@ class _Client extends FakeHostClient {
     return pending;
   }
 
-  void emit(String type) => updates.add(
+  @override
+  Stream<ConversationUpdate> watchCatalogPatches() {
+    ++patchWatches;
+    return super.watchCatalogPatches();
+  }
+
+  void emit(String type, {JsonMap data = const {}}) => updates.add(
     ConversationUpdate(
       state: ConversationState(sessionId: ''),
-      event: HostEvent(type: type),
+      event: HostEvent(type: type, data: data),
     ),
   );
 }
@@ -78,7 +84,7 @@ class _Harness {
   String? get title => host.catalog?.sessions.single.title;
 }
 
-const interval = Duration(seconds: 10);
+const interval = Duration(seconds: 5);
 
 void main() {
   testWidgets(
@@ -130,46 +136,6 @@ void main() {
     },
   );
 
-  testWidgets('sustained list invalidations cause at most six reads a minute', (
-    tester,
-  ) async {
-    final h = _Harness(tester);
-    addTearDown(h.host.dispose);
-    await h.connect();
-    h.host.setCatalogVisible(true);
-    for (var tick = 0; tick < 30; tick++) {
-      h.client.emit('catalog-invalidated');
-      await tester.pump(const Duration(seconds: 2));
-    }
-    expect(h.client.catalogReads - 1, 6);
-    expect(h.client.accessReads, 6);
-  });
-
-  testWidgets('opening Home returns to its five-second interval', (
-    tester,
-  ) async {
-    final h = _Harness(tester);
-    addTearDown(h.host.dispose);
-    await h.connect();
-    final list = Object(), home = Object();
-    h.host.setCatalogSurface(list, visible: true);
-    h.client.emit('catalog-invalidated');
-    await tester.pump(const Duration(seconds: 6));
-    expect(h.client.catalogReads, 1);
-
-    h.host.setCatalogSurface(home, visible: true, home: true);
-    await tester.pump(Duration.zero);
-    expect(h.client.catalogReads, 2);
-
-    h.client.emit('catalog-invalidated');
-    await tester.pump(const Duration(seconds: 4));
-    h.host.setCatalogSurface(home, visible: false);
-    await tester.pump(const Duration(seconds: 5));
-    expect(h.client.catalogReads, 2);
-    await tester.pump(const Duration(seconds: 1));
-    expect(h.client.catalogReads, 3);
-  });
-
   testWidgets(
     'hidden bursts wait for a visible list and are paced from the last read',
     (tester) async {
@@ -177,7 +143,7 @@ void main() {
       addTearDown(h.host.dispose);
       await h.connect();
       h.client.catalogTitle = 'Latest';
-      for (var i = 0; i < 13; i++) {
+      for (var i = 0; i < 12; i++) {
         h.client.emit('catalog-invalidated');
         await tester.pump(const Duration(milliseconds: 800));
       }
@@ -195,9 +161,106 @@ void main() {
       }
       expect(h.client.catalogReads, 2);
       expect(h.client.accessReads, 1);
-      await tester.pump(interval - const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 1));
       expect(h.client.catalogReads, 3);
       expect(h.client.accessReads, 2);
+    },
+  );
+
+  testWidgets(
+    'known-row patches update visible activity without fetching a directory',
+    (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.host.dispose);
+      // The split-pane list can be visible even with a detail route selected.
+      h.host.setCatalogSurface(Object(), visible: true);
+      await h.connect();
+      expect(h.client.patchWatches, 1);
+      final before = h.host.catalogReadSnapshot;
+      final order = h.host.catalogRequestOrder;
+      h.host.dropDeletedSession('session-test');
+      void patch(JsonMap fields) => h.client.emit(
+        'catalog-invalidated',
+        data: {
+          'catalogPatch': {
+            'updates': [
+              {
+                'sessionId': 'session-test',
+                'workspaceId': 'workspace-test',
+                'auxiliary': false,
+                ...fields,
+              },
+            ],
+          },
+        },
+      );
+
+      patch({
+        'activityVersion': 2,
+        'continuation': {'status': 'running', 'executionLocation': 'agentkib'},
+        'externalTurn': null,
+      });
+      await tester.pump();
+      expect(h.host.catalog!.sessions.single.continuation?.status, 'running');
+      patch({
+        'row': {
+          ...testSession().json,
+          'archived': false,
+          'sidechain': false,
+          'activityVersion': 1,
+          'message_count': 42,
+          'title': 'Updated in place',
+        },
+      });
+      await tester.pump();
+      expect(h.title, 'Updated in place');
+      expect(h.host.catalog!.sessions.single.messageCount, 42);
+      expect(h.host.catalog!.sessions.single.continuation?.status, 'running');
+      patch({'activityVersion': 3, 'continuation': null, 'externalTurn': null});
+      await tester.pump();
+      expect(h.host.catalog!.sessions.single.continuation, isNull);
+      expect(h.host.catalogReadSnapshot, same(before));
+      expect(h.host.catalogRequestOrder, order);
+      expect(h.host.isSessionExcluded('session-test'), isTrue);
+      expect(h.client.catalogReads, 1);
+      expect(h.client.accessReads, 0);
+
+      // Older hosts send a bare invalidation. Unknown rows also need a GET.
+      h.client.catalogTitle = 'Confirmed by GET';
+      patch({'sessionId': 'not-in-this-projection', 'title': 'Unverified'});
+      h.client.emit('catalog-invalidated');
+      await tester.pump(const Duration(seconds: 4));
+      expect(h.client.catalogReads, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(h.client.catalogReads, 2);
+      expect(h.title, 'Confirmed by GET');
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 2);
+    },
+  );
+
+  testWidgets(
+    'a notice during access is covered by the directory read it precedes',
+    (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.host.dispose);
+      await h.connect();
+      h.host.setCatalogVisible(true);
+      final barrier = h.client.accessBarrier = Completer<void>();
+      h.client.emit('catalog-invalidated');
+      await tester.pump(interval);
+      expect(h.client.accessReads, 1);
+      expect(h.client.catalogReads, 1);
+
+      h.client.catalogTitle = 'Changed while checking access';
+      h.client.emit('catalog-invalidated');
+      await tester.pump(const Duration(seconds: 1));
+      barrier.complete();
+      await tester.pump();
+      expect(h.title, 'Changed while checking access');
+      expect(h.client.catalogReads, 2);
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 2);
     },
   );
 
@@ -224,7 +287,7 @@ void main() {
       expect(h.title, 'Before the last change');
       expect(h.client.catalogReads, 2);
 
-      await tester.pump(interval - const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 2));
       expect(h.title, 'After the last change');
       expect(h.client.catalogReads, 3);
       await tester.pump(interval);

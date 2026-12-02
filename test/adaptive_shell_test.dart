@@ -186,7 +186,8 @@ void main() {
     Future<void> directoryInvalidation({required bool shouldRead}) async {
       final before = client.catalogReads;
       client.invalidateCatalog();
-      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
       await _pumpLayout(tester);
       expect(client.catalogReads, before + (shouldRead ? 1 : 0));
     }

@@ -69,6 +69,8 @@ class FakeHostClient extends AgentKibClient {
   @override
   Stream<ConversationUpdate> watchSession(String sessionId) => updates.stream;
   @override
+  Stream<ConversationUpdate> watchCatalogPatches() => watchSession('');
+  @override
   Future<ControlResult> send(ControlContext context, {String text = '', List<String> attachmentIds = const [], List<String> resourceIds = const [], List<HistoryReference> historyReferences = const []}) async { sends++; return onSend != null ? onSend!() : ControlResult.fromJson({'accepted': true, 'requestId': 'send-test'}); }
   @override
   Future<ControlResult> answer(ControlContext context, {required UserQuestionRequest question, required Map<String, List<String>> answers, Map<String, String>? answerNotes}) async {

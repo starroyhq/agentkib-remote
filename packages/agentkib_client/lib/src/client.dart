@@ -1018,7 +1018,7 @@ class AgentKibClient {
     final uri = connection.endpoint(_routes['stream']!, {
       'protocolVersion': _protocolVersion.toString(),
       if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
-      if (watcher.sessionId.isEmpty && _supportsTaskSummary) 'taskSummary': '1',
+      ..._catalogStreamQuery(watcher),
       if (watcher.state.cursor != null && watcher.state.resyncRequired == null)
         'afterCursor': watcher.state.cursor!,
     });
@@ -4455,9 +4455,26 @@ class AgentKibClient {
 
   /// One subscription per selected session, plus optionally sessionId="" for
   /// catalog/control invalidations. Cancel on background and recreate on resume.
-  Stream<ConversationUpdate> watchSession(String sessionId) {
+  Stream<ConversationUpdate> watchSession(String sessionId) =>
+      _watchSession(sessionId, activityPatches: false);
+
+  /// Opts the global stream into the existing v2 catalog projection.
+  /// Hosts without patches continue sending ordinary invalidations.
+  Stream<ConversationUpdate> watchCatalogPatches() =>
+      _watchSession('', activityPatches: true);
+
+  Map<String, String> _catalogStreamQuery(_SessionWatcher watcher) {
+    if (watcher.sessionId.isNotEmpty) return const {};
+    if (watcher.activityPatches) return const {'catalogPatch': '2'};
+    return _supportsTaskSummary ? const {'taskSummary': '1'} : const {};
+  }
+
+  Stream<ConversationUpdate> _watchSession(
+    String sessionId, {
+    required bool activityPatches,
+  }) {
     _ensureOpen();
-    final watcher = _SessionWatcher(this, sessionId);
+    final watcher = _SessionWatcher(this, sessionId, activityPatches);
     _watchers.add(watcher);
     // An update can remain queued while the listener is paused. A payload
     // authorized for an old device, reader scope or route cannot be delivered
@@ -4466,7 +4483,7 @@ class AgentKibClient {
         .where(
           (frame) =>
               frame.taskSummaryScope == null ||
-              _supportsTaskSummary &&
+              (activityPatches || _supportsTaskSummary) &&
                   frame.taskSummaryScope == _taskSummaryStreamScope,
         )
         .map((frame) => frame.update);
@@ -4611,8 +4628,7 @@ class AgentKibClient {
         final query = {
           'protocolVersion': _protocolVersion.toString(),
           if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
-          if (watcher.sessionId.isEmpty && _supportsTaskSummary)
-            'taskSummary': '1',
+          ..._catalogStreamQuery(watcher),
           if (watcher.state.cursor != null &&
               watcher.state.resyncRequired == null)
             'afterCursor': watcher.state.cursor!,
@@ -4850,7 +4866,8 @@ class AgentKibClient {
             watcher.emit(
               event,
               taskSummaryScope:
-                  data.containsKey('taskSummary') ||
+                  data.containsKey('catalogPatch') ||
+                      data.containsKey('taskSummary') ||
                       data.containsKey(
                         _accessCapabilities['taskSummaryVersion'],
                       )
@@ -5287,7 +5304,7 @@ typedef _WatcherUpdate = ({
 });
 
 class _SessionWatcher {
-  _SessionWatcher(this.client, this.sessionId)
+  _SessionWatcher(this.client, this.sessionId, this.activityPatches)
     : state = ConversationState(sessionId: sessionId) {
     controller = StreamController<_WatcherUpdate>(
       onListen: () {
@@ -5298,6 +5315,7 @@ class _SessionWatcher {
   }
   final AgentKibClient client;
   final String sessionId;
+  final bool activityPatches;
   late final StreamController<_WatcherUpdate> controller;
   ConversationState state;
   final CancellationToken stopToken = CancellationToken();

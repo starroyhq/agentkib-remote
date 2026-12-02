@@ -10,6 +10,7 @@ import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
 import '../core/network_monitor.dart';
 import '../account/account_repository.dart';
+import 'catalog_session_patch.dart';
 import 'catalog_snapshot_store.dart';
 
 class SecureHostCredentials implements CredentialStore {
@@ -225,6 +226,10 @@ class HostRepository extends ChangeNotifier {
   }
 
   ConversationCatalog? _catalog;
+
+  /// Read, approval, and exclusion evidence comes from a full directory read.
+  ConversationCatalog? _catalogReadSnapshot;
+  ConversationCatalog? get catalogReadSnapshot => _catalogReadSnapshot;
   int _catalogReadsStarted = 0;
   int? _catalogRequestOrder;
 
@@ -243,7 +248,7 @@ class HostRepository extends ChangeNotifier {
       for (final session in value?.sessions ?? <SessionSummary>[])
         if (!isSessionVisible(session)) session.id,
     };
-    _catalog = value;
+    _catalog = _catalogReadSnapshot = value;
     _catalogRequestOrder = null;
   }
 
@@ -646,20 +651,11 @@ class HostRepository extends ChangeNotifier {
   }
 
   Timer? _pairTimer;
-  static const _homeCatalogInterval = Duration(seconds: 5);
-  // Sustained catalog activity can otherwise cause more complete reads than
-  // the old debounce. Allow at most six automatic list reads per minute.
-  static const _listCatalogInterval = Duration(seconds: 10);
+  static const _catalogReadInterval = Duration(seconds: 5);
   final _catalogClock = Stopwatch()..start();
   final Duration Function()? _catalogElapsed;
-  Duration? _lastCatalogRead;
+  Duration _nextCatalogRead = Duration.zero;
   Duration get _catalogTime => _catalogElapsed?.call() ?? _catalogClock.elapsed;
-  Duration get _nextCatalogRead {
-    final last = _lastCatalogRead;
-    if (last == null) return Duration.zero;
-    return last + (inboxVisible ? _homeCatalogInterval : _listCatalogInterval);
-  }
-
   Timer? _catalogReadWake;
   bool _catalogVisible = false, _catalogDirty = false;
   final _catalogSurfaces = <Object, bool>{};
@@ -667,6 +663,10 @@ class HostRepository extends ChangeNotifier {
   int get inboxControlChanges => _inboxControlChanges;
   int _inboxControlChanges = 0;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
+  int _catalogWatchEpoch = 0;
+  bool _watchingActivityPatches = false;
+  bool _catalogWatchNeedsBaseline = false;
+  bool get _wantActivityPatches => _catalogSurfaces.isNotEmpty && !inboxVisible;
   bool _foreground = true;
   bool get isForeground => _foreground;
   int _foregroundEpoch = 0;
@@ -835,12 +835,22 @@ class HostRepository extends ChangeNotifier {
       _catalogSurfaces.remove(surface);
     }
     setCatalogVisible(_catalogSurfaces.isNotEmpty);
-    if (homeWasVisible != inboxVisible) {
-      _catalogReadWake?.cancel();
-      _catalogReadWake = null;
-      _scheduleCatalogRead();
-      _changed();
+    if (_catalogSurfaces.isNotEmpty) _updateCatalogWatch();
+    if (homeWasVisible != inboxVisible) _changed();
+  }
+
+  // The host's two global projections share one stream slot. A fresh read
+  // after switching covers any notices during the subscription gap.
+  void _updateCatalogWatch() {
+    final previous = _catalogSubscription;
+    if (previous == null || _watchingActivityPatches == _wantActivityPatches) {
+      return;
     }
+    ++_catalogWatchEpoch;
+    _catalogSubscription = null;
+    _catalogWatchNeedsBaseline = true;
+    _resetTaskSummary(retain: true);
+    unawaited(previous.cancel().whenComplete(_watchCatalog));
   }
 
   void setCatalogVisible(bool visible) {
@@ -885,7 +895,8 @@ class HostRepository extends ChangeNotifier {
 
   void _clearCatalogRefresh() {
     _catalogDirty = false;
-    _lastCatalogRead = null;
+    _nextCatalogRead = Duration.zero;
+    _catalogWatchNeedsBaseline = false;
     _catalogReadWake?.cancel();
     _catalogReadWake = null;
   }
@@ -921,9 +932,12 @@ class HostRepository extends ChangeNotifier {
         _catalogSubscription != null) {
       return;
     }
+    final watchEpoch = ++_catalogWatchEpoch;
+    final activityPatches = _watchingActivityPatches = _wantActivityPatches;
     bool observing() =>
         !_disposed &&
         _foreground &&
+        watchEpoch == _catalogWatchEpoch &&
         epoch == generation &&
         foregroundEpoch == _foregroundEpoch &&
         identical(client, connection);
@@ -958,78 +972,108 @@ class HostRepository extends ChangeNotifier {
       }
     }
 
-    _catalogSubscription = connection
-        .watchSession('')
-        .listen(
-          (update) {
-            if (!observing()) return;
-            final type = update.event.type;
-            if (type == 'disconnected') interrupted = true;
-            if (type == 'disconnected' || type == 'unavailable') {
-              final wasCurrent = taskSummaryCurrent;
-              _resetTaskSummary(retain: true);
-              if (wasCurrent) _changed();
-            }
-            final resumed = type == 'session-ready' && interrupted;
-            if (resumed) interrupted = false;
-            final state = switch (update.event.type) {
-              'connected' => DiagnosticConnectionState.connected,
-              'access-ended' => DiagnosticConnectionState.accessEnded,
-              'access-changed' => DiagnosticConnectionState.accessChanged,
-              _ => null,
-            };
-            if (type == 'disconnected' || type == 'unavailable') {
-              diagnostics.recordStreamDisconnect(
-                hostKey: connection.connection.baseUri.origin,
-                event: update.event,
-              );
-            } else if (state != null) {
-              diagnostics.recordConnection(
-                hostKey: connection.connection.baseUri.origin,
-                state: state,
-              );
-            }
-            if ([
-              'access-ended',
-              'access-changed',
-            ].contains(update.event.type)) {
-              _resetTaskSummary();
-              synchronizeAccess();
-            }
-            if (type == 'session-ready' || type == 'catalog-invalidated') {
-              _receiveTaskSummaryEvent(update.event);
-            }
-            if (type == 'control-changed') {
-              unawaited(reconcileReceipts());
-              // The host can settle an approval without a directory notice.
-              // Home follows up at its own cadence without dirtying the catalog.
-              ++_inboxControlChanges;
-              if (inboxVisible) _changed();
-            } else if (resumed ||
-                type == 'catalog-invalidated' ||
-                type == 'access-changed') {
-              _catalogDirty = true;
-              _scheduleCatalogRead();
-            }
-          },
-          onError: (Object e) {
-            if (observing()) {
-              _resetTaskSummary(retain: true);
-              _catalogStale = true;
-              refreshError = e;
-              _refreshFailed(e, accessConfirmed: false);
-              _retryBackgroundRead(catalogInvalidation: true);
-              _changed();
-            }
-          },
-          onDone: () {
-            if (observing()) {
-              _resetTaskSummary(retain: true);
-              _catalogSubscription = null;
-              synchronizeAccess();
-            }
-          },
-        );
+    final events = activityPatches
+        ? connection.watchCatalogPatches()
+        : connection.watchSession('');
+    _catalogSubscription = events.listen(
+      (update) {
+        if (!observing()) return;
+        final type = update.event.type;
+        if (type == 'disconnected') interrupted = true;
+        if (type == 'disconnected' || type == 'unavailable') {
+          final wasCurrent = taskSummaryCurrent;
+          _resetTaskSummary(retain: true);
+          if (wasCurrent) _changed();
+        }
+        final ready = type == 'session-ready';
+        final needsBaseline =
+            ready && (interrupted || _catalogWatchNeedsBaseline);
+        if (ready) {
+          interrupted = false;
+          _catalogWatchNeedsBaseline = false;
+        }
+        final state = switch (update.event.type) {
+          'connected' => DiagnosticConnectionState.connected,
+          'access-ended' => DiagnosticConnectionState.accessEnded,
+          'access-changed' => DiagnosticConnectionState.accessChanged,
+          _ => null,
+        };
+        if (type == 'disconnected' || type == 'unavailable') {
+          diagnostics.recordStreamDisconnect(
+            hostKey: connection.connection.baseUri.origin,
+            event: update.event,
+          );
+        } else if (state != null) {
+          diagnostics.recordConnection(
+            hostKey: connection.connection.baseUri.origin,
+            state: state,
+          );
+        }
+        if (['access-ended', 'access-changed'].contains(update.event.type)) {
+          _resetTaskSummary();
+          synchronizeAccess();
+        }
+        if (!activityPatches &&
+            (type == 'session-ready' || type == 'catalog-invalidated')) {
+          _receiveTaskSummaryEvent(update.event);
+        }
+        if (type == 'control-changed') {
+          unawaited(reconcileReceipts());
+          // The host can settle an approval without a directory notice.
+          // Home follows up at its own cadence without dirtying the catalog.
+          ++_inboxControlChanges;
+          if (inboxVisible) _changed();
+        } else if (needsBaseline ||
+            type == 'catalog-invalidated' ||
+            type == 'access-changed') {
+          if (activityPatches &&
+              type == 'catalog-invalidated' &&
+              _tryCatalogPatch(update.event.data['catalogPatch'])) {
+            return;
+          }
+          _catalogDirty = true;
+          _scheduleCatalogRead();
+        }
+      },
+      onError: (Object e) {
+        if (observing()) {
+          _resetTaskSummary(retain: true);
+          _catalogStale = true;
+          refreshError = e;
+          _refreshFailed(e, accessConfirmed: false);
+          _retryBackgroundRead(catalogInvalidation: true);
+          _changed();
+        }
+      },
+      onDone: () {
+        if (observing()) {
+          _resetTaskSummary(retain: true);
+          _catalogSubscription = null;
+          synchronizeAccess();
+        }
+      },
+    );
+  }
+
+  bool _tryCatalogPatch(Object? patch) {
+    final before = catalog;
+    if (patch == null ||
+        before == null ||
+        _catalogDirty ||
+        catalogIsCached ||
+        catalogIsStale ||
+        _refreshFlight != null ||
+        _connectFlight != null ||
+        !_catalogVisible) {
+      return false;
+    }
+    final result = applyCatalogSessionPatch(before, patch);
+    if (result == null) return false;
+    if (!identical(result.catalog, before)) {
+      _catalog = result.catalog;
+      _changed();
+    }
+    return !result.needsReadState;
   }
 
   /// Loading the saved computers; account events wait for it.
@@ -1576,13 +1620,7 @@ class HostRepository extends ChangeNotifier {
       }
       return _refreshFlight!;
     }
-    // A read covers notices already observed. A notice arriving after this
-    // point survives the read, even if it returns the last known directory.
-    if (_catalogDirty) {
-      _catalogDirty = false;
-      ++_catalogChanges;
-    }
-    _lastCatalogRead = _catalogTime;
+    _nextCatalogRead = _catalogTime + _catalogReadInterval;
     final operation = _refresh(
       connection,
       epoch,
@@ -1664,7 +1702,9 @@ class HostRepository extends ChangeNotifier {
         if (_confirmCatalog(identity)) _changed();
         await _remember();
         if (!current()) return;
-        if (!taskSummaryCurrent) unawaited(refreshTaskSummary());
+        if (!_watchingActivityPatches && !taskSummaryCurrent) {
+          unawaited(refreshTaskSummary());
+        }
         if (!catalogInvalidation || _catalogVisible || _refreshVisible) {
           final next = await _readCatalog(connection, current);
           if (!current()) return;
@@ -1787,7 +1827,13 @@ class HostRepository extends ChangeNotifier {
     bool Function() current,
   ) async {
     final order = ++_catalogReadsStarted;
-    _lastCatalogRead = _catalogTime;
+    // A catalog GET covers notices through access preflight. Changes received
+    // after the GET starts still need a patch or one trailing read.
+    if (_catalogDirty) {
+      _catalogDirty = false;
+      ++_catalogChanges;
+    }
+    _nextCatalogRead = _catalogTime + _catalogReadInterval;
     try {
       return (catalog: await connection.catalog(), order: order);
     } catch (error) {
