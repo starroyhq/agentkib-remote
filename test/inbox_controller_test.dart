@@ -169,8 +169,11 @@ class _InboxClient extends FakeHostClient {
   LiveState liveOf(String id) =>
       lives[id] ?? LiveState.fromJson({...idleLive().json, 'sessionId': id});
 
+  int catalogReads = 0;
+
   @override
   Future<ConversationCatalog> catalog() async {
+    ++catalogReads;
     if (catalogFailure case final failure?) throw failure;
     return ConversationCatalog.fromJson({
       'sessions':
@@ -1037,7 +1040,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final change in ['catalog-invalidated', 'access-changed']) {
+  for (final change in [
+    'catalog-invalidated',
+    'access-changed',
+    'control-changed',
+  ]) {
     testWidgets('$change reads the followed conversations again', (
       tester,
     ) async {
@@ -1046,6 +1053,7 @@ void main() {
         setup: (client) => client.mark = null,
       );
       final before = Map.of(client.sessionLiveReads);
+      final catalogReads = client.catalogReads;
       // 电脑上那个审批已经处理掉了，另一个会话也来了一个审批。
       client.lives['approve-session'] = LiveState.fromJson({
         ...client.lives['approve-session']!.json,
@@ -1069,6 +1077,9 @@ void main() {
       expect(find.text('Which navigation style?'), findsOneWidget);
       expect(_badge('2'), findsOneWidget);
       expect(_inbox(tester).waitingSessionIds, {'question-session'});
+      if (change == 'control-changed') {
+        expect(client.catalogReads, catalogReads);
+      }
       expect(client.sessionStreams, isEmpty);
       expect(tester.takeException(), isNull);
     });

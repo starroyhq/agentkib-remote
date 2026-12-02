@@ -55,20 +55,24 @@ class _HomeSummaryClient extends FakeHostClient {
   JsonMap snapshot;
   Completer<TaskSummary?>? summaryGate;
   final approvalResult = Completer<ControlResult>();
-  int approvals = 0;
+  int approvals = 0, catalogReads = 0, summaryReads = 0;
 
   @override
-  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
-    'sessions': [
-      {...testSession().json, 'pendingInteraction': false},
-    ],
-    'workspaces': [
-      {'id': 'workspace-test', 'name': 'Synthetic'},
-    ],
-  });
+  Future<ConversationCatalog> catalog() async {
+    ++catalogReads;
+    return ConversationCatalog.fromJson({
+      'sessions': [
+        {...testSession().json, 'pendingInteraction': false},
+      ],
+      'workspaces': [
+        {'id': 'workspace-test', 'name': 'Synthetic'},
+      ],
+    });
+  }
 
   @override
   Future<TaskSummary?> taskSummary({CancellationToken? cancellation}) async {
+    ++summaryReads;
     final gate = summaryGate;
     return gate != null ? await gate.future : TaskSummary.tryFromJson(snapshot);
   }
@@ -139,6 +143,29 @@ Finder _badge(String value) => find.descendant(
 );
 
 void main() {
+  testWidgets('a control-only settlement clears Home without a directory GET', (
+    tester,
+  ) async {
+    final client = await _mount(
+      tester,
+      _summary('waiting', {
+        TaskKind.pendingApproval: [_entry('session-test', 'Review build')],
+        TaskKind.pendingAnswer: [_entry('session-test', 'Choose a target')],
+      }),
+    );
+    expect(_badge('2'), findsOneWidget);
+    final summaryReads = client.summaryReads,
+        catalogReads = client.catalogReads;
+
+    client.snapshot = _summary('settled', {});
+    client.emit('control-changed');
+    client.emit('control-changed');
+    await tester.pumpAndSettle();
+    expect(_badge('2'), findsNothing);
+    expect(client.summaryReads, summaryReads + 1);
+    expect(client.catalogReads, catalogReads);
+  });
+
   testWidgets(
     'a retained partial summary does not leave a stale header badge',
     (tester) async {

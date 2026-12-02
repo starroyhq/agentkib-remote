@@ -497,7 +497,7 @@ class HostRepository extends ChangeNotifier {
 
   /// Reads only the optional summary. Ordinary catalog refreshes retain their
   /// existing shape. A stream snapshot or version notice supersedes an older GET.
-  Future<void> refreshTaskSummary() {
+  Future<void> refreshTaskSummary({bool afterControlChange = false}) {
     final connection = client, identity = access;
     if (_disposed ||
         !_foreground ||
@@ -507,7 +507,10 @@ class HostRepository extends ChangeNotifier {
       return Future<void>.value();
     }
     final existing = _taskSummaryFlight;
-    if (existing != null) return existing;
+    if (existing != null) {
+      if (afterControlChange) _taskSummaryReadAgain = true;
+      return existing;
+    }
     final epoch = _taskSummaryReadEpoch;
     final cancellation = CancellationToken();
     _taskSummaryCancellation = cancellation;
@@ -650,6 +653,10 @@ class HostRepository extends ChangeNotifier {
   Duration get _catalogTime => _catalogElapsed?.call() ?? _catalogClock.elapsed;
   Timer? _catalogReadWake;
   bool _catalogVisible = false, _catalogDirty = false;
+  final _catalogSurfaces = <Object, bool>{};
+  bool get inboxVisible => _catalogSurfaces.containsValue(true);
+  int get inboxControlChanges => _inboxControlChanges;
+  int _inboxControlChanges = 0;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
   bool _foreground = true;
   bool get isForeground => _foreground;
@@ -803,7 +810,25 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  /// The front route is Home or the conversation list.
+  /// Track the displayed panes independently during transitions and split views.
+  void setCatalogSurface(
+    Object surface, {
+    required bool visible,
+    bool home = false,
+  }) {
+    if (_disposed || _catalogSurfaces[surface] == (visible ? home : null)) {
+      return;
+    }
+    final homeWasVisible = inboxVisible;
+    if (visible) {
+      _catalogSurfaces[surface] = home;
+    } else {
+      _catalogSurfaces.remove(surface);
+    }
+    setCatalogVisible(_catalogSurfaces.isNotEmpty);
+    if (homeWasVisible != inboxVisible) _changed();
+  }
+
   void setCatalogVisible(bool visible) {
     if (_catalogVisible == visible) return;
     _catalogVisible = visible;
@@ -962,6 +987,10 @@ class HostRepository extends ChangeNotifier {
             }
             if (type == 'control-changed') {
               unawaited(reconcileReceipts());
+              // The host can settle an approval without a directory notice.
+              // Home follows up at its own cadence without dirtying the catalog.
+              ++_inboxControlChanges;
+              if (inboxVisible) _changed();
             } else if (resumed ||
                 type == 'catalog-invalidated' ||
                 type == 'access-changed') {

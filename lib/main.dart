@@ -20,6 +20,7 @@ import 'account/computer_names.dart';
 import 'core/strings.dart';
 import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
+import 'hosts/catalog_visibility.dart';
 import 'inbox/inbox_controller.dart';
 import 'inbox/inbox_screen.dart';
 import 'push/push_platform.dart';
@@ -76,11 +77,17 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         routes: [
           GoRoute(
             path: '/inbox',
-            pageBuilder: (_, state) => _tabPage(state, const InboxScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              const CatalogVisibility(home: true, child: InboxScreen()),
+            ),
           ),
           GoRoute(
             path: '/sessions',
-            pageBuilder: (_, state) => _tabPage(state, const CatalogScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              const CatalogVisibility(child: CatalogScreen()),
+            ),
           ),
           GoRoute(
             path: '/account',
@@ -234,10 +241,8 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     router.routerDelegate.addListener(_reportVisibleSession);
-    router.routerDelegate.addListener(_reportCatalogVisibility);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _reportCatalogVisibility();
       final push = ref.read(pushProvider)..onOpen = _openNotification;
       unawaited(push.start());
     });
@@ -300,16 +305,6 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
     );
   }
 
-  void _reportCatalogVisibility() {
-    final config = router.routerDelegate.currentConfiguration;
-    final top = config.matches.lastOrNull;
-    final path =
-        (top is ImperativeRouteMatch ? top.matches.uri : config.uri).path;
-    ref
-        .read(hostProvider)
-        .setCatalogVisible(path == '/inbox' || path == '/sessions');
-  }
-
   /// Alerts about the session on screen are not shown as banners.
   void _reportVisibleSession() {
     final path = router.routeInformationProvider.value.uri.pathSegments;
@@ -364,7 +359,6 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     router.routerDelegate.removeListener(_reportVisibleSession);
-    router.routerDelegate.removeListener(_reportCatalogVisibility);
     router.dispose();
     rootObserver.dispose();
     shellObserver.dispose();
