@@ -58,6 +58,22 @@ class _Client extends FakeHostClient {
     return super.watchCatalogPatches();
   }
 
+  void patch(JsonMap fields) => emit(
+    'catalog-invalidated',
+    data: {
+      'catalogPatch': {
+        'updates': [
+          {
+            'sessionId': 'session-test',
+            'workspaceId': 'workspace-test',
+            'auxiliary': false,
+            ...fields,
+          },
+        ],
+      },
+    },
+  );
+
   void emit(String type, {JsonMap data = const {}}) => updates.add(
     ConversationUpdate(
       state: ConversationState(sessionId: ''),
@@ -179,30 +195,14 @@ void main() {
       final before = h.host.catalogReadSnapshot;
       final order = h.host.catalogRequestOrder;
       h.host.dropDeletedSession('session-test');
-      void patch(JsonMap fields) => h.client.emit(
-        'catalog-invalidated',
-        data: {
-          'catalogPatch': {
-            'updates': [
-              {
-                'sessionId': 'session-test',
-                'workspaceId': 'workspace-test',
-                'auxiliary': false,
-                ...fields,
-              },
-            ],
-          },
-        },
-      );
-
-      patch({
+      h.client.patch({
         'activityVersion': 2,
         'continuation': {'status': 'running', 'executionLocation': 'agentkib'},
         'externalTurn': null,
       });
       await tester.pump();
       expect(h.host.catalog!.sessions.single.continuation?.status, 'running');
-      patch({
+      h.client.patch({
         'row': {
           ...testSession().json,
           'archived': false,
@@ -216,7 +216,11 @@ void main() {
       expect(h.title, 'Updated in place');
       expect(h.host.catalog!.sessions.single.messageCount, 42);
       expect(h.host.catalog!.sessions.single.continuation?.status, 'running');
-      patch({'activityVersion': 3, 'continuation': null, 'externalTurn': null});
+      h.client.patch({
+        'activityVersion': 3,
+        'continuation': null,
+        'externalTurn': null,
+      });
       await tester.pump();
       expect(h.host.catalog!.sessions.single.continuation, isNull);
       expect(h.host.catalogReadSnapshot, same(before));
@@ -227,13 +231,45 @@ void main() {
 
       // Older hosts send a bare invalidation. Unknown rows also need a GET.
       h.client.catalogTitle = 'Confirmed by GET';
-      patch({'sessionId': 'not-in-this-projection', 'title': 'Unverified'});
+      h.client.patch({
+        'sessionId': 'not-in-this-projection',
+        'title': 'Unverified',
+      });
       h.client.emit('catalog-invalidated');
       await tester.pump(const Duration(seconds: 4));
       expect(h.client.catalogReads, 1);
       await tester.pump(const Duration(seconds: 1));
       expect(h.client.catalogReads, 2);
       expect(h.title, 'Confirmed by GET');
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 2);
+    },
+  );
+
+  testWidgets(
+    'activity stays current during a read-state fallback and after its reply',
+    (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.host.dispose);
+      h.host.setCatalogSurface(Object(), visible: true);
+      await h.connect();
+      final reply = h.client.catalogBarrier = Completer<void>();
+      h.client.patch({'updatedAt': '2026-12-03T00:00:00Z'});
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 2);
+
+      h.client.patch({
+        'activityVersion': 7,
+        'continuation': {'status': 'running'},
+        'externalTurn': null,
+      });
+      await tester.pump();
+      expect(h.host.catalog!.sessions.single.continuation?.status, 'running');
+
+      reply.complete();
+      await tester.pump();
+      expect(h.host.catalog!.sessions.single.continuation?.status, 'running');
+      expect(h.host.catalogReadSnapshot!.sessions.single.continuation, isNull);
       await tester.pump(interval);
       expect(h.client.catalogReads, 2);
     },

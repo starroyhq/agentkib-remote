@@ -222,7 +222,10 @@ class HostRepository extends ChangeNotifier {
     if (value?.status == 'ended' && previous?.status != 'ended') {
       diagnostics.clear();
     }
-    if (!_sameTaskSummaryScope(previous, value)) _resetTaskSummary();
+    if (!_sameTaskSummaryScope(previous, value)) {
+      _catalogPatchReplay = null;
+      _resetTaskSummary();
+    }
   }
 
   ConversationCatalog? _catalog;
@@ -232,6 +235,7 @@ class HostRepository extends ChangeNotifier {
   ConversationCatalog? get catalogReadSnapshot => _catalogReadSnapshot;
   int _catalogReadsStarted = 0;
   int? _catalogRequestOrder;
+  ({int order, List<Object> patches})? _catalogPatchReplay;
 
   // Local ordering only. A cached directory has no request order.
   int get catalogReadsStarted => _catalogReadsStarted;
@@ -897,6 +901,7 @@ class HostRepository extends ChangeNotifier {
     _catalogDirty = false;
     _nextCatalogRead = Duration.zero;
     _catalogWatchNeedsBaseline = false;
+    _catalogPatchReplay = null;
     _catalogReadWake?.cancel();
     _catalogReadWake = null;
   }
@@ -1010,6 +1015,7 @@ class HostRepository extends ChangeNotifier {
           );
         }
         if (['access-ended', 'access-changed'].contains(update.event.type)) {
+          _catalogPatchReplay = null;
           _resetTaskSummary();
           synchronizeAccess();
         }
@@ -1059,16 +1065,18 @@ class HostRepository extends ChangeNotifier {
     final before = catalog;
     if (patch == null ||
         before == null ||
-        _catalogDirty ||
         catalogIsCached ||
         catalogIsStale ||
-        _refreshFlight != null ||
         _connectFlight != null ||
         !_catalogVisible) {
       return false;
     }
     final result = applyCatalogSessionPatch(before, patch);
     if (result == null) return false;
+    final replay = _catalogPatchReplay?.patches;
+    // Bound replay when the fallback read is unusually slow.
+    if (replay != null && replay.length >= 32) return false;
+    replay?.add(patch);
     if (!identical(result.catalog, before)) {
       _catalog = result.catalog;
       _changed();
@@ -1834,9 +1842,11 @@ class HostRepository extends ChangeNotifier {
       ++_catalogChanges;
     }
     _nextCatalogRead = _catalogTime + _catalogReadInterval;
+    _catalogPatchReplay = (order: order, patches: <Object>[]);
     try {
       return (catalog: await connection.catalog(), order: order);
     } catch (error) {
+      if (_catalogPatchReplay?.order == order) _catalogPatchReplay = null;
       if (!_disposed && current()) _catalogReadError = error;
       rethrow;
     }
@@ -1851,6 +1861,22 @@ class HostRepository extends ChangeNotifier {
     final next = response.catalog;
     catalog = next;
     _catalogRequestOrder = response.order;
+    // A full read may have sampled activity before frames received during it.
+    // Replay only patches for rows still validated by the directory response.
+    if (_catalogPatchReplay case (
+      order: final order,
+      :final patches,
+    ) when order == response.order) {
+      _catalogPatchReplay = null;
+      for (final patch in patches) {
+        final applied = applyCatalogSessionPatch(_catalog!, patch);
+        if (applied != null) {
+          _catalog = applied.catalog;
+        } else {
+          _catalogDirty = true;
+        }
+      }
+    }
     _catalogReadError = null;
     _hasVerifiedCatalog = true;
     catalogFetchedAt = fetchedAt;
