@@ -599,8 +599,6 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   if (!controller.valid) return null;
   final live = controller.live;
   final schedule = controls.schedule;
-  final schedulePaused =
-      schedule?.paused == true && !schedule!.requiresReconcile;
   if (controller.loading || hasActiveRequestCard) return null;
 
   final availability = controller.composerAvailability;
@@ -685,37 +683,39 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     }
   }
 
-  // The automatic continuation only resumes a queue paused for quota.
-  final usageLimitTakesPriority =
-      schedule?.reason == 'usage-limit' &&
-      live?.status == 'idle' &&
-      live?.usageLimit?.continueAt != null;
-  if (schedulePaused &&
-      !usageLimitTakesPriority &&
-      controls.queueFresh &&
-      controls.pendingQueue.isNotEmpty &&
-      (controls.canResumeSchedule || controls.resumingQueue)) {
-    return SessionStatusSlotData(
-      slotKey: const ValueKey('session-status-slot-b'),
-      placement: SessionStatusPlacement.composerDock,
-      tone: controls.resumingQueue
-          ? SessionStatusTone.blue
-          : SessionStatusTone.amber,
-      icon: Icons.pause_circle_outline,
-      title: strings.statusSlotQueuePaused,
-      busyTitle: strings.statusSlotResuming,
-      pill: strings.statusSlotPendingQueueCount(controls.pendingQueue.length),
-      busy: controls.resumingQueue,
-      actions: [
-        SessionStatusAction(
-          key: const ValueKey('slot-b-queue-resume'),
-          label: strings.resume,
-          style: SessionStatusActionStyle.primary,
-          onPressed: controls.canResumeSchedule ? onResumeSchedule : null,
-        ),
-      ],
-    );
+  if (schedule == null || !schedule.paused || schedule.requiresReconcile) {
+    return null;
   }
+  final scheduledQuotaContinuation =
+      schedule.reason == 'usage-limit' && live?.usageLimit?.continueAt != null;
+  if (scheduledQuotaContinuation) return null;
+  final hasPending = controls.hasPendingQueue;
+  if (hasPending == false) return null;
 
-  return null;
+  final canResume = controls.canResumeSchedule;
+  final resuming =
+      controls.resumingQueue &&
+      controller.host.access?.device?.advancedControl == true;
+  if (!canResume && !resuming) return null;
+  final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
+  return SessionStatusSlotData(
+    slotKey: const ValueKey('session-status-slot-b'),
+    placement: SessionStatusPlacement.composerDock,
+    tone: resuming ? SessionStatusTone.blue : SessionStatusTone.amber,
+    icon: Icons.pause_circle_outline,
+    title: strings.statusSlotQueuePaused,
+    busyTitle: strings.statusSlotResuming,
+    pill: pendingCount > 0
+        ? strings.statusSlotPendingQueueCount(pendingCount)
+        : null,
+    busy: resuming,
+    actions: [
+      SessionStatusAction(
+        key: const ValueKey('slot-b-queue-resume'),
+        label: strings.resume,
+        style: SessionStatusActionStyle.primary,
+        onPressed: canResume ? onResumeSchedule : null,
+      ),
+    ],
+  );
 }

@@ -62,6 +62,8 @@ class _SlotTestClient extends FakeHostClient {
   ConversationCatalog? catalogOverride;
   List<Map<String, Object?>> queueItems = const [];
   bool queuePaused = false;
+  Future<SessionQueue> Function()? onQueue;
+  int queueReads = 0;
   Future<ControlResult> Function()? onReconcile;
   Future<List<PendingControl>> Function()? onReconcilePending;
   Future<ProjectAgentStatus> Function(String sessionId, String operation)?
@@ -135,11 +137,15 @@ class _SlotTestClient extends FakeHostClient {
   Future<SessionQueue> sessionQueue(
     String sessionId, {
     String agent = 'codex',
-  }) async => SessionQueue.fromJson({
-    'sessionId': sessionId,
-    'paused': queuePaused,
-    'data': queueItems,
-  });
+  }) async {
+    queueReads++;
+    return onQueue?.call() ??
+        SessionQueue.fromJson({
+          'sessionId': sessionId,
+          'paused': queuePaused,
+          'data': queueItems,
+        });
+  }
 
   @override
   Future<ControlResult> sessionAction(
@@ -230,6 +236,7 @@ void main() {
     SessionCapabilities? capabilities,
     List<Map<String, Object?>> queueItems = const [],
     bool queuePaused = false,
+    Future<SessionQueue> Function()? onQueue,
     Map<String, Object?>? orchestration,
     Map<String, Object?>? deviceOverrides,
     List<PendingControl> pending = const [],
@@ -255,6 +262,7 @@ void main() {
         client = _SlotTestClient(connection)
           ..queueItems = queueItems
           ..queuePaused = queuePaused
+          ..onQueue = onQueue
           ..pending = pending
           ..catalogOverride = ConversationCatalog.fromJson({
             'sessions': [session.json],
@@ -477,7 +485,7 @@ void main() {
       });
     }
 
-    testWidgets('hides a paused schedule without an actionable queued item', (
+    testWidgets('hides an ordinary pause once the queue confirms it is empty', (
       tester,
     ) async {
       await openSession(
@@ -503,6 +511,140 @@ void main() {
       expect(find.text('排队已暂停'), findsNothing);
       expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
     });
+
+    LiveState pausedQueue(String reason, {bool? requiresReconcile}) =>
+        idleLive(12).merge({
+          'executionMode': 'claude-managed',
+          'schedule': {
+            'paused': true,
+            'revision': 3,
+            'reason': reason,
+            'requiresReconcile': ?requiresReconcile,
+          },
+        });
+
+    for (final reason in [
+      'scheduled-input-unconfirmed',
+      'scheduled-dispatch-unconfirmed',
+    ]) {
+      testWidgets(
+        'offers resume for $reason once the host stops requiring reconciliation',
+        (tester) async {
+          final env = await openSession(
+            tester,
+            live: pausedQueue(reason, requiresReconcile: true),
+            queueItems: const [
+              {'id': 'q1', 'text': 'Follow-up', 'status': 'pending'},
+            ],
+          );
+          final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+          expect(find.text('排队已暂停'), findsNothing);
+          expect(resume, findsNothing);
+
+          env.client.state = pausedQueue(reason).merge({'revision': 13});
+          expect(
+            env.client.state.schedule!.json.containsKey('requiresReconcile'),
+            isFalse,
+          );
+          env.client.ready();
+          await tester.pumpAndSettle();
+          expect(find.text('排队已暂停'), findsOneWidget);
+          expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+
+          await tester.tap(resume);
+          await tester.pumpAndSettle();
+          expect(env.client.dispatched.single.$1, 'queue-resume');
+          expect(env.client.dispatched.single.$2, 13);
+          expect(find.text('排队已暂停'), findsNothing);
+        },
+      );
+    }
+
+    testWidgets('a device without advanced control has no pause slot', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: pausedQueue('user-paused'),
+        deviceOverrides: {'advancedControl': false},
+      );
+      expect(env.client.queueReads, 0);
+      expect(find.text('排队已暂停'), findsNothing);
+      expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+      expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+    });
+
+    testWidgets(
+      'a failed queue read keeps the pause and the permitted resume',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          live: pausedQueue('user-paused'),
+          onQueue: () async => throw const ApiException('request_failed'),
+        );
+        expect(env.client.queueReads, greaterThan(0));
+        expect(find.text('排队已暂停'), findsOneWidget);
+        expect(find.text('0 条待发'), findsNothing);
+        final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+        expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+        await tester.tap(resume);
+        await tester.pumpAndSettle();
+        expect(env.client.dispatched.single.$1, 'queue-resume');
+        expect(find.text('排队已暂停'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'keeps the pause until the in-flight list confirms an empty queue',
+      (tester) async {
+        final response = Completer<SessionQueue>();
+        final env = await openSession(
+          tester,
+          live: pausedQueue('user-paused'),
+          onQueue: () => response.future,
+        );
+        expect(env.client.queueReads, greaterThan(0));
+        expect(find.text('排队已暂停'), findsOneWidget);
+        response.complete(
+          SessionQueue.fromJson({'sessionId': 'session-test', 'data': []}),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('排队已暂停'), findsNothing);
+      },
+    );
+
+    testWidgets('an incomplete empty list cannot dismiss a pause', (
+      tester,
+    ) async {
+      await openSession(
+        tester,
+        live: pausedQueue('user-paused'),
+        onQueue: () async => SessionQueue.fromJson({
+          'sessionId': 'session-test',
+          'data': [],
+          'complete': false,
+        }),
+      );
+      expect(find.text('排队已暂停'), findsOneWidget);
+    });
+
+    testWidgets(
+      'a pause awaiting reconciliation stays out of the composer during quota wait',
+      (tester) async {
+        await openSession(
+          tester,
+          live: pausedQueue('usage-limit', requiresReconcile: true).merge({
+            'usageLimit': {
+              'agent': 'claude-code',
+              'kind': 'five-hour',
+              'continueAt': DateTime(2027).millisecondsSinceEpoch,
+            },
+          }),
+        );
+        expect(find.text('排队已暂停'), findsNothing);
+        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+      },
+    );
 
     for (final locale in const [
       Locale('zh'),
