@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/photo_copies.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'support/fakes.dart';
 
 void main() {
@@ -1601,8 +1603,18 @@ void main() {
     late Directory folder;
     setUp(() => folder = Directory.systemTemp.createTempSync('photo-copies-'));
     tearDown(() => folder.deleteSync(recursive: true));
-    File copy([String name = 'image_picker_ABC.jpg']) =>
-        File('${folder.path}/$name')..writeAsBytesSync([1]);
+    // A copy the photo picker made, adopted as the photo menu does; the
+    // caller lets go of its own hold once the upload holds the copy.
+    Future<File> copy([String name = 'image_picker_ABC.jpg']) async {
+      final made = File('${folder.path}/$name')..writeAsBytesSync([1]);
+      final adopted = await PhotoCopies.adopt(
+        XFile(made.path),
+        temporary: folder,
+      );
+      expect(adopted.path, isNot(made.path));
+      return File(adopted.path);
+    }
+
     // The copy is deleted on the file system's schedule, not the test's.
     Future<bool> gone(File file) async {
       for (var i = 0; i < 100 && file.existsSync(); i++) {
@@ -1611,7 +1623,7 @@ void main() {
       return !file.existsSync();
     }
 
-    Future<void> attach(File file) async {
+    Future<void> upload(File file) async {
       expect(
         await controller.startUpload(
           'photo.jpg',
@@ -1625,9 +1637,14 @@ void main() {
       );
     }
 
+    Future<void> attach(File file) async {
+      await upload(file);
+      await PhotoCopies.release(file.path);
+    }
+
     test('deletes the copy once the send is accepted', () async {
       await ready();
-      final file = copy();
+      final file = await copy();
       await attach(file);
       expect((await controller.send('With a photo')).accepted, isTrue);
       expect(await gone(file), isTrue);
@@ -1636,7 +1653,7 @@ void main() {
       'keeps the copy when the send fails or its result is unknown',
       () async {
         await ready();
-        final file = copy();
+        final file = await copy();
         await attach(file);
         client.onSend = () async => throw const ApiException(
           'network_unknown',
@@ -1653,14 +1670,14 @@ void main() {
     );
     test('deletes the copy when the photo is removed from the draft', () async {
       await ready();
-      final file = copy();
+      final file = await copy();
       await attach(file);
       await controller.removeAttachment(controller.attachments.single);
       expect(await gone(file), isTrue);
     });
     test('deletes the copy of a dismissed failed upload', () async {
       await ready();
-      final file = copy();
+      final file = await copy();
       client.onUpload = () async => throw const ApiException('upload_failed');
       expect(
         await controller.startUpload(
@@ -1672,18 +1689,45 @@ void main() {
         ),
         isFalse,
       );
+      await PhotoCopies.release(file.path);
       expect(file.existsSync(), isTrue);
       controller.removeDraftUpload(controller.draftUploads.single.id);
       expect(await gone(file), isTrue);
     });
-    test('never deletes a file the photo picker did not make', () async {
-      await ready();
-      final file = copy('notes.jpg');
-      await attach(file);
-      await controller.removeAttachment(controller.attachments.single);
-      await settle();
-      expect(file.existsSync(), isTrue);
-    });
+    test(
+      'keeps a copy two attachments share until the last one is removed',
+      () async {
+        await ready();
+        var uploads = 0;
+        client.onUpload = () async => UploadedAttachment.fromJson({
+          'id': 'upload-${++uploads}',
+          'name': 'photo.jpg',
+          'version': 'v1',
+        });
+        final file = await copy();
+        await upload(file);
+        await upload(file);
+        await PhotoCopies.release(file.path);
+        expect(controller.attachments, hasLength(2));
+        await controller.removeAttachment(controller.attachments.first);
+        await settle();
+        expect(file.existsSync(), isTrue);
+        await controller.removeAttachment(controller.attachments.single);
+        expect(await gone(file), isTrue);
+      },
+    );
+    test(
+      'never deletes a Files import, even under a photo picker name',
+      () async {
+        await ready();
+        final file = File('${folder.path}/image_picker_customer.jpg')
+          ..writeAsBytesSync([1]);
+        await attach(file);
+        await controller.removeAttachment(controller.attachments.single);
+        await settle();
+        expect(file.existsSync(), isTrue);
+      },
+    );
   });
   test('cancelled upload completion cleans unused attachment once', () async {
     await ready();

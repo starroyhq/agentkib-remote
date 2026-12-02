@@ -3118,7 +3118,7 @@ class ConversationController extends ChangeNotifier {
       attachmentImagePreviews.remove(sent.id);
       attachmentContentPreviews.remove(sent.id);
       compressedAttachmentIds.remove(sent.id);
-      unawaited(PhotoCopies.discard(_photoCopies.remove(sent.id)));
+      unawaited(PhotoCopies.release(_photoCopies.remove(sent.id)));
     }
     acknowledgedDraft = _draftText == draft.text && hasDraft
         ? null
@@ -3467,7 +3467,8 @@ class ConversationController extends ChangeNotifier {
   /// can say so.
   final compressedAttachmentIds = <String>{};
 
-  /// The photo picker's temporary copy behind each uploaded attachment.
+  /// The photo picker's temporary copy behind each uploaded attachment; the
+  /// attachment holds it (see [PhotoCopies]) until it is sent or removed.
   final _photoCopies = <String, String>{};
 
   /// Starts an attachment upload tracked as a card on the composer strip
@@ -3500,6 +3501,8 @@ class ConversationController extends ChangeNotifier {
       contentPreview: contentPreview,
       photoCopy: photoCopy,
     );
+    // The upload, then the attachment it becomes, holds the copy.
+    PhotoCopies.hold(photoCopy);
     draftUploads = [...draftUploads, entry];
     return _runDraftUpload(entry, initialStream: stream);
   }
@@ -3527,7 +3530,7 @@ class ConversationController extends ChangeNotifier {
     if (entry == null) return;
     entry.cancellation?.cancel();
     draftUploads = draftUploads.where((item) => item.id != id).toList();
-    unawaited(PhotoCopies.discard(entry.photoCopy));
+    unawaited(PhotoCopies.release(entry.photoCopy));
     _changed();
   }
 
@@ -3617,7 +3620,7 @@ class ConversationController extends ChangeNotifier {
       final copy = _photoCopies.remove(value.id);
       attachments = attachments.where((item) => item.id != value.id).toList();
       _changed();
-      await PhotoCopies.discard(copy);
+      await PhotoCopies.release(copy);
     }
   }
 

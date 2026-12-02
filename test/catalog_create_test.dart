@@ -1092,4 +1092,82 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'a photo removed from the form, or left when it closes, loses its copy',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('create-copies');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final paths = [
+        (File('${folder.path}/first.png')..writeAsBytesSync(png(800, 600)))
+            .path,
+        (File('${folder.path}/second.png')..writeAsBytesSync(png(800, 600)))
+            .path,
+      ];
+      for (final (channel, handler) in [
+        (
+          const MethodChannel('plugins.flutter.io/image_picker'),
+          (MethodCall call) async =>
+              call.method == 'pickMultiImage' ? paths : null,
+        ),
+        (
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async =>
+              call.method == 'getTemporaryDirectory' ? folder.path : null,
+        ),
+      ]) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          handler,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      final copies = '${folder.resolveSymbolicLinksSync()}/agentkib-photo-copies';
+      Future<bool> gone(String name) async =>
+          await tester.runAsync(() async {
+            final file = File('$copies/$name');
+            for (var i = 0; i < 100 && file.existsSync(); i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            return !file.existsSync();
+          }) ??
+          false;
+      await _openNewSession(
+        tester,
+        setup: (client, _) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'attachments': true,
+              },
+            },
+          };
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-photo')));
+      await settleRealIo(
+        tester,
+        () => find
+            .byKey(const ValueKey('create-remove-second.png'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(File('$copies/first.png').existsSync(), isTrue);
+      await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
+      await tester.pumpAndSettle();
+      expect(await gone('first.png'), isTrue);
+      expect(File('$copies/second.png').existsSync(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(await gone('second.png'), isTrue);
+    },
+  );
 }

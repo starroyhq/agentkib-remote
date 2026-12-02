@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:image_picker/image_picker.dart';
 
+import 'photo_copies.dart';
+
 /// The longest side, in pixels, of a photo the phone sends. The picker scales
 /// a larger photo down to it and saves it as JPEG before it uploads: a
 /// full-size phone photo is often around 10 MB as JPEG, while Claude Code
@@ -18,7 +20,8 @@ const photoPickLimit = 10;
 
 /// Photos chosen in the library (up to [limit]), or one taken with the
 /// camera, already scaled down and compressed for sending by the platform's
-/// picker, which does it natively and fast.
+/// picker, which does it natively and fast. Each copy is adopted by
+/// [PhotoCopies] and held for the caller, which lets go of it.
 Future<List<XFile>> pickPhotos(
   ImagePicker picker, {
   required bool camera,
@@ -32,14 +35,15 @@ Future<List<XFile>> pickPhotos(
       maxHeight: side,
       imageQuality: photoQuality,
     );
-    return [?photo];
+    return [if (photo != null) await PhotoCopies.adopt(photo)];
   }
-  return picker.pickMultiImage(
+  final photos = await picker.pickMultiImage(
     maxWidth: side,
     maxHeight: side,
     imageQuality: photoQuality,
     limit: limit,
   );
+  return [for (final photo in photos) await PhotoCopies.adopt(photo)];
 }
 
 /// Whether [photo], picked by [pickPhotos], was larger than [photoMaxSide]

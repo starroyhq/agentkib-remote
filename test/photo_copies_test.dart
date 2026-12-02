@@ -2,29 +2,97 @@ import 'dart:io';
 
 import 'package:agentkib_remote/conversations/photo_copies.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 
 void main() {
   late Directory folder;
   setUp(() => folder = Directory.systemTemp.createTempSync('photo-sweep-'));
   tearDown(() => folder.deleteSync(recursive: true));
 
-  test('sweeps picker copies older than a day and nothing else', () async {
-    final now = DateTime(2026, 12, 2, 9);
-    File file(String name, Duration age) => File('${folder.path}/$name')
-      ..writeAsBytesSync([1])
-      ..setLastModifiedSync(now.subtract(age));
-    final old = file('image_picker_OLD.jpg', const Duration(hours: 25));
-    final fresh = file('image_picker_NEW.jpg', const Duration(hours: 23));
-    final other = file('agentkib-diagnostics.json', const Duration(days: 3));
-    await PhotoCopies.sweep(directory: folder, now: now);
-    expect(old.existsSync(), isFalse);
-    expect(fresh.existsSync(), isTrue);
-    expect(other.existsSync(), isTrue);
+  File file(String path, {DateTime? modified}) {
+    final made = File('${folder.path}/$path')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync([1]);
+    if (modified != null) made.setLastModifiedSync(modified);
+    return made;
+  }
+
+  test('adopts a picker copy into its own folder under the same name', () async {
+    final picked = file('image_picker_A1B2.jpg');
+    final adopted = await PhotoCopies.adopt(
+      XFile(picked.path, mimeType: 'image/jpeg'),
+      temporary: folder,
+    );
+    expect(picked.existsSync(), isFalse);
+    expect(
+      adopted.path,
+      endsWith('/${PhotoCopies.folderName}/image_picker_A1B2.jpg'),
+    );
+    expect(adopted.name, 'image_picker_A1B2.jpg');
+    expect(adopted.mimeType, 'image/jpeg');
+    expect(PhotoCopies.owns(adopted.path), isTrue);
+    await PhotoCopies.release(adopted.path);
+    expect(File(adopted.path).existsSync(), isFalse);
   });
 
-  test('only claims the photo picker file names', () {
-    expect(PhotoCopies.owns('/tmp/image_picker_A1B2.jpg'), isTrue);
-    expect(PhotoCopies.owns('/tmp/photo.jpg'), isFalse);
-    expect(PhotoCopies.owns('/tmp/image_picker_x/photo.jpg'), isFalse);
+  test('leaves a photo outside the temporary directory where it is', () async {
+    final elsewhere = Directory.systemTemp.createTempSync('photo-elsewhere-');
+    addTearDown(() => elsewhere.deleteSync(recursive: true));
+    final photo = File('${elsewhere.path}/image_picker_X.jpg')
+      ..writeAsBytesSync([1]);
+    final adopted = await PhotoCopies.adopt(
+      XFile(photo.path),
+      temporary: folder,
+    );
+    expect(adopted.path, photo.path);
+    expect(PhotoCopies.owns(photo.path), isFalse);
+    await PhotoCopies.release(photo.path);
+    expect(photo.existsSync(), isTrue);
+  });
+
+  test('deletes a copy only when its last hold ends', () async {
+    final adopted = await PhotoCopies.adopt(
+      XFile(file('image_picker_S.jpg').path),
+      temporary: folder,
+    );
+    PhotoCopies.hold(adopted.path);
+    await PhotoCopies.release(adopted.path);
+    expect(File(adopted.path).existsSync(), isTrue);
+    await PhotoCopies.release(adopted.path);
+    expect(File(adopted.path).existsSync(), isFalse);
+  });
+
+  test('a handed-off hold ends once, however often it is taken over', () async {
+    final adopted = await PhotoCopies.adopt(
+      XFile(file('image_picker_H.jpg').path),
+      temporary: folder,
+    );
+    PhotoCopies.hold(adopted.path);
+    PhotoCopies.handOff(adopted.path);
+    await PhotoCopies.takeOver(adopted.path);
+    await PhotoCopies.takeOver(adopted.path);
+    expect(File(adopted.path).existsSync(), isTrue);
+    await PhotoCopies.release(adopted.path);
+    expect(File(adopted.path).existsSync(), isFalse);
+  });
+
+  test('sweeps only its own folder', () async {
+    final now = DateTime(2026, 12, 2, 9);
+    final day = const Duration(hours: 25);
+    final owned = '${PhotoCopies.folderName}/image_picker';
+    final old = file('$owned-OLD.jpg', modified: now.subtract(day));
+    final fresh = file(
+      '$owned-NEW.jpg',
+      modified: now.subtract(const Duration(hours: 23)),
+    );
+    // The file picker leaves a Files import in the temporary directory under
+    // its own name, which can look like the photo picker's.
+    final imported = file('image_picker_customer.jpg', modified: now.subtract(day));
+    final other = file('agentkib-diagnostics.json', modified: now.subtract(day));
+    await PhotoCopies.sweep(temporary: folder, now: now);
+    expect(old.existsSync(), isFalse);
+    expect(fresh.existsSync(), isTrue);
+    expect(imported.existsSync(), isTrue);
+    expect(other.existsSync(), isTrue);
   });
 }

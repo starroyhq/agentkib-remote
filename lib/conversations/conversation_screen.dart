@@ -52,6 +52,7 @@ import 'turn_summary.dart';
 import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'message_images.dart';
+import 'photo_copies.dart';
 import 'photo_picking.dart';
 import 'policy_labels.dart';
 import 'queue_dock.dart';
@@ -1338,24 +1339,33 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           context,
           () => pickPhotos(ImagePicker(), camera: choice == 'add-camera'),
         );
-        if (!mounted || !controller.valid || photos == null) return;
-        // One upload runs at a time; failed photos remain on the strip to retry.
-        for (final photo in photos) {
-          final compressed = await photoWasCompressed(photo);
-          final length = await photo.length();
-          final preview = await _imagePreviewForXFile(photo);
+        if (photos == null) return;
+        try {
           if (!mounted || !controller.valid) return;
-          final uploaded = await controller.startUpload(
-            photo.name,
-            photo.mimeType ?? attachmentMime(photo.name),
-            openStream: () => photo.openRead(),
-            size: length,
-            compressed: compressed,
-            previewFilePath: preview.filePath,
-            previewBytes: preview.bytes,
-            photoCopy: photo.path,
-          );
-          if (!uploaded) return;
+          // One upload runs at a time; failed photos remain on the strip to
+          // retry.
+          for (final photo in photos) {
+            final compressed = await photoWasCompressed(photo);
+            final length = await photo.length();
+            final preview = await _imagePreviewForXFile(photo);
+            if (!mounted || !controller.valid) return;
+            final uploaded = await controller.startUpload(
+              photo.name,
+              photo.mimeType ?? attachmentMime(photo.name),
+              openStream: () => photo.openRead(),
+              size: length,
+              compressed: compressed,
+              previewFilePath: preview.filePath,
+              previewBytes: preview.bytes,
+              photoCopy: photo.path,
+            );
+            if (!uploaded) return;
+          }
+        } finally {
+          // The uploads hold the copies now; the rest are let go.
+          for (final photo in photos) {
+            unawaited(PhotoCopies.release(photo.path));
+          }
         }
       case 'add-resources':
         await _resources();
@@ -1416,6 +1426,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// Uploads the images chosen with the new conversation, then sends the
   /// first message with them, unless the person changed the draft meanwhile.
   Future<void> _uploadFirstImages(String message) async {
+    try {
+      await _uploadAndSendFirst(message);
+    } finally {
+      // The uploads hold the copies the new session form passed on.
+      for (final image in widget.firstImages) {
+        unawaited(PhotoCopies.takeOver(image.path));
+      }
+    }
+  }
+
+  Future<void> _uploadAndSendFirst(String message) async {
     if (!await _whenUploadable()) return;
     for (final image in widget.firstImages) {
       if (!mounted || !controller.valid || composer.text != message) return;

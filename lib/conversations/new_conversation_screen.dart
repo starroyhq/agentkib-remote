@@ -27,6 +27,7 @@ import '../ui/tokens.dart';
 import 'chat_composer.dart';
 import 'conversation_screen.dart'
     show ConversationLaunch, attachmentMime;
+import 'photo_copies.dart';
 import 'photo_picking.dart';
 import 'policy_labels.dart';
 
@@ -142,7 +143,35 @@ Future<void> createConversation(
       ),
     ),
   );
-  if (!context.mounted || created == null) return;
+  if (created == null) return;
+  // The form passed its photos on; the conversation takes them over once it
+  // uploads them, so let go here of those it never gets.
+  var launched = false;
+  try {
+    if (!context.mounted) return;
+    await _openCreated(
+      context,
+      host,
+      created,
+      onCreating,
+      () => launched = true,
+    );
+  } finally {
+    if (!launched) {
+      for (final image in created.values.images) {
+        unawaited(PhotoCopies.takeOver(image.path));
+      }
+    }
+  }
+}
+
+Future<void> _openCreated(
+  BuildContext context,
+  HostRepository host,
+  _CreatedConversation created,
+  ValueChanged<bool>? onCreating,
+  VoidCallback launched,
+) async {
   bool owns() =>
       context.mounted &&
       host.generation == created.epoch &&
@@ -166,17 +195,19 @@ Future<void> createConversation(
           'availability': 'readable',
         });
     final message = values.message.trim();
+    final launch =
+        values.withFirstMessage || (message.isEmpty && values.images.isEmpty)
+        ? null
+        : ConversationLaunch(
+            session,
+            firstMessage: message,
+            firstImages: values.images,
+          );
     context.push(
       '/conversation/${Uri.encodeComponent(session.id)}',
-      extra:
-          values.withFirstMessage || (message.isEmpty && values.images.isEmpty)
-          ? session
-          : ConversationLaunch(
-              session,
-              firstMessage: message,
-              firstImages: values.images,
-            ),
+      extra: launch ?? session,
     );
+    if (launch != null) launched();
   } finally {
     if (context.mounted && owns()) {
       unawaited(host.refreshPending().catchError((Object _) {}));
@@ -324,8 +355,16 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     _permissionUserChosen = false;
   }
 
+  /// Set once the photos were passed on to the created conversation.
+  var _handedOff = false;
+
   @override
   void dispose() {
+    if (!_handedOff) {
+      for (final item in _images) {
+        unawaited(PhotoCopies.release(item.file.path));
+      }
+    }
     _message.dispose();
     super.dispose();
   }
@@ -584,10 +623,17 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         selectedAgent != _agent ||
         picked == null ||
         picked.isEmpty) {
+      for (final item in picked ?? const <_PickedImage>[]) {
+        unawaited(PhotoCopies.release(item.file.path));
+      }
       return;
     }
+    final room = _maxImages - _images.length;
+    for (final item in picked.skip(room)) {
+      unawaited(PhotoCopies.release(item.file.path));
+    }
     setState(() {
-      _images.addAll(picked.take(_maxImages - _images.length));
+      _images.addAll(picked.take(room));
       _submitError = null;
     });
   }
@@ -789,6 +835,10 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         }
       }
       if (!mounted || !_owns(host)) return;
+      for (final image in values.images) {
+        PhotoCopies.handOff(image.path);
+      }
+      _handedOff = true;
       Navigator.pop(
         context,
         _CreatedConversation(
@@ -1374,7 +1424,12 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
                             ),
                             onRemove: _submitting
                                 ? null
-                                : () => setState(() => _images.remove(item)),
+                                : () {
+                                    setState(() => _images.remove(item));
+                                    unawaited(
+                                      PhotoCopies.release(item.file.path),
+                                    );
+                                  },
                           ),
                       ],
                       onChanged: (_) => setState(() {}),
