@@ -428,9 +428,10 @@ Set<String> _unprovedPreviewIds(String type, JsonMap payload) {
 /// to [mergePage]; a cache epoch reset then rejects stale in-flight results.
 /// [applyStream] returns true when an authoritative history reread is required.
 class ConversationHistory {
-  ConversationHistory({this.onPageApplied});
+  ConversationHistory({this.onPageApplied, this.onHistoryReplaced});
 
   final void Function(ConversationEventPage page)? onPageApplied;
+  final void Function()? onHistoryReplaced;
   List<ConversationItem> _items = const [], _sourceItems = const [];
   NativeHistoryCoverage _coverage = NativeHistoryCoverage();
   String? _historyCacheEpoch;
@@ -460,6 +461,11 @@ class ConversationHistory {
   bool isLatestPageRead(int read) => read == _latestPageRead;
 
   void clear() {
+    _clear();
+    onHistoryReplaced?.call();
+  }
+
+  void _clear() {
     _generation++;
     _items = _sourceItems = const [];
     _coverage = NativeHistoryCoverage();
@@ -542,8 +548,11 @@ class ConversationHistory {
         _streamWindow != window &&
         (_provedBlockSourceScope == null || _streamWindow?.$1 != window.$1);
     if (reset || differentRuntimeSource) {
-      clear();
+      // The first cache stamp establishes a scope without replacing it.
+      final replaced = _historyCacheEpoch != null || differentRuntimeSource;
+      _clear();
       _historyCacheEpoch = cacheEpoch;
+      if (replaced) onHistoryReplaced?.call();
     } else if (scopeReset) {
       _provedHistoryScopes = const {};
       _provedBlockSourceScope = null;
@@ -699,6 +708,7 @@ class ConversationHistory {
             _items = _sourceItems = const [];
             _httpHistoryScopes.clear();
             _coverage = NativeHistoryCoverage();
+            onHistoryReplaced?.call();
           } else if (hasOnlyForeignBlockSources(
             _coverage.items,
             pageScope,
