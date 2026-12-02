@@ -156,6 +156,7 @@ class ConversationController extends ChangeNotifier {
   final _modelEdits = <String, (int, Object?)>{};
   LiveState? _stagedModelBinding;
   (LiveState, int)? _confirmedModelRevision;
+  LiveState? _modelWriteAwaitingLive;
   (String?, LiveState, JsonMap)? _uncertainModelSettings;
   int _modelEdit = 0;
   Timer? _modelEditTimer;
@@ -248,12 +249,16 @@ class ConversationController extends ChangeNotifier {
 
   Future<void> _writeModelChoice() async {
     final fields = Map.of(_modelEdits);
-    final binding = live;
+    var binding = live;
     final staged = _stagedModelBinding;
     final parameters = {
       for (final entry in fields.entries) entry.key: entry.value.$2,
     };
     try {
+      if (_modelWriteAwaitingLive != null) {
+        await _readLiveAfterModelWrite(_loadEpoch);
+        binding = live;
+      }
       if (binding == null ||
           staged == null ||
           (binding != staged &&
@@ -367,6 +372,7 @@ class ConversationController extends ChangeNotifier {
         return;
       }
     }
+    _modelWriteAwaitingLive = binding;
     await refreshSettings();
   }
 
@@ -388,6 +394,7 @@ class ConversationController extends ChangeNotifier {
       if (receipt.ack case final ack?) {
         await _applyModelResult(ack, pending.$2, pending.$3);
       } else {
+        _modelWriteAwaitingLive = pending.$2;
         await refreshSettings();
       }
     } else if (receipt.status == 'not-dispatched') {
@@ -419,6 +426,40 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  Future<void> _readLiveAfterModelWrite(int epoch) async {
+    final written = _modelWriteAwaitingLive;
+    final before = live;
+    if (written == null || before == null) return;
+    if (written != before && !written.matchesModelSettingsExecution(before)) {
+      _modelWriteAwaitingLive = null;
+      return;
+    }
+    // An accepted settings ACK without a usable revision needs a
+    // control-state read. The settings form read does not update live state.
+    const stale = ApiException('stale_state', controlOutcome: 'not-dispatched');
+    final delivery = _liveDelivery;
+    final LiveState next;
+    try {
+      final read = await client.live(session.id);
+      next = delivery == _liveDelivery ? read : live ?? read;
+    } catch (_) {
+      // This read happens before any attempt to dispatch the composer action.
+      throw stale;
+    }
+    if (!_current(epoch) ||
+        !connected ||
+        _modelWriteAwaitingLive != written ||
+        !written.matchesModelSettingsExecution(next) ||
+        next.revision <= written.revision ||
+        next.revision < before.revision) {
+      throw stale;
+    }
+    live = next;
+    streamText = next.streamText;
+    _modelWriteAwaitingLive = null;
+    _changed();
+  }
+
   Future<void>? _prepareComposerMutation({bool draftSubmitted = false}) {
     if (_composerModelWait) {
       throw const ApiException(
@@ -428,7 +469,8 @@ class ConversationController extends ChangeNotifier {
     }
     if (!_savingModel &&
         _modelEdits.isEmpty &&
-        _uncertainModelSettings == null) {
+        _uncertainModelSettings == null &&
+        _modelWriteAwaitingLive == null) {
       return null;
     }
     final before = live;
@@ -436,7 +478,8 @@ class ConversationController extends ChangeNotifier {
     final editor = (_referenceEpoch, attachments, references, _draftResources);
     _composerModelWait = true;
     return _drainModelChoices()
-        .then((_) {
+        .then((_) async {
+          await _readLiveAfterModelWrite(epoch);
           final current = live;
           if (!_current(epoch) ||
               before == null ||
@@ -1244,6 +1287,7 @@ class ConversationController extends ChangeNotifier {
     _modelEdits.clear();
     _uncertainModelSettings = null;
     _confirmedModelRevision = null;
+    _modelWriteAwaitingLive = null;
     invalidAttachmentIds.clear();
     _pendingAttachmentValidationIds.clear();
     readingPosition.reset();
