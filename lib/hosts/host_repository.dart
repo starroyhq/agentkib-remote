@@ -174,8 +174,10 @@ class HostRepository extends ChangeNotifier {
     this.requireOfficialAccount = false,
     AppDiagnostics? diagnostics,
     Map<String, HostRequestBackoff>? requestBackoffs,
+    Duration Function()? catalogElapsed,
   }) : _snapshots = CatalogSnapshotStore(store),
        _requestBackoffs = requestBackoffs ?? {},
+       _catalogElapsed = catalogElapsed,
        diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
 
@@ -362,7 +364,8 @@ class HostRepository extends ChangeNotifier {
               }.contains(error.code) ||
               const {429, 502, 503, 504}.contains(error.statusCode));
 
-  void _retryBackgroundRead() {
+  void _retryBackgroundRead({bool catalogInvalidation = false}) {
+    if (catalogInvalidation) _catalogDirty = true;
     if (_disposed ||
         !_foreground ||
         !_canRetryHostRead ||
@@ -386,7 +389,11 @@ class HostRepository extends ChangeNotifier {
         return;
       }
       if ((client?.requestBackoffRemaining ?? Duration.zero) > Duration.zero) {
-        _retryBackgroundRead();
+        _retryBackgroundRead(catalogInvalidation: catalogInvalidation);
+        return;
+      }
+      if (catalogInvalidation) {
+        _scheduleCatalogRead();
         return;
       }
       unawaited(
@@ -636,7 +643,13 @@ class HostRepository extends ChangeNotifier {
   }
 
   Timer? _pairTimer;
-  Timer? _catalogDebounce;
+  static const _catalogReadInterval = Duration(seconds: 5);
+  final _catalogClock = Stopwatch()..start();
+  final Duration Function()? _catalogElapsed;
+  Duration _nextCatalogRead = Duration.zero;
+  Duration get _catalogTime => _catalogElapsed?.call() ?? _catalogClock.elapsed;
+  Timer? _catalogReadWake;
+  bool _catalogVisible = false, _catalogDirty = false;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
   bool _foreground = true;
   bool get isForeground => _foreground;
@@ -644,9 +657,7 @@ class HostRepository extends ChangeNotifier {
   int _routeRecovery = 0;
   int get routeRecovery => _routeRecovery;
 
-  /// 目录流每报告一次变化就加一（catalog-invalidated、control-changed、
-  /// access-changed，以及断开后重新订阅成功），在重读目录之前通知。没有
-  /// 自己事件流的读者（收件箱关注的会话）据此重读实时状态。
+  /// 在处理目录流的一批变化时加一。没有自己事件流的收件箱会话据此补读。
   int get catalogChanges => _catalogChanges;
   int _catalogChanges = 0;
   bool _disposed = false;
@@ -781,13 +792,63 @@ class HostRepository extends ChangeNotifier {
       _networkSubscription = null;
       _catalogSubscription?.cancel();
       _catalogSubscription = null;
-      _catalogDebounce?.cancel();
+      _catalogReadWake?.cancel();
+      _catalogReadWake = null;
       _pairTimer?.cancel();
       _pairTimer = null;
     } else {
       _watchNetwork();
       _watchPairing();
+      _scheduleCatalogRead();
     }
+  }
+
+  /// The front route is Home or the conversation list.
+  void setCatalogVisible(bool visible) {
+    if (_catalogVisible == visible) return;
+    _catalogVisible = visible;
+    if (visible) {
+      _scheduleCatalogRead();
+    } else {
+      _catalogReadWake?.cancel();
+      _catalogReadWake = null;
+    }
+  }
+
+  bool get _canReadDirtyCatalog =>
+      !_disposed &&
+      _foreground &&
+      _catalogVisible &&
+      _catalogDirty &&
+      access?.approved == true &&
+      routeState != ConnectionRouteState.recovering &&
+      _connectFlight == null &&
+      _refreshFlight == null &&
+      _backgroundRetry == null;
+
+  void _scheduleCatalogRead() {
+    if (!_canReadDirtyCatalog || _catalogReadWake != null) return;
+    final wait = _nextCatalogRead - _catalogTime;
+    _catalogReadWake = Timer(wait, () {
+      _catalogReadWake = null;
+      if (!_canReadDirtyCatalog) return;
+      if (_catalogTime < _nextCatalogRead) {
+        _scheduleCatalogRead();
+        return;
+      }
+      if ((client?.requestBackoffRemaining ?? Duration.zero) > Duration.zero) {
+        _retryBackgroundRead(catalogInvalidation: true);
+        return;
+      }
+      _scheduleRefresh(background: true, catalogInvalidation: true).ignore();
+    });
+  }
+
+  void _clearCatalogRefresh() {
+    _catalogDirty = false;
+    _nextCatalogRead = Duration.zero;
+    _catalogReadWake?.cancel();
+    _catalogReadWake = null;
   }
 
   Future<void> resume() {
@@ -829,9 +890,35 @@ class HostRepository extends ChangeNotifier {
         identical(client, connection);
     // 断开期间的变化不会补发：重新订阅成功（session-ready）后按变化处理一次。
     var interrupted = false;
-    var catalogInvalidated = false;
-    final recoveryClock = Stopwatch()..start();
-    var nextRecoveryRead = Duration.zero;
+    var readingReceipts = false, receiptsChanged = false;
+    Future<void> reconcileReceipts() async {
+      receiptsChanged = true;
+      if (readingReceipts) return;
+      readingReceipts = true;
+      try {
+        while (observing() && receiptsChanged) {
+          receiptsChanged = false;
+          final identity = access;
+          if (identity == null || !identity.approved) return;
+          try {
+            final requests = await connection.reconcilePending();
+            if (observing() &&
+                access?.approved == true &&
+                access?.bootId == identity.bootId &&
+                access?.device?.id == identity.device?.id &&
+                (pending.isNotEmpty || requests.isNotEmpty)) {
+              pending = requests;
+              _changed();
+            }
+          } catch (_) {
+            // Keep pending receipts and check again on a later control notice.
+          }
+        }
+      } finally {
+        readingReceipts = false;
+      }
+    }
+
     _catalogSubscription = connection
         .watchSession('')
         .listen(
@@ -873,39 +960,13 @@ class HostRepository extends ChangeNotifier {
             if (type == 'session-ready' || type == 'catalog-invalidated') {
               _receiveTaskSummaryEvent(update.event);
             }
-            final invalidated = const {
-              'catalog-invalidated',
-              'control-changed',
-              'access-changed',
-            }.contains(type);
-            if (resumed || invalidated) {
-              catalogInvalidated = catalogInvalidated || invalidated;
-              // Preserve the first due read when repeated handshakes recover
-              // the same stream before the deadline. Real invalidations stay fast.
-              if (!invalidated && _catalogDebounce?.isActive == true) return;
-              _catalogDebounce?.cancel();
-              const debounce = Duration(milliseconds: 250);
-              final remaining = nextRecoveryRead - recoveryClock.elapsed;
-              _catalogDebounce = Timer(
-                catalogInvalidated || remaining < debounce
-                    ? debounce
-                    : remaining,
-                () async {
-                  if (!observing() || (interrupted && !catalogInvalidated)) {
-                    return;
-                  }
-                  catalogInvalidated = false;
-                  nextRecoveryRead =
-                      recoveryClock.elapsed + const Duration(seconds: 15);
-                  ++_catalogChanges;
-                  _changed();
-                  try {
-                    await refresh(background: true);
-                  } catch (_) {
-                    /* Retained contents stay visible; failure is diagnostic. */
-                  }
-                },
-              );
+            if (type == 'control-changed') {
+              unawaited(reconcileReceipts());
+            } else if (resumed ||
+                type == 'catalog-invalidated' ||
+                type == 'access-changed') {
+              _catalogDirty = true;
+              _scheduleCatalogRead();
             }
           },
           onError: (Object e) {
@@ -914,7 +975,7 @@ class HostRepository extends ChangeNotifier {
               _catalogStale = true;
               refreshError = e;
               _refreshFailed(e, accessConfirmed: false);
-              _retryBackgroundRead();
+              _retryBackgroundRead(catalogInvalidation: true);
               _changed();
             }
           },
@@ -1126,7 +1187,10 @@ class HostRepository extends ChangeNotifier {
     final operation = _connect(address, name: name);
     _connectFlight = operation;
     return operation.whenComplete(() {
-      if (identical(_connectFlight, operation)) _connectFlight = null;
+      if (identical(_connectFlight, operation)) {
+        _connectFlight = null;
+        _scheduleCatalogRead();
+      }
     });
   }
 
@@ -1173,7 +1237,6 @@ class HostRepository extends ChangeNotifier {
     final epoch = ++generation;
     _stopBackgroundRetry();
     _pairTimer?.cancel();
-    _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _catalogSubscription = null;
     _closeClient();
@@ -1453,6 +1516,7 @@ class HostRepository extends ChangeNotifier {
   Future<void> _scheduleRefresh({
     required bool background,
     bool traceConnection = false,
+    bool catalogInvalidation = false,
   }) {
     final connection = client;
     if (_disposed || !_foreground || connection == null) {
@@ -1469,12 +1533,20 @@ class HostRepository extends ChangeNotifier {
       }
       return _refreshFlight!;
     }
+    // A read covers notices already observed. A notice arriving after this
+    // point survives the read, even if it returns the last known directory.
+    if (_catalogDirty) {
+      _catalogDirty = false;
+      ++_catalogChanges;
+    }
+    _nextCatalogRead = _catalogTime + _catalogReadInterval;
     final operation = _refresh(
       connection,
       epoch,
       _foregroundEpoch,
       background: background,
       traceConnection: traceConnection,
+      catalogInvalidation: catalogInvalidation,
     );
     _refreshGeneration = epoch;
     _refreshFlight = operation;
@@ -1482,6 +1554,7 @@ class HostRepository extends ChangeNotifier {
       if (identical(_refreshFlight, operation)) {
         _refreshFlight = null;
         _refreshGeneration = null;
+        _scheduleCatalogRead();
       }
     });
   }
@@ -1492,6 +1565,7 @@ class HostRepository extends ChangeNotifier {
     int foregroundEpoch, {
     required bool background,
     required bool traceConnection,
+    required bool catalogInvalidation,
   }) async {
     bool current() =>
         !_disposed &&
@@ -1548,12 +1622,16 @@ class HostRepository extends ChangeNotifier {
         await _remember();
         if (!current()) return;
         if (!taskSummaryCurrent) unawaited(refreshTaskSummary());
-        final next = await _readCatalog(connection, current);
-        if (current()) {
+        if (!catalogInvalidation || _catalogVisible || _refreshVisible) {
+          final next = await _readCatalog(connection, current);
+          if (!current()) return;
           await _receiveCatalog(next, identity);
           if (!current()) return;
           final requests = await connection.pendingControls();
           if (current()) pending = requests;
+        } else {
+          // The page was covered while this refresh was checking access.
+          _catalogDirty = true;
         }
         if (current()) _watchCatalog();
       }
@@ -1568,10 +1646,12 @@ class HostRepository extends ChangeNotifier {
         _refreshFailed(e, accessConfirmed: accessConfirmed);
         if (_refreshVisible) {
           error = e;
-          if (background && _isTransientHostRead(e)) _retryBackgroundRead();
+          if (background && _isTransientHostRead(e)) {
+            _retryBackgroundRead(catalogInvalidation: catalogInvalidation);
+          }
         } else {
           refreshError = e;
-          _retryBackgroundRead();
+          _retryBackgroundRead(catalogInvalidation: catalogInvalidation);
         }
         synchronizeAccess();
       }
@@ -1617,6 +1697,7 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _resetCatalog() {
+    _clearCatalogRefresh();
     _resetTaskSummary();
     _stopBackgroundRetry();
     _hasVerifiedCatalog = false;
@@ -1663,6 +1744,7 @@ class HostRepository extends ChangeNotifier {
     bool Function() current,
   ) async {
     final order = ++_catalogReadsStarted;
+    _nextCatalogRead = _catalogTime + _catalogReadInterval;
     try {
       return (catalog: await connection.catalog(), order: order);
     } catch (error) {
@@ -1994,7 +2076,6 @@ class HostRepository extends ChangeNotifier {
       ++generation;
       _connectFlight = null;
       _pairTimer?.cancel();
-      _catalogDebounce?.cancel();
       unawaited(_catalogSubscription?.cancel());
       _catalogSubscription = null;
       access = Access.fromJson({'status': 'ended'});
@@ -2184,7 +2265,6 @@ class HostRepository extends ChangeNotifier {
     _connectFlight = null;
     restoringSelection = false;
     _pairTimer?.cancel();
-    _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _catalogSubscription = null;
     _closeClient();
@@ -2201,11 +2281,11 @@ class HostRepository extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _resetTaskSummary();
+    _clearCatalogRefresh();
     _stopBackgroundRetry();
     _recoveryIndicator?.cancel();
     ++generation;
     _pairTimer?.cancel();
-    _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _closeClient();
     for (final approval in _pushApprovalClients.values) {

@@ -95,6 +95,7 @@ class _HandoverHarness {
     host = HostRepository(
       MemorySecrets(),
       diagnostics: diagnostics,
+      catalogElapsed: () => elapsed,
       clientFactory: (connection, credentials, pending) =>
           client = AgentKibClient(
             connection: connection,
@@ -111,6 +112,7 @@ class _HandoverHarness {
   }
 
   final diagnostics = AppDiagnostics();
+  Duration elapsed = Duration.zero;
   final lanProbe = Completer<void>();
   final oldCatalog = Completer<void>();
   late final public = _CatalogTransport(
@@ -178,6 +180,8 @@ void main() {
         }
       });
       harness.lan.title = 'Updated LAN catalog';
+      harness.elapsed += const Duration(seconds: 5);
+      harness.host.setCatalogVisible(true);
       harness.lan.invalidateCatalog();
       await refreshed.future.timeout(const Duration(seconds: 2));
 
