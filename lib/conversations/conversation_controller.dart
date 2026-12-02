@@ -379,7 +379,7 @@ class ConversationController extends ChangeNotifier {
   Future<void> _checkModelReceipt() async {
     final pending = _uncertainModelSettings;
     if (pending == null || pending.$1 == null || !valid || _suspended) return;
-    final receipt = await client.receipt(pending.$1!);
+    final receipt = await _readDiagnosticReceipt(pending.$1!, _loadEpoch);
     if (!valid ||
         _suspended ||
         _uncertainModelSettings != pending ||
@@ -442,7 +442,10 @@ class ConversationController extends ChangeNotifier {
     try {
       final read = await client.live(session.id);
       next = delivery == _liveDelivery ? read : live ?? read;
-    } catch (_) {
+    } catch (error) {
+      if (_current(epoch)) {
+        _recordConnectionFailure(error, DiagnosticRequest.live);
+      }
       // This read happens before any attempt to dispatch the composer action.
       throw stale;
     }
@@ -1400,7 +1403,10 @@ class ConversationController extends ChangeNotifier {
                   // The client emits the structured terminal failure first.
                   if (e is! ApiException ||
                       e.code != 'stream_recovery_failed') {
-                    _recordConnectionFailure(e);
+                    _recordConnectionFailure(
+                      e,
+                      DiagnosticRequest.conversationStream,
+                    );
                   }
                   error = e;
                   connected = false;
@@ -1425,7 +1431,11 @@ class ConversationController extends ChangeNotifier {
         if (loadHistory)
           () async {
             final latestRead = history.beginLatestPageRead();
-            final page = await client.events(session.id);
+            final page = await _diagnoseRequest(
+              DiagnosticRequest.history,
+              epoch,
+              () => client.events(session.id),
+            );
             if (!_current(epoch)) return;
             _mergeLatestHistory(
               page,
@@ -1436,7 +1446,11 @@ class ConversationController extends ChangeNotifier {
           }(),
         if (client.supportsControl)
           () async {
-            final next = await client.live(session.id);
+            final next = await _diagnoseRequest(
+              DiagnosticRequest.live,
+              epoch,
+              () => client.live(session.id),
+            );
             if (!_current(epoch)) return;
             if (next.sessionId != session.id) {
               throw const ApiException('session_mismatch');
@@ -1463,7 +1477,12 @@ class ConversationController extends ChangeNotifier {
                   capabilities = next;
                 }
               } on ApiException catch (e) {
-                if (e.statusCode != 404) rethrow;
+                if (e.statusCode != 404) {
+                  if (_current(epoch)) {
+                    _recordConnectionFailure(e, DiagnosticRequest.capabilities);
+                  }
+                  rethrow;
+                }
               }
             }
             if (!_current(epoch)) return;
@@ -1472,7 +1491,11 @@ class ConversationController extends ChangeNotifier {
             if (!_current(epoch)) return;
             await _checkInteractionReceipt();
             if (!_current(epoch)) return;
-            final nextPending = await client.reconcilePending();
+            final nextPending = await _diagnoseRequest(
+              DiagnosticRequest.pendingControls,
+              epoch,
+              client.reconcilePending,
+            );
             if (!_current(epoch)) return;
             _setPending(nextPending);
             if (resuming) await _revalidateAttachments(epoch);
@@ -1556,10 +1579,18 @@ class ConversationController extends ChangeNotifier {
         _liveAgain = false;
         final epoch = _loadEpoch;
         try {
-          final entries = await client.pendingControls();
+          final entries = await _diagnoseRequest(
+            DiagnosticRequest.pendingControls,
+            epoch,
+            client.pendingControls,
+          );
           if (!_current(epoch)) continue;
           _setPending(entries);
-          final next = await client.live(session.id);
+          final next = await _diagnoseRequest(
+            DiagnosticRequest.live,
+            epoch,
+            () => client.live(session.id),
+          );
           if (!_current(epoch)) continue;
           if (next.sessionId != session.id) {
             throw const ApiException('session_mismatch');
@@ -1835,6 +1866,7 @@ class ConversationController extends ChangeNotifier {
         _changed();
       } catch (e) {
         if (_current(epoch) && request == _historyReloadEpoch) {
+          _recordConnectionFailure(e, DiagnosticRequest.history);
           error = e;
           _changed();
         }
@@ -1897,6 +1929,7 @@ class ConversationController extends ChangeNotifier {
       }
     } catch (e) {
       if (_current(epoch) && request == _capabilityEpoch) {
+        _recordConnectionFailure(e, DiagnosticRequest.capabilities);
         error = e;
         _changed();
       }
@@ -2000,12 +2033,7 @@ class ConversationController extends ChangeNotifier {
     } catch (e) {
       // Settings are optional; reading the conversation must still work.
       if (_current(epoch) && request == _settingsEpoch) {
-        host.diagnostics.recordError(
-          e,
-          source: DiagnosticErrorSource.conversation,
-          hostKey: client.connection.baseUri.origin,
-          sessionKey: session.id,
-        );
+        _recordConnectionFailure(e, DiagnosticRequest.settings);
       }
     }
   }
@@ -2571,7 +2599,9 @@ class ConversationController extends ChangeNotifier {
       }
       return result;
     } catch (e) {
-      if (viaRelay && valid) _recordConnectionFailure(e);
+      if (_current(epoch) && dispatched) {
+        _recordConnectionFailure(e, DiagnosticRequest.forSubmission(operation));
+      }
       if (viaRelay && valid && e is ApiException && !e.outcomeUnknown) {
         relaySendFailure = e;
         _changed();
@@ -2636,12 +2666,34 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  void _recordConnectionFailure(Object error) => host.diagnostics.recordError(
-    error,
-    source: DiagnosticErrorSource.conversation,
-    hostKey: client.connection.baseUri.origin,
-    sessionKey: session.id,
-  );
+  Future<T> _diagnoseRequest<T>(
+    DiagnosticRequest request,
+    int epoch,
+    Future<T> Function() run,
+  ) async {
+    try {
+      return await run();
+    } catch (error) {
+      if (_current(epoch)) _recordConnectionFailure(error, request);
+      rethrow;
+    }
+  }
+
+  Future<ControlReceipt> _readDiagnosticReceipt(String requestId, int epoch) =>
+      _diagnoseRequest(
+        DiagnosticRequest.receipt,
+        epoch,
+        () => client.receipt(requestId),
+      );
+
+  void _recordConnectionFailure(Object error, DiagnosticRequest request) =>
+      host.diagnostics.recordError(
+        error,
+        source: DiagnosticErrorSource.conversation,
+        request: request,
+        hostKey: client.connection.baseUri.origin,
+        sessionKey: session.id,
+      );
 
   Future<void> _checkRelayReceipt() async {
     if (_uncertainSend?.viaRelay != true ||
@@ -2655,8 +2707,8 @@ class ConversationController extends ChangeNotifier {
       // The POST is never replayed. Pending or unavailable receipts stay
       // visible passively and can be checked automatically on reconnect.
       await reconcile();
-    } catch (e) {
-      if (valid) _recordConnectionFailure(e);
+    } catch (_) {
+      // The failed read was recorded at the request boundary.
     }
   }
 
@@ -2807,7 +2859,7 @@ class ConversationController extends ChangeNotifier {
     final epoch = _loadEpoch;
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
     if (draft != null && requestId != null) {
-      final receipt = await client.receipt(requestId);
+      final receipt = await _readDiagnosticReceipt(requestId, epoch);
       if (_current(epoch) &&
           identical(draft, _uncertainSend) &&
           !receipt.found) {
@@ -2860,7 +2912,7 @@ class ConversationController extends ChangeNotifier {
         _retirePriorSend(prior);
         continue;
       }
-      final receipt = await client.receipt(priorId);
+      final receipt = await _readDiagnosticReceipt(priorId, epoch);
       if (!_current(epoch)) return;
       if (!receipt.found) {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.notFound);
@@ -2913,7 +2965,11 @@ class ConversationController extends ChangeNotifier {
       await _checkModelReceipt();
       await _checkInteractionReceipt();
       if (!_current(epoch)) return;
-      final value = await client.reconcilePending();
+      final value = await _diagnoseRequest(
+        DiagnosticRequest.pendingControls,
+        epoch,
+        client.reconcilePending,
+      );
       if (!_current(epoch)) return;
       _setPending(value);
       if (!refreshState) {
@@ -2926,7 +2982,11 @@ class ConversationController extends ChangeNotifier {
         return;
       }
       final delivered = _liveDelivery;
-      final state = await client.live(session.id);
+      final state = await _diagnoseRequest(
+        DiagnosticRequest.live,
+        epoch,
+        () => client.live(session.id),
+      );
       if (_current(epoch) && state.sessionId == session.id) {
         final previousBoot = live?.json['runtimeBootId'];
         final nextBoot = state.json['runtimeBootId'];
@@ -3439,7 +3499,7 @@ class ConversationController extends ChangeNotifier {
 
       final ControlReceipt receipt;
       try {
-        receipt = await client.receipt(checking.id);
+        receipt = await _readDiagnosticReceipt(checking.id, epoch);
       } catch (e) {
         markUnconfirmed();
         firstError ??= e;

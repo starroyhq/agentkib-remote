@@ -135,6 +135,7 @@ class _HostAccessAttempt {
   final int generation, id;
   final _clock = Stopwatch()..start();
   AgentKibClient? client;
+  DiagnosticRequest request = DiagnosticRequest.access;
   StreamDisconnectPhase phase = StreamDisconnectPhase.connect;
   bool finished = false;
 
@@ -159,6 +160,7 @@ class _HostAccessAttempt {
               : ConnectionRouteState.public),
       elapsedMs: _clock.elapsedMilliseconds,
       error: error,
+      request: request,
     );
   }
 }
@@ -315,7 +317,11 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  void _refreshFailed(Object failure, {required bool accessConfirmed}) {
+  void _refreshFailed(
+    Object failure, {
+    required bool accessConfirmed,
+    required DiagnosticRequest request,
+  }) {
     // Routed recovery reports its terminal result separately. Counting this
     // waiting read too would turn one failed recovery into two failures.
     if (!accessConfirmed &&
@@ -334,6 +340,7 @@ class HostRepository extends ChangeNotifier {
       failure,
       source: DiagnosticErrorSource.host,
       hostKey: current?.address,
+      request: request,
     );
   }
 
@@ -533,6 +540,7 @@ class HostRepository extends ChangeNotifier {
           failure,
           source: DiagnosticErrorSource.host,
           hostKey: connection.connection.baseUri.origin,
+          request: DiagnosticRequest.taskSummary,
         );
         _publishTaskSummary(null);
       }
@@ -672,21 +680,23 @@ class HostRepository extends ChangeNotifier {
     final observed = client!;
     _networkSubscription = networkChanges!.listen(
       (_) {
-        if (_foreground && identical(client, observed)) {
-          unawaited(
-            (observed.accessState == null && !busy
-                    ? refresh(background: true)
-                    : observed.networkChanged())
-                .catchError((Object error) {
-                  if (!_disposed && identical(client, observed)) {
-                    diagnostics.recordError(
-                      error,
-                      source: DiagnosticErrorSource.host,
-                    );
-                  }
-                }),
-          );
+        if (!_foreground || !identical(client, observed)) return;
+        if (observed.accessState == null && !busy) {
+          // The refresh records the particular request that failed.
+          unawaited(refresh(background: true).catchError((Object _) {}));
+          return;
         }
+        unawaited(
+          observed.networkChanged().catchError((Object error) {
+            if (!_disposed && identical(client, observed)) {
+              diagnostics.recordError(
+                error,
+                source: DiagnosticErrorSource.host,
+                request: DiagnosticRequest.networkProbe,
+              );
+            }
+          }),
+        );
       },
       onError: (Object error) {
         if (!_disposed && identical(client, observed)) {
@@ -913,7 +923,11 @@ class HostRepository extends ChangeNotifier {
               _resetTaskSummary(retain: true);
               _catalogStale = true;
               refreshError = e;
-              _refreshFailed(e, accessConfirmed: false);
+              _refreshFailed(
+                e,
+                accessConfirmed: false,
+                request: DiagnosticRequest.catalogStream,
+              );
               _retryBackgroundRead();
               _changed();
             }
@@ -1290,6 +1304,7 @@ class HostRepository extends ChangeNotifier {
     error = null;
     busy = true;
     _changed();
+    var request = DiagnosticRequest.access;
     try {
       final initial = await next.connect();
       if (epoch != generation || !identical(client, next)) return;
@@ -1321,10 +1336,12 @@ class HostRepository extends ChangeNotifier {
         await _remember();
         if (epoch != generation) return;
         unawaited(refreshTaskSummary());
+        request = DiagnosticRequest.catalog;
         final data = await _readCatalog(next, () => epoch == generation);
         if (epoch == generation) {
           await _receiveCatalog(data, result);
           if (epoch != generation) return;
+          request = DiagnosticRequest.pendingControls;
           final requests = await next.pendingControls();
           if (epoch == generation) pending = requests;
         }
@@ -1335,7 +1352,11 @@ class HostRepository extends ChangeNotifier {
     } catch (e) {
       if (epoch == generation) {
         if (attempt.finished) {
-          _refreshFailed(e, accessConfirmed: access?.approved == true);
+          _refreshFailed(
+            e,
+            accessConfirmed: access?.approved == true,
+            request: request,
+          );
         }
         _catalogStale = true;
         error = e;
@@ -1385,6 +1406,9 @@ class HostRepository extends ChangeNotifier {
           StreamAttemptState.failed => DiagnosticConnectionState.disconnected,
           StreamAttemptState.cancelled => DiagnosticConnectionState.closed,
         },
+        request: event.sessionId.isEmpty
+            ? DiagnosticRequest.catalogStream
+            : DiagnosticRequest.conversationStream,
         phase: event.phase,
         route: event.route,
         elapsedMs: event.elapsedMs,
@@ -1508,6 +1532,7 @@ class HostRepository extends ChangeNotifier {
     error = null;
     _changed();
     var accessConfirmed = false;
+    var request = DiagnosticRequest.access;
     final attempt = traceConnection
         ? _HostAccessAttempt(
             diagnostics,
@@ -1519,9 +1544,13 @@ class HostRepository extends ChangeNotifier {
       if (traceConnection &&
           connection.connection.isLan &&
           connection.hostInfo == null) {
+        request = DiagnosticRequest.info;
+        attempt?.request = request;
         await connection.info();
         if (!current()) return;
       }
+      request = DiagnosticRequest.access;
+      attempt?.request = request;
       final initial = await connection.accessWhenAvailable();
       if (!current()) return;
       attempt?.phase = StreamDisconnectPhase.validation;
@@ -1548,10 +1577,12 @@ class HostRepository extends ChangeNotifier {
         await _remember();
         if (!current()) return;
         if (!taskSummaryCurrent) unawaited(refreshTaskSummary());
+        request = DiagnosticRequest.catalog;
         final next = await _readCatalog(connection, current);
         if (current()) {
           await _receiveCatalog(next, identity);
           if (!current()) return;
+          request = DiagnosticRequest.pendingControls;
           final requests = await connection.pendingControls();
           if (current()) pending = requests;
         }
@@ -1565,7 +1596,7 @@ class HostRepository extends ChangeNotifier {
       if (current()) {
         attempt?.finish(DiagnosticConnectionState.disconnected, error: e);
         _catalogStale = true;
-        _refreshFailed(e, accessConfirmed: accessConfirmed);
+        _refreshFailed(e, accessConfirmed: accessConfirmed, request: request);
         if (_refreshVisible) {
           error = e;
           if (background && _isTransientHostRead(e)) _retryBackgroundRead();

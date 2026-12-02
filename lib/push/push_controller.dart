@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../account/account_repository.dart' show AccountException;
 import '../core/preferences.dart';
+import 'push_diagnostic.dart';
 import 'push_platform.dart';
 
 /// The tokens this phone registers under its account login.
@@ -60,6 +61,9 @@ class PushController extends ChangeNotifier {
     required this.computer,
     required this.apiOrigin,
     this.approve,
+    this.relayStartTokenPresent,
+    this.activityDiagnostics,
+    this.accountSessionGeneration,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -72,6 +76,13 @@ class PushController extends ChangeNotifier {
   final Uri apiOrigin;
   final Future<ControlResult> Function(PushApprovalAction action)? approve;
   final DateTime Function() _now;
+  final Future<bool> Function()? relayStartTokenPresent;
+  final Future<Map<LiveActivityDiagnostic, PushDiagnosticRecord>> Function()?
+  activityDiagnostics;
+  final int Function()? accountSessionGeneration;
+  int? _accountSession;
+  PushDiagnosticRecord? _registrationDiagnostic;
+  final _subscriptionDiagnostics = <(String, String?), PushDiagnosticRecord>{};
 
   /// A refusal is not repeated for this long, as syncs follow every
   /// connection change.
@@ -136,6 +147,72 @@ class PushController extends ChangeNotifier {
       _registered != 'none' &&
       _registered == _desired &&
       !_failed.containsKey('register');
+
+  /// Explicit diagnostics collection may check the relay once. Routine push
+  /// syncs and page builds use no extra traffic for this measurement.
+  Future<PushDiagnosticsSnapshot?> collectDiagnostics() async {
+    if (_disposed || device == null) return null;
+    final owner = accountId(), session = accountSessionGeneration?.call();
+    final readRelay = relayStartTokenPresent;
+    final readActivity = activityDiagnostics;
+    Future<PushDiagnosticRecord?> relay() async {
+      if (owner == null || readRelay == null) return null;
+      try {
+        final present = await readRelay();
+        return PushDiagnosticRecord(
+          present
+              ? PushDiagnosticOutcome.present
+              : PushDiagnosticOutcome.absent,
+          _now(),
+        );
+      } catch (error) {
+        final status = _httpStatus(error);
+        return PushDiagnosticRecord(
+          status == 404 || status == 503
+              ? PushDiagnosticOutcome.unavailable
+              : PushDiagnosticOutcome.failed,
+          _now(),
+          httpStatus: status,
+        );
+      }
+    }
+
+    Future<Map<LiveActivityDiagnostic, PushDiagnosticRecord>> activity() async {
+      if (owner == null || readActivity == null) return const {};
+      try {
+        return await readActivity();
+      } catch (_) {
+        return const {};
+      }
+    }
+
+    final (relayStartToken, native) = await (relay(), activity()).wait;
+    if (_disposed ||
+        owner != accountId() ||
+        session != accountSessionGeneration?.call()) {
+      return null;
+    }
+    final host = computer();
+    final current =
+        owner != null && owner == _account && session == _accountSession;
+    return PushDiagnosticsSnapshot(
+      registrationConfirmed: current && registrationConfirmed,
+      startTokenOnPhone: device?.activityStartToken != null,
+      liveActivitiesAllowed: device?.liveActivitiesEnabled == true,
+      relayStartToken: relayStartToken,
+      registration: current ? _registrationDiagnostic : null,
+      computerSubscription: current && host != null
+          ? _subscriptionDiagnostics[(host.address, host.access.device?.id)]
+          : null,
+      activity: current ? native : const {},
+    );
+  }
+
+  static int? _httpStatus(Object error) => switch (error) {
+    AccountException(:final status) => status,
+    ApiException(:final statusCode) => statusCode,
+    _ => null,
+  };
 
   Future<void> start() async {
     _events = platform.events.listen((event) {
@@ -214,7 +291,12 @@ class PushController extends ChangeNotifier {
     try {
       var state = await platform.state();
       if (_disposed || state == null) return;
-      final account = accountId();
+      final account = accountId(), session = accountSessionGeneration?.call();
+      if (account != _account || session != _accountSession) {
+        _accountSession = session;
+        _registrationDiagnostic = null;
+        _subscriptionDiagnostics.clear();
+      }
       if (account != _account) {
         // Another account must not inherit this one's reports or activities.
         if (_account != null) await platform.signedOut();
@@ -279,10 +361,25 @@ class PushController extends ChangeNotifier {
       if (_registered != 'none') {
         await _attempt('register', () async {
           try {
-            await unregister();
-          } on AccountException catch (failure) {
-            // An older relay without notifications has nothing to remove.
-            if (failure.status != 404) rethrow;
+            try {
+              await unregister();
+            } on AccountException catch (failure) {
+              // An older relay without notifications has nothing to remove.
+              if (failure.status != 404) rethrow;
+            }
+            _registrationDiagnostic = PushDiagnosticRecord(
+              PushDiagnosticOutcome.disabled,
+              _now(),
+              liveActivity: false,
+            );
+          } catch (error) {
+            _registrationDiagnostic = PushDiagnosticRecord(
+              PushDiagnosticOutcome.failed,
+              _now(),
+              httpStatus: _httpStatus(error),
+              liveActivity: false,
+            );
+            rethrow;
           }
         }, desired: 'none');
       }
@@ -320,22 +417,37 @@ class PushController extends ChangeNotifier {
     }
     // An older POST's transient failure must not defer a newly issued token.
     await _attempt('register', () async {
-      final registration = await register(
-        PushRegistration(
-          environment: state.environment,
-          bundleId: state.bundleId,
-          reportKey: reportKey,
-          alertToken: alertToken,
-          activityStartToken: startToken,
-        ),
-      );
-      if (_disposed || accountId() != account) return;
-      await platform.configureReporter(
-        apiOrigin: apiOrigin,
-        registration: registration,
-      );
-      _registered = fingerprint;
-      _confirmedAt = _now();
+      try {
+        final registration = await register(
+          PushRegistration(
+            environment: state.environment,
+            bundleId: state.bundleId,
+            reportKey: reportKey,
+            alertToken: alertToken,
+            activityStartToken: startToken,
+          ),
+        );
+        if (_disposed || accountId() != account) return;
+        await platform.configureReporter(
+          apiOrigin: apiOrigin,
+          registration: registration,
+        );
+        _registered = fingerprint;
+        _confirmedAt = _now();
+        _registrationDiagnostic = PushDiagnosticRecord(
+          PushDiagnosticOutcome.accepted,
+          _now(),
+          liveActivity: startToken != null,
+        );
+      } catch (error) {
+        _registrationDiagnostic = PushDiagnosticRecord(
+          PushDiagnosticOutcome.failed,
+          _now(),
+          httpStatus: _httpStatus(error),
+          liveActivity: startToken != null,
+        );
+        rethrow;
+      }
     }, desired: fingerprint);
   }
 
@@ -360,16 +472,36 @@ class PushController extends ChangeNotifier {
         ? '$pairing|$publicKey|$alerts|$live|$actions'
         : '$pairing|off';
     if (_subscribed[computer.address] == fingerprint) return;
-    if (wanted) {
-      await computer.subscribe(
-        publicKey: publicKey,
-        ref: computer.device!,
-        alerts: alerts,
-        liveActivity: live,
-        approvalActions: actions ? true : null,
-      );
-    } else if (computer.access.push!.subscribed) {
-      await computer.unsubscribe();
+    final subscription = (computer.address, pairing);
+    if (wanted || computer.access.push!.subscribed) {
+      try {
+        if (wanted) {
+          await computer.subscribe(
+            publicKey: publicKey,
+            ref: computer.device!,
+            alerts: alerts,
+            liveActivity: live,
+            approvalActions: actions ? true : null,
+          );
+        } else {
+          await computer.unsubscribe();
+        }
+        _subscriptionDiagnostics[subscription] = PushDiagnosticRecord(
+          wanted
+              ? PushDiagnosticOutcome.accepted
+              : PushDiagnosticOutcome.disabled,
+          _now(),
+          liveActivity: live,
+        );
+      } catch (error) {
+        _subscriptionDiagnostics[subscription] = PushDiagnosticRecord(
+          PushDiagnosticOutcome.failed,
+          _now(),
+          httpStatus: _httpStatus(error),
+          liveActivity: live,
+        );
+        rethrow;
+      }
     }
     _subscribed[computer.address] = fingerprint;
   }

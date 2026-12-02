@@ -702,7 +702,6 @@
     }
   },
   "diagnosticReceipt": "Operation receipt",
-  "diagnosticError": "Error category",
   "diagnosticLifecycle": "App lifecycle",
   "diagnosticExportDone": "Share action completed",
   "diagnosticExportOpened": "System sharing opened; completion cannot be confirmed",

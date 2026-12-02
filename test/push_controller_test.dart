@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/push/push_controller.dart';
+import 'package:agentkib_remote/push/push_diagnostic.dart';
 import 'package:agentkib_remote/push/push_platform.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -124,6 +125,11 @@ class Harness {
       preferences: preferences,
       apiOrigin: Uri.parse('https://api.example.test'),
       accountId: () => accountId,
+      accountSessionGeneration: () => session,
+      relayStartTokenPresent: () async {
+        relayChecks++;
+        return await readRelay?.call() ?? false;
+      },
       register: (registration) async {
         registered.add(registration);
         if (registerResponse case final response?) {
@@ -152,6 +158,9 @@ class Harness {
   final preferences = Preferences(loadStore: SharedPreferences.getInstance);
   late final PushController controller;
   String? accountId;
+  int session = 0, relayChecks = 0;
+  Future<bool> Function()? readRelay;
+  ApiException? subscriptionFailure;
   final registered = <PushRegistration>[];
   int unregistered = 0;
   Object? registerFailure, unregisterFailure;
@@ -180,6 +189,7 @@ class Harness {
         }) async {
           subscriptions.add('subscribe $publicKey $ref $alerts $liveActivity');
           approvalSubscriptions.add(approvalActions);
+          if (subscriptionFailure case final failure?) throw failure;
         },
     unsubscribe: () async => subscriptions.add('unsubscribe'),
   );
@@ -187,6 +197,71 @@ class Harness {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'diagnostics checks the relay only on demand and records both hops',
+    () async {
+      final h = Harness();
+      addTearDown(h.controller.dispose);
+      h.connected = h.computer();
+      h.subscriptionFailure = const ApiException(
+        'stale_state',
+        statusCode: 409,
+      );
+      await h.preferences.initialize();
+      await h.preferences.update(pushLiveActivity: true);
+      await h.controller.sync();
+      expect(h.relayChecks, 0);
+      final snapshot = (await h.controller.collectDiagnostics())!;
+      expect(h.relayChecks, 1);
+      expect(snapshot.startTokenOnPhone, isTrue);
+      expect(snapshot.relayStartToken?.outcome, PushDiagnosticOutcome.absent);
+      expect(snapshot.registration?.outcome, PushDiagnosticOutcome.accepted);
+      expect(snapshot.registration?.at, h.clock);
+      expect(snapshot.registration?.liveActivity, isTrue);
+      expect(
+        snapshot.computerSubscription?.outcome,
+        PushDiagnosticOutcome.failed,
+      );
+      expect(snapshot.computerSubscription?.httpStatus, 409);
+
+      h.subscriptionFailure = null;
+      h.clock = h.clock.add(const Duration(minutes: 5));
+      await h.controller.sync();
+      final recovered = (await h.controller.collectDiagnostics())!;
+      expect(
+        recovered.computerSubscription?.outcome,
+        PushDiagnosticOutcome.accepted,
+      );
+      expect(recovered.computerSubscription?.at, h.clock);
+
+      h.readRelay = () async =>
+          throw const AccountException('not_found', status: 404);
+      final oldRelay = (await h.controller.collectDiagnostics())!;
+      expect(
+        oldRelay.relayStartToken?.outcome,
+        PushDiagnosticOutcome.unavailable,
+      );
+      expect(oldRelay.relayStartToken?.httpStatus, 404);
+    },
+  );
+
+  test(
+    'diagnostics discards a relay read crossing an account session change',
+    () async {
+      final h = Harness();
+      addTearDown(h.controller.dispose);
+      await h.preferences.initialize();
+      await h.controller.sync();
+      final pending = Completer<bool>();
+      h.readRelay = () => pending.future;
+      final collection = h.controller.collectDiagnostics();
+      expect(h.relayChecks, 1);
+      h.session++;
+      pending.complete(true);
+      expect(await collection, isNull);
+    },
+  );
 
   test(
     'only subscribes to approval actions when iOS and the host offer them',

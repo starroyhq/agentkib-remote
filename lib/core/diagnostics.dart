@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_repository.dart';
+import '../push/push_diagnostic.dart';
 
 const _hostErrors = AgentKibRemoteContract.remoteErrorCodes;
 
@@ -127,6 +128,34 @@ enum DiagnosticReceiptOutcome {
   unknown,
   notFound,
   pending,
+}
+
+enum DiagnosticRequest {
+  info,
+  access,
+  catalog,
+  taskSummary,
+  pendingControls,
+  catalogStream,
+  conversationStream,
+  networkProbe,
+  history,
+  live,
+  capabilities,
+  settings,
+  receipt,
+  send,
+  steer,
+  enqueue,
+  control;
+
+  static DiagnosticRequest forSubmission(String operation) =>
+      switch (operation) {
+        'send' => send,
+        'steer' => steer,
+        'enqueue' || 'queue-add' => enqueue,
+        _ => control,
+      };
 }
 
 enum DiagnosticErrorSource {
@@ -471,7 +500,7 @@ class AppDiagnostics extends ChangeNotifier {
         if (reason != null) {
           event['code'] = reason.code;
           event['reason'] = reason.name;
-        } else if (code is String && _knownErrorCodes.containsKey(code)) {
+        } else if (code is String && _isKnownErrorCode(code)) {
           event['code'] = code;
         }
         if (value['attempt'] case final String attempt
@@ -489,6 +518,7 @@ class AppDiagnostics extends ChangeNotifier {
         if (value['wasReady'] case final bool ready) event['wasReady'] = ready;
         intField('protocolVersion', 1, 65535);
         intField('httpStatus', 100, 599);
+        enumField('request', DiagnosticRequest.values);
         intField(
           'retryDelayMs',
           0,
@@ -521,11 +551,14 @@ class AppDiagnostics extends ChangeNotifier {
           return null;
         }
         final code = value['code'];
-        if (code is String && _knownErrorCodes.containsKey(code)) {
+        if (code is String && _isKnownErrorCode(code)) {
           event['code'] = code;
-          event['category'] = _knownErrorCodes[code]!.name;
+          if (_knownErrorCodes[code] case final category?) {
+            event['category'] = category.name;
+          }
         }
         intField('httpStatus', 100, 599);
+        enumField('request', DiagnosticRequest.values);
       default:
         return null;
     }
@@ -581,6 +614,7 @@ class AppDiagnostics extends ChangeNotifier {
     String? reason,
     int? httpStatus,
     int? retryDelayMs,
+    DiagnosticRequest? request,
   }) {
     final code = reason ?? (error == null ? null : _errorCode(error));
     final status =
@@ -597,13 +631,14 @@ class AppDiagnostics extends ChangeNotifier {
       if (disconnect != null) ...{
         'reason': disconnect.name,
         'code': disconnect.code,
-      } else if (code != null && _knownErrorCodes.containsKey(code))
+      } else if (code != null && _isKnownErrorCode(code))
         'code': code
       else if (state == DiagnosticConnectionState.disconnected ||
           state == DiagnosticConnectionState.unavailable)
         'code': 'connection_attempt_failed',
       if (status != null && status >= 100 && status <= 599)
         'httpStatus': status,
+      if (request != null) 'request': request.name,
       if (retryDelayMs != null &&
           retryDelayMs >= 0 &&
           retryDelayMs <= _maxDurationMs)
@@ -625,15 +660,23 @@ class AppDiagnostics extends ChangeNotifier {
     };
     if (state == null) return;
     final details = event.streamDisconnect;
-    final reason = DiagnosticDisconnectReason.fromWire(
-      details?.reason ?? event.data['reason'],
-    );
+    final code = details?.reason ?? event.data['reason'];
+    final reason = DiagnosticDisconnectReason.fromWire(code);
     final httpStatus = details?.httpStatus;
     final retryDelayMs = details?.retryDelayMs;
     _record('connection', {
       ..._identity(hostKey, sessionKey),
       'state': state.name,
-      if (reason != null) ...{'reason': reason.name, 'code': reason.code},
+      'request':
+          (sessionKey == null
+                  ? DiagnosticRequest.catalogStream
+                  : DiagnosticRequest.conversationStream)
+              .name,
+      if (reason != null) ...{
+        'reason': reason.name,
+        'code': reason.code,
+      } else if (code is String && _isKnownErrorCode(code))
+        'code': code,
       if (details != null) ...{
         'phase': details.phase.name,
         'wasReady': details.wasReady,
@@ -681,16 +724,22 @@ class AppDiagnostics extends ChangeNotifier {
   void recordError(
     Object error, {
     DiagnosticErrorSource source = DiagnosticErrorSource.framework,
+    DiagnosticRequest? request,
     String? hostKey,
     String? sessionKey,
   }) {
     final code = _errorCode(error);
-    final status = error is ApiException ? error.statusCode : null;
+    final status = switch (error) {
+      ApiException(:final statusCode) => statusCode,
+      AccountException(:final status) => status,
+      _ => null,
+    };
     _record('error', {
       ..._identity(hostKey, sessionKey),
       'source': source.name,
       'category': classifyError(error).name,
-      if (code != null && _knownErrorCodes.containsKey(code)) 'code': code,
+      if (request != null) 'request': request.name,
+      if (code != null && _isKnownErrorCode(code)) 'code': code,
       if (status != null && status >= 100 && status <= 599)
         'httpStatus': status,
     });
@@ -742,10 +791,13 @@ class AppDiagnostics extends ChangeNotifier {
     'client_closed': DiagnosticErrorCategory.cancelled,
   };
 
+  static final _registeredHostCodes = _hostErrors.values.toSet();
+
+  static bool _isKnownErrorCode(String code) =>
+      _knownErrorCodes.containsKey(code) || _registeredHostCodes.contains(code);
+
   static String? _errorCode(Object error) => switch (error) {
-    ApiException(statusCode: 429, :final code)
-        when code != 'stream_rate_limited' &&
-            code != _hostErrors['streamLimit'] =>
+    ApiException(statusCode: 429, :final code) when !_isKnownErrorCode(code) =>
       _hostErrors['rateLimited']!,
     ApiException(:final code) => code,
     AccountException(:final code) => code,
@@ -765,6 +817,9 @@ class AppDiagnostics extends ChangeNotifier {
   static DiagnosticErrorCategory classifyError(Object error) {
     final known = _knownErrorCodes[_errorCode(error)];
     if (known != null) return known;
+    if (error is ApiException && error.statusCode == 429) {
+      return DiagnosticErrorCategory.rateLimited;
+    }
     if (error is HandshakeException) return DiagnosticErrorCategory.tls;
     if (error is TimeoutException) return DiagnosticErrorCategory.timeout;
     if (error is SocketException || error is http.ClientException) {
@@ -806,8 +861,10 @@ class AppDiagnostics extends ChangeNotifier {
   String exportJson({
     List<HostRateDiagnostic> hostRateDiagnostics = const [],
     DiagnosticHostRatesStatus? hostRateStatus,
+    PushDiagnosticsSnapshot? pushDiagnostics,
   }) => const JsonEncoder.withIndent('  ').convert({
     ...snapshot(),
+    if (pushDiagnostics != null) 'push': pushDiagnostics.toJson(),
     if (hostRateStatus != null)
       'hostRateDiagnosticsStatus': hostRateStatus.code,
     if (hostRateDiagnostics.isNotEmpty)
