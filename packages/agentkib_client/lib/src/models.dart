@@ -185,6 +185,21 @@ class Access extends WireModel {
       projectAgentAssignmentVersion ==
       _featureVersions['projectAgentAssignmentVersion'];
 
+  /// Providers explicitly turned off by the host. An ACP-only refusal still
+  /// permits viewing Antigravity history, as on hosts without this projection.
+  late final Set<String> disabledProviderIds = _disabledProviderIds();
+
+  Set<String> _disabledProviderIds() {
+    final providers = json[_accessCapabilities['disabledSessionProviders']];
+    if (!approved || providers is! JsonMap) return const {};
+    final disabled =
+        AgentKibRemoteContract.remoteErrorCodes['sessionUnavailable']!;
+    return Set.unmodifiable({
+      for (final entry in providers.entries)
+        if (entry.value == disabled) entry.key,
+    });
+  }
+
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
   String get bootId => string('bootId');

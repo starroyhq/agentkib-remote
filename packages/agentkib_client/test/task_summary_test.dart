@@ -45,6 +45,40 @@ AgentKibClient _client(http.Client transport) {
 }
 
 void main() {
+  test('policy uses the host reason without hiding ACP-only history', () {
+    for (final wire in [
+      null,
+      false,
+      {'antigravity': 'antigravity-acp-disabled'},
+      {'devin': true},
+      {'devin': 'invalid'},
+    ]) {
+      final access = Access.fromJson({
+        ...fixture('access'),
+        'disabledSessionProviders': wire,
+      });
+      expect(access.disabledProviderIds, isEmpty);
+    }
+    final access = Access.fromJson({
+      ...fixture('access'),
+      'disabledSessionProviders': {
+        'antigravity': 'antigravity-acp-disabled',
+        'devin': 'session-unavailable',
+      },
+    });
+    expect(access.disabledProviderIds, {'devin'});
+  });
+
+  test('task entries and their counts exclude disabled Providers together', () {
+    final original = TaskSummary.tryFromJson(_snapshot)!;
+    final entry = original.group(TaskKind.running).entries.single;
+    final filtered = original.withoutProviders({entry.agent});
+    expect(filtered.group(TaskKind.running).count, 0);
+    expect(filtered.group(TaskKind.running).entries, isEmpty);
+    expect(original.group(TaskKind.running).count, 1);
+    expect(original.withoutProviders({'future-provider'}), same(original));
+  });
+
   test('decodes six groups, result overlap and partial source coverage', () {
     final value = TaskSummary.tryFromJson(_snapshot)!;
     expect(value.version, 'synthetic-scope-1');

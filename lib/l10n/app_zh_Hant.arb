@@ -578,6 +578,7 @@
   "speedStandard": "標準",
   "speedFast": "快速",
   "speedUltrafast": "超快",
+  "allAgentsDisabled": "已停用全部 Agent",
   "allAgents": "全部 Agent",
   "computer": "電腦",
   "firstMessage": "第一則訊息",

@@ -578,6 +578,7 @@
   "speedStandard": "標準",
   "speedFast": "高速",
   "speedUltrafast": "超高速",
+  "allAgentsDisabled": "すべての Agent が無効です",
   "allAgents": "すべてのエージェント",
   "computer": "コンピュータ",
   "firstMessage": "最初のメッセージ",

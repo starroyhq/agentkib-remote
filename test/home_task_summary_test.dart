@@ -101,6 +101,7 @@ Future<_HomeSummaryClient> _mount(
   WidgetTester tester,
   JsonMap initial, {
   LiveState? live,
+  JsonMap? disabledProviders,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
@@ -112,6 +113,12 @@ Future<_HomeSummaryClient> _mount(
     secrets,
     clientFactory: (connection, _, _) {
       client = _HomeSummaryClient(connection, initial);
+      if (disabledProviders != null) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'disabledSessionProviders': disabledProviders,
+        });
+      }
       if (live != null) client.state = live;
       return client;
     },
@@ -143,6 +150,27 @@ Finder _badge(String value) => find.descendant(
 );
 
 void main() {
+  testWidgets('Home only shows the short all-off status when declared', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      _summary('all-disabled', {
+        TaskKind.running: [_entry('session-test', 'Synthetic pending work')],
+      }),
+      disabledProviders: {
+        for (final provider in [
+          'codex', 'claude-code', 'deepseek-harness', 'devin', 'antigravity',
+        ])
+          provider: 'session-unavailable',
+      },
+    );
+    expect(find.text('All Agents disabled'), findsOneWidget);
+    expect(find.text('Synthetic pending work'), findsNothing);
+    expect(find.byKey(const ValueKey('home-create')), findsNothing);
+    expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+  });
+
   testWidgets('a control-only settlement clears Home without a directory GET', (
     tester,
   ) async {

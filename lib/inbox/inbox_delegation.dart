@@ -11,15 +11,22 @@ import '../ui/status_tag.dart';
 /// the limit of automatic turns, with a report's delivery unknown, or after
 /// the computer restarted. A pause the person chose is not listed.
 class InboxDelegation extends StatelessWidget {
-  const InboxDelegation({super.key, required this.catalog});
+  const InboxDelegation({
+    super.key,
+    required this.catalog,
+    this.isSessionExcluded,
+  });
   final ConversationCatalog? catalog;
+  final bool Function(String)? isSessionExcluded;
 
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
     final sessions = [
       for (final session in catalog?.sessions ?? const <SessionSummary>[])
-        if (!session.archived && session.orchestration?.needsPerson == true)
+        if (!session.archived &&
+            isSessionExcluded?.call(session.id) != true &&
+            session.orchestration?.needsPerson == true)
           session,
     ];
     if (sessions.isEmpty) return const SizedBox.shrink();
