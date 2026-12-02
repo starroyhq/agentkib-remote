@@ -283,7 +283,7 @@
   "awaitingAnswer": "回答待ち",
   "awaitingPairing": "承認待ち",
   "connecting": "接続中",
-  "catalogNotUpdated": "一覧を更新できませんでした",
+  "catalogNotUpdated": "一覧が未更新",
   "cachedCatalogUpdated": "最終更新 {time}",
   "computerOffline": "{name} はオフラインです",
   "connectingComputer": "{name} に接続中",
