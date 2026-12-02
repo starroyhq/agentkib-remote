@@ -608,7 +608,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     if (bounds == null || bounds.height <= 0) return;
     final top = bounds.top;
     for (final item in controller.items) {
-      final render = _messageKeys[item.id]?.currentContext?.findRenderObject();
+      final id = controller.messagePresentationId(item);
+      final render = _messageKeys[id]?.currentContext?.findRenderObject();
       if (render is! RenderBox || !render.hasSize) continue;
       final offset = render.localToGlobal(Offset.zero).dy - top;
       if (offset + render.size.height > 0 && offset < bounds.height) {
@@ -622,11 +623,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   void _restoreReading({bool initial = false}) {
     if (!mounted || !scroll.hasClients || !controller.valid) return;
     final position = controller.readingPosition;
+    final anchorId = position.itemId;
+    final anchor = anchorId == null
+        ? null
+        : controller.items.where((item) => item.id == anchorId).firstOrNull;
     if (position.historyCacheEpoch != null &&
             position.historyCacheEpoch !=
                 controller.history.historyCacheEpoch ||
-        position.itemId != null &&
-            !controller.items.any((item) => item.id == position.itemId)) {
+        anchorId != null && anchor == null) {
       position.reset();
       _nearBottom = true;
     }
@@ -644,7 +648,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) => _restoreReading());
       return;
     }
-    final render = _messageKeys[position.itemId]?.currentContext
+    final key = anchor == null ? null : controller.messagePresentationId(anchor);
+    final render = _messageKeys[key]?.currentContext
         ?.findRenderObject();
     final viewport = _viewport.currentContext?.findRenderObject();
     if (render is RenderBox &&
@@ -2068,11 +2073,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 );
               }
               final row = block.items, anchor = block.anchor ?? row.first;
-              final key = _messageKeys.putIfAbsent(anchor.id, GlobalKey.new);
+              final presentationId = controller.messagePresentationId(anchor);
+              final key = _messageKeys.putIfAbsent(presentationId, GlobalKey.new);
               if (!block.process && row.length == 1) {
                 return MessageCard(
                   key: key,
                   item: row.first,
+                  presentationId: presentationId,
                   controller: controller,
                   paneWidth: messagePaneWidth,
                 );
@@ -3117,11 +3124,13 @@ class MessageCard extends StatelessWidget {
   const MessageCard({
     super.key,
     required this.item,
+    this.presentationId,
     this.controller,
     this.contentKey,
     this.paneWidth,
   });
   final ConversationItem item;
+  final String? presentationId;
   final ConversationController? controller;
   final Key? contentKey;
   final double? paneWidth;
@@ -3269,7 +3278,11 @@ class MessageCard extends StatelessWidget {
               if (images.isNotEmpty && bubble) const SizedBox(height: 8),
               if (bubble)
                 DecoratedBox(
-                  key: user ? ValueKey('user-message-bubble:${item.id}') : null,
+                  key: user
+                      ? ValueKey(
+                          'user-message-bubble:${presentationId ?? item.id}',
+                        )
+                      : null,
                   decoration: BoxDecoration(
                     color: user
                         ? colors.surfaceContainerHigh
@@ -3411,7 +3424,7 @@ class MessageCard extends StatelessWidget {
             height: receiptSpace,
             child: _MessageReceiptStatus(
               key: ValueKey(receiptDeadline),
-              messageId: item.id,
+              messageId: presentationId ?? item.id,
               deadline: receiptDeadline,
             ),
           ),

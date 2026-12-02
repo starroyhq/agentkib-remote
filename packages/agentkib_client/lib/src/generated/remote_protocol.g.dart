@@ -162,6 +162,13 @@ abstract final class AgentKibRemoteContract {
     },
   };
 
+  static const remoteConversationInputCorrelation = {
+    "eventField": "clientUserMessageId",
+    "receiptField": "nativeMessageId",
+    "optional": true,
+    "receiptNull": "stop-waiting-for-native-row",
+  };
+
   static const remoteHeaders = {
     "protocol": "X-AgentKib-Protocol",
   };

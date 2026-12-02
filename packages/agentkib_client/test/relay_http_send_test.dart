@@ -220,6 +220,16 @@ void main() {
     () async {
       final posted = <String>[];
       final settled = <String>{};
+      final correlation = jsonObject(
+        jsonDecode(
+          File(
+            'fixtures/conversation-input-correlation.json',
+          ).readAsStringSync(),
+        ),
+      );
+      final bridgeAck = jsonObject(
+        jsonObject(correlation['terminalReceipt'])['ack'],
+      );
       final h = Harness(
         connection: _official,
         access: relayAccess(),
@@ -237,6 +247,7 @@ void main() {
             'sessionId': 's1',
             'operation': 'send',
             'status': settled.contains(id) ? 'accepted' : 'unknown',
+            if (settled.contains(id)) 'ack': bridgeAck,
           });
         },
       );
@@ -298,6 +309,7 @@ void main() {
       expect(receipt.accepted, isTrue);
       expect(receipt.reconciled, isTrue);
       expect(receipt.requestId, secondId);
+      expect(receipt.nativeMessageId, bridgeAck['nativeMessageId']);
       expect(h.requests.map(endpoint), [
         'access',
         'live',

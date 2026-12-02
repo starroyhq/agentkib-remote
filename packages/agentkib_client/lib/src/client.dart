@@ -2052,6 +2052,7 @@ class AgentKibClient {
     CancellationToken? cancellation,
     int? accessRead,
     bool startupAccessRetry = false,
+    bool bestEffort = false,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
   }) async {
@@ -2063,6 +2064,7 @@ class AgentKibClient {
       cancellation: cancellation,
       accessRead: accessRead,
       startupAccessRetry: startupAccessRetry,
+      bestEffort: bestEffort,
       checkHttpSend: checkHttpSend,
       checkPushApproval: checkPushApproval,
     );
@@ -2077,11 +2079,15 @@ class AgentKibClient {
     CancellationToken? cancellation,
     int? accessRead,
     bool startupAccessRetry = false,
+    bool bestEffort = false,
     int responseLimit = _defaultResponseLimit,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
   }) async {
     await _restore();
+    if (cancellation?.isCancelled == true) {
+      throw const ApiException('request_cancelled');
+    }
     final decodeCatalog = path == _routes['catalog'] && query == null;
     final writes = body != null && mutation;
     _checkHostBackoff(writes: writes);
@@ -2121,7 +2127,11 @@ class AgentKibClient {
             checkHttpSend?.call();
             _checkHostBackoff(writes: writes);
             checkPushApproval?.call();
-            final response = await _http.send(request);
+            final transport = _http;
+            final response =
+                await (bestEffort && transport is RoutedHostHttpClient
+                    ? transport.send(request, reportFailure: false)
+                    : transport.send(request));
             if (response.statusCode >= 100 && response.statusCode <= 599) {
               httpStatus = response.statusCode;
             }
@@ -2141,6 +2151,7 @@ class AgentKibClient {
                   ? _catalogResponseLimit
                   : responseLimit,
               decodeCatalog: decodeCatalog,
+              reportRateLimit: !bestEffort,
               isCancelled: () =>
                   abort.isCancelled || cancellation?.isCancelled == true,
             );
@@ -2195,7 +2206,8 @@ class AgentKibClient {
             // still needs fresh data (including the initial catalog). Retry
             // only this route race, within the original deadline and identity;
             // never replay POSTs or superseded authorization reads.
-            if (error.code != 'stale_response' ||
+            if (bestEffort ||
+                error.code != 'stale_response' ||
                 body != null ||
                 retries >= 2 ||
                 routeEpoch == _routeEpoch ||
@@ -2208,7 +2220,7 @@ class AgentKibClient {
         requestTimeout,
         onTimeout: () {
           abort.cancel();
-          if (cancellation?.isCancelled != true) {
+          if (!bestEffort && cancellation?.isCancelled != true) {
             _transportFailed(
               routeEpoch: routeEpoch,
               category: ConnectionRouteFailureCategory.timeout,
@@ -2255,9 +2267,20 @@ class AgentKibClient {
     bool Function()? isCancelled,
     int responseLimit = _defaultResponseLimit,
     bool decodeCatalog = false,
+    bool reportRateLimit = true,
   }) async {
+    if (isCancelled?.call() == true) {
+      await response.stream.listen(null).cancel();
+      throw ApiException(
+        'request_cancelled',
+        controlOutcome: mutation ? _outcomes['unknown'] : null,
+        requestId: requestId,
+      );
+    }
     if (response.statusCode == 429) {
-      _noteHostBackoff(response.headers['retry-after'], streamSlots: false);
+      if (reportRateLimit) {
+        _noteHostBackoff(response.headers['retry-after'], streamSlots: false);
+      }
       final code = await _refusalCode(response);
       throw ApiException(
         _errors['rateLimited']!,
@@ -2552,6 +2575,20 @@ class AgentKibClient {
     ),
   );
 
+  /// One cancellable read for a send preview. It has no effect on the
+  /// shared request budget or route recovery.
+  Future<ConversationEventPage> handoffEvents(
+    String sessionId,
+    CancellationToken cancellation,
+  ) async => ConversationEventPage.fromJson(
+    await _object(
+      _routes['events']!,
+      query: {'sessionId': sessionId, 'limit': '50'},
+      cancellation: cancellation,
+      bestEffort: true,
+    ),
+  );
+
   /// One image a message in the conversation carries.
   Future<ConversationImageData> sessionImage(
     String sessionId,
@@ -2590,15 +2627,27 @@ class AgentKibClient {
     _livePublications[sessionId] = (_livePublications[sessionId] ?? 0) + 1;
   }
 
-  Future<ControlReceipt> receipt(String requestId) async =>
-      ControlReceipt.fromJson(
-        await _object(
-          _routes['receipt']!.replaceFirst(
-            '{requestId}',
-            Uri.encodeComponent(requestId),
-          ),
-        ),
-      );
+  Future<ControlReceipt> receipt(String requestId) => _receipt(requestId);
+
+  /// Correlation lookup for a POST already acknowledged by the host.
+  Future<ControlReceipt> handoffReceipt(
+    String requestId,
+    CancellationToken cancellation,
+  ) => _receipt(requestId, cancellation: cancellation);
+
+  Future<ControlReceipt> _receipt(
+    String requestId, {
+    CancellationToken? cancellation,
+  }) async => ControlReceipt.fromJson(
+    await _object(
+      _routes['receipt']!.replaceFirst(
+        '{requestId}',
+        Uri.encodeComponent(requestId),
+      ),
+      cancellation: cancellation,
+      bestEffort: cancellation != null,
+    ),
+  );
   String _scope() {
     final device = _access?.device;
     if (_access?.approved != true || device == null || device.id.isEmpty) {
@@ -2697,6 +2746,10 @@ class AgentKibClient {
       'reconciled': true,
       'requestId': id,
       'sessionId': ?previous.sessionId,
+      if (previous.ack?.nativeMessageId case final nativeId?)
+        'nativeMessageId': nativeId
+      else if (previous.ack?.endsNativeMessageWait == true)
+        'nativeMessageId': null,
     });
   }
 

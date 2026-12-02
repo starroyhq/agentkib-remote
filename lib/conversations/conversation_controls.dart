@@ -174,6 +174,25 @@ class ConversationControls extends ChangeNotifier {
       queueRevision != null &&
       queueRevision == c.live?.revision;
 
+  /// Null means this device could not verify the queue. An own-item LAN
+  /// projection cannot establish that the session's queue is empty.
+  bool? get hasPendingQueue {
+    final snapshot = queue;
+    if (snapshot == null ||
+        c.host.access?.device?.advancedControl != true ||
+        !queueFresh ||
+        snapshot.json['available'] == false ||
+        snapshot.json['data'] is! List) {
+      return null;
+    }
+    if (snapshot.items.any((item) => item.status != 'dispatched')) return true;
+    if (snapshot.json['complete'] == false ||
+        snapshot.json['nextCursor'] != null) {
+      return null;
+    }
+    return false;
+  }
+
   bool _reorderable(QueueItem item) =>
       pendingItem(item) &&
       item.action('reorder')?.available != false &&
@@ -245,7 +264,7 @@ class ConversationControls extends ChangeNotifier {
   /// Whether this device may dispatch `queue-resume` against the current
   /// [LiveState.revision] for a paused schedule.
   bool get canResumeSchedule {
-    if (resumingQueue) return false;
+    if (resumingQueue || schedule?.requiresReconcile == true) return false;
     final capabilities = _queueCapabilities;
     if (capabilities?.queueActions != null && !queueOffers('resume')) {
       return false;

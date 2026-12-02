@@ -10,6 +10,15 @@ import 'slash_commands.dart';
 
 typedef JsonMap = Map<String, Object?>;
 
+const _inputCorrelation =
+    AgentKibRemoteContract.remoteConversationInputCorrelation;
+final _nativeMessageIdField = _inputCorrelation['receiptField']! as String;
+final _inputCorrelationId = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
+String? _correlationId(Object? value) =>
+    value is String && _inputCorrelationId.hasMatch(value) ? value : null;
+
 final _discoveryVersions =
     AgentKibRemoteContract.remoteVersions['hostDiscovery']!['accepted']
         as List<int>;
@@ -945,6 +954,11 @@ class ConversationItem extends WireModel {
   ConversationItem.fromJson(super.value);
   String get id => string('id');
   String get kind => string('kind');
+
+  /// Host-verified request ID of the user input represented by this row.
+  late final String? clientUserMessageId = _correlationId(
+    json[_inputCorrelation['eventField']],
+  );
   String? get turnId => optionalString('turn_id');
   String? get messagePhase => optionalString('message_phase');
   String get content => string('content');
@@ -1665,6 +1679,14 @@ class ControlResult extends WireModel {
   String? get policyId => optionalString('policyId');
   String? get requestId => optionalString('requestId');
   String? get sessionId => optionalString('sessionId');
+
+  /// Absent on older hosts. The native UUID may differ from the request ID.
+  String? get nativeMessageId => _correlationId(json[_nativeMessageIdField]);
+
+  /// Explicit null ends the preview wait without deciding dispatch outcome.
+  bool get endsNativeMessageWait =>
+      json.containsKey(_nativeMessageIdField) &&
+      json[_nativeMessageIdField] == null;
   String? get sourceSessionId => optionalString('sourceSessionId');
   bool get reconciled => flag('reconciled');
   Object? get context => json['context'];
