@@ -442,9 +442,8 @@ class ConversationController extends ChangeNotifier {
     try {
       final read = await client.live(session.id);
       next = delivery == _liveDelivery ? read : live ?? read;
-    } on ApiException {
-      throw stale;
-    } on FormatException {
+    } catch (_) {
+      // This read happens before any attempt to dispatch the composer action.
       throw stale;
     }
     if (!_current(epoch) ||

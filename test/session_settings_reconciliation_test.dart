@@ -305,6 +305,7 @@ void main() {
     'immediate settings',
     'changed owner',
     'failed read',
+    'timed-out read',
     'stale read',
   ]) {
     testWidgets('send checks control state after settings ACK: $caseName', (
@@ -350,9 +351,12 @@ void main() {
       expect(tester.widget<TextField>(editor).controller!.text, isEmpty);
       expect(client.sendRevisions, isEmpty);
       expect(liveReads, 1);
-      final readFailed = caseName == 'failed read';
+      final readTimedOut = caseName == 'timed-out read';
+      final readFailed = caseName == 'failed read' || readTimedOut;
       final readStale = caseName == 'stale read';
-      if (readFailed) {
+      if (readTimedOut) {
+        liveRead.completeError(TimeoutException('request_timeout'));
+      } else if (readFailed) {
         liveRead.completeError(const ApiException('request_failed'));
       } else {
         liveRead.complete(readStale ? before : next);
@@ -371,6 +375,22 @@ void main() {
           find.byKey(const ValueKey('conversation-not-dispatched-retry')),
           findsOneWidget,
         );
+        if (readTimedOut) {
+          await expectLater(
+            controller.runComposerAction(
+              (_) => throw StateError('Action must not dispatch'),
+            ),
+            throwsA(
+              isA<ApiException>()
+                  .having((error) => error.code, 'code', 'stale_state')
+                  .having(
+                    (error) => error.controlOutcome,
+                    'controlOutcome',
+                    'not-dispatched',
+                  ),
+            ),
+          );
+        }
         if (readFailed || readStale) {
           client.onLiveRead = () async => next;
           await tester.tap(
