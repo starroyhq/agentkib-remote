@@ -78,7 +78,7 @@ class _Harness {
   String? get title => host.catalog?.sessions.single.title;
 }
 
-const interval = Duration(seconds: 5);
+const interval = Duration(seconds: 10);
 
 void main() {
   testWidgets(
@@ -130,6 +130,46 @@ void main() {
     },
   );
 
+  testWidgets('sustained list invalidations cause at most six reads a minute', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    addTearDown(h.host.dispose);
+    await h.connect();
+    h.host.setCatalogVisible(true);
+    for (var tick = 0; tick < 30; tick++) {
+      h.client.emit('catalog-invalidated');
+      await tester.pump(const Duration(seconds: 2));
+    }
+    expect(h.client.catalogReads - 1, 6);
+    expect(h.client.accessReads, 6);
+  });
+
+  testWidgets('opening Home returns to its five-second interval', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    addTearDown(h.host.dispose);
+    await h.connect();
+    final list = Object(), home = Object();
+    h.host.setCatalogSurface(list, visible: true);
+    h.client.emit('catalog-invalidated');
+    await tester.pump(const Duration(seconds: 6));
+    expect(h.client.catalogReads, 1);
+
+    h.host.setCatalogSurface(home, visible: true, home: true);
+    await tester.pump(Duration.zero);
+    expect(h.client.catalogReads, 2);
+
+    h.client.emit('catalog-invalidated');
+    await tester.pump(const Duration(seconds: 4));
+    h.host.setCatalogSurface(home, visible: false);
+    await tester.pump(const Duration(seconds: 5));
+    expect(h.client.catalogReads, 2);
+    await tester.pump(const Duration(seconds: 1));
+    expect(h.client.catalogReads, 3);
+  });
+
   testWidgets(
     'hidden bursts wait for a visible list and are paced from the last read',
     (tester) async {
@@ -137,7 +177,7 @@ void main() {
       addTearDown(h.host.dispose);
       await h.connect();
       h.client.catalogTitle = 'Latest';
-      for (var i = 0; i < 12; i++) {
+      for (var i = 0; i < 13; i++) {
         h.client.emit('catalog-invalidated');
         await tester.pump(const Duration(milliseconds: 800));
       }
@@ -155,7 +195,7 @@ void main() {
       }
       expect(h.client.catalogReads, 2);
       expect(h.client.accessReads, 1);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(interval - const Duration(seconds: 4));
       expect(h.client.catalogReads, 3);
       expect(h.client.accessReads, 2);
     },
@@ -184,7 +224,7 @@ void main() {
       expect(h.title, 'Before the last change');
       expect(h.client.catalogReads, 2);
 
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(interval - const Duration(seconds: 3));
       expect(h.title, 'After the last change');
       expect(h.client.catalogReads, 3);
       await tester.pump(interval);

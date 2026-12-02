@@ -646,11 +646,20 @@ class HostRepository extends ChangeNotifier {
   }
 
   Timer? _pairTimer;
-  static const _catalogReadInterval = Duration(seconds: 5);
+  static const _homeCatalogInterval = Duration(seconds: 5);
+  // Sustained catalog activity can otherwise cause more complete reads than
+  // the old debounce. Allow at most six automatic list reads per minute.
+  static const _listCatalogInterval = Duration(seconds: 10);
   final _catalogClock = Stopwatch()..start();
   final Duration Function()? _catalogElapsed;
-  Duration _nextCatalogRead = Duration.zero;
+  Duration? _lastCatalogRead;
   Duration get _catalogTime => _catalogElapsed?.call() ?? _catalogClock.elapsed;
+  Duration get _nextCatalogRead {
+    final last = _lastCatalogRead;
+    if (last == null) return Duration.zero;
+    return last + (inboxVisible ? _homeCatalogInterval : _listCatalogInterval);
+  }
+
   Timer? _catalogReadWake;
   bool _catalogVisible = false, _catalogDirty = false;
   final _catalogSurfaces = <Object, bool>{};
@@ -826,7 +835,12 @@ class HostRepository extends ChangeNotifier {
       _catalogSurfaces.remove(surface);
     }
     setCatalogVisible(_catalogSurfaces.isNotEmpty);
-    if (homeWasVisible != inboxVisible) _changed();
+    if (homeWasVisible != inboxVisible) {
+      _catalogReadWake?.cancel();
+      _catalogReadWake = null;
+      _scheduleCatalogRead();
+      _changed();
+    }
   }
 
   void setCatalogVisible(bool visible) {
@@ -871,7 +885,7 @@ class HostRepository extends ChangeNotifier {
 
   void _clearCatalogRefresh() {
     _catalogDirty = false;
-    _nextCatalogRead = Duration.zero;
+    _lastCatalogRead = null;
     _catalogReadWake?.cancel();
     _catalogReadWake = null;
   }
@@ -1568,7 +1582,7 @@ class HostRepository extends ChangeNotifier {
       _catalogDirty = false;
       ++_catalogChanges;
     }
-    _nextCatalogRead = _catalogTime + _catalogReadInterval;
+    _lastCatalogRead = _catalogTime;
     final operation = _refresh(
       connection,
       epoch,
@@ -1773,7 +1787,7 @@ class HostRepository extends ChangeNotifier {
     bool Function() current,
   ) async {
     final order = ++_catalogReadsStarted;
-    _nextCatalogRead = _catalogTime + _catalogReadInterval;
+    _lastCatalogRead = _catalogTime;
     try {
       return (catalog: await connection.catalog(), order: order);
     } catch (error) {
