@@ -146,6 +146,13 @@ private struct ActivitySummary {
 
   var rows: [Item] { details?.r?.filter { activityLine($0.t) != nil } ?? [] }
 
+  var runningMore: Int {
+    let undisplayed = (details?.r?.count ?? 0) - rows.count
+    let remaining = max(0, max(0, state.running) - rows.count)
+    let hidden = min(remaining, undisplayed)
+    return hidden + min(remaining - hidden, max(0, details?.rm ?? 0))
+  }
+
   var hasDetails: Bool {
     if state.waiting > 0 { return priority != nil }
     return state.running > 0 && !rows.isEmpty
@@ -154,7 +161,7 @@ private struct ActivitySummary {
   var height: CGFloat {
     if kind == .done { return 96 }
     if !hasDetails { return 104 }
-    return kind == .running && (details?.rm ?? 0) > 0 ? 152 : 144
+    return kind == .running && rows.count == 3 && runningMore > 0 ? 152 : 144
   }
 
   var waitingCategory: String? {
@@ -393,8 +400,8 @@ private struct ActivityBody: View {
             runningRow(item)
           }
         }
-        if let more = summary.details?.rm, more > 0 {
-          CountLabel("ACTIVITY_MORE_RUNNING", value: more)
+        if summary.runningMore > 0 {
+          CountLabel("ACTIVITY_MORE_RUNNING", value: summary.runningMore)
             .font(.system(size: 12))
             .foregroundStyle(palette.secondary)
         }
@@ -416,7 +423,9 @@ private struct ActivityBody: View {
         Text(Date(timeIntervalSince1970: start), style: .timer)
           .multilineTextAlignment(.trailing)
           .monospacedDigit()
-          .frame(width: 46, alignment: .trailing)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
+          .frame(width: 52, alignment: .trailing)
       }
     }
     .font(.system(size: 12))

@@ -252,6 +252,59 @@ final class PushEnvelopeTests: XCTestCase {
     }
   }
 
+  func testOpensSharedLiveActivityExamplesAndCroppedPayloads() throws {
+    guard #available(iOS 16.1, *) else {
+      throw XCTSkip("ActivityKit content state requires iOS 16.1")
+    }
+    typealias State = ComputerActivityAttributes.ContentState
+    struct Example: Decodable {
+      let clearContentState: State
+      let decryptedEnvelope: ActivityEnvelopePayload?
+    }
+    struct Shared: Decodable {
+      let waiting, running, ended, countsOnly: Example
+    }
+    struct Case: Decodable {
+      let state: State
+      let expected: ActivityEnvelopePayload?
+    }
+    struct Vectors: Decodable {
+      let fixtureCases: [String: State]
+      let cases: [String: Case]
+    }
+    func fixture(_ name: String) throws -> Data {
+      let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
+      return try Data(contentsOf: url)
+    }
+    func check(_ state: State, _ expected: ActivityEnvelopePayload?, _ name: String) throws {
+      XCTAssertLessThanOrEqual(try JSONEncoder().encode(state).count, 2_048, name)
+      if let expected {
+        let envelope = try XCTUnwrap(state.activityEnvelope, name)
+        XCTAssertEqual(try PushEnvelope.openActivity(envelope, with: key, deviceId: device), expected, name)
+      } else if let envelope = state.activityEnvelope {
+        XCTAssertThrowsError(try PushEnvelope.openActivity(envelope, with: key, deviceId: device), name)
+      }
+    }
+    let decoder = JSONDecoder()
+    let shared = try decoder.decode(Shared.self, from: fixture("live-activity-envelopes"))
+    let vectors = try decoder.decode(Vectors.self, from: fixture("LiveActivityEnvelopeVectors"))
+    for (name, example) in [
+      ("waiting", shared.waiting), ("running", shared.running), ("ended", shared.ended),
+      ("countsOnly", shared.countsOnly),
+    ] {
+      let state = try XCTUnwrap(vectors.fixtureCases[name], name)
+      XCTAssertEqual(state.waiting, example.clearContentState.waiting, name)
+      XCTAssertEqual(state.running, example.clearContentState.running, name)
+      XCTAssertEqual(state.need, example.clearContentState.need, name)
+      XCTAssertEqual(state.startedAt, example.clearContentState.startedAt, name)
+      XCTAssertEqual(state.endedAt, example.clearContentState.endedAt, name)
+      try check(state, example.decryptedEnvelope, name)
+    }
+    for (name, example) in vectors.cases {
+      try check(example.state, example.expected, name)
+    }
+  }
+
   func testLiveActivityLinkIsNavigationOnly() throws {
     for link in [
       LiveActivityLink(device: device),

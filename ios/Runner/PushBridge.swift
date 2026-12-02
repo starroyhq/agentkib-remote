@@ -198,6 +198,8 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
           value["liveActivitiesSupported"] = true
           let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
           value["liveActivitiesEnabled"] = enabled
+          value["activityDetailsV2"] =
+            enabled && self.started && Self.hasLiveActivityDetailsKey
           if let token = self.reportedActivityStartToken { value["activityStartToken"] = token }
           // Registering without it would replace a start token the relay still holds.
           value["activityStartTokenPending"] =
@@ -206,6 +208,16 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         result(value)
       }
     }
+  }
+
+  private static var hasLiveActivityDetailsKey: Bool {
+    let groupKey = "AgentKibPushKeychainGroup"
+    guard let group = Bundle.main.object(forInfoDictionaryKey: groupKey) as? String,
+      let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("LiveActivity.appex"),
+      let widget = Bundle(url: path),
+      widget.object(forInfoDictionaryKey: groupKey) as? String == group
+    else { return false }
+    return PushKeychain.hasSharedAgreementKey
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)

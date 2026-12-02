@@ -17,6 +17,7 @@ class PushDeviceState {
     this.activityStartToken,
     this.activityStartTokenPending = false,
     this.approvalActions = false,
+    this.activityDetailsV2 = false,
     this.liveActivitiesSupported = false,
     this.liveActivitiesEnabled = false,
   });
@@ -42,6 +43,7 @@ class PushDeviceState {
       activityStartToken: text('activityStartToken'),
       activityStartTokenPending: value['activityStartTokenPending'] == true,
       approvalActions: value['approvalActions'] == true,
+      activityDetailsV2: value['activityDetailsV2'] == true,
       liveActivitiesSupported: value['liveActivitiesSupported'] == true,
       liveActivitiesEnabled: value['liveActivitiesEnabled'] == true,
     );
@@ -64,6 +66,9 @@ class PushDeviceState {
   /// delivered and its bounded wait has not ended.
   final bool activityStartTokenPending;
   final bool approvalActions;
+
+  /// An installed Live Activity extension with a usable shared decryption key.
+  final bool activityDetailsV2;
 
   /// Computers start Live Activities by push, which needs iOS 17.2.
   final bool liveActivitiesSupported;

@@ -35,6 +35,8 @@
 		6E6178E55F7E2650FED570BB /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9078FA886AF773DC86DA862B /* Localizable.strings */; };
 		3989985DF74FBEEC8D0C409E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ECE3CD7350AAAC32E97C8C13 /* Foundation.framework */; };
 		30E9333D2D66211282761774 /* PushEnvelopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6436A59520ACF9F9FB630CAA /* PushEnvelopeTests.swift */; };
+		C16800000000000000000001 /* live-activity-envelopes.json in Resources */ = {isa = PBXBuildFile; fileRef = C16800000000000000000003 /* live-activity-envelopes.json */; };
+		C16800000000000000000002 /* LiveActivityEnvelopeVectors.json in Resources */ = {isa = PBXBuildFile; fileRef = C16800000000000000000004 /* LiveActivityEnvelopeVectors.json */; };
 		1CC5656B196A39389D7789F3 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
 		239C9456AF8B3A5BEDD84B9E /* PushBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48A6BD5235DF1D0A02058066 /* PushBridge.swift */; };
 		0D31355EC7ED01C74EF3ABF2 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
@@ -176,6 +178,8 @@
 		75E782838C21514AF7819A5B /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		6829A3EB4DDE6D7A963BE4E1 /* PushKeychain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushKeychain.swift; sourceTree = "<group>"; };
 		6436A59520ACF9F9FB630CAA /* PushEnvelopeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushEnvelopeTests.swift; sourceTree = "<group>"; };
+		C16800000000000000000003 /* live-activity-envelopes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "live-activity-envelopes.json"; path = "../packages/agentkib_client/fixtures/live-activity-envelopes.json"; sourceTree = SOURCE_ROOT; };
+		C16800000000000000000004 /* LiveActivityEnvelopeVectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LiveActivityEnvelopeVectors.json; sourceTree = "<group>"; };
 		5AD73EBB32E3E1CE41780A1C /* prod.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = prod.xcconfig; sourceTree = "<group>"; };
 		6071C8B91B497B3BA10D6992 /* zh-Hant */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		61389BD5A4C74317B8D37AC4 /* LiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -246,6 +250,8 @@
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				6436A59520ACF9F9FB630CAA /* PushEnvelopeTests.swift */,
+				C16800000000000000000003 /* live-activity-envelopes.json */,
+				C16800000000000000000004 /* LiveActivityEnvelopeVectors.json */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -595,6 +601,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C16800000000000000000001 /* live-activity-envelopes.json in Resources */,
+				C16800000000000000000002 /* LiveActivityEnvelopeVectors.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

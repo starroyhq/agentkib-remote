@@ -1,0 +1,293 @@
+{
+  "fixtureCases": {
+    "waiting": {
+      "waiting": 2,
+      "running": 4,
+      "need": "approval",
+      "startedAt": 1796116800,
+      "activityEnvelope": "AddndlmTbssohj8TydrqoHk8OxZ6kRcwleDwaNl7HiEUTkCX80ZyAihS2YlH_Qoj2aOTL4A3bjWL4b_zTprCeu393yMXS86Vp17nt2SISK9y36hlXDTDwX9j0SdWRBO_PVrtuv_wJn7LO-ATW0ue1W160fmVOKIXWL6OIEoVgaT76H2RLaR79W7YlZkSDceQYkeKIxShvp2Yfi-uKsseFMwswWTtKyjzPnGKOsa1JUs4JXnfHp0YxbBsQuFOAo8XxEoahgpl7HX1y4WgigBS_WN1nFpvX_CX63pomlBV"
+    },
+    "running": {
+      "waiting": 0,
+      "running": 7,
+      "startedAt": 1796116800,
+      "activityEnvelope": "AbPpU3QJo9d2VrOqYisr5OLehhvqI-FJzpWDSBJ-SaUbrXvymgroFcCjFqkmL6kvPEIRXUrtsE2aB8kzla0jbDm64j2RruyOyxIi1O9u0Zss34Xg4hlqBS0vzz1cLQ4cNaLcIF37A2hQwi7PR_s2BQj4G0k5DhaSCLVf3eccemVrWYlMJq2f-KjLyiOqvk-EDSnwmbvrmd4jnnsbwdcSQ-P4RaY1-ETUOuvDncwmCX_egoTcKqx5l1TgCnhqF197FeUD46fr7xJBGZupmRgzF01nV31KRflTXrpb6fpqLA-xzjG50SYzu_vmUFIzn5gIcyBLxQRld8YtP_cuzTlffDlb7uDd-LnbpVXVrwftwUK3apA8aGKxg0gmFKsrhTzaOqxnd1iPHt5w4vBzGQYeesmMU2ooVO5KsVO14dnT"
+    },
+    "ended": {
+      "waiting": 0,
+      "running": 0,
+      "startedAt": 1796116800,
+      "endedAt": 1796117020,
+      "activityEnvelope": "AW5hjrYvAVhKCI64Plv6kZGzbnp96s8X6lK0SqAT1xYh4onCWkk6ceFsJ5r5ILszFE1r-84lq-QRyHGb0c2Wn4EEWtYBrb81duDMB3UjcMfBCPZSAzI"
+    },
+    "countsOnly": {
+      "waiting": 2,
+      "running": 0,
+      "need": "question",
+      "startedAt": 1796116800
+    }
+  },
+  "cases": {
+    "actual2048": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AYcoVplvnkUSHFWs6bR10X1Z7sN18CkhVdao7lgd8Uhqctj7DvpAKVB2exoLIw7ncbv0o5E0GRRSh3D7pjjH5fIapylvvnjoi_iniFjU12gNrT91SfzaOpaVHYBBr9sw3ol62as2RMXZ3Ri6or-OudOY14aW6ni45WoqN5IVNEUBQTciWhYROjohpKBfTI_0jEmrINXx4rcalVBJymVcbWd8DeCN7okFuE2F_93u77cYmEk5dPlFcYSYwgqtJAVl037eAvKm5bdQazf0QhdARzkv12y69z6NVNRH5acgWZrvp0vAqp-UW4YKb8c7W32lDmJ4TcrTT-OvHbtjIE_0esoYxkYT0VjNdRvuh9vPSJq1mmr834EiOOFbrtL1zxTXyNR9UD0amj0QGH3zJlje0Jz3r7vW7Jkxxw2Ulsv7GuL9XsXD3BbGTAuTz51P_jTBA2p7_VJVlshd7c5wwMUEycD-3pQLeB6IunoNy73fym5_5dR-ZnlULt4Rmvsl6iUWtUhTqu0rX2JtUJ5mlcL5UDrLiRlZrEjsFDmbsRBiF_obw1gIiC2i_cwJM9qmDep0mHUctTEZ6qELg3XBfG7QqFlyh1IUrpv6G0xPW0kpK1ttwgNW4vX92FL8ZbUrQDKMdFG924dBfm43jZnN2zJGjDidpxq8qypLhf5miZ4T7jCP46TE9TE9pC7OQDIwck4EPjbcEEIA6cHhzt1ToOrNzSbuKQLRO3RLMF-C7mJgfOjyRCXMXLifZwgg1HqLi5lhcDz0SlZnm5XhmuGWsSwdOnUjoJg0ninu-fI5lC37CM0oneC62ZckVu3BLtAfqRhhlykLT8dHfF2MZ7Pq9Ehk3O4Lni9mjHfUqFxokLiuwYsba-rCZD5dQFAfZnDLySIGD2D40fa1jeq3vDu3YM00vi8yrwe1jeY-H2jy9xapCAvN7HZlyCTlDFi3LS9X_Qsyrw8vnl9WfRop0CtX-hjDewU4pFU3N08jfmH03hz_Mt2jFMRWomUZdIWBUry6aQtRgbxrhnvrz51SthaAApDF4hpx2QY1tNSEJdDFc21lfdYuGjep7HB7zIMdNxKlwE8gpVesW0dMk_pPM3l_Sx2sL_jbxhjSAFKGAAb5aXk7LAwXsaDFbcnehvWBC7sVsiW4ZQWYATo7EXUD3oKYZQGLmHfb95Nc6BJiMyK8dzFqLJXKcTbldmxekGXzu4OA1uHLCuf_oyPUqnlEoJT361UMjbodRYpdPAB2M4oG-_ZDz9FzQ70PZPxHUGnnWxxGcluCB-0SBeQm82NprG7Rel-rPAPl5fpEODpMLNSTWLcMEQHOKR1U7kv2IJL0teoQm1UZNv51uJXURrd81BkBEFgFoOchAY001EhPhijZYfLG-3WXrTv2aYBNbGNgN1omtfZJdzrlArkF_kq5A1q1sD04_HWKRzIRTWluNCb1QRjR5fMsdXsw9AJC_R9r8egmmCUQ7Ir9Exh7FOaNlHPCqrSgNb8m_EXBYCBEPOfd-nckYPRiKfH5tGwk6AqpnGagzHhKn1DF1RI4-rnYlOcEoiCKGQj5bQRsYndZPxvVmlG5JwExoLmxGFE"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "p": {
+          "id": "session-ledger",
+          "a": "claude-code",
+          "k": "approval",
+          "t": "\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\",
+          "s": 1796116820,
+          "m": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "r": [
+          {
+            "id": "session-leadxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "a": "claude-code",
+            "t": "目录目录目录目录目录目录目录目录目录目录目录目录",
+            "s": 1796116800,
+            "w": 2
+          },
+          {
+            "id": "session-catalogxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "a": "codex",
+            "t": "目录目录目录目录目录目录目录目录目录目录目录目录",
+            "s": 1796116900
+          }
+        ],
+        "rm": 3
+      }
+    },
+    "oneRow": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AaEJyp_7W1qyCZPR8KvxVMr_uS0rxEsv7WuiHvgCQFpVc0OKhCRMciPeWXlj74oDDBnd5QrPfi9OKJ-T2URvxaDtshmN-zfH5jGNYJe-CqnUlPJheEVHC5hEOE__JTWlrTW6X8VvaFqx89J7geVhCSMh38nuPAvPtumEMOVLstRCYh-S1tFvf_uSoph2R--691bGb2KD9LJ0ITFJWu6uwQpU6Pv7p6ZmYM0-VLuejCv2kz_Fg1D6uEhYw7cBfVo3roW1DCD7ceGT2TdXfJEOwM6zfA9hn-yZLOOkywySVNqIIQwZhVZdH7B3n4HCsdJF8xx5G4CIlKqJu7GqSTxpyHdpujBHaHObBh5FsqGuHNU8i989OnJ3lGMmhoj6qNefWKqaURqpsKpvtGwU2UryT8sSBQzbIjFHGAXK1yWuaUbV1Kaq5HzOMSpICPayUZXbhJ18wQKDBHegCGsnAkm1UVbHTS4_EWVTRyJJK4c8MlvHnAanHZb9OaKrFQk2bLv0li3pBxgcsMlCSF-xDRUTOJp0u1NBGexsy4MsNFSHEmjpUj3TL7i9Z0pVOwpY8GmH_xvmywEJaNg7P3w0CTfdyyRQw4EXzMjJGz9ex3ImCwlP2c32OGvZVO1nn8kbzzFTkGfcJa01oT8W-7ARUadu50j2f-miOqh_60rFihfIMSdbUbXA1QXGHC5OziNI9wjOTBNnagxBF2f1qj_Ym8e504YHMAjPbI1dKEiJvInc3fnKcKA-SQLfgUxbTJXT4rwUVNXtxaFD85cLv2OILxNsPmXIdJvqKPd4B230qnMRNggfgPxqXlAqmsOPmZ7LGDqM_RKuyk0y9Fb1AbxShPv5wOqe59rQbkTQsiGyoT7lKs8YAzRg-ayi3Q3UOIo14eFdBZIS0-EDP0aznwJepP4-6b4KTaHq_vYMSZSPmxiRzHpSWNV51Yj0WZF9ISPa04NWm4SAkw6RUJS0yqWa2yIFVYdSuxYMzSHJvnRLnF717Dr6ySGusW90F1-uc8RsMTVGbTH65jC31B06fM7MSqSdLbLWvG6Im3HxU6Qf-VmVjhQFhQnUN6BQFN30DvLdRXs7PUHTTdz8KbUs-JGOqd2v1gaDJvKh8ft12STkLNttzJ9PVQo1UWe9n8gsT8U6vxIAULwwwpJgQxVX2A"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "p": {
+          "id": "session-ledger",
+          "a": "claude-code",
+          "k": "approval",
+          "t": "\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\",
+          "s": 1796116820,
+          "m": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "r": [
+          {
+            "id": "session-leadxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "a": "claude-code",
+            "t": "目录目录目录目录目录目录目录目录目录目录目录目录",
+            "s": 1796116800,
+            "w": 2
+          }
+        ],
+        "rm": 4
+      }
+    },
+    "noRows": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AYHXKqx2hfWN99osp9tESy8x-1loEcy2oA4X0FshtNl_PdAMsXzvr2w2Z8sxYNOMJfNd8XqcrUe135-jQ_cMV-ah6QClsjVu2Agp7S-uTeyxtmxX4tgHkUZ0SGBCII-CEMaKK9b5UP6SwyEu5nbaYpYArkhbBpc9KSZqqcl1Asjov01gSYVA4q5lsF7BA5HxRTv07t4UOAK9IwgK0YSa_qesv0Yr6X8TA4CrPW7rfHXl7qcG3YGE72j7ckHKx_Jo2NbcupnozUkvboIYEH1g7dCAWaigJ0z5-ZdiCUKontBoLvVPE8Nhi4qzCEuYIOZmAw5FgIHuQv8vJGLMa5BrGRay4XCljMZjCfIcXg51fp8ChIy1bE6PTiZm63DtVWMOOEk4HCtxoJeieSuDvtJadgIWiIdG00pduMThPpWQ4nQONtjeGVYZkk0v3tEp_dQEkEHMNcAqa0i6beRjzHkFrvIomZQqsAFm_6bfNBwpnqh_ppK0slDNLY5JBwue42bsPg74g-JcNncTXU23t6vck89HBs3EH2huG06bFBfObEW86IF6tMuln4ZuJb2TwSFyPHDpt4N7F4HVIdUXEWdKeuu6ikJCKngNp94cdCr6IpgjnvtY07R9nzfnUAOUbCmi-_uVYM33cul02g7TvhKUulFBvOuKs80K3PKntwBeE7e14IweVN1UvPNIzVBpJAmyusboAa_6sfDJe-JB"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "p": {
+          "id": "session-ledger",
+          "a": "claude-code",
+          "k": "approval",
+          "t": "\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\",
+          "s": 1796116820,
+          "m": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "rm": 5
+      }
+    },
+    "noSummary": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AXvZ-Yrs3StMSvuLIthKY2FLUY6IMznANeRuEjpq4asyeYsrvaW_qVacJvrDIjXfUp_kVw5XQSUUbTbX0ue7HJmDMJtV5xUYeIXtFVqku0kAiqGndjz67m37WhMpuJVdyOC2BHicxGsMgyV0pE8JFDHtJxx0IewqHRTqaY_PyuBBCXANrNtOVNtFs2mN-AaYt5-hRKrJCmW5PKN4_qqdWhCo1vtbmdueg-7yJXIoOQZh1HWxXrkTxQmcXwX_Af9Z560_o5B7Z1RMmdz9KVre0lagSuaIVI8ajPbwHzR0oaWp9YECdOQ8kvruakzqSNnOfYibgmXOSmJ4AuQDFURF-9A3TOyK8czzEQRKu11P8olQJV9gqX7_PVg7dvwqPUNPNOqhs07zmu1hQI_f1LkYXgsD51gy2b66UQW-wLHYRaQBDSV1JToJraCd2ul0PvPSXIdsCjrOp_9YgA2CQbl-BTOoMheM-4NRtt3pRkb_OZG4U7XWtfAxo55oFz0b16wODKCQECTR2Ct3WVuenK3CY0836GC3Jy7MJ4nERhY"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "p": {
+          "id": "session-ledger",
+          "a": "claude-code",
+          "k": "approval",
+          "t": "\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\",
+          "s": 1796116820
+        },
+        "rm": 5
+      }
+    },
+    "noTitle": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AZglwg75RtQgvr-IKkNnVC7A1_CaB6FuBN0lgtEmKSZEYFkywwlevsoX2RFl42xsdaNxQV8kWeipeWv2QcXbOPm0G_yO8M-Q_YwVjPnqnE0vmPleaV5rsm7wRdrS2yEpVTUhMbqgS-cjqyr8mVdkg-NetfoJLFewj2XRuuLRrggl35PXbNGvNGckLwoZib6-1UqcH-tGcsabMBdMR9pDYN5PPK5Yv31KlZBGKAJ6luv7NxILbTPysDJdqK0BKLWyd1v_izFMTW4XCwRm9dVCjlRmKVBzEb63GvNLlHIZ"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "p": {
+          "id": "session-ledger",
+          "a": "claude-code",
+          "k": "approval",
+          "s": 1796116820
+        },
+        "rm": 5
+      }
+    },
+    "countsFallback": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800
+      }
+    },
+    "runningKeep2": {
+      "state": {
+        "waiting": 0,
+        "running": 7,
+        "startedAt": 1796116800,
+        "activityEnvelope": "AameC0du8MqyeK89fKu3kbJ99BZPdgvWiVKmjiEdWsAwxw3CfvlFuS5cEjoPQUZXrIB2cTLH9PVXPp-ThLoyb_Q1rJnwM37cpETCAwZ7IkjrkXNSBBhKFzYQPAsW6XPzWOrUkQzoJHHTFErTbHNJHk5lQP55G2d4sgHIz3B65HzTQ8FYOl_8cxeUP5HJQoNX2QaE9hoqv4C4ahY28eUsJEF2lWcw2Z3B1Sl4K3vOsPPX21YEVL445n7PZ83k403Onic6S2j7nEOQxYhUHJmiZsYM-gvenKHuYwREOw35cufSW4h9eqMtU-_rGjCb29cfMkMfRi23LIff6kfbi7NzDrDmTeJsguJB9a1C4cVrP51MOeS0FAnAuOtIT47_I1AtxUUf7EcFSjR0tb3GFC7doyZLyWvM8dmTLk3z50Fqu8wwoRcLGTH8KwtFbmaLJy1YFEPjRjaL0NHS6yJxKiw6HXY7bfkD40G6oW_Wg3NZ2eWComBbGuVcmOhGem-QRp4clL4YW9JjqOCuUpW8w3LqR6uQA47GYnP7JILGKib-zVQDTMMV1rxaVOKo7-TFA3UJ"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "r": [
+          {
+            "id": "session-leadxxxxxx",
+            "a": "claude-code",
+            "t": "目录目录目录目录目录目录目录目录目录目录目录目录",
+            "s": 1796116800,
+            "w": 2
+          },
+          {
+            "id": "session-catalogxxx",
+            "a": "codex",
+            "t": "目录目录目录目录目录目录目录目录目录目录目录目录",
+            "s": 1796116900
+          }
+        ],
+        "rm": 3
+      }
+    },
+    "runningKeep1": {
+      "state": {
+        "waiting": 0,
+        "running": 7,
+        "startedAt": 1796116800,
+        "activityEnvelope": "AYaAX9mQL8X4MceyeD3Ppj0EwPatQS8vjc0JeVWtmzlouXBXlgrwmPkIy1-uueyhqUMpKqmp8JCFfFbUYi23PvbFEZmwNHthDEav_sDqxsI-AwIiFv3HL0qjCh3NFGzJQgokeinkCFtxChzy_KhvgvB21vMT3JP-mXh47d8aDPmWdH4064ZVOwL4jjejtAj3fQunGgrYLqcpfYISHscQAFsS5sUy_xVEolXtz0x3gMDuHW5J_RF4RLOssi43X3hQZGpidwKqLYLMAOdgx9UyPwasCXiG6XMROz0g1swKmZ94XEY3cm4UcGzRKyIHM3Y8FDe89LYvobU3zquRkMZu90XG9PORWVWYsmwdGu5yLGRtByfEer9T9kE9d5HLKfne4ByR0kUEkS_0UQ"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "r": [
+          {
+            "id": "session-leadxxxxxx",
+            "a": "claude-code",
+            "t": "目录目录目录目录目录目录目录目录目录目录目录目录",
+            "s": 1796116800,
+            "w": 2
+          }
+        ],
+        "rm": 4
+      }
+    },
+    "runningKeep0": {
+      "state": {
+        "waiting": 0,
+        "running": 7,
+        "startedAt": 1796116800,
+        "activityEnvelope": "AULoaAuNKsN7i4QIfw_rJjeqDMPEBXNlK1JX-yebQhBLGCrY1lm0Zge_u16SwDVeFYxgPIyqLi0loTt2l7LxsEUokU2XtKXRndfel4UHtgllGh-0OkbOcDSEX7tHVngMSNMuFE8AwYseATwey0WrucC6lp5FWXvLfpkdmp-pPtLVRdSQi5TTkeq5aAfPLigCSWY"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "rm": 5
+      }
+    },
+    "runningNoRows": {
+      "state": {
+        "waiting": 0,
+        "running": 7,
+        "startedAt": 1796116800,
+        "activityEnvelope": "ASXC82bulLPfazdxEIhpKEsZeS8eyygWoxzDD4EjZ6IY3syCAtUFe_FEpVmLeMxIJ6pxNABohbTn0UKzuyhTzDKkqNzBvits2-qG3TZAqRtInWf_gNraNPovOTWpFmfO0DBYITkZh7BL0gubImKY5xx9XH54oFQVJTEN1zbn6r9vOf8pxQncS-OGD4mbKGRXUmI"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "rm": 7
+      }
+    },
+    "runningNoTitles": {
+      "state": {
+        "waiting": 0,
+        "running": 7,
+        "startedAt": 1796116800,
+        "activityEnvelope": "AXcD-3BvSqkuV9GYnN0yzDuayT1Cz0JJAIrRF8s7fR07F_F9L3UjFctiK-SQ7uy0oApI0Y9uUEuCkNYP5W9j7bQ0mjRlm5HxW7b1WLW--OCiC6f-Kf3a6McDvG5o07XjnYNKZmT0EacYwJLNpdkZ_CTtgRk9IrO2nQfjXL-msEbu75G-3gB7FoqTcMWYfp28P7LP3ry_BTF2GqnRtbD0j2SMEBAr83RpcSTtMCSmAcanjMfiFkpRGQDJ5sPkdWPpEw4UAP7OHMo"
+      },
+      "expected": {
+        "v": 2,
+        "c": "🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪🧪",
+        "r": [
+          {
+            "id": "session-lead",
+            "a": "claude-code",
+            "s": 1796116800
+          }
+        ]
+      }
+    },
+    "wrongDevice": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AdX6LBu6TTfAWJM42wQPtQtg5dnHlAp4A6wKDe3cwZQjaBYWP5-CPDkeM9vN3jZoCAD_l1P65dzyhW0YyB5yyoCWBRqxBNFSkNITerplsHDkglMZWqFY4Esr-iv4jbttxhurlDCVKyflQunJ889_ZnPNqjumB2COkYTPJBYs9Nrf77wN9qTwt8KMmhYPgnTy8YOJK3HuynPwxnvdmz6a4f3wUzmGqepKZKL10sCsdkbTcHDPvltBLV0PoCQmHQOjkrKKaM-5x9b0GvhhSzBH2lvRlTQJSeljV1_qHou7"
+      }
+    },
+    "malformed": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "tampered"
+      }
+    },
+    "v1": {
+      "state": {
+        "waiting": 2,
+        "running": 7,
+        "need": "approval",
+        "startedAt": 1796116800,
+        "activityEnvelope": "AcTPVtnvc1GGkbr0c0yguXl8zhhj_Np3zNcYcmZyOM4FkQ0gVz--npWLeW3riVG1XgyHH7IJ39RZE3A5pKDAkv5YS8cvgEWNoRPJR6CiEos-1bvK0kzTo2Z5ibNb"
+      }
+    }
+  }
+}

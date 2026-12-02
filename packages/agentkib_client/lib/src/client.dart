@@ -1710,12 +1710,14 @@ class AgentKibClient {
   /// relay delivers them to this phone's account login; alerts are encrypted
   /// to [publicKey] (X25519, base64url), and [ref] comes back inside each one.
   /// Subscribing again with the same choices changes nothing.
+  /// Only opt into [activityDetailsV2] if the phone can decrypt and render it.
   Future<void> subscribePush({
     required String publicKey,
     required String ref,
     required bool alerts,
     required bool liveActivity,
     bool? approvalActions,
+    bool activityDetailsV2 = false,
   }) async {
     if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(publicKey) ||
         !RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(ref)) {
@@ -1724,6 +1726,10 @@ class AgentKibClient {
         controlOutcome: _outcomes['notDispatched'],
       );
     }
+    final details =
+        liveActivity &&
+        activityDetailsV2 &&
+        _access?.push?.supportsActivityEnvelopeV2 == true;
     await _object(
       _routes['pushSubscribe']!,
       body: {
@@ -1732,6 +1738,11 @@ class AgentKibClient {
         'alerts': alerts,
         'liveActivity': liveActivity,
         if (approvalActions == true) 'approvalActions': 1,
+        if (details) ...{
+          'activityDetails': 1,
+          'activityEnvelopeVersion':
+              _featureVersions['activityEnvelopeVersion'],
+        },
       },
       mutation: false,
     );

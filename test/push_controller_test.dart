@@ -46,6 +46,7 @@ class FakePlatform implements PushPlatform {
       activityStartToken: state_.activityStartToken,
       liveActivitiesSupported: state_.liveActivitiesSupported,
       liveActivitiesEnabled: state_.liveActivitiesEnabled,
+      activityDetailsV2: state_.activityDetailsV2,
     );
     return afterPrompt == 'granted';
   }
@@ -104,6 +105,7 @@ PushDeviceState _tokens({
   String? start,
   bool pending = false,
   bool liveEnabled = true,
+  bool details = false,
 }) => PushDeviceState(
   permission: 'granted',
   environment: 'production',
@@ -115,6 +117,7 @@ PushDeviceState _tokens({
   activityStartTokenPending: pending,
   liveActivitiesSupported: true,
   liveActivitiesEnabled: liveEnabled,
+  activityDetailsV2: details,
 );
 
 class Harness {
@@ -159,6 +162,7 @@ class Harness {
   Completer<String>? registerResponse;
   final subscriptions = <String>[];
   final approvalSubscriptions = <bool?>[];
+  final activityDetailSubscriptions = <bool>[];
   final submitted = <PushApprovalAction>[];
   ApiException? approvalFailure;
   DateTime clock = DateTime(2026, 11, 12, 10);
@@ -177,9 +181,11 @@ class Harness {
           required bool alerts,
           required bool liveActivity,
           bool? approvalActions,
+          bool activityDetailsV2 = false,
         }) async {
           subscriptions.add('subscribe $publicKey $ref $alerts $liveActivity');
           approvalSubscriptions.add(approvalActions);
+          activityDetailSubscriptions.add(activityDetailsV2);
         },
     unsubscribe: () async => subscriptions.add('unsubscribe'),
   );
@@ -187,6 +193,44 @@ class Harness {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'renegotiates activity details when the host or phone changes',
+    () async {
+      final h = Harness();
+      addTearDown(h.controller.dispose);
+      await h.preferences.initialize();
+      await h.preferences.update(pushLiveActivity: true);
+      h.platform.state_ = _tokens(start: 'bb', details: true);
+      h.connected = h.computer();
+      await h.controller.start();
+      expect(h.activityDetailSubscriptions, [false]);
+
+      h.connected = h.computer(
+        access: _access(
+          push: {
+            'version': 1,
+            'subscribed': true,
+            'activityEnvelopeVersion': 2,
+          },
+        ),
+      );
+      await h.controller.sync();
+      await h.controller.sync();
+      expect(h.activityDetailSubscriptions, [false, true]);
+
+      // The old registration is replaced, so this phone receives counts again.
+      h.platform.state_ = _tokens(start: 'bb');
+      await h.controller.sync();
+      expect(h.activityDetailSubscriptions, [false, true, false]);
+
+      h.platform.state_ = _tokens(alert: 'aa', start: 'bb', details: true);
+      await h.preferences.update(pushLiveActivity: false);
+      await h.controller.sync();
+      expect(h.activityDetailSubscriptions, [false, true, false, false]);
+      expect(h.subscriptions.last, 'subscribe $_key $_computer true false');
+    },
+  );
 
   test(
     'only subscribes to approval actions when iOS and the host offer them',
