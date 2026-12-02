@@ -1,7 +1,7 @@
 name: agentkib_remote
 description: AgentKib remote account and conversation client for iOS and Android.
 publish_to: none
-version: 1.0.0+11
+version: 1.0.0+12
 environment:
   sdk: '>=3.11.0 <4.0.0'
 dependencies:
