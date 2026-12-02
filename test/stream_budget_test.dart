@@ -274,7 +274,7 @@ void main() {
       'revision': 4,
       'questions': [_question('q1')],
     };
-    catalogElapsed += const Duration(seconds: 5);
+    catalogElapsed += const Duration(seconds: 10);
     host.setCatalogVisible(true);
     computer.invalidateCatalog();
     await _until(() => inbox.count == 2, 'inbox reads the change');

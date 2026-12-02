@@ -180,7 +180,7 @@ void main() {
         }
       });
       harness.lan.title = 'Updated LAN catalog';
-      harness.elapsed += const Duration(seconds: 5);
+      harness.elapsed += const Duration(seconds: 10);
       harness.host.setCatalogVisible(true);
       harness.lan.invalidateCatalog();
       await refreshed.future.timeout(const Duration(seconds: 2));

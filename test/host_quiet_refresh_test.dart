@@ -316,6 +316,8 @@ void main() {
     expect(host.error, isNull);
     expect(host.catalogIsStale, isTrue);
     await tester.pump(const Duration(seconds: 5));
+    expect(client.accessReads, 0);
+    await tester.pump(const Duration(seconds: 5));
     await tester.pump();
     expect(client.accessReads, 1);
     expect(host.catalogIsStale, isFalse);
