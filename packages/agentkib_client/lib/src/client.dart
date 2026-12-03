@@ -2093,9 +2093,12 @@ class AgentKibClient {
     final generation = _identityGeneration;
     var routeEpoch = _routeEpoch;
     int? httpStatus;
+    final elapsed = Stopwatch()..start();
+    ApiException? waitingOnBusy;
     try {
       return await (() async {
-        for (var retries = 0; ; retries++) {
+        var retries = 0, busyRetries = 0;
+        while (true) {
           routeEpoch = _routeEpoch;
           httpStatus = null;
           final request =
@@ -2172,7 +2175,7 @@ class AgentKibClient {
                 body == null &&
                 error.statusCode == _accessRuntimeStarting &&
                 error.code == _errors['runtimeUnavailable']) {
-              final delay = _startupAccessRetryDelay(retries, retryAfter);
+              final delay = _startupAccessRetryDelay(retries++, retryAfter);
               if (delay == null) rethrow;
               await _sleep(delay, [
                 abort.whenCancelled,
@@ -2191,6 +2194,40 @@ class AgentKibClient {
               }
               continue;
             }
+            // Old hosts can briefly hold the admission lock during a write.
+            // Keep the busy wait inside the original GET deadline.
+            if (!bestEffort &&
+                body == null &&
+                _access?.approved == true &&
+                error.statusCode == 409 &&
+                error.code == _errors['operationBusy'] &&
+                busyRetries < 8) {
+              final delay = Duration(milliseconds: 250 << min(busyRetries, 3));
+              if (elapsed.elapsed + delay >= requestTimeout) rethrow;
+              busyRetries++;
+              waitingOnBusy = error;
+              await _sleep(delay, [
+                abort.whenCancelled,
+                _closedToken.whenCancelled,
+                if (cancellation != null) cancellation.whenCancelled,
+              ]);
+              waitingOnBusy = null;
+              if (_closed) throw const ApiException('client_closed');
+              if (cancellation?.isCancelled == true) {
+                throw const ApiException('request_cancelled');
+              }
+              if (generation != _identityGeneration ||
+                  (accessRead != null && accessRead != _accessReads)) {
+                throw const ApiException('stale_response');
+              }
+              if (!_foreground ||
+                  abort.isCancelled ||
+                  elapsed.elapsed >= requestTimeout) {
+                rethrow;
+              }
+              _checkRequest(path, false, mutation);
+              continue;
+            }
             // A verified handover fences the old GET response, but its caller
             // still needs fresh data (including the initial catalog). Retry
             // only this route race, within the original deadline and identity;
@@ -2203,12 +2240,14 @@ class AgentKibClient {
                 _access?.approved != true) {
               rethrow;
             }
+            retries++;
           }
         }
       })().timeout(
         requestTimeout,
         onTimeout: () {
           abort.cancel();
+          if (waitingOnBusy case final error?) throw error;
           if (!bestEffort && cancellation?.isCancelled != true) {
             _transportFailed(
               routeEpoch: routeEpoch,
