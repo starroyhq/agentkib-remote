@@ -8,6 +8,7 @@ import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/common.dart';
@@ -36,6 +37,7 @@ class _BetaClient extends FakeHostClient {
   }
   final features = <String, Object?>{};
   final actions = <(String, ControlContext, JsonMap)>[];
+  final admissionSends = <(ControlContext, String)>[];
   final _routes = StreamController<ConnectionRouteState>.broadcast();
   ConnectionRouteState _route = ConnectionRouteState.public;
 
@@ -133,6 +135,38 @@ class _BetaClient extends FakeHostClient {
       sessionAction('stop', context);
 
   @override
+  Future<ControlResult> sendWithAdmission(
+    ControlContext context, {
+    required LiveState shown,
+    required String text,
+    required bool Function() isCurrent,
+    required void Function(LiveState) onRefresh,
+    required void Function(String) onRetry,
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) async {
+    expect(isCurrent(), isTrue);
+    admissionSends.add((context, text));
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': context.requestId,
+      'sessionId': context.sessionId,
+      'runtimeBootId': shown.json['runtimeBootId'],
+    });
+  }
+
+  void enableManagedClaudeAdmission() {
+    identity = Access.fromJson({...identity!.json, 'sendAdmissionVersion': 1});
+    state = LiveState.fromJson({
+      ...state.json,
+      'executionMode': 'claude-managed',
+      'runtimeBootId': 'runtime-test',
+      'sendAdmissionVersion': 1,
+    });
+  }
+
+  @override
   Future<HistoryReferencesResult> historyReferences(
     List<HistoryReference> references,
   ) async => pendingReferences != null
@@ -176,7 +210,8 @@ class _BetaClient extends FakeHostClient {
 }
 
 class _ListPage extends StatelessWidget {
-  const _ListPage();
+  const _ListPage(this.agent);
+  final String agent;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Conversation list')),
@@ -185,7 +220,8 @@ class _ListPage extends StatelessWidget {
       onPressed: () => Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => ConversationScreen(session: testSession()),
+          builder: (_) =>
+              ConversationScreen(session: testSession(agent: agent)),
         ),
       ),
       child: const Text('Open synthetic conversation'),
@@ -193,7 +229,12 @@ class _ListPage extends StatelessWidget {
   );
 }
 
-Future<void> _mount(WidgetTester tester, HostRepository host) async {
+Future<void> _mount(
+  WidgetTester tester,
+  HostRepository host, {
+  String agent = 'codex',
+  String? sendWhileRunning,
+}) async {
   final account = AccountRepository(
     config: AppConfig.environment(),
     store: MemorySecrets(),
@@ -203,6 +244,10 @@ Future<void> _mount(WidgetTester tester, HostRepository host) async {
       overrides: [
         hostProvider.overrideWith((_) => host),
         accountProvider.overrideWith((_) => account),
+        if (sendWhileRunning != null)
+          preferencesProvider.overrideWith(
+            (_) => Preferences()..sendWhileRunning = sendWhileRunning,
+          ),
       ],
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -213,7 +258,7 @@ Future<void> _mount(WidgetTester tester, HostRepository host) async {
           ),
           child: child!,
         ),
-        home: const _ListPage(),
+        home: _ListPage(agent),
       ),
     ),
   );
@@ -264,10 +309,13 @@ Future<void> _back(WidgetTester tester) async {
   expect(find.text('Conversation list'), findsOneWidget);
 }
 
-ConversationController _controller(WidgetTester tester) =>
-    ProviderScope.containerOf(
-      tester.element(find.byType(ConversationScreen)),
-    ).read(conversationStateProvider).acquire(testSession());
+ConversationController _controller(WidgetTester tester) {
+  final screen = tester.element(find.byType(ConversationScreen));
+  return ProviderScope.containerOf(screen)
+      .read(conversationStateProvider)
+      .acquire((screen.widget as ConversationScreen).session);
+}
+
 TextField _composer(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField));
 ComposerCircleButton _send(WidgetTester tester) => tester
@@ -756,6 +804,133 @@ void main() {
     expect(_composer(tester).controller!.text, 'Keep this draft');
     expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
     expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('running v1 Claude queues on tap and offers options on hold', (
+    tester,
+  ) async {
+    client.features.addAll({
+      'queue-add': {'available': true},
+      'steer': {'available': true},
+    });
+    client.running();
+    client.enableManagedClaudeAdmission();
+    host.synchronizeAccess();
+    await _mount(tester, host, agent: 'claude-code', sendWhileRunning: 'queue');
+    await _open(tester, client);
+    const text = 'Continue';
+    final send = find.byKey(const ValueKey('composer-send'));
+    await tester.enterText(find.byType(TextField), text);
+    await tester.pumpAndSettle();
+    await tester.longPress(send);
+    await tester.pumpAndSettle();
+    expect(find.text('Add to queue'), findsOneWidget);
+    expect(find.text('Steer'), findsOneWidget);
+    expect(client.actions, isEmpty);
+    expect(client.admissionSends, isEmpty);
+
+    await tester.tapAt(const Offset(10, 100));
+    await tester.pumpAndSettle();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(client.actions.single.$1, 'queue-add');
+    expect(client.actions.single.$3['text'], text);
+    expect(client.admissionSends, isEmpty);
+    expect(client.sends, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the displayed reply to this phone can follow the v1 send path', (
+    tester,
+  ) async {
+    client.features['queue-add'] = {'available': true};
+    client.enableManagedClaudeAdmission();
+    host.synchronizeAccess();
+    await _mount(tester, host, agent: 'claude-code');
+    await _open(tester, client);
+    final send = find.byKey(const ValueKey('composer-send'));
+    await tester.enterText(find.byType(TextField), 'First task');
+    await tester.pumpAndSettle();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    final request = client.admissionSends.single.$1.requestId!;
+    client.state = LiveState.fromJson({
+      ...client.state.json,
+      'revision': 3,
+      'status': 'running',
+      'turnId': request,
+      'transcriptTurnId': 'current-transcript-turn',
+      'sendEnabled': false,
+    });
+    final controller = _controller(tester);
+    final reply = {
+      'id': 'reply',
+      'kind': 'agent-message',
+      'content': 'The first task is finished.',
+    };
+    controller.history.mergePage(
+      ConversationEventPage.fromJson({
+        'events': [
+          {
+            ...reply,
+            'id': 'old-reply',
+            'turn_id': 'previous-transcript-turn',
+            'content': 'An older reply.',
+          },
+          {
+            ...reply,
+            'id': 'commentary',
+            'turn_id': 'current-transcript-turn',
+            'message_phase': 'commentary',
+            'content': 'Looking at the files.',
+          },
+          {
+            ...reply,
+            'id': 'update',
+            'turn_id': 'current-transcript-turn',
+            'claude_update_summary': true,
+            'content': 'Progress summary.',
+          },
+        ],
+      }),
+    );
+    client.publish();
+    await tester.enterText(find.byType(TextField), 'Next task');
+    await tester.pumpAndSettle();
+    expect(controller.canSend, isFalse);
+
+    controller.history.mergePage(
+      ConversationEventPage.fromJson({
+        'events': [
+          {...reply, 'turn_id': 'current-transcript-turn'},
+        ],
+      }),
+    );
+    client.publish();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The first task is finished.', findRichText: true),
+      findsOneWidget,
+    );
+    final currentRuntime = client.state;
+    client.state = LiveState.fromJson({
+      ...currentRuntime.json,
+      'runtimeBootId': 'new-runtime',
+    });
+    client.publish();
+    await tester.pumpAndSettle();
+    expect(controller.canSend, isFalse);
+    client.state = currentRuntime;
+    client.publish();
+    await tester.pumpAndSettle();
+    expect(controller.canSend, isTrue);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(client.admissionSends, hasLength(2));
+    expect(client.admissionSends.last.$1.expectedRevision, 3);
+    expect(client.admissionSends.last.$2, 'Next task');
+    expect(client.actions, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

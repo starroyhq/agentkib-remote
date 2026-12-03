@@ -1189,6 +1189,32 @@ class ConversationController extends ChangeNotifier {
 
   bool get canSend => _canSend(_draftText);
 
+  ({String requestId, String runtimeBootId})? _lastAcceptedAdmissionTurn;
+
+  bool _hasDisplayedReplyToLocalTurn(LiveState snapshot) {
+    final turn = _lastAcceptedAdmissionTurn;
+    if (turn == null ||
+        snapshot.turnId != turn.requestId ||
+        snapshot.json['runtimeBootId'] != turn.runtimeBootId) {
+      return false;
+    }
+    final transcriptTurn = snapshot.transcriptTurnId ?? turn.requestId;
+    if (transcriptTurn.isEmpty) return false;
+    // Managed Claude can emit untagged reply text. Require a committed
+    // transcript row for this turn and exclude known non-reply rows.
+    return items.reversed.any(
+      (item) =>
+          item.turnId == transcriptTurn &&
+          item.kind == 'agent-message' &&
+          !item.ephemeral &&
+          !item.cliOutput &&
+          item.questionnaire == null &&
+          item.messagePhase != 'commentary' &&
+          !item.flag('claude_update_summary') &&
+          item.content.trim().isNotEmpty,
+    );
+  }
+
   bool _canSend(String text) {
     if (_usesSendAdmission(text)) {
       final snapshot = live!;
@@ -1200,7 +1226,9 @@ class ConversationController extends ChangeNotifier {
           !snapshot.cancelling &&
           snapshot.approvals.isEmpty &&
           snapshot.questions.isEmpty &&
-          (snapshot.sendEnabled || snapshot.status == 'running');
+          (snapshot.status == 'running'
+              ? _hasDisplayedReplyToLocalTurn(snapshot)
+              : snapshot.sendEnabled);
     }
     return canControl &&
             live!.sendEnabled &&
@@ -2664,6 +2692,22 @@ class ConversationController extends ChangeNotifier {
         _applyNativeMessageEvidence(draft, result);
       }
       if (result.accepted) {
+        // The managed runner uses the accepted request UUID as its turn ID.
+        // Scope this in-memory witness to this session and runtime instance.
+        final requestId = result.requestId;
+        final runtimeBootId = result.json['runtimeBootId'];
+        if (useSendAdmission &&
+            _current(epoch) &&
+            requestId != null &&
+            requestId == draft.requestId &&
+            result.sessionId == session.id &&
+            runtimeBootId is String &&
+            runtimeBootId.isNotEmpty) {
+          _lastAcceptedAdmissionTurn = (
+            requestId: requestId,
+            runtimeBootId: runtimeBootId,
+          );
+        }
         archivePreviousUncertain();
         _acknowledge(draft, receiptChecked: result.reconciled);
       } else {

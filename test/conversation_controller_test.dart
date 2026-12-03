@@ -302,7 +302,7 @@ void main() {
 
   for (final version in [null, 1]) {
     test(
-      'running managed Claude requires the session capability: $version',
+      'a visible reply to another device does not enable running send: $version',
       () async {
         controller.dispose();
         client.identity = Access.fromJson({
@@ -314,8 +314,20 @@ void main() {
           ...idleLive(10).json,
           'sendAdmissionVersion': ?version,
           'executionMode': 'claude-managed',
+          'runtimeBootId': 'runtime-test',
           'status': 'running',
+          'turnId': 'other-device-turn',
           'sendEnabled': false,
+        });
+        client.page = ConversationEventPage.fromJson({
+          'events': [
+            {
+              'id': 'other-reply',
+              'kind': 'agent-message',
+              'turn_id': 'other-device-turn',
+              'content': 'Reply to the other device',
+            },
+          ],
         });
         controller = ConversationController(
           host,
@@ -324,26 +336,11 @@ void main() {
         await ready();
         const text = 'Continue';
         controller.updateDraft(text);
-        expect(controller.canSend, version != null);
-        if (version == null) {
-          await expectLater(
-            controller.send(text),
-            throwsA(isA<ApiException>()),
-          );
-          expect(client.admissionSends, isEmpty);
-          expect(client.sends, 0);
-          expect(controller.draftText, text);
-          return;
-        }
-        client.onAdmission = (context, onRetry) async {
-          expect(context.expectedRevision, 10);
-          expect(controller.draftText, isEmpty);
-          expect(controller.displayItems.last.content, text);
-          return ControlResult.fromJson({'accepted': true});
-        };
-        await controller.send(text);
-        expect(client.admissionSends, hasLength(1));
+        expect(controller.canSend, isFalse);
+        await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+        expect(client.admissionSends, isEmpty);
         expect(client.sends, 0);
+        expect(controller.draftText, text);
       },
     );
   }
