@@ -1117,5 +1117,17 @@
   "statusSlotViewOnly": "仅可查看",
   "statusSlotWaitingAuth": "等待授权",
   "statusSlotIncompatibleVersion": "版本不兼容",
-  "statusSlotRePair": "重新配对"
+  "statusSlotRePair": "重新配对",
+  "projectAgentReviewsTitle": "审查闭环",
+  "projectAgentReviewing": "审查中",
+  "projectAgentReviewFixing": "修改中",
+  "projectAgentReviewWaiting": "等额度",
+  "projectAgentReviewPaused": "已暂停",
+  "projectAgentReviewParticipant": "审查闭环",
+  "projectAgentReviewsMore": "还有 {count} 个",
+  "projectAgentNoticeTitle": "当前公告",
+  "projectAgentNoticeHoursMinutes": "剩余 {hours} 小时 {minutes} 分",
+  "projectAgentNoticeHours": "剩余 {hours} 小时",
+  "projectAgentNoticeMinutes": "剩余 {minutes} 分",
+  "projectAgentNoticeEndingSoon": "即将到期"
 }

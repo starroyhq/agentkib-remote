@@ -2310,5 +2310,48 @@
   "statusSlotViewOnly": "View only",
   "statusSlotWaitingAuth": "Awaiting authorization",
   "statusSlotIncompatibleVersion": "Incompatible version",
-  "statusSlotRePair": "Pair again"
+  "statusSlotRePair": "Pair again",
+  "projectAgentReviewsTitle": "Review loops",
+  "projectAgentReviewing": "Reviewing",
+  "projectAgentReviewFixing": "Fixing",
+  "projectAgentReviewWaiting": "Waiting on limit",
+  "projectAgentReviewPaused": "Paused",
+  "projectAgentReviewParticipant": "In review",
+  "projectAgentReviewsMore": "{count} more",
+  "@projectAgentReviewsMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeTitle": "Current notice",
+  "projectAgentNoticeHoursMinutes": "{hours}h {minutes}m left",
+  "@projectAgentNoticeHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeHours": "{hours}h left",
+  "@projectAgentNoticeHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeMinutes": "{minutes}m left",
+  "@projectAgentNoticeMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeEndingSoon": "Ending soon"
 }

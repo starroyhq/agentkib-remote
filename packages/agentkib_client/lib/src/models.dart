@@ -673,6 +673,76 @@ class ProjectAgentWorker extends WireModel {
       object('settings', WorkerModelSettings.fromJson);
 }
 
+class ProjectAgentReview extends WireModel {
+  ProjectAgentReview._(super.value);
+  String get exchange => string('exchange');
+  String get subject => string('subject');
+  String get author => string('author');
+  String get reviewer => string('reviewer');
+  String? get authorSessionId => optionalString('authorSessionId');
+  String? get reviewerSessionId => optionalString('reviewerSessionId');
+  int get round => json['round']! as int;
+  int get maxRounds => json['maxRounds']! as int;
+  String get waitingFor => string('waitingFor');
+  String get status => string('status');
+  DateTime get createdAt => dateValue(json['createdAt'])!;
+
+  static ProjectAgentReview? _decode(Object? value) {
+    if (value is! Map<String, Object?> ||
+        ![
+          'exchange',
+          'subject',
+          'author',
+          'reviewer',
+          'waitingFor',
+        ].every((key) => value[key] is String) ||
+        !const {
+          'reviewing',
+          'fixing',
+          'waiting-limit',
+          'paused',
+        }.contains(value['status']) ||
+        value['createdAt'] is! String ||
+        dateValue(value['createdAt']) == null) {
+      return null;
+    }
+    final round = value['round'];
+    final maxRounds = value['maxRounds'];
+    if (round is! int ||
+        maxRounds is! int ||
+        (maxRounds != 2 && maxRounds != 3) ||
+        round < 0 ||
+        round > maxRounds) {
+      return null;
+    }
+    return ProjectAgentReview._(value);
+  }
+}
+
+class ProjectAgentNotice {
+  const ProjectAgentNotice({required this.text, required this.expiresAt});
+
+  final String text;
+  final DateTime expiresAt;
+
+  static ProjectAgentNotice? _decode(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    final text = value['text'];
+    final expires = value['expiresAt'];
+    if (text is! String ||
+        text.trim().isEmpty ||
+        expires is! int ||
+        expires <= 0 ||
+        expires > 8640000000000000) {
+      return null;
+    }
+    return ProjectAgentNotice(
+      text: text,
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(expires, isUtc: true),
+    );
+  }
+}
+
 class ProjectAgent extends WireModel {
   ProjectAgent.fromJson(super.value);
   String get sessionId => string('sessionId');
@@ -689,6 +759,14 @@ class ProjectAgent extends WireModel {
       json.containsKey('roleChanges') && json['roleChanges'] != null
       ? list('roleChanges', (v) => WorkerRoleChange.fromJson(jsonObject(v)))
       : null;
+
+  List<ProjectAgentReview> get reviews {
+    final value = json['reviews'];
+    if (value is! List) return const [];
+    return value.map(ProjectAgentReview._decode).nonNulls.toList();
+  }
+
+  ProjectAgentNotice? get notice => ProjectAgentNotice._decode(json['notice']);
 
   List<ProjectAgentWorker> get workers =>
       list('workers', (v) => ProjectAgentWorker.fromJson(jsonObject(v)));
