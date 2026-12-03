@@ -214,6 +214,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final updated = await showWorkerAssignmentSheet(
       context,
       client: c.client,
+      host: c.host,
       catalog: c.host.catalog,
       leadSession: c.session,
       lead: status.lead,

@@ -46,14 +46,22 @@ JsonMap _session(
   'pendingInteraction': pending,
 };
 
-Future<void> _mount(WidgetTester tester, List<JsonMap> sessions) async {
+Future<HostRepository> _mount(
+  WidgetTester tester,
+  List<JsonMap> sessions, {
+  JsonMap? providers,
+}) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final host = HostRepository(
     MemorySecrets(),
-    clientFactory: (connection, _, _) => _CatalogClient(connection, sessions),
+    clientFactory: (connection, _, _) => _CatalogClient(connection, sessions)
+      ..identity = Access.fromJson({
+        ...approvedAccess().json,
+        'disabledSessionProviders': ?providers,
+      }),
   );
   await host.connect('https://synthetic.example.test');
   final router = GoRouter(
@@ -85,6 +93,7 @@ Future<void> _mount(WidgetTester tester, List<JsonMap> sessions) async {
     ),
   );
   await tester.pumpAndSettle();
+  return host;
 }
 
 Future<void> _openAgents(WidgetTester tester) async {
@@ -112,6 +121,77 @@ Future<void> _segment(WidgetTester tester, String label) async {
 
 void main() {
   final onboarding = lookupAppLocalizations(const Locale('en'));
+
+  testWidgets('a disabled Agent clears the open filter and disappears', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      [
+        _session('Antigravity history', agent: 'antigravity'),
+        _session('Devin draft', agent: 'devin'),
+        _session('Codex draft'),
+      ],
+      providers: {'antigravity': 'antigravity-acp-disabled'},
+    );
+    await _openAgents(tester);
+    await tester.tap(find.text('Devin').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Devin draft'), findsOneWidget);
+    expect(find.text('Codex draft'), findsNothing);
+
+    final client = host.client! as _CatalogClient;
+    client.identity = Access.fromJson({
+      ...approvedAccess().json,
+      'disabledSessionProviders': {
+        'antigravity': 'antigravity-acp-disabled',
+        'devin': 'session-unavailable',
+      },
+    });
+    host.synchronizeAccess();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Devin draft'), findsNothing);
+    expect(find.text('Antigravity history'), findsOneWidget);
+    expect(find.text('Codex draft'), findsOneWidget);
+    await _openAgents(tester);
+    expect(find.text('Devin'), findsNothing);
+    expect(find.text('All agents'), findsWidgets);
+  });
+
+  testWidgets(
+    'the filter hides with one enabled Agent and all-off is explicit',
+    (tester) async {
+      final host = await _mount(
+        tester,
+        [_session('Devin draft', agent: 'devin'), _session('Codex draft')],
+        providers: {'devin': 'session-unavailable'},
+      );
+      expect(find.text('Codex draft'), findsOneWidget);
+      expect(find.text('Devin draft'), findsNothing);
+      expect(find.byKey(const ValueKey('catalog-agent')), findsNothing);
+
+      final client = host.client! as _CatalogClient;
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'disabledSessionProviders': {
+          for (final agent in [
+            'codex',
+            'claude-code',
+            'deepseek-harness',
+            'devin',
+            'antigravity',
+          ])
+            agent: 'session-unavailable',
+        },
+      });
+      host.synchronizeAccess();
+      await tester.pumpAndSettle();
+      expect(find.text('All Agents disabled'), findsOneWidget);
+      expect(find.byKey(const ValueKey('catalog-create')), findsNothing);
+      expect(find.text('Codex draft'), findsNothing);
+    },
+  );
 
   testWidgets('a pin changes row order without changing workspace recency', (
     tester,

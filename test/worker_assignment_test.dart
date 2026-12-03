@@ -6,6 +6,7 @@ import 'package:agentkib_remote/conversations/project_agent_screen.dart';
 import 'package:agentkib_remote/conversations/worker_assignment_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,6 +83,7 @@ void main() {
   late _Controller controller;
   late Map<String, Object?> device;
   int? assignmentVersion;
+  Map<String, String>? disabled;
 
   setUp(() {
     clearWorkerAssignmentCache();
@@ -89,6 +91,7 @@ void main() {
     client = _Client();
     controller = _Controller();
     assignmentVersion = 1;
+    disabled = null;
     device = {
       'id': 'phone',
       'name': 'Phone',
@@ -106,6 +109,7 @@ void main() {
         'csrfToken': 'csrf',
         'bootId': 'boot',
         'projectAgentAssignmentVersion': ?assignmentVersion,
+        'disabledSessionProviders': ?disabled,
         'device': device,
       }),
     );
@@ -177,6 +181,66 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('worker candidates omit policy-disabled Providers', (
+    tester,
+  ) async {
+    disabled = {
+      'devin': 'session-unavailable',
+      'antigravity': 'antigravity-acp-disabled',
+    };
+    when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+      (_) async => _options(
+        candidates: [
+          {'sessionId': 'w-ready-1', 'reason': null},
+          {'sessionId': 'w-login', 'reason': null},
+          {'sessionId': 'w-disabled', 'reason': 'antigravity-acp-disabled'},
+        ],
+      ),
+    );
+    await pumpScreen(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('project-agent-assign-workers')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-login')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-ready-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-disabled')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a Provider disabled just before confirm is not assigned', (
+    tester,
+  ) async {
+    when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+      (_) async => _options(candidates: [
+        {'sessionId': 'w-login', 'reason': null},
+      ]),
+    );
+    await pumpScreen(tester);
+    await tester.tap(find.byKey(const ValueKey('project-agent-assign-workers')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-login')));
+    await tester.pumpAndSettle();
+
+    final sheet = tester.widget<AppSheetPage>(
+      find.byKey(const ValueKey('worker-assignment-sheet')),
+    );
+    final action = sheet.actions.singleWhere((a) => a.id == 'assign-workers-confirm');
+    expect(action.onPressed, isNotNull);
+    disabled = {'devin': 'session-unavailable'};
+    action.onPressed!();
+    await tester.pump();
+    verifyNever(() => client.assignProjectAgentWorkers('lead-1', ['w-login']));
+  });
+
   testWidgets(
     'hides Assign Workers entry when host omits projectAgentAssignmentVersion',
     (tester) async {
@@ -221,12 +285,10 @@ void main() {
         return refreshedCompleter.future;
       });
 
-      await pumpScreen(
-        tester,
-        size: const Size(320, 720),
-        textScale: 1.25,
+      await pumpScreen(tester, size: const Size(320, 720), textScale: 1.25);
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
       );
-      await tester.tap(find.byKey(const ValueKey('project-agent-assign-workers')));
       await tester.pumpAndSettle();
 
       // Assigned checkmark, short status phrases, remaining quota.

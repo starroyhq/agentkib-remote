@@ -244,6 +244,7 @@ class HostRepository extends ChangeNotifier {
   int? get catalogRequestOrder => _catalogRequestOrder;
 
   Set<String> _excludedSessionIds = {};
+  Map<String, String> _catalogProviders = {};
   ConversationCatalog? get catalog => _catalog;
   set catalog(ConversationCatalog? value) {
     // Publish the selection guard with the new catalog, before listeners can
@@ -254,12 +255,18 @@ class HostRepository extends ChangeNotifier {
       for (final session in value?.sessions ?? <SessionSummary>[])
         if (!isSessionVisible(session)) session.id,
     };
+    _catalogProviders = {
+      for (final session in value?.sessions ?? const <SessionSummary>[])
+        session.id: session.agent,
+    };
     _catalog = _catalogReadSnapshot = value;
     _catalogRequestOrder = null;
   }
 
   /// [id] 不能列出或打开：目录把它标为隐藏，或者在这里删掉了。
-  bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
+  bool isSessionExcluded(String id) =>
+      _excludedSessionIds.contains(id) ||
+      access?.disabledProviderIds.contains(_catalogProviders[id]) == true;
 
   /// 删除成功后乐观地把会话排除出目录围栏，待下一次刷新落地真实状态。
   void dropDeletedSession(String id) {
@@ -465,7 +472,7 @@ class HostRepository extends ChangeNotifier {
   /// Last observed summary for the authorized host, never persisted.
   TaskSummary? get taskSummary =>
       supportsTaskSummary && _sameTaskSummaryScope(access, client?.accessState)
-      ? _taskSummary
+      ? _taskSummary?.withoutProviders(access!.disabledProviderIds)
       : null;
 
   bool get taskSummaryCurrent =>
