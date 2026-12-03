@@ -370,7 +370,6 @@
   "diagnosticStreamTransport": "傳輸 {category}",
   "diagnosticStreamRetry": "{delay} 毫秒後重試",
   "diagnosticReceipt": "操作回執",
-  "diagnosticError": "錯誤類別",
   "diagnosticLifecycle": "App 生命週期",
   "diagnosticExportDone": "分享操作已完成",
   "diagnosticExportOpened": "已開啟系統分享，無法確認是否完成",

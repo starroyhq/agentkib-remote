@@ -178,10 +178,55 @@ final class ActivityTokenTests: XCTestCase {
     XCTAssertEqual(tokens, ["01", "02"])
   }
 
+  func testActivityDiagnosticsDistinguishUpdateFailureFromRemovalSuccess() async {
+    let relay = FakeActivityRelay(replies: [403, 200])
+    let observations = ActivityReportObservations()
+    let reporter = ActivityReporter(
+      credentials: { (URL(string: "https://relay.invalid")!, "fixture-registration", "fixture-key") },
+      send: { await relay.send($0) },
+      onDiagnostic: { removing, status, hasCredentials in
+        await observations.record(removing, status, hasCredentials)
+      })
+    await reporter.report(device: "fixture-computer", activity: "fixture-activity", token: "01")
+    await reporter.remove(device: "fixture-computer", activity: "fixture-activity")
+    let updates = await observations.updates
+    let removals = await observations.removals
+    XCTAssertEqual(updates, [403])
+    XCTAssertEqual(removals, [200])
+  }
+
+  func testActivityDiagnosticsReportMissingCredentialsWithoutSending() async {
+    let relay = FakeActivityRelay(replies: [])
+    let observations = ActivityReportObservations()
+    let reporter = ActivityReporter(
+      credentials: { nil },
+      send: { await relay.send($0) },
+      onDiagnostic: { removing, status, hasCredentials in
+        await observations.record(removing, status, hasCredentials)
+      })
+    await reporter.report(device: "fixture-computer", activity: "fixture-activity", token: "01")
+    let requestCount = await relay.requests.count
+    let unavailable = await observations.unavailable
+    XCTAssertEqual(requestCount, 0)
+    XCTAssertEqual(unavailable, 1)
+  }
+
   private func makeReporter(_ relay: FakeActivityRelay) -> ActivityReporter {
     ActivityReporter(
       credentials: { (URL(string: "https://relay.invalid")!, "fixture-registration", "fixture-key") },
       send: { await relay.send($0) })
+  }
+}
+
+private actor ActivityReportObservations {
+  private(set) var updates: [Int?] = []
+  private(set) var removals: [Int?] = []
+  private(set) var unavailable = 0
+
+  func record(_ removing: Bool, _ status: Int?, _ hasCredentials: Bool) {
+    if !hasCredentials { unavailable += 1 }
+    else if removing { removals.append(status) }
+    else { updates.append(status) }
   }
 }
 

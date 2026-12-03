@@ -370,7 +370,6 @@
   "diagnosticStreamTransport": "転送 {category}",
   "diagnosticStreamRetry": "{delay} ミリ秒後に再試行",
   "diagnosticReceipt": "操作の受領記録",
-  "diagnosticError": "エラー分類",
   "diagnosticLifecycle": "アプリの状態",
   "diagnosticExportDone": "共有操作が完了しました",
   "diagnosticExportOpened": "共有画面を開きました。完了は確認できません",

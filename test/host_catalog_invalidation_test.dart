@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -83,10 +84,11 @@ class _Client extends FakeHostClient {
 }
 
 class _Harness {
-  _Harness(WidgetTester tester) {
+  _Harness(WidgetTester tester, {AppDiagnostics? diagnostics}) {
     final clock = tester.binding.clock, start = clock.now();
     host = HostRepository(
       MemorySecrets(),
+      diagnostics: diagnostics,
       catalogElapsed: () => clock.now().difference(start),
       clientFactory: (connection, _, _) => client = _Client(connection),
     );
@@ -414,6 +416,46 @@ void main() {
       await tester.pump(Duration.zero);
       expect(h.client.catalogReads, 3);
       expect(h.title, 'Recovered');
+    },
+  );
+
+  testWidgets(
+    'catalog stream and actual GET failures have distinct diagnostics',
+    (tester) async {
+      final diagnostics = AppDiagnostics();
+      final h = _Harness(tester, diagnostics: diagnostics);
+      addTearDown(diagnostics.dispose);
+      addTearDown(h.host.dispose);
+      await h.connect();
+
+      h.client.updates.addError(
+        const ApiException('connection_failed', statusCode: 503),
+      );
+      await tester.pump(Duration.zero);
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 1);
+
+      h.client.catalogError = const ApiException(
+        'rate_limited',
+        statusCode: 429,
+      );
+      h.host.setCatalogVisible(true);
+      await tester.pump(Duration.zero);
+      expect(h.client.catalogReads, 2);
+
+      final events = (diagnostics.snapshot()['events'] as List).cast<Map>();
+      expect(
+        events
+            .where((event) => event['kind'] == 'error')
+            .map((event) => (event['request'], event['httpStatus'])),
+        [('catalogStream', 503), ('catalog', 429)],
+      );
+
+      h.client.catalogError = null;
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 2);
+      await tester.pump(interval);
+      expect(h.client.catalogReads, 3);
     },
   );
 

@@ -4,6 +4,8 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'push_diagnostic.dart';
+
 /// What iOS reports about notifications on this phone.
 @immutable
 class PushDeviceState {
@@ -138,6 +140,13 @@ class MethodChannelPushPlatform implements PushPlatform {
   Future<PushDeviceState?> state() async => _available
       ? PushDeviceState.fromMap(await _methods.invokeMethod<Object?>('state'))
       : null;
+
+  Future<Map<LiveActivityDiagnostic, PushDiagnosticRecord>>
+  readActivityDiagnostics() async => !_available
+      ? const {}
+      : LiveActivityDiagnostic.fromPlatform(
+          await _methods.invokeMethod<Object?>('activityDiagnostics'),
+        );
 
   @override
   Future<bool> requestPermission() async =>
