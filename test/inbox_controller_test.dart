@@ -169,8 +169,11 @@ class _InboxClient extends FakeHostClient {
   LiveState liveOf(String id) =>
       lives[id] ?? LiveState.fromJson({...idleLive().json, 'sessionId': id});
 
+  int catalogReads = 0;
+
   @override
   Future<ConversationCatalog> catalog() async {
+    ++catalogReads;
     if (catalogFailure case final failure?) throw failure;
     return ConversationCatalog.fromJson({
       'sessions':
@@ -343,8 +346,10 @@ Future<(HostRepository, _InboxClient)> _mount(
 }) async {
   late _InboxClient client;
   final secrets = MemorySecrets();
+  final clock = tester.binding.clock, start = clock.now();
   final host = HostRepository(
     secrets,
+    catalogElapsed: () => clock.now().difference(start),
     clientFactory: (connection, _, _) {
       client = _InboxClient(connection, extended: extended);
       setup?.call(client);
@@ -352,6 +357,8 @@ Future<(HostRepository, _InboxClient)> _mount(
     },
   );
   await host.connect('https://synthetic.example.test', name: 'Studio');
+  // Start these inbox scenarios after the initial catalog read's pacing window.
+  await tester.pump(const Duration(seconds: 5));
   final preferences = Preferences()
     ..locale = locale
     ..reduceTransparency = true
@@ -378,7 +385,7 @@ InboxController _inbox(WidgetTester tester) => ProviderScope.containerOf(
   tester.element(find.byType(AgentKibApp)),
 ).read(inboxProvider);
 
-/// 目录变化后电脑仓库先等 250ms 看还有没有变化，再重读。
+/// Allow a due catalog read and the inbox reread it wakes to settle.
 Future<void> _afterChange(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pumpAndSettle();
@@ -1035,8 +1042,8 @@ void main() {
 
   for (final change in [
     'catalog-invalidated',
-    'control-changed',
     'access-changed',
+    'control-changed',
   ]) {
     testWidgets('$change reads the followed conversations again', (
       tester,
@@ -1046,6 +1053,7 @@ void main() {
         setup: (client) => client.mark = null,
       );
       final before = Map.of(client.sessionLiveReads);
+      final catalogReads = client.catalogReads;
       // 电脑上那个审批已经处理掉了，另一个会话也来了一个审批。
       client.lives['approve-session'] = LiveState.fromJson({
         ...client.lives['approve-session']!.json,
@@ -1069,6 +1077,9 @@ void main() {
       expect(find.text('Which navigation style?'), findsOneWidget);
       expect(_badge('2'), findsOneWidget);
       expect(_inbox(tester).waitingSessionIds, {'question-session'});
+      if (change == 'control-changed') {
+        expect(client.catalogReads, catalogReads);
+      }
       expect(client.sessionStreams, isEmpty);
       expect(tester.takeException(), isNull);
     });
@@ -1275,22 +1286,21 @@ void main() {
     int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
 
     // 首次加载失败后 5 秒重试到期。在那之前电脑报告了变化，这一轮重读同样失败，
-    // 它的间隔比重试晚两秒多才结束。
+    // It opens a new five-second interval two seconds after the first load.
     await tester.pump(const Duration(seconds: 2));
     client.catalogEvent('catalog-invalidated');
-    await _afterChange(tester);
+    await tester.pump(Duration.zero);
     expect(reads('approve-session'), 1);
     expect(reads('question-session'), 1);
 
     // 重试已经到期，但这一轮的间隔还没过，先不读。
     await tester.pump(
-      InboxController.rereadInterval - const Duration(milliseconds: 500),
+      InboxController.rereadInterval - const Duration(milliseconds: 1),
     );
-    await tester.pumpAndSettle();
     expect(reads('approve-session'), 1);
 
     // 间隔一结束就重读，只读到期的那个会话。
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 1));
     await tester.pumpAndSettle();
     expect(reads('approve-session'), 2);
     expect(reads('question-session'), 1);
@@ -1309,8 +1319,8 @@ void main() {
     final before = Map.of(client.sessionLiveReads);
     int reads(String id) => client.sessionLiveReads[id]! - before[id]!;
 
-    // 一个会话一直读失败：从报告变化算起 0.25 秒失败，5.25、15.25 秒重试仍失败，
-    // 间隔拉到 20 秒，下一次在 35.25 秒。
+    // 一个会话一直读失败：从报告变化算起，约 5 秒、15 秒重试仍失败，
+    // 间隔拉到 20 秒，下一次在约 35 秒。
     client.failLive['approve-session'] = 1000;
     client.catalogEvent('catalog-invalidated');
     await _afterChange(tester);
@@ -1335,7 +1345,7 @@ void main() {
     expect(reads('question-session'), 3);
     expect(reads('approve-session'), 4);
 
-    // 前一个会话照旧按自己的间隔，在 35.25 秒重试。
+    // 前一个会话照旧按自己的间隔，在约 35 秒重试。
     await tester.pump(InboxController.rereadInterval);
     await tester.pumpAndSettle();
     expect(reads('approve-session'), 4);

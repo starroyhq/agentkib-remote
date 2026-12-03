@@ -867,11 +867,26 @@ class ConversationCatalogSourceIssue extends WireModel {
 }
 
 class ConversationCatalog extends WireModel {
-  ConversationCatalog.fromJson(super.value);
-  late final List<SessionSummary> _sessions = list(
-    'sessions',
-    (row) => SessionSummary._fromFrozen(_row(row)),
-  );
+  ConversationCatalog.fromJson(super.value) : _updatedSessions = null;
+  ConversationCatalog._withRows(super.json, this._updatedSessions)
+    : super._fromFrozen();
+  final List<SessionSummary>? _updatedSessions;
+  late final List<SessionSummary> _sessions =
+      _updatedSessions ??
+      list('sessions', (row) => SessionSummary._fromFrozen(_row(row)));
+
+  /// Keeps immutable rows and other catalog fields when a stream updates the session rows.
+  ConversationCatalog withSessionRows(List<SessionSummary> rows) {
+    final sessions = List<SessionSummary>.unmodifiable(rows);
+    return ConversationCatalog._withRows(
+      Map.unmodifiable({
+        ...json,
+        'sessions': List<JsonMap>.unmodifiable(sessions.map((row) => row.json)),
+      }),
+      sessions,
+    );
+  }
+
   late final List<WorkspaceSummary>? _workspaces =
       json.containsKey('workspaces')
       ? list('workspaces', (row) => WorkspaceSummary._fromFrozen(_row(row)))
