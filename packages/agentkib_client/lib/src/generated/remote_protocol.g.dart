@@ -2172,6 +2172,7 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteErrorCodes = {
+    "sendAdmissionUnsettled": "send-admission-unsettled",
     "codexAppServerUnavailable": "codex-app-server-unavailable",
     "codexContextOutsideWorkspace": "codex-context-outside-workspace",
     "codexDesktopOwnerMissing": "codex-desktop-owner-missing",

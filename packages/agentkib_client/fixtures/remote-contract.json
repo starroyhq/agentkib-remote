@@ -270,6 +270,22 @@
     "artifactTicketLimit": "after-backoff"
   },
   "errors": {
+    "sendAdmissionUnsettled": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "send-admission-unsettled"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "send-admission-unsettled"
+        }
+      }
+    },
     "codexAppServerUnavailable": {
       "ipc": {
         "jsonrpc": "2.0",
