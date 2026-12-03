@@ -5,7 +5,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'project_agent_reasons.dart';
 
 /// Formal job-title role preset shared across all 4 locales (matches desktop
-/// PR #477 `worker-role-presets.ts`).
+/// `packages/session-ui/src/worker-role-presets.ts`).
 class WorkerRolePreset {
   const WorkerRolePreset({
     required this.id,
@@ -59,6 +59,21 @@ const _presetsByLocale = <ProjectAgentLocale, List<WorkerRolePreset>>{
       label: '发布工程师',
       description: '负责版本准备、打标签、跟进构建和核对安装包；不合并功能改动。',
     ),
+    WorkerRolePreset(
+      id: 'reviewer',
+      label: '代码审查工程师',
+      description: '审查每个 PR，结论分必修、待确认和观察，写明位置和复现；只读，不改代码、不合并。',
+    ),
+    WorkerRolePreset(
+      id: 'product',
+      label: '产品经理',
+      description: '定需求、用户场景和验收标准，核实竞品说法；不写代码、不画稿、不排期。',
+    ),
+    WorkerRolePreset(
+      id: 'designer',
+      label: 'UI/UX 设计师',
+      description: '出界面稿和交互规范，定界面用词；不写产品代码。',
+    ),
   ],
   ProjectAgentLocale.zhHant: [
     WorkerRolePreset(
@@ -85,6 +100,21 @@ const _presetsByLocale = <ProjectAgentLocale, List<WorkerRolePreset>>{
       id: 'release',
       label: '發布工程師',
       description: '負責版本準備、打標籤、跟進建置和核對安裝包；不合併功能改動。',
+    ),
+    WorkerRolePreset(
+      id: 'reviewer',
+      label: '程式碼審查工程師',
+      description: '審查每個 PR，結論分為必修、待確認和觀察，寫明位置和重現步驟；唯讀，不改程式碼、不合併。',
+    ),
+    WorkerRolePreset(
+      id: 'product',
+      label: '產品經理',
+      description: '訂定需求、使用者情境和驗收標準，核實競品說法；不寫程式碼、不畫稿、不排程。',
+    ),
+    WorkerRolePreset(
+      id: 'designer',
+      label: 'UI/UX 設計師',
+      description: '製作介面稿和互動規範，訂定介面用詞；不寫產品程式碼。',
     ),
   ],
   ProjectAgentLocale.enUs: [
@@ -118,6 +148,24 @@ const _presetsByLocale = <ProjectAgentLocale, List<WorkerRolePreset>>{
       description:
           'Handles release preparation, tagging, build tracking, and installer verification; does not merge feature changes.',
     ),
+    WorkerRolePreset(
+      id: 'reviewer',
+      label: 'Code Reviewer',
+      description:
+          'Reviews every PR and groups findings into required fixes, items to confirm, and observations, with locations and reproduction steps. Reviews are read-only. Does not edit code or merge PRs.',
+    ),
+    WorkerRolePreset(
+      id: 'product',
+      label: 'Product Manager',
+      description:
+          'Defines requirements, user scenarios, and acceptance criteria, and verifies claims about competing products. Does not write code, create mockups, or schedule work.',
+    ),
+    WorkerRolePreset(
+      id: 'designer',
+      label: 'UI/UX Designer',
+      description:
+          'Creates UI mockups and interaction specifications and defines UI wording. Does not write product code.',
+    ),
   ],
   ProjectAgentLocale.jaJp: [
     WorkerRolePreset(
@@ -146,6 +194,23 @@ const _presetsByLocale = <ProjectAgentLocale, List<WorkerRolePreset>>{
       id: 'release',
       label: 'リリースエンジニア',
       description: 'リリース準備、タグ付け、ビルドの追跡、インストーラーの確認を担当します。機能変更のマージは行いません。',
+    ),
+    WorkerRolePreset(
+      id: 'reviewer',
+      label: 'コードレビュアー',
+      description:
+          'すべての PR をレビューし、指摘を必須修正、要確認、所見に分けて、該当箇所と再現手順を示します。読み取り専用で、コードの変更やマージは行いません。',
+    ),
+    WorkerRolePreset(
+      id: 'product',
+      label: 'プロダクトマネージャー',
+      description:
+          '要件、ユーザーシナリオ、受け入れ基準を定め、競合製品に関する記述を検証します。コーディング、デザイン案の作成、スケジュール策定は行いません。',
+    ),
+    WorkerRolePreset(
+      id: 'designer',
+      label: 'UI/UX デザイナー',
+      description: '画面デザインとインタラクション仕様を作成し、UI の文言を決めます。製品コードの実装は行いません。',
     ),
   ],
 };
