@@ -2291,6 +2291,8 @@ abstract final class AgentKibRemoteContract {
     "claudeStartupModelsUnavailable": "claude-startup-models-unavailable",
     "claudeTerminalExitRefused": "claude-terminal-exit-refused",
     "claudeTerminalForegroundUnconfirmed": "claude-terminal-foreground-unconfirmed",
+    "claudeHandoverInitializeUnconfirmed": "claude-handover-initialize-unconfirmed",
+    "claudeHandoverSettingsUnconfirmed": "claude-handover-settings-unconfirmed",
     "claudeTerminalHandoverModelUnconfirmed": "claude-terminal-handover-model-unconfirmed",
     "claudeTerminalHandoverPermissionUnconfirmed": "claude-terminal-handover-permission-unconfirmed",
     "claudeTerminalHandoverUnavailable": "claude-terminal-handover-unavailable",
@@ -3917,6 +3919,30 @@ abstract final class AgentKibRemoteContract {
         "kind": "rpc",
         "rpcCode": -32000,
         "detail": "claude-terminal-foreground-unconfirmed",
+      },
+    },
+    "claudeHandoverInitializeUnconfirmed": {
+      "code": "claude-handover-initialize-unconfirmed",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "claude-handover-initialize-unconfirmed",
+      },
+    },
+    "claudeHandoverSettingsUnconfirmed": {
+      "code": "claude-handover-settings-unconfirmed",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "claude-handover-settings-unconfirmed",
       },
     },
     "claudeTerminalHandoverModelUnconfirmed": {
