@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
@@ -264,7 +264,7 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
             key: ValueKey('status-slot-spinner'),
             width: 15,
             height: 15,
-            child: Center(child: LiquidGlassActivityIndicator(size: 14)),
+            child: Center(child: AppActivityIndicator(size: 14)),
           )
         : Icon(data.icon, size: isTop ? 14 : 15, color: palette.fg);
 

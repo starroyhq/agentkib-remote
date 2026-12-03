@@ -6,6 +6,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
@@ -341,7 +342,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             if (_showLoading)
               const Padding(
                 padding: EdgeInsets.only(top: 24),
-                child: Center(child: LiquidGlassActivityIndicator()),
+                child: Center(child: AppActivityIndicator()),
               )
             else
               const SizedBox.shrink()
