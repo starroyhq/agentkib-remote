@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/strings.dart';
+import 'activity_indicator.dart';
 import 'chrome.dart';
 import 'common.dart';
 import 'toast.dart';
@@ -167,7 +168,7 @@ class _WebPageScreenState extends State<WebPageScreen> {
       body: Column(
         children: [
           if (!failed && progress > 0 && progress < 100)
-            LiquidGlassProgressView(
+            AppProgressView(
               progress: (progress / 100).clamp(0.0, 1.0),
               height: 3,
             ),

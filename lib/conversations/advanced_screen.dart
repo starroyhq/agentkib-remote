@@ -1540,7 +1540,7 @@ class _GoalUsage extends StatelessWidget {
           ),
           if (progress != null) ...[
             const SizedBox(height: 10),
-            LiquidGlassProgressView(
+            AppProgressView(
               progress: progress,
               color: status == null
                   ? null

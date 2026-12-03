@@ -14,23 +14,53 @@ class AppActivityIndicator extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) {
-    final indicator = LiquidGlassActivityIndicator(
-      size: size,
-      style: style,
+  Widget build(BuildContext context) => _flutterStatusIndicator(
+    context,
+    LiquidGlassActivityIndicator(size: size, style: style, color: color),
+  );
+}
+
+class AppProgressView extends StatelessWidget {
+  const AppProgressView({
+    super.key,
+    required this.progress,
+    this.height = 4,
+    this.color,
+    this.trackColor,
+    this.semanticLabel,
+    this.semanticValue,
+  });
+
+  final double progress;
+  final double height;
+  final Color? color;
+  final Color? trackColor;
+  final String? semanticLabel;
+  final String? semanticValue;
+
+  @override
+  Widget build(BuildContext context) => _flutterStatusIndicator(
+    context,
+    LiquidGlassProgressView(
+      progress: progress,
+      height: height,
       color: color,
-    );
-    if (LiquidGlassTheme.modeOf(context) != LiquidGlassMode.native) {
-      return indicator;
-    }
-    // Loading indicators disappear while iOS is rendering the next frame.
-    // Use the package's Flutter renderer until our engine includes the
-    // platform-view disposal fix (flutter/flutter#196287 and #197025).
-    return LiquidGlassTheme(
-      data: LiquidGlassTheme.of(
-        context,
-      ).copyWith(mode: LiquidGlassMode.fallback),
-      child: indicator,
-    );
+      trackColor: trackColor,
+      semanticLabel: semanticLabel,
+      semanticValue: semanticValue,
+    ),
+  );
+}
+
+Widget _flutterStatusIndicator(BuildContext context, Widget indicator) {
+  if (LiquidGlassTheme.modeOf(context) != LiquidGlassMode.native) {
+    return indicator;
   }
+  // Spinners and progress bars share one UIKit platform view. Re-enable it
+  // after the pinned engine includes the platform-view disposal fixes
+  // (flutter/flutter#196287 and #197025).
+  return LiquidGlassTheme(
+    data: LiquidGlassTheme.of(context).copyWith(mode: LiquidGlassMode.fallback),
+    child: indicator,
+  );
 }
