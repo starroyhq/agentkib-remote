@@ -154,11 +154,40 @@ function largestDifference(fresh, kept) {
   return largest;
 }
 
+/** The running `flutter drive` and booted simulator, for stopping on Ctrl-C. */
+let running, booted;
+
+/** Lets go of the simulator: clears the status bar and shuts it down. */
+function release(udid) {
+  for (const values of [['status_bar', udid, 'clear'], ['shutdown', udid]]) {
+    try {
+      simctl(...values);
+    } catch {
+      // Already cleared, or never booted.
+    }
+  }
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    running?.kill('SIGTERM');
+    if (booted) release(booted);
+    process.exit(130);
+  });
+}
+
 async function capture(udid, name, language, target) {
   const [width, height] = devices[name].size;
   const directory = join(target, language, `${width}x${height}`);
   await mkdir(directory, { recursive: true });
-  const drive = spawn(
+  // A run stopped midway leaves its requests in the app's data; a fresh
+  // install starts without them.
+  try {
+    simctl('uninstall', udid, bundleId);
+  } catch {
+    // Not installed.
+  }
+  const drive = (running = spawn(
     'nice',
     [
       '-n', '15', 'flutter',
@@ -170,16 +199,16 @@ async function capture(udid, name, language, target) {
       '-d', udid,
     ],
     { cwd: app, stdio: ['ignore', 'inherit', 'inherit'] },
-  );
+  ));
   const finished = new Promise((resolveExit) => drive.on('exit', resolveExit));
   let exitCode;
   void finished.then((code) => (exitCode = code));
   const taken = new Set();
+  let container;
   while (exitCode === undefined) {
-    await pause(200);
-    let container;
+    await pause(1000);
     try {
-      container = simctl('get_app_container', udid, bundleId, 'data');
+      container ??= simctl('get_app_container', udid, bundleId, 'data');
     } catch {
       continue; // Not installed yet.
     }
@@ -200,6 +229,7 @@ async function capture(udid, name, language, target) {
       await writeFile(join(shots, `ack-${match[1]}`), '');
     }
   }
+  running = undefined;
   if ((await finished) !== 0) throw new Error(`flutter drive failed for ${name} ${language}`);
   return taken.size;
 }
@@ -209,23 +239,33 @@ let differences = 0, nearly = 0;
 for (const name of chosen) {
   const udid = simulator(name);
   try {
+    booted = udid;
     boot(udid);
     for (const language of locales) {
       const count = await capture(udid, name, language, target);
       console.log(`${name} ${language}: ${count} screens`);
     }
   } finally {
-    simctl('status_bar', udid, 'clear');
-    simctl('shutdown', udid);
+    release(udid);
+    booted = undefined;
   }
 }
 if (check) {
   for (const language of locales)
     for (const name of chosen) {
       const size = devices[name].size.join('x');
-      for (const file of await readdir(join(target, language, size))) {
-        const fresh = await readFile(join(target, language, size, file));
+      const files = new Set([
+        ...(await readdir(join(target, language, size))),
+        ...(await readdir(join(out, language, size)).catch(() => [])),
+      ]);
+      for (const file of [...files].sort()) {
+        const fresh = await readFile(join(target, language, size, file)).catch(() => null);
         const kept = await readFile(join(out, language, size, file)).catch(() => null);
+        if (!fresh) {
+          differences++;
+          console.log(`not taken again: ${language}/${size}/${file}`);
+          continue;
+        }
         if (kept && fresh.equals(kept)) continue;
         // Native glass can dither a level apart between runs: said, not failed.
         const largest = kept ? largestDifference(fresh, kept) : Infinity;

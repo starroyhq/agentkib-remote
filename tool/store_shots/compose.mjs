@@ -117,6 +117,8 @@ try {
         await writeFile(html, page(width, height, layout, language, title, join(source, file)));
         const png = join(target, file);
         execFileSync(chrome, [
+          // A profile of its own, so a person's Chrome and its data stay untouched.
+          `--user-data-dir=${join(scratch, 'chrome-profile')}`, '--no-first-run',
           '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
           '--force-device-scale-factor=1', `--window-size=${width},${height}`,
           `--screenshot=${png}`, pathToFileURL(html).href,
