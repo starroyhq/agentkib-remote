@@ -9,7 +9,7 @@ import '../ui/tokens.dart';
 import 'project_agent_reasons.dart';
 import 'worker_role_presets.dart';
 
-/// Edits or clears a Worker's role with 5 formal job-title presets, a
+/// Edits or clears a Worker's role with formal job-title presets, a
 /// single-line label (`1–48`), and a multiline description (`1–1200`).
 class WorkerRoleEditor extends StatefulWidget {
   const WorkerRoleEditor({
