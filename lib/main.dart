@@ -20,6 +20,7 @@ import 'account/computer_names.dart';
 import 'core/strings.dart';
 import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
+import 'hosts/catalog_visibility.dart';
 import 'inbox/inbox_controller.dart';
 import 'inbox/inbox_screen.dart';
 import 'push/push_platform.dart';
@@ -76,11 +77,17 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         routes: [
           GoRoute(
             path: '/inbox',
-            pageBuilder: (_, state) => _tabPage(state, const InboxScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              const CatalogVisibility(home: true, child: InboxScreen()),
+            ),
           ),
           GoRoute(
             path: '/sessions',
-            pageBuilder: (_, state) => _tabPage(state, const CatalogScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              const CatalogVisibility(child: CatalogScreen()),
+            ),
           ),
           GoRoute(
             path: '/account',
