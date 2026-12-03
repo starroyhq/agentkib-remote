@@ -13,6 +13,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { inflateSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -110,6 +111,49 @@ function pngSize(bytes) {
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
+/** The pixels of an 8-bit, non-interlaced PNG, or null for any other kind. */
+function pngPixels(bytes) {
+  let offset = 8, header, data = [];
+  while (offset < bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.toString('ascii', offset + 4, offset + 8);
+    const chunk = bytes.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') header = chunk;
+    else if (type === 'IDAT') data.push(chunk);
+    offset += length + 12;
+  }
+  if (!header || header[8] !== 8 || header[12] !== 0) return null;
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[header[9]];
+  if (!channels) return null;
+  const width = header.readUInt32BE(0), height = header.readUInt32BE(4);
+  const raw = inflateSync(Buffer.concat(data)), stride = width * channels;
+  const pixels = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const a = x >= channels ? pixels[y * stride + x - channels] : 0;
+      const b = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const c = x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels] : 0;
+      const paeth = () => {
+        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      };
+      const predictor = [0, a, b, (a + b) >> 1, filter === 4 ? paeth() : 0][filter];
+      pixels[y * stride + x] = (row[x] + predictor) & 0xff;
+    }
+  }
+  return pixels;
+}
+
+/** The largest per-channel difference of two screenshots, or Infinity. */
+function largestDifference(fresh, kept) {
+  const a = pngPixels(fresh), b = pngPixels(kept);
+  if (!a || !b || a.length !== b.length) return Infinity;
+  let largest = 0;
+  for (let i = 0; i < a.length; i++) largest = Math.max(largest, Math.abs(a[i] - b[i]));
+  return largest;
+}
+
 async function capture(udid, name, language, target) {
   const [width, height] = devices[name].size;
   const directory = join(target, language, `${width}x${height}`);
@@ -161,7 +205,7 @@ async function capture(udid, name, language, target) {
 }
 
 const target = check ? await mkdtemp(join(tmpdir(), 'agentkib-store-shots-')) : out;
-let differences = 0;
+let differences = 0, nearly = 0;
 for (const name of chosen) {
   const udid = simulator(name);
   try {
@@ -182,15 +226,27 @@ if (check) {
       for (const file of await readdir(join(target, language, size))) {
         const fresh = await readFile(join(target, language, size, file));
         const kept = await readFile(join(out, language, size, file)).catch(() => null);
-        if (!kept || !fresh.equals(kept)) {
-          differences++;
-          console.log(`differs: ${language}/${size}/${file}`);
-          await mkdir(join(out, '..', 'check', language, size), { recursive: true });
-          await copyFile(join(target, language, size, file), join(out, '..', 'check', language, size, file));
+        if (kept && fresh.equals(kept)) continue;
+        // Native glass can dither a level apart between runs: said, not failed.
+        const largest = kept ? largestDifference(fresh, kept) : Infinity;
+        if (largest <= 1) {
+          nearly++;
+          console.log(`within one level: ${language}/${size}/${file}`);
+          continue;
         }
+        differences++;
+        console.log(`differs by up to ${largest}: ${language}/${size}/${file}`);
+        await mkdir(join(out, '..', 'check', language, size), { recursive: true });
+        await copyFile(join(target, language, size, file), join(out, '..', 'check', language, size, file));
       }
     }
   await rm(target, { recursive: true, force: true });
-  console.log(differences ? `${differences} screenshots differ` : 'All screenshots are identical');
+  console.log(
+    differences
+      ? `${differences} screenshots differ`
+      : nearly
+        ? `All screenshots repeat; ${nearly} within one colour level`
+        : 'All screenshots are identical',
+  );
   process.exitCode = differences ? 1 : 0;
 }
