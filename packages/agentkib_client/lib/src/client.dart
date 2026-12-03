@@ -2094,7 +2094,7 @@ class AgentKibClient {
     var routeEpoch = _routeEpoch;
     int? httpStatus;
     final elapsed = Stopwatch()..start();
-    ApiException? waitingOnBusy;
+    ApiException? busyRetryError;
     try {
       return await (() async {
         var retries = 0, busyRetries = 0;
@@ -2205,13 +2205,12 @@ class AgentKibClient {
               final delay = Duration(milliseconds: 250 << min(busyRetries, 3));
               if (elapsed.elapsed + delay >= requestTimeout) rethrow;
               busyRetries++;
-              waitingOnBusy = error;
+              busyRetryError = error;
               await _sleep(delay, [
                 abort.whenCancelled,
                 _closedToken.whenCancelled,
                 if (cancellation != null) cancellation.whenCancelled,
               ]);
-              waitingOnBusy = null;
               if (_closed) throw const ApiException('client_closed');
               if (cancellation?.isCancelled == true) {
                 throw const ApiException('request_cancelled');
@@ -2247,7 +2246,12 @@ class AgentKibClient {
         requestTimeout,
         onTimeout: () {
           abort.cancel();
-          if (waitingOnBusy case final error?) throw error;
+          // The shared deadline includes busy backoff. Expiry after a retry
+          // reflects that exhausted budget, not evidence of a broken route.
+          if (busyRetryError case final error?
+              when cancellation?.isCancelled != true) {
+            throw error;
+          }
           if (!bestEffort && cancellation?.isCancelled != true) {
             _transportFailed(
               routeEpoch: routeEpoch,
