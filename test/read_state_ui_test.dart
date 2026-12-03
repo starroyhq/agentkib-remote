@@ -99,6 +99,67 @@ void main() {
       expect(client.sends, 0);
     },
   );
+  for (final leave in [false, true]) {
+    testWidgets(
+      'coalesces visible ACKs and submits the newest ${leave ? 'on exit' : 'after five seconds'}',
+      (tester) async {
+        final acknowledged = <String?>[];
+        client.onAcknowledge = (version, result) async {
+          acknowledged.add(result);
+          return client.reading = readingState(
+            status: 'read',
+            version: 'read:$version',
+            result: result!,
+          );
+        };
+        await chat(tester);
+        expect(acknowledged, ['r1']);
+
+        for (final index in [2, 3]) {
+          client.reading = readingState(version: 'v$index', result: 'r$index');
+          await tester.runAsync(host.refresh);
+          await tester.pumpAndSettle();
+          expect(acknowledged, ['r1']);
+        }
+
+        await tester.pump(const Duration(seconds: 4));
+        expect(acknowledged, ['r1']);
+        if (leave) {
+          await tester.pumpWidget(const SizedBox.shrink());
+        } else {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.pumpAndSettle();
+        expect(acknowledged, ['r1', 'r3']);
+      },
+    );
+  }
+  testWidgets(
+    'leaving during cooldown cannot acknowledge a new result absent from the history',
+    (tester) async {
+      await chat(tester);
+      expect(client.readingPosts, 1);
+      client.reading = readingState(version: 'v2', result: 'r2');
+      await tester.runAsync(host.refresh);
+      await tester.pumpAndSettle();
+      expect(client.readingPosts, 1);
+
+      final newReading = readingState(version: 'v3', result: 'r3');
+      client.reading = ConversationReadState.fromJson({
+        ...newReading.json,
+        'latestResult': {
+          ...newReading.latestResult!.json,
+          'itemId': 'not-rendered',
+          'turnId': 'missing-turn',
+        },
+      });
+      await tester.runAsync(host.refresh);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(client.readingPosts, 1);
+    },
+  );
   testWidgets(
     'early stream body and readiness cannot acknowledge before initial history finishes',
     (tester) async {

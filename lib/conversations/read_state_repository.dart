@@ -155,6 +155,9 @@ class ReadStateRepository extends ChangeNotifier {
     host.access?.device?.id,
     _accountGeneration(),
   );
+  /// Identifies the host, device, boot and account used to verify visibility.
+  Object get scopeIdentity => _scope;
+
   bool get current =>
       !_disposed &&
       host.isForeground &&

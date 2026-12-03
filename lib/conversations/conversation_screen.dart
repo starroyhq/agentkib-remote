@@ -118,7 +118,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   String? _readingProofVersion, _readingProofResultId;
   List<ConversationItem> _readingProofEvents = const [];
   final _attemptedReadingResults = <String>{};
-  Timer? _readingRetryTimer;
+  Timer? _readingRetryTimer, _readingWriteCooldown;
+  ({ConversationReadState state, Object scope})? _pendingReadAck;
+  static const _readingWriteInterval = Duration(seconds: 5);
   int _readingRetryAttempts = 0;
   Duration _readingRetryElapsed = Duration.zero;
   static const _readRetryFirstDelay = Duration(milliseconds: 400);
@@ -492,6 +494,42 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  void _queueAcknowledgement(ConversationReadState reading, String resultKey) {
+    // Only called with proof for the visible result. The newest verified
+    // result covers the preceding results in the same conversation.
+    if (_readingWriteCooldown != null) {
+      _pendingReadAck = (state: reading, scope: _reading.scopeIdentity);
+      return;
+    }
+    _pendingReadAck = null;
+    _readingWriteCooldown = Timer(_readingWriteInterval, () {
+      _readingWriteCooldown = null;
+      if (_pendingReadAck != null) _scheduleReadCheck();
+    });
+    unawaited(_acknowledgeReading(reading, resultKey));
+  }
+
+  void _flushPendingReadAck() {
+    final pending = _pendingReadAck;
+    _pendingReadAck = null;
+    if (pending == null ||
+        _readingAcknowledging ||
+        !_readForeground ||
+        !_reading.current ||
+        pending.scope != _reading.scopeIdentity ||
+        !controller.valid ||
+        !controller.connected ||
+        controller.suspended) {
+      return;
+    }
+    final current = _reading.state(widget.session.id);
+    if (current != null &&
+        current.version == pending.state.version &&
+        _sameReadResult(current, pending.state)) {
+      unawaited(_reading.acknowledge(widget.session.id, pending.state));
+    }
+  }
+
   Future<void> _acknowledgeReading(
     ConversationReadState reading,
     String resultKey,
@@ -524,6 +562,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       }
     } finally {
       _readingAcknowledging = false;
+      if (mounted) _scheduleReadCheck();
     }
   }
 
@@ -569,7 +608,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         return;
       }
       if (_historyCoversReading(reading)) {
-        unawaited(_acknowledgeReading(reading, resultKey));
+        _queueAcknowledgement(reading, resultKey);
       } else if (!_preparingReading && _readingRetryTimer == null) {
         _scheduleReadingRetry();
       }
@@ -878,6 +917,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _readForeground = state == AppLifecycleState.resumed;
+    if (!_readForeground) _pendingReadAck = null;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
@@ -1448,6 +1488,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _cancelReadingRetryTimer();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
+    _readingWriteCooldown?.cancel();
+    _flushPendingReadAck();
     _releaseReading();
     if (_firstMessageListener != null) {
       controller.removeListener(_firstMessageListener!);
