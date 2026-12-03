@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
@@ -10,6 +12,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 import 'support/sheet_actions.dart';
+
+const _pendingSteer = PendingControl(
+  requestId: '22445f10-15e7-41ab-a66d-f85bd9a84ace',
+  kind: 'queue-steer',
+  sessionId: 'session-test',
+);
 
 class _QueueClient extends FakeHostClient {
   _QueueClient(super.connection, {int? messageTextLimitBytes}) {
@@ -53,7 +61,13 @@ class _QueueClient extends FakeHostClient {
   bool offersSteer = true;
   bool offersStart = false;
   bool allowQueueMutations = true;
+  bool loseSteerReply = false;
+  Future<List<PendingControl>> Function()? onReconcilePending;
   final dispatched = <(String, Map<String, Object?>)>[];
+
+  @override
+  Future<List<PendingControl>> reconcilePending() =>
+      onReconcilePending?.call() ?? super.reconcilePending();
 
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -111,6 +125,10 @@ class _QueueClient extends FakeHostClient {
         if (item['id'] == id && text != null) item['text'] = text;
       }
     } else if (action == 'queue-steer') {
+      if (loseSteerReply) {
+        pending = const [_pendingSteer];
+        throw const ApiException('network_unknown', controlOutcome: 'unknown');
+      }
       final id = parameters['queuedSubmissionId'];
       queueItems.removeWhere((e) => e['id'] == id);
     } else if (action == 'queue-reorder') {
@@ -139,6 +157,7 @@ void main() {
     bool offersStart = false,
     bool idle = false,
     bool allowQueueMutations = true,
+    List<PendingControl> pending = const [],
     Locale locale = const Locale('zh'),
     int? messageTextLimitBytes,
   }) async {
@@ -158,6 +177,7 @@ void main() {
             ..paused = paused
             ..offersSteer = offersSteer
             ..offersStart = offersStart
+            ..pending = pending
             ..allowQueueMutations = allowQueueMutations,
     );
     await host.connect('https://synthetic.example.test', name: 'MacBook Pro');
@@ -190,16 +210,88 @@ void main() {
     return (host: host, client: client);
   }
 
-  testWidgets('hides queue dock when empty and not paused, and removes menu entry', (
+  testWidgets(
+    'hides queue dock when empty and not paused, and removes menu entry',
+    (tester) async {
+      await open(tester, items: const [], paused: false);
+      expect(find.byKey(const ValueKey('queue-dock')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('menu-queue')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('keeps the lost steer receipt visible until reconciliation', (
     tester,
   ) async {
-    await open(tester, items: const [], paused: false);
-    expect(find.byKey(const ValueKey('queue-dock')), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+    final env = await open(
+      tester,
+      locale: const Locale('en'),
+      items: const [
+        {
+          'id': 'q1',
+          'text': 'Queued item',
+          'status': 'pending',
+          'actions': {
+            'steer': {'available': true},
+          },
+        },
+      ],
+    );
+    env.client.loseSteerReply = true;
+    await tester.tap(find.byKey(const ValueKey('queue-dock-steer-q1')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('menu-queue')), findsNothing);
-    expect(tester.takeException(), isNull);
+
+    final status = find.byKey(const ValueKey('queue-verify'));
+    expect(status, findsOneWidget);
+    expect(tester.widget<OutcomeBanner>(status).message, 'Outcome unconfirmed');
+    expect(find.text('Queued item'), findsOneWidget);
+    expect(find.text('Queued · 1'), findsNothing);
+
+    final lookup = Completer<List<PendingControl>>();
+    env.client.onReconcilePending = () => lookup.future;
+    env.client.updates.add(
+      ConversationUpdate(
+        state: ConversationState(
+          sessionId: testSession().id,
+          live: env.client.state,
+          ready: false,
+        ),
+        connected: false,
+        event: const HostEvent(type: 'disconnected'),
+      ),
+    );
+    await tester.pump();
+    env.client.ready();
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutcomeBanner>(status).message, 'Checking');
+
+    lookup.complete(const []);
+    await tester.pumpAndSettle();
+    expect(status, findsNothing);
+    expect(env.client.dispatched.single.$1, 'queue-steer');
+  });
+
+  testWidgets('retains just the receipt notice when the queue is empty', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      idle: true,
+      offersStart: true,
+      pending: const [_pendingSteer],
+    );
+
+    final dock = find.byKey(const ValueKey('queue-dock'));
+    expect(dock, findsOneWidget);
+    expect(
+      find.descendant(of: dock, matching: find.text('结果未确认')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('queue-dock-start')), findsNothing);
+    expect(find.byKey(const ValueKey('queue-dock-pause')), findsNothing);
   });
 
   for (final (locale, title) in [

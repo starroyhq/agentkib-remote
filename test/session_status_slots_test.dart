@@ -334,10 +334,14 @@ void main() {
         );
 
         final slotB = find.byKey(const ValueKey('session-status-slot-b'));
+        final queueReceipt = find.descendant(
+          of: find.byKey(const ValueKey('queue-dock')),
+          matching: find.byKey(const ValueKey('queue-verify')),
+        );
         expect(slotB, findsNothing);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.byKey(const ValueKey('slot-b-reconcile')), findsNothing);
-        expect(find.text('结果未确认'), findsNothing);
+        expect(tester.widget<OutcomeBanner>(queueReceipt).message, '结果未确认');
         expect(find.text('核对'), findsNothing);
         expect(find.text('重试核对'), findsNothing);
         expect(find.text('核对失败'), findsNothing);
@@ -373,13 +377,13 @@ void main() {
         expect(lookupStarted.isCompleted, isTrue);
         expect(slotB, findsNothing);
         expect(find.byKey(const ValueKey('status-slot-spinner')), findsNothing);
-        expect(find.text('核对中'), findsNothing);
+        expect(tester.widget<OutcomeBanner>(queueReceipt).message, '核对中');
 
         pendingFlight.complete(env.client.pending);
         await tester.pumpAndSettle();
 
         expect(slotB, findsNothing);
-        expect(find.text('结果未确认'), findsNothing);
+        expect(tester.widget<OutcomeBanner>(queueReceipt).message, '结果未确认');
         expect(find.text('核对'), findsNothing);
         expect(find.text('核对失败'), findsNothing);
         expect(env.client.dispatched, isEmpty);
