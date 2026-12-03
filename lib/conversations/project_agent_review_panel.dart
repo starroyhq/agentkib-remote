@@ -180,7 +180,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: tone.soft,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
                       border: Border.all(
                         color: tone.main.withValues(alpha: .25),
                       ),
@@ -243,7 +243,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
       ],
     );
     if (!canOpen) return label;
-    final radius = BorderRadius.circular(6);
+    final radius = BorderRadius.circular(AppRadius.sm);
     return InkWell(
       onTap: () => widget.open(id),
       borderRadius: radius,
@@ -333,7 +333,7 @@ class _ProjectAgentNoticeRowState extends State<ProjectAgentNoticeRow> {
       padding: const EdgeInsets.only(top: 10),
       child: Material(
         color: colors.surface2,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final direction = Directionality.of(context);
@@ -354,7 +354,7 @@ class _ProjectAgentNoticeRowState extends State<ProjectAgentNoticeRow> {
               onTap: hasOverflow
                   ? () => setState(() => _expanded = !_expanded)
                   : null,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
               child: Padding(
                 padding: const EdgeInsets.all(10),
                 child: Column(
