@@ -1118,5 +1118,17 @@
   "statusSlotViewOnly": "僅可檢視",
   "statusSlotWaitingAuth": "等待授權",
   "statusSlotIncompatibleVersion": "版本不相容",
-  "statusSlotRePair": "重新配對"
+  "statusSlotRePair": "重新配對",
+  "projectAgentReviewsTitle": "審查閉環",
+  "projectAgentReviewing": "審查中",
+  "projectAgentReviewFixing": "修改中",
+  "projectAgentReviewWaiting": "等額度",
+  "projectAgentReviewPaused": "已暫停",
+  "projectAgentReviewParticipant": "審查閉環",
+  "projectAgentReviewsMore": "還有 {count} 個",
+  "projectAgentNoticeTitle": "目前公告",
+  "projectAgentNoticeHoursMinutes": "剩餘 {hours} 小時 {minutes} 分",
+  "projectAgentNoticeHours": "剩餘 {hours} 小時",
+  "projectAgentNoticeMinutes": "剩餘 {minutes} 分",
+  "projectAgentNoticeEndingSoon": "即將到期"
 }

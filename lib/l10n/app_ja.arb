@@ -1118,5 +1118,17 @@
   "statusSlotViewOnly": "閲覧のみ",
   "statusSlotWaitingAuth": "承認待ち",
   "statusSlotIncompatibleVersion": "非対応バージョン",
-  "statusSlotRePair": "再ペアリング"
+  "statusSlotRePair": "再ペアリング",
+  "projectAgentReviewsTitle": "レビューループ",
+  "projectAgentReviewing": "レビュー中",
+  "projectAgentReviewFixing": "修正中",
+  "projectAgentReviewWaiting": "上限待ち",
+  "projectAgentReviewPaused": "一時停止中",
+  "projectAgentReviewParticipant": "レビューループ",
+  "projectAgentReviewsMore": "ほか {count} 件",
+  "projectAgentNoticeTitle": "現在の連絡",
+  "projectAgentNoticeHoursMinutes": "残り {hours}時間{minutes}分",
+  "projectAgentNoticeHours": "残り {hours}時間",
+  "projectAgentNoticeMinutes": "残り {minutes}分",
+  "projectAgentNoticeEndingSoon": "まもなく終了"
 }
