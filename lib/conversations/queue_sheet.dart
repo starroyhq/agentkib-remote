@@ -15,6 +15,7 @@ import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
+import 'queue_item_preview.dart';
 
 /// The conversation's queue: the messages waiting for this turn to end, in
 /// order, with edit, remove and move up; adding one; and starting, pausing or
@@ -106,11 +107,12 @@ class _QueueSheetState extends State<_QueueSheet> {
         ? controls.moveUpOrder(queue, item.id)
         : const <String>[];
     final itemParameters = {'queuedSubmissionId': item.id};
+    final preview = queueItemPreview(item.text);
     return QueueItemRow(
       key: ValueKey('queue-item-${item.id}'),
       position: index + 1,
-      text: item.text.isNotEmpty || !item.containsAttachments
-          ? item.text
+      text: preview.isNotEmpty || !item.containsAttachments
+          ? preview
           : s.permAttachments,
       status: switch (item.status) {
         'claimed' => s.running,

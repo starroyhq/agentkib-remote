@@ -9,6 +9,7 @@ import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
+import 'queue_item_preview.dart';
 
 /// Collapsible inline queue dock sitting directly above the chat composer.
 ///
@@ -394,8 +395,9 @@ class _QueueDockItem extends StatelessWidget {
             'dispatched' || 'unknown' => s.statusVerify,
             _ => s.advancedStatus(item.status),
           };
-    final displayText = item.text.isNotEmpty || !item.containsAttachments
-        ? item.text
+    final preview = queueItemPreview(item.text);
+    final displayText = preview.isNotEmpty || !item.containsAttachments
+        ? preview
         : s.permAttachments;
 
     Widget actionButton({
