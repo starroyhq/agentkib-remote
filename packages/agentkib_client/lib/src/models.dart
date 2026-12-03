@@ -117,6 +117,12 @@ class HostInfo extends WireModel {
 }
 
 class Access extends WireModel {
+  int? get sendAdmissionVersion =>
+      switch (json[_accessCapabilities['sendAdmissionVersion']]) {
+        final int version => version,
+        _ => null,
+      };
+
   /// Maximum UTF-8 message size supported by this host, when advertised.
   int? get messageTextLimitBytes => _messageTextLimit(json);
 
@@ -1393,6 +1399,18 @@ Map<String, String>? sanitizeAnswerNotes(
 }
 
 class LiveState extends WireModel {
+  int? get sendAdmissionVersion => switch (json['sendAdmissionVersion']) {
+    final int version => version,
+    _ => null,
+  };
+
+  bool supportsSendAdmission(Access? access) {
+    final version = _featureVersions['sendAdmissionVersion']!;
+    return executionMode == 'claude-managed' &&
+        (sendAdmissionVersion ?? 0) >= version &&
+        (access?.sendAdmissionVersion ?? 0) >= version;
+  }
+
   LiveState.fromJson(super.value);
   String get sessionId => string('sessionId');
   String get status => string('status');

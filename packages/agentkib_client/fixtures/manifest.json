@@ -11,6 +11,12 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "send-admission-scenarios.json",
+      "sourceCommit": "ac5338b68352bc629d12a5b59d543bb6eafb52d9",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/send-admission-scenarios.json"],
+      "sourceBlob": "196ddd050a4a652d5ab03ba716774396bfe41beb"
+    },
+    {
       "fixture": "conversation-input-correlation.json",
       "sourceCommit": "eb8d64947dea826ed414bcc30fb0d89121ccbef8",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/conversation-input-correlation.json"],

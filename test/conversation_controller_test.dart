@@ -300,6 +300,129 @@ void main() {
     await settle();
   }
 
+  for (final version in [null, 1]) {
+    test(
+      'running managed Claude requires the session capability: $version',
+      () async {
+        controller.dispose();
+        client.identity = Access.fromJson({
+          ...approvedAccess().json,
+          'sendAdmissionVersion': 1,
+        });
+        host.synchronizeAccess();
+        client.state = LiveState.fromJson({
+          ...idleLive(10).json,
+          'sendAdmissionVersion': ?version,
+          'executionMode': 'claude-managed',
+          'status': 'running',
+          'sendEnabled': false,
+        });
+        controller = ConversationController(
+          host,
+          testSession(agent: 'claude-code'),
+        );
+        await ready();
+        const text = 'Continue';
+        controller.updateDraft(text);
+        expect(controller.canSend, version != null);
+        if (version == null) {
+          await expectLater(
+            controller.send(text),
+            throwsA(isA<ApiException>()),
+          );
+          expect(client.admissionSends, isEmpty);
+          expect(client.sends, 0);
+          expect(controller.draftText, text);
+          return;
+        }
+        client.onAdmission = (context, onRetry) async {
+          expect(context.expectedRevision, 10);
+          expect(controller.draftText, isEmpty);
+          expect(controller.displayItems.last.content, text);
+          return ControlResult.fromJson({'accepted': true});
+        };
+        await controller.send(text);
+        expect(client.admissionSends, hasLength(1));
+        expect(client.sends, 0);
+      },
+    );
+  }
+
+  test(
+    'unknown retry receipt leaves the composer free for a new message',
+    () async {
+      controller.dispose();
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'sendAdmissionVersion': 1,
+      });
+      host.synchronizeAccess();
+      client.state = LiveState.fromJson({
+        ...idleLive(10).json,
+        'sendAdmissionVersion': 1,
+        'executionMode': 'claude-managed',
+      });
+      controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      await ready();
+      const text = 'Continue';
+      const retryId = '00000000-0000-4000-8000-000000000099';
+      client.onAdmission = (context, retry) async {
+        final previewId = controller.displayItems.last.id;
+        retry(retryId);
+        expect(controller.displayItems.last.id, previewId);
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: retryId,
+        );
+      };
+      controller.updateDraft(text);
+      await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+      expect(controller.trackedUncertainSendRequestIds, [retryId]);
+      expect(
+        controller.messageReceiptDeadline(controller.displayItems.last),
+        isNotNull,
+      );
+      final firstId = client.admissionSends.single.requestId;
+
+      // A stale invocation does not count as a new editor submission.
+      await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+      expect(client.admissionSends, hasLength(1));
+
+      // An explicit new submission may happen even with identical text.
+      controller.updateDraft(text);
+      expect(controller.canSubmitDraft('send'), isTrue);
+      client.onAdmission = (_, _) async =>
+          ControlResult.fromJson({'accepted': true});
+      await controller.send(text);
+      expect(client.admissionSends, hasLength(2));
+      final secondId = client.admissionSends.last.requestId;
+      expect(secondId, isNot(anyOf(firstId, retryId)));
+      expect(controller.trackedUncertainSendRequestIds, [retryId]);
+      final bubbles = controller.displayItems.where(
+        (item) => item.content == text,
+      );
+      expect(bubbles, hasLength(2));
+      expect(
+        bubbles.where(
+          (item) => controller.messageReceiptDeadline(item) != null,
+        ),
+        hasLength(1),
+      );
+      client.disconnect();
+      await settle();
+      client.ready();
+      await settle();
+      await settle();
+      expect(client.receiptReads, isNotEmpty);
+      expect(client.receiptReads, everyElement(retryId));
+      expect(client.admissionSends, hasLength(2));
+    },
+  );
+
   for (final changedAttachment in [false, true]) {
     test(
       'only changed draft content can submit past an unknown send (attachment: $changedAttachment)',
@@ -1447,6 +1570,28 @@ class _IndependentlyWritableConversation extends ConversationController {
 
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
+  final admissionSends = <ControlContext>[];
+  Future<ControlResult> Function(ControlContext, void Function(String))?
+  onAdmission;
+
+  @override
+  Future<ControlResult> sendWithAdmission(
+    ControlContext context, {
+    required LiveState shown,
+    required String text,
+    required bool Function() isCurrent,
+    required void Function(LiveState) onRefresh,
+    required void Function(String) onRetry,
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) async {
+    expect(isCurrent(), isTrue);
+    expect(context.expectedRevision, shown.revision);
+    admissionSends.add(context);
+    return onAdmission!(context, onRetry);
+  }
+
   List<UploadedAttachment>? visibleAttachments;
 
   @override

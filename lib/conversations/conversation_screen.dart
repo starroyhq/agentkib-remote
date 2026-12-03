@@ -2500,9 +2500,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// in preferences: queue the message for after the turn, or insert it into
   /// the current turn. When that cannot be done now, offers both.
   Future<void> _sendPressed(BuildContext anchor) async {
-    // TS Web composer 的 slash 分派绑定在需 canSubmit/canSend 的 send("send")，
-    // 运行中不可达；运行中只有 steer/queue-add 按字面文本发送。此处与之对齐，
-    // 仅在可普通发送（canSend/idle）时拦截分派，无移动端特例理由保留旧行为。
+    // Slash commands keep the existing send gate. The negotiated Claude
+    // admission path is only for ordinary messages.
     if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
     final preferred = ref.read(preferencesProvider).sendWhileRunning == 'steer'
