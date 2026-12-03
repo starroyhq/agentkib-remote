@@ -916,8 +916,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_readForeground && state != AppLifecycleState.resumed) {
+      // Flush a verified read before hidden/paused suspends the host route.
+      _flushPendingReadAck();
+      _readingWriteCooldown?.cancel();
+      _readingWriteCooldown = null;
+    }
     _readForeground = state == AppLifecycleState.resumed;
-    if (!_readForeground) _pendingReadAck = null;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {

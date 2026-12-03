@@ -99,9 +99,9 @@ void main() {
       expect(client.sends, 0);
     },
   );
-  for (final leave in [false, true]) {
+  for (final trigger in ['after five seconds', 'on exit', 'on background']) {
     testWidgets(
-      'coalesces visible ACKs and submits the newest ${leave ? 'on exit' : 'after five seconds'}',
+      'coalesces visible ACKs and submits the newest $trigger',
       (tester) async {
         final acknowledged = <String?>[];
         client.onAcknowledge = (version, result) async {
@@ -124,10 +124,24 @@ void main() {
 
         await tester.pump(const Duration(seconds: 4));
         expect(acknowledged, ['r1']);
-        if (leave) {
-          await tester.pumpWidget(const SizedBox.shrink());
-        } else {
-          await tester.pump(const Duration(seconds: 1));
+        switch (trigger) {
+          case 'on exit':
+            await tester.pumpWidget(const SizedBox.shrink());
+          case 'on background':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            // The app closes the host foreground window at hidden, not inactive.
+            host.setForeground(false);
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.hidden,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+            await tester.pump(const Duration(seconds: 5));
+          default:
+            await tester.pump(const Duration(seconds: 1));
         }
         await tester.pumpAndSettle();
         expect(acknowledged, ['r1', 'r3']);
