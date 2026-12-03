@@ -38,6 +38,7 @@ class _BetaClient extends FakeHostClient {
   final features = <String, Object?>{};
   final actions = <(String, ControlContext, JsonMap)>[];
   final admissionSends = <(ControlContext, String)>[];
+  bool admissionOutcomeUnknown = false;
   final _routes = StreamController<ConnectionRouteState>.broadcast();
   ConnectionRouteState _route = ConnectionRouteState.public;
 
@@ -149,12 +150,16 @@ class _BetaClient extends FakeHostClient {
     expect(isCurrent(), isTrue);
     admissionSends.add((context, text));
     return ControlResult.fromJson({
-      'accepted': true,
+      'accepted': !admissionOutcomeUnknown,
       'requestId': context.requestId,
       'sessionId': context.sessionId,
       'runtimeBootId': shown.json['runtimeBootId'],
     });
   }
+
+  @override
+  Future<ControlReceipt> receipt(String requestId) async =>
+      ControlReceipt.fromJson({'found': false, 'requestId': requestId});
 
   void enableManagedClaudeAdmission() {
     identity = Access.fromJson({...identity!.json, 'sendAdmissionVersion': 1});
@@ -860,7 +865,6 @@ void main() {
       'revision': 3,
       'status': 'running',
       'turnId': request,
-      'transcriptTurnId': 'current-transcript-turn',
       'sendEnabled': false,
     });
     final controller = _controller(tester);
@@ -881,14 +885,14 @@ void main() {
           {
             ...reply,
             'id': 'commentary',
-            'turn_id': 'current-transcript-turn',
+            'turn_id': request,
             'message_phase': 'commentary',
             'content': 'Looking at the files.',
           },
           {
             ...reply,
             'id': 'update',
-            'turn_id': 'current-transcript-turn',
+            'turn_id': request,
             'claude_update_summary': true,
             'content': 'Progress summary.',
           },
@@ -903,7 +907,24 @@ void main() {
     controller.history.mergePage(
       ConversationEventPage.fromJson({
         'events': [
-          {...reply, 'turn_id': 'current-transcript-turn'},
+          {...reply, 'turn_id': request, 'content': 'An interim message.'},
+          {
+            'id': 'tool',
+            'kind': 'tool-call',
+            'turn_id': request,
+            'tool_name': 'Read',
+            'tool_status': 'running',
+          },
+        ],
+      }),
+    );
+    client.publish();
+    await tester.pumpAndSettle();
+    expect(controller.canSend, isFalse);
+    controller.history.mergePage(
+      ConversationEventPage.fromJson({
+        'events': [
+          {...reply, 'id': 'closing-reply', 'turn_id': request},
         ],
       }),
     );
@@ -931,6 +952,66 @@ void main() {
     expect(client.admissionSends.last.$1.expectedRevision, 3);
     expect(client.admissionSends.last.$2, 'Next task');
     expect(client.actions, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an unknown send stays unconfirmed while the next draft queues', (
+    tester,
+  ) async {
+    client.features['queue-add'] = {'available': true};
+    client.enableManagedClaudeAdmission();
+    client.admissionOutcomeUnknown = true;
+    host.synchronizeAccess();
+    await _mount(tester, host, agent: 'claude-code', sendWhileRunning: 'queue');
+    await _open(tester, client);
+    final field = find.byType(TextField);
+    final send = find.byKey(const ValueKey('composer-send'));
+    await tester.enterText(field, 'First task');
+    await tester.pumpAndSettle();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    final firstRequest = client.admissionSends.single.$1.requestId!;
+    client.state = LiveState.fromJson({
+      ...client.state.json,
+      'revision': 3,
+      'status': 'running',
+      'turnId': firstRequest,
+      'sendEnabled': false,
+    });
+    client.publish();
+    await tester.enterText(field, 'Next task');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 2));
+    final badge = find.byKey(ValueKey('message-receipt:$firstRequest'));
+    expect(tester.widget<Text>(badge).data, 'Outcome unconfirmed');
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(client.actions.single.$1, 'queue-add');
+    expect(client.actions.single.$2.requestId, isNot(firstRequest));
+    expect(client.actions.single.$3['text'], 'Next task');
+    expect(client.admissionSends, hasLength(1));
+    expect(tester.widget<Text>(badge).data, 'Outcome unconfirmed');
+    expect(_controller(tester).trackedUncertainSendRequestIds, [firstRequest]);
+
+    // A pending request is usable only alongside the host's matching turn
+    // and a reply actually in the transcript.
+    final controller = _controller(tester);
+    controller.history.mergePage(
+      ConversationEventPage.fromJson({
+        'events': [
+          {
+            'id': 'reply',
+            'kind': 'agent-message',
+            'turn_id': firstRequest,
+            'content': 'The first task is finished.',
+          },
+        ],
+      }),
+    );
+    client.publish();
+    await tester.pumpAndSettle();
+    expect(controller.canSend, isTrue);
+    expect(client.admissionSends, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
