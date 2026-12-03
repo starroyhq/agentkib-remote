@@ -823,21 +823,21 @@ void main() {
     final send = find.byKey(const ValueKey('composer-send'));
     await tester.enterText(find.byType(TextField), text);
     await tester.pumpAndSettle();
-    await tester.longPress(send);
-    await tester.pumpAndSettle();
-    expect(find.text('Add to queue'), findsOneWidget);
-    expect(find.text('Steer'), findsOneWidget);
-    expect(client.actions, isEmpty);
-    expect(client.admissionSends, isEmpty);
-
-    await tester.tapAt(const Offset(10, 100));
-    await tester.pumpAndSettle();
     await tester.tap(send);
     await tester.pumpAndSettle();
     expect(client.actions.single.$1, 'queue-add');
     expect(client.actions.single.$3['text'], text);
     expect(client.admissionSends, isEmpty);
     expect(client.sends, 0);
+
+    await tester.enterText(find.byType(TextField), 'Another task');
+    await tester.pumpAndSettle();
+    await tester.longPress(send);
+    await tester.pumpAndSettle();
+    expect(find.text('Add to queue'), findsOneWidget);
+    expect(find.text('Steer'), findsOneWidget);
+    expect(client.actions, hasLength(1));
+    expect(client.admissionSends, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
