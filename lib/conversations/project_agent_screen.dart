@@ -15,6 +15,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'project_agent_reasons.dart';
+import 'project_agent_review_panel.dart';
 import 'worker_assignment_sheet.dart';
 import 'worker_role_editor.dart';
 
@@ -214,6 +215,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final updated = await showWorkerAssignmentSheet(
       context,
       client: c.client,
+      host: c.host,
       catalog: c.host.catalog,
       leadSession: c.session,
       lead: status.lead,
@@ -576,6 +578,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final workerNames = {
       for (final worker in lead.workers) worker.sessionId: worker.name,
     };
+    final reviews = ProjectAgentReviewProjection(lead);
     final roleChanges = lead.roleChanges == null
         ? const <WorkerRoleChange>[]
         : lead.roleChanges!.reversed.toList();
@@ -630,6 +633,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                     ),
                   ),
                 ],
+                ProjectAgentNoticeRow(notice: lead.notice),
               ],
             ),
           ),
@@ -643,6 +647,14 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             ),
         ],
       ),
+      if (reviews.rows.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        ProjectAgentReviews(
+          rows: reviews.rows,
+          open: (id) =>
+              context.push('/conversation/${Uri.encodeComponent(id)}'),
+        ),
+      ],
       if (lead.workers.isNotEmpty) ...[
         const SizedBox(height: 16),
         AppGroup(
@@ -658,6 +670,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 mayRemove: mayRelease,
                 supportsRoleEditing: supportsRoleEditing,
                 mayEditRole: mayResume,
+                reviewBadge: reviews.workerBadges[worker.sessionId],
               ),
           ],
         ),
@@ -759,6 +772,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     required bool mayRemove,
     required bool supportsRoleEditing,
     required bool mayEditRole,
+    ReviewBadge? reviewBadge,
   }) {
     final colors = AppColors.of(context);
     final locale = Localizations.localeOf(context);
@@ -778,7 +792,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       _ => null,
     };
     final unavailablePhrase =
-        worker.eligibility != null && !worker.eligibility!.availability.available
+        worker.eligibility != null &&
+            !worker.eligibility!.availability.available
         ? projectAgentReasonPhrase(
             locale,
             worker.eligibility!.availability.reason,
@@ -787,7 +802,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final hasBadges =
         (roleLabel != null && roleLabel.isNotEmpty) ||
         executionBadge != null ||
-        unavailablePhrase != null;
+        unavailablePhrase != null ||
+        reviewBadge != null;
     final trailingActions = _workerActions(
       worker,
       mayStop: mayStop,
@@ -880,6 +896,20 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                                     background: colors.surface2,
                                     border: colors.separator,
                                     foreground: colors.textSecondary,
+                                  ),
+                                if (reviewBadge != null)
+                                  _BadgePill(
+                                    label: reviewBadge.label(s),
+                                    background: colors
+                                        .status(reviewBadge.tone)
+                                        .soft,
+                                    border: colors
+                                        .status(reviewBadge.tone)
+                                        .main
+                                        .withValues(alpha: 0.25),
+                                    foreground: colors
+                                        .status(reviewBadge.tone)
+                                        .text,
                                   ),
                                 if (unavailablePhrase != null)
                                   _BadgePill(

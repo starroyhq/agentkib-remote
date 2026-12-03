@@ -1,0 +1,415 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/material.dart';
+
+import '../core/strings.dart';
+import '../ui/app_theme.dart';
+import '../ui/group.dart';
+import '../ui/status_tag.dart';
+import '../ui/tokens.dart';
+
+enum ReviewBadge {
+  reviewing,
+  fixing,
+  waiting,
+  paused,
+  participating;
+
+  String label(AppLocalizations s) => switch (this) {
+    reviewing => s.projectAgentReviewing,
+    fixing => s.projectAgentReviewFixing,
+    waiting => s.projectAgentReviewWaiting,
+    paused => s.projectAgentReviewPaused,
+    participating => s.projectAgentReviewParticipant,
+  };
+
+  StatusTone get tone => switch (this) {
+    reviewing || fixing => StatusTone.running,
+    waiting => StatusTone.waiting,
+    paused || participating => StatusTone.neutral,
+  };
+}
+
+typedef _Participant = ({String name, String? id, bool active});
+
+class ProjectAgentReviewRow {
+  ProjectAgentReviewRow(this.review, {String? authorId, String? reviewerId})
+    : badge = switch (review.status) {
+        'reviewing' => ReviewBadge.reviewing,
+        'fixing' => ReviewBadge.fixing,
+        'waiting-limit' => ReviewBadge.waiting,
+        _ => ReviewBadge.paused,
+      },
+      _author = (
+        name: review.author,
+        id: authorId,
+        active:
+            review.status == 'fixing' ||
+            (review.status == 'waiting-limit' &&
+                review.author != review.reviewer &&
+                review.waitingFor == review.author),
+      ),
+      _reviewer = (
+        name: review.reviewer,
+        id: reviewerId,
+        active:
+            review.status == 'reviewing' ||
+            (review.status == 'waiting-limit' &&
+                review.author != review.reviewer &&
+                review.waitingFor == review.reviewer),
+      );
+
+  final ProjectAgentReview review;
+  final ReviewBadge badge;
+  final _Participant _author;
+  final _Participant _reviewer;
+}
+
+class ProjectAgentReviewProjection {
+  ProjectAgentReviewProjection(ProjectAgent lead) {
+    final ids = <String, String?>{};
+    for (final worker in lead.workers) {
+      ids[worker.name] = ids.containsKey(worker.name) ? null : worker.sessionId;
+    }
+    final reviews = [...lead.reviews]
+      ..sort((left, right) {
+        final byTime = left.createdAt.compareTo(right.createdAt);
+        return byTime != 0 ? byTime : left.exchange.compareTo(right.exchange);
+      });
+    for (final review in reviews) {
+      final row = ProjectAgentReviewRow(
+        review,
+        authorId: review.authorSessionId ?? ids[review.author],
+        reviewerId: review.reviewerSessionId ?? ids[review.reviewer],
+      );
+      rows.add(row);
+      for (final participant in [row._author, row._reviewer]) {
+        final id = participant.id;
+        if (id == null || id.isEmpty) continue;
+        if (participant.active &&
+            (row.badge == ReviewBadge.reviewing ||
+                row.badge == ReviewBadge.fixing)) {
+          workerBadges[id] = row.badge;
+        } else {
+          workerBadges.putIfAbsent(id, () => ReviewBadge.participating);
+        }
+      }
+    }
+  }
+
+  final rows = <ProjectAgentReviewRow>[];
+  final workerBadges = <String, ReviewBadge>{};
+}
+
+class ProjectAgentReviews extends StatefulWidget {
+  const ProjectAgentReviews({
+    super.key,
+    required this.rows,
+    required this.open,
+  });
+
+  final List<ProjectAgentReviewRow> rows;
+  final ValueChanged<String> open;
+
+  @override
+  State<ProjectAgentReviews> createState() => _ProjectAgentReviewsState();
+}
+
+class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
+  static const _visibleCount = 5;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final rows = widget.rows;
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final selected = _expanded ? rows : rows.take(_visibleCount);
+    return AppGroup(
+      header: s.projectAgentReviewsTitle,
+      children: [
+        for (final row in selected) _review(context, row),
+        if (!_expanded && rows.length > _visibleCount)
+          TextButton(
+            onPressed: () => setState(() => _expanded = true),
+            child: Text(s.projectAgentReviewsMore(rows.length - _visibleCount)),
+          ),
+      ],
+    );
+  }
+
+  Widget _review(BuildContext context, ProjectAgentReviewRow row) {
+    final colors = AppColors.of(context);
+    final badge = row.badge;
+    final tone = colors.status(badge.tone);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 5),
+      child: Column(
+        children: [
+          LayoutBuilder(
+            builder: (context, limits) => Row(
+              children: [
+                StatusMark(
+                  badge.tone,
+                  size: badge.tone == StatusTone.running ? 5.33 : 8,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    row.review.subject,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.rowTitle,
+                  ),
+                ),
+                if (row.review.round > 0)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 6),
+                    child: Text(
+                      '${row.review.round}/${row.review.maxRounds}',
+                      style: AppText.rowSubtitle.copyWith(
+                        color: colors.textSecondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: limits.maxWidth * .45),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tone.soft,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(
+                        color: tone.main.withValues(alpha: .25),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        badge.label(context.strings),
+                        style: AppText.rowSubtitle.copyWith(color: tone.text),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Row(
+            children: [
+              Flexible(child: _participant(context, row._author, badge)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(
+                  Icons.swap_horiz,
+                  size: 15,
+                  color: colors.textSecondary,
+                ),
+              ),
+              Flexible(child: _participant(context, row._reviewer, badge)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _participant(BuildContext context, _Participant p, ReviewBadge badge) {
+    final colors = AppColors.of(context);
+    final tone = colors.status(p.active ? badge.tone : StatusTone.neutral);
+    final id = p.id;
+    final canOpen = id != null && id.isNotEmpty;
+    final label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (p.active) ...[
+          StatusMark(badge.tone, size: 5, spinning: false),
+          const SizedBox(width: 4),
+        ],
+        Flexible(
+          child: Text(
+            p.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.rowSubtitle.copyWith(color: tone.text),
+          ),
+        ),
+        if (canOpen) Icon(Icons.chevron_right, size: 14, color: tone.text),
+      ],
+    );
+    if (!canOpen) return label;
+    final radius = BorderRadius.circular(AppRadius.sm);
+    return InkWell(
+      onTap: () => widget.open(id),
+      borderRadius: radius,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 36),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          widthFactor: 1,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 30),
+            decoration: BoxDecoration(color: tone.soft, borderRadius: radius),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: label,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ProjectAgentNoticeRow extends StatefulWidget {
+  const ProjectAgentNoticeRow({super.key, required this.notice, this.now});
+
+  final ProjectAgentNotice? notice;
+  final DateTime Function()? now;
+
+  @override
+  State<ProjectAgentNoticeRow> createState() => _ProjectAgentNoticeRowState();
+}
+
+class _ProjectAgentNoticeRowState extends State<ProjectAgentNoticeRow> {
+  Timer? _timer;
+  bool _expanded = false;
+  DateTime get _now => widget.now?.call() ?? DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(ProjectAgentNoticeRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.notice?.text != widget.notice?.text ||
+        oldWidget.notice?.expiresAt != widget.notice?.expiresAt) {
+      _expanded = false;
+      _schedule();
+    }
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    final remaining = widget.notice?.expiresAt.difference(_now);
+    if (remaining == null || remaining <= Duration.zero) return;
+    const interval = Duration(seconds: 30);
+    _timer = Timer(remaining < interval ? remaining : interval, () {
+      setState(() {});
+      _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notice = widget.notice;
+    if (notice == null) return const SizedBox.shrink();
+    final remaining = notice.expiresAt.difference(_now);
+    if (remaining <= Duration.zero) return const SizedBox.shrink();
+    final s = context.strings;
+    final colors = AppColors.of(context);
+    final hours = remaining.inHours;
+    final minutes = remaining.inMinutes.remainder(60);
+    final timeLabel = switch ((hours, minutes)) {
+      (0, 0) => s.projectAgentNoticeEndingSoon,
+      (0, _) => s.projectAgentNoticeMinutes(minutes),
+      (_, 0) => s.projectAgentNoticeHours(hours),
+      _ => s.projectAgentNoticeHoursMinutes(hours, minutes),
+    };
+    final style = AppText.rowSubtitle.copyWith(color: colors.textPrimary);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Material(
+        color: colors.surface2,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final direction = Directionality.of(context);
+            final painter =
+                TextPainter(
+                  text: TextSpan(text: notice.text, style: style),
+                  textDirection: direction,
+                  textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: 2,
+                )..layout(
+                  maxWidth: (constraints.maxWidth - 20)
+                      .clamp(0, double.infinity)
+                      .toDouble(),
+                );
+            final hasOverflow = painter.didExceedMaxLines;
+            painter.dispose();
+            return InkWell(
+              onTap: hasOverflow
+                  ? () => setState(() => _expanded = !_expanded)
+                  : null,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 3,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.campaign_outlined,
+                              size: 15,
+                              color: colors.textSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                s.projectAgentNoticeTitle,
+                                style: style.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          timeLabel,
+                          style: AppText.rowSubtitle.copyWith(
+                            color: colors.textSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      notice.text,
+                      style: style,
+                      maxLines: _expanded ? null : 2,
+                      overflow: _expanded
+                          ? TextOverflow.visible
+                          : TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

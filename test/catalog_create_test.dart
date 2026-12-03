@@ -263,6 +263,68 @@ _openNewSession(
 }
 
 void main() {
+  testWidgets('skips a stopped new-session Agent while keeping a live draft', (
+    tester,
+  ) async {
+    final fixture = await _openNewSession(
+      tester,
+      initialAgent: 'devin',
+      setup: (client, _) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'disabledSessionProviders': {'devin': 'session-unavailable'},
+        });
+      },
+    );
+    final client = fixture.client;
+    expect(client.optionReads, [('codex', null)]);
+    await tester.tap(find.byKey(const ValueKey('create-agent')));
+    await tester.pumpAndSettle();
+    expect(find.text('Devin'), findsNothing);
+    await tester.tap(find.text('Claude Code').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Synthetic draft');
+    await tester.pump();
+
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'disabledSessionProviders': {
+        'claude-code': 'session-unavailable',
+        'devin': 'session-unavailable',
+      },
+    });
+    fixture.host.synchronizeAccess();
+    await tester.pumpAndSettle();
+    expect(find.text('Synthetic draft'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(client.optionReads.map((entry) => entry.$1), [
+      'codex',
+      'claude-code',
+    ]);
+  });
+
+  testWidgets('disabled default skips enabled Agents that cannot create', (
+    tester,
+  ) async {
+    final fixture = await _openNewSession(
+      tester,
+      initialAgent: 'devin',
+      setup: (client, _) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'disabledSessionProviders': {'devin': 'session-unavailable'},
+        });
+        client.codexOptions = {'available': false};
+      },
+    );
+    expect(fixture.client.optionReads, [
+      ('codex', null),
+      ('claude-code', null),
+    ]);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(fixture.client.creates, isEmpty);
+  });
+
   test('3-tier default priority resolves context -> remembered -> first', () {
     final workspaces = [
       WorkspaceSummary.fromJson({'id': 'ws-a', 'name': 'Alpha'}),

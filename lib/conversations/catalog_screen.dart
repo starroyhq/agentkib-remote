@@ -117,10 +117,18 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     if (catalog == null || host.catalogIsCached || host.catalogIsStale) {
       return null;
     }
-    final reasons = <String>[
-      for (final issue in catalog.sourceIssues) ...issue.reasons,
-    ];
-    if (reasons.isEmpty && catalog.complete != false) return null;
+    final issues = catalog.sourceIssues
+        .where(
+          (issue) =>
+              host.access?.disabledProviderIds.contains(issue.agent) != true,
+        )
+        .toList();
+    final reasons = [for (final issue in issues) ...issue.reasons];
+    if (reasons.isEmpty &&
+        (catalog.complete != false ||
+            (issues.isEmpty && catalog.sourceIssues.isNotEmpty))) {
+      return null;
+    }
     final s = context.strings;
     final locale = Localizations.localeOf(context);
     final resolvedList = reasons.isEmpty
@@ -217,7 +225,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           ),
       ],
     );
-    if (chosen != null && mounted) setState(() => agent = chosen);
+    if (chosen != null &&
+        mounted &&
+        ref.read(hostProvider).access?.disabledProviderIds.contains(chosen) !=
+            true) {
+      setState(() => agent = chosen);
+    }
   }
 
   Widget _header(
@@ -244,7 +257,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         : live && current != null
         ? computerConnection(host).label(context)
         : null;
-    final agentFilter = agents.isEmpty
+    final agentFilter =
+        agents.isEmpty ||
+            (host.access?.disabledProviderIds.isNotEmpty == true &&
+                agents.length < 2)
         ? null
         : LiquidGlassAction(
             id: 'catalog-agent',
@@ -269,7 +285,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
       actions: [
         ?agentFilter,
         ?foldAll,
-        if (host.current != null)
+        if (host.current != null && !allSessionProvidersDisabled(host))
           LiquidGlassAction(
             id: 'catalog-create',
             icon: Icons.add,
@@ -311,6 +327,20 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final reading = ref.watch(readStateProvider);
     final waiting = ref.watch(inboxProvider).waitingSessionIds;
     navigateWhenApproved(host);
+    if (host.access?.disabledProviderIds.contains(agent) == true) agent = '';
+    if (allSessionProvidersDisabled(host)) {
+      return Column(
+        children: [
+          _header(host, live: _canUseComputer(host)),
+          Expanded(
+            child: EmptyState(
+              icon: Icons.power_settings_new,
+              title: s.allAgentsDisabled,
+            ),
+          ),
+        ],
+      );
+    }
     if (!host.hasCatalogSnapshot) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
