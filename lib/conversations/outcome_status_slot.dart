@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
@@ -186,7 +186,7 @@ class _OutcomeStatusSlotState extends State<OutcomeStatusSlot> {
             child: Center(
               child: reducedMotion
                   ? Icon(Icons.sync, size: 13, color: palette.dot)
-                  : const LiquidGlassActivityIndicator(size: 13),
+                  : const AppActivityIndicator(size: 13),
             ),
           )
         : Container(

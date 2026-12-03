@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/duo_layout.dart';
@@ -149,7 +150,7 @@ Future<void> showContextUsage(
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            LiquidGlassProgressView(
+            AppProgressView(
               progress: (percent / 100).clamp(0.0, 1.0),
               height: 6,
               semanticLabel: s.contextUsage,

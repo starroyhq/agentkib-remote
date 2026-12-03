@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
@@ -1000,7 +1001,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             if (_showBusy)
               const Padding(
                 padding: EdgeInsets.only(bottom: 10),
-                child: Center(child: LiquidGlassActivityIndicator(size: 28)),
+                child: Center(child: AppActivityIndicator(size: 28)),
               ),
             if (error ?? c.modelSettingsError case final modelError?)
               ErrorNotice(modelError),
@@ -1539,7 +1540,7 @@ class _GoalUsage extends StatelessWidget {
           ),
           if (progress != null) ...[
             const SizedBox(height: 10),
-            LiquidGlassProgressView(
+            AppProgressView(
               progress: progress,
               color: status == null
                   ? null

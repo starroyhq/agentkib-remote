@@ -14,6 +14,7 @@ import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/inspector_header.dart';
@@ -410,7 +411,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                               horizontal: AppSpace.gutter,
                               vertical: 4,
                             ),
-                            child: LiquidGlassProgressView(
+                            child: AppProgressView(
                               progress:
                                   (model.loadedBytes / model.totalBytes!).clamp(
                                     0.0,

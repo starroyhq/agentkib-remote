@@ -3,6 +3,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import '../account/computer_names.dart';
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
@@ -349,7 +350,7 @@ class _WaitingApproval extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const LiquidGlassActivityIndicator(size: 20),
+                const AppActivityIndicator(size: 20),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
