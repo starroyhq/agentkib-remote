@@ -495,6 +495,17 @@ void main() {
       expect(options.eligibility?.availability.available, isTrue);
       expect(options.eligibility?.toolsReady, isNull);
       expect(options.candidates, hasLength(3));
+      expect(options.candidates.map((candidate) => candidate.agent), [
+        'codex',
+        'claude-code',
+        'codex',
+      ]);
+      expect(
+        ProjectAgentAssignmentCandidate.fromJson({
+          'sessionId': 'example-legacy-worker',
+        }).agent,
+        isNull,
+      );
       expect(options.candidates[0].sessionId, 'example-new-worker');
       expect(options.candidates[0].selectable, isTrue);
       expect(options.candidates[0].assigned, isFalse);

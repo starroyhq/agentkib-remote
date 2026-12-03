@@ -30,8 +30,9 @@
     },
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "f6b3bae2e2922c63eb83c52002f45740cc97154c",
+      "sourceCommit": "29479cb72caf3f52e1dfd6e074a766b619bbbb80",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
+      "sourceBlob": "ad9bd0b35a820e7cc9cc4eec6596845c72ccae2f",
       "contractVersion": 1
     },
     {

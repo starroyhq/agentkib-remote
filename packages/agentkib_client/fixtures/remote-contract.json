@@ -84,6 +84,7 @@
     "approvedWithAnswerNotes": {
       "status": "approved",
       "answerNotesVersion": 1,
+      "sendAdmissionVersion": 1,
       "protocolVersion": 2,
       "readStateVersion": 1,
       "pendingInteractions": {
@@ -102,6 +103,48 @@
       "experimentalEnabled": true
     }
   },
+  "projectAgentOverview": {
+    "withNotice": {
+      "capable": true,
+      "lead": {
+        "sessionId": "example-lead",
+        "paused": false,
+        "reason": null,
+        "scope": {
+          "workspaceIds": ["example-workspace"],
+          "policies": [],
+          "maxLanes": 10,
+          "maxAutoTurns": 3
+        },
+        "autoTurns": 0,
+        "pendingReports": 0,
+        "workers": [],
+        "roleChanges": [],
+        "notice": {
+          "text": "Run the relevant tests before handing off.",
+          "expiresAt": 1796241600000
+        }
+      }
+    },
+    "beforeNoticeSupport": {
+      "capable": true,
+      "lead": {
+        "sessionId": "example-lead",
+        "paused": false,
+        "reason": null,
+        "scope": {
+          "workspaceIds": ["example-workspace"],
+          "policies": [],
+          "maxLanes": 10,
+          "maxAutoTurns": 3
+        },
+        "autoTurns": 0,
+        "pendingReports": 0,
+        "workers": [],
+        "roleChanges": []
+      }
+    }
+  },
   "projectAgentAssignment": {
     "optionsQuery": {
       "operation": "lead-assignment-options",
@@ -118,6 +161,7 @@
       "candidates": [
         {
           "sessionId": "example-new-worker",
+          "agent": "codex",
           "reason": null,
           "eligibility": {
             "executionSide": "agentkib",
@@ -127,6 +171,7 @@
         },
         {
           "sessionId": "example-disconnected-worker",
+          "agent": "claude-code",
           "reason": "worker-terminal-disconnected",
           "eligibility": {
             "executionSide": "terminal",
@@ -136,6 +181,7 @@
         },
         {
           "sessionId": "example-assigned-worker",
+          "agent": "codex",
           "reason": "session-is-a-worker",
           "assigned": true
         }
@@ -250,6 +296,7 @@
     "runtimeUnavailable": "after-backoff",
     "claudeTerminalHandoverWorkspaceUnavailable": "after-user-action",
     "claudeTerminalReportUnconfirmed": "reconcile-only",
+    "claudeTranscriptMissing": "after-refresh",
     "controlOutcomeUnconfirmed": "reconcile-only",
     "outcomeUnknown": "reconcile-only",
     "interactionNoLongerPending": "after-refresh",
@@ -270,22 +317,6 @@
     "artifactTicketLimit": "after-backoff"
   },
   "errors": {
-    "sendAdmissionUnsettled": {
-      "http": {
-        "status": 409,
-        "body": {
-          "error": "stale_state",
-          "reason": "send-admission-unsettled"
-        }
-      },
-      "ipc": {
-        "jsonrpc": "2.0",
-        "id": "example",
-        "result": {
-          "error": "send-admission-unsettled"
-        }
-      }
-    },
     "codexAppServerUnavailable": {
       "ipc": {
         "jsonrpc": "2.0",
@@ -547,6 +578,19 @@
         "status": 401,
         "body": {
           "error": "access_ended"
+        }
+      }
+    },
+    "sessionScopeChanged": {
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "access-changed"
+          }
         }
       }
     },
@@ -1499,6 +1543,21 @@
         }
       }
     },
+    "claudeTerminalHandoverNotResumed": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "claude-terminal-handover-not-resumed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "claude-terminal-handover-not-resumed"
+        }
+      }
+    },
     "claudeTerminalHandoverPermissionUnconfirmed": {
       "http": {
         "status": 409,
@@ -1511,6 +1570,21 @@
         "id": "example",
         "result": {
           "error": "claude-terminal-handover-permission-unconfirmed"
+        }
+      }
+    },
+    "claudeTerminalHandoverResumeUnconfirmed": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "claude-terminal-handover-resume-unconfirmed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "claude-terminal-handover-resume-unconfirmed"
         }
       }
     },
@@ -1571,6 +1645,21 @@
         "id": "example",
         "result": {
           "error": "claude-terminal-report-unconfirmed"
+        }
+      }
+    },
+    "claudeTranscriptMissing": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "claude-transcript-missing"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "claude-transcript-missing"
         }
       }
     },
@@ -2038,11 +2127,21 @@
         }
       }
     },
+    "workerQueuePaused": {},
+    "workerRemoved": {},
     "workerCommandUnsupported": {
       "http": {
         "status": 409,
         "body": {
           "error": "worker-command-unsupported"
+        }
+      }
+    },
+    "workerTaskRegistrationFailed": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-task-registration-failed"
         }
       }
     },
@@ -4169,6 +4268,71 @@
         }
       }
     },
+    "peerPairingAttemptsExhausted": {
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "REMOTE_PAIRING_ATTEMPTS_EXHAUSTED"
+          }
+        }
+      }
+    },
+    "peerPairingMismatch": {
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "REMOTE_PAIRING_MISMATCH"
+          }
+        }
+      }
+    },
+    "peerPairingTimedOut": {
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "REMOTE_PAIRING_TIMED_OUT"
+          }
+        }
+      }
+    },
+    "peerPairingUpdateRequired": {
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "REMOTE_PAIRING_UPDATE_REQUIRED"
+          }
+        }
+      }
+    },
+    "peerPairingWrongCode": {
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "REMOTE_PAIRING_WRONG_CODE"
+          }
+        }
+      }
+    },
     "pendingLimit": {
       "http": {
         "status": 429,
@@ -4993,6 +5157,102 @@
         }
       }
     },
+    "sendAdmissionUnsettled": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "send-admission-unsettled"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "send-admission-unsettled"
+        }
+      }
+    },
+    "sendAdmissionRevisionUnavailable": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "send-admission-revision-unavailable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "send-admission-revision-unavailable"
+        }
+      }
+    },
+    "turnInterleaved": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "turn-interleaved"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "turn-interleaved"
+        }
+      }
+    },
+    "settingsChanged": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "settings-changed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "settings-changed"
+        }
+      }
+    },
+    "bindingChanged": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "binding-changed"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "binding-changed"
+        }
+      }
+    },
+    "runtimeRestarted": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "stale_state",
+          "reason": "runtime-restarted"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "error": "runtime-restarted"
+        }
+      }
+    },
     "staleState": {
       "http": {
         "status": 409,
@@ -5714,6 +5974,22 @@
         "status": 409,
         "body": {
           "error": "worker-restart-in-progress"
+        }
+      }
+    },
+    "workerRestartNativeInputPending": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-restart-native-input-pending"
+        }
+      }
+    },
+    "workerRestartNotReady": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "worker-restart-not-ready"
         }
       }
     },

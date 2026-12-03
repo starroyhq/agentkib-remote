@@ -294,7 +294,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     final sessions = _sessionsById();
     return options.candidates
         .where((candidate) {
-          final agent = sessions[candidate.sessionId]?.agent;
+          final agent = candidate.agent ?? sessions[candidate.sessionId]?.agent;
           return agent != null && !disabled.contains(agent);
         })
         .toList(growable: false);
@@ -586,7 +586,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
               ? worker!.title!.trim()
               : worker?.name.trim().isNotEmpty == true
               ? worker!.name.trim()
-              : candidate.sessionId);
+              : s.untitledSession);
     final worktreeText = session?.worktree == null
         ? null
         : worktreeChip(session!.worktree!, s);
@@ -630,7 +630,10 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                       child: SizedBox.square(
                         dimension: 24,
                         child: Center(
-                          child: AgentMark(agent: session?.agent, size: 20),
+                          child: AgentMark(
+                            agent: candidate.agent ?? session?.agent,
+                            size: 20,
+                          ),
                         ),
                       ),
                     ),
