@@ -26,7 +26,14 @@
       "fixture": "remote-contract.json",
       "sourceCommit": "f6b3bae2e2922c63eb83c52002f45740cc97154c",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
-      "contractVersion": 1
+      "contractVersion": 1,
+      "errorAdditions": {
+        "sourceCommit": "01bdb9cb9f33ccc477c385fd5926f29f93ff429e",
+        "keys": [
+          "claudeHandoverInitializeUnconfirmed",
+          "claudeHandoverSettingsUnconfirmed"
+        ]
+      }
     },
     {
       "fixture": "session-question-preview.json",
