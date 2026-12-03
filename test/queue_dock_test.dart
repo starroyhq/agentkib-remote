@@ -51,6 +51,7 @@ class _QueueClient extends FakeHostClient {
   List<Map<String, Object?>> queueItems = [];
   bool paused = false;
   bool offersSteer = true;
+  bool offersStart = false;
   bool allowQueueMutations = true;
   final dispatched = <(String, Map<String, Object?>)>[];
 
@@ -62,6 +63,7 @@ class _QueueClient extends FakeHostClient {
     'sessionId': sessionId,
     'queueActions': [
       'list',
+      if (offersStart) 'start',
       if (offersSteer) 'steer',
       'reorder',
       'update',
@@ -71,6 +73,7 @@ class _QueueClient extends FakeHostClient {
     ],
     'features': {
       'queue-list': {'available': true},
+      if (offersStart) 'queue-start': {'available': allowQueueMutations},
       if (offersSteer) 'queue-steer': {'available': allowQueueMutations},
       'queue-reorder': {'available': allowQueueMutations},
       'queue-update': {'available': allowQueueMutations},
@@ -133,7 +136,10 @@ void main() {
     List<Map<String, Object?>> items = const [],
     bool paused = false,
     bool offersSteer = true,
+    bool offersStart = false,
+    bool idle = false,
     bool allowQueueMutations = true,
+    Locale locale = const Locale('zh'),
     int? messageTextLimitBytes,
   }) async {
     tester.view.physicalSize = const Size(393, 852);
@@ -151,16 +157,18 @@ void main() {
             ]
             ..paused = paused
             ..offersSteer = offersSteer
+            ..offersStart = offersStart
             ..allowQueueMutations = allowQueueMutations,
     );
     await host.connect('https://synthetic.example.test', name: 'MacBook Pro');
+    if (idle) client.state = idleLive(5);
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [hostProvider.overrideWith((_) => host)],
         child: MaterialApp(
-          locale: const Locale('zh'),
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
@@ -194,8 +202,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (locale, title) in [
+    (const Locale('zh'), '排队中 · 1'),
+    (
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      '排隊中 · 1',
+    ),
+    (const Locale('en'), 'Queued · 1'),
+    (const Locale('ja'), 'キュー中 · 1'),
+  ]) {
+    testWidgets('shows queued items without a title in $locale', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        locale: locale,
+        items: const [
+          {'id': 'q1', 'text': 'Queued item', 'status': 'pending'},
+        ],
+      );
+      expect(find.text(title), findsNothing);
+      expect(find.text('Queued item'), findsOneWidget);
+    });
+  }
+
   testWidgets(
-    'collapses above composer without pushing it, expands to steer, edit and delete items',
+    'shows queued items above the anchored composer and can steer, edit and delete',
     (tester) async {
       final env = await open(
         tester,
@@ -226,8 +258,8 @@ void main() {
       final dock = find.byKey(const ValueKey('queue-dock'));
       final composer = find.byType(ChatComposer);
       expect(dock, findsOneWidget);
-      expect(find.text('排队中 · 2'), findsOneWidget);
-      expect(find.text('Check dark mode spacing'), findsNothing);
+      expect(find.text('Check dark mode spacing'), findsOneWidget);
+      expect(find.text('Update release notes'), findsOneWidget);
 
       // Dock sits above the composer; composer bottom stays anchored.
       final composerBottomBefore = tester.getBottomLeft(composer).dy;
@@ -235,13 +267,6 @@ void main() {
         tester.getBottomLeft(dock).dy,
         lessThanOrEqualTo(tester.getTopLeft(composer).dy),
       );
-
-      // Expand the dock: composer bottom does not move.
-      await tester.tap(find.byKey(const ValueKey('queue-dock-toggle')));
-      await tester.pumpAndSettle();
-      expect(find.text('Check dark mode spacing'), findsOneWidget);
-      expect(find.text('Update release notes'), findsOneWidget);
-      expect(tester.getBottomLeft(composer).dy, composerBottomBefore);
 
       // Edit second item.
       await tester.tap(find.byKey(const ValueKey('queue-dock-edit-q2')));
@@ -263,7 +288,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(env.client.dispatched.last.$1, 'queue-steer');
       expect(env.client.dispatched.last.$2['queuedSubmissionId'], 'q1');
-      expect(find.text('排队中 · 1'), findsOneWidget);
+      expect(find.text('Check dark mode spacing'), findsNothing);
+      expect(find.text('Updated release notes'), findsOneWidget);
+      expect(tester.getBottomLeft(composer).dy, composerBottomBefore);
 
       // Delete remaining item -> dock disappears automatically.
       await tester.tap(find.byKey(const ValueKey('queue-dock-delete-q2')));
@@ -290,8 +317,6 @@ void main() {
             {'id': 'q1', 'text': 'Queued item', 'status': 'pending'},
           ],
         );
-        await tester.tap(find.byKey(const ValueKey('queue-dock-toggle')));
-        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('queue-dock-edit-q1')));
         await tester.pumpAndSettle();
 
@@ -360,8 +385,6 @@ void main() {
         {'id': 'q2', 'text': 'Second item', 'status': 'pending'},
       ],
     );
-    await tester.tap(find.byKey(const ValueKey('queue-dock-toggle')));
-    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('queue-dock-up-q2')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('queue-dock-up-q2')));
     await tester.pumpAndSettle();
@@ -372,51 +395,113 @@ void main() {
     ]);
   });
 
-  testWidgets('shows paused state with resume control and dims unavailable controls (U16)', (
+  testWidgets('keeps start reachable on an idle queue without a title', (
     tester,
   ) async {
     final env = await open(
       tester,
-      agent: 'claude-code',
-      paused: true,
+      idle: true,
+      offersStart: true,
       items: const [
         {'id': 'q1', 'text': 'Waiting message', 'status': 'pending'},
       ],
     );
-    expect(find.text('队列已暂停 · 1'), findsOneWidget);
-    final resume = find.byKey(const ValueKey('queue-dock-resume'));
-    expect(resume, findsOneWidget);
-    await tester.tap(resume);
-    await tester.pumpAndSettle();
-    expect(env.client.dispatched.single.$1, 'queue-resume');
-    expect(find.text('排队中 · 1'), findsOneWidget);
 
-    // Offline dims actions silently without showing error prose (U16).
-    await tester.tap(find.byKey(const ValueKey('queue-dock-toggle')));
+    final start = find.byKey(const ValueKey('queue-dock-start'));
+    await tester.tap(start);
     await tester.pumpAndSettle();
-    env.client.updates.add(
-      ConversationUpdate(
-        state: ConversationState(
-          sessionId: 'session-test',
-          live: env.client.state,
-        ),
-        event: const HostEvent(type: 'disconnected'),
-        connected: false,
-      ),
+    expect(env.client.dispatched.single.$1, 'queue-start');
+  });
+
+  testWidgets('a long queue stays scrollable above the keyboard', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      items: [
+        for (var i = 1; i <= 16; i++)
+          {'id': 'q$i', 'text': 'Queue item $i', 'status': 'pending'},
+      ],
     );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 560);
+    addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
+
+    final dock = find.byKey(const ValueKey('queue-dock'));
+    final composer = find.byType(ChatComposer);
+    final lastItem = find.text('Queue item 16');
+    expect(tester.getTopLeft(dock).dy, greaterThan(0));
     expect(
-      tester
-          .widget<IconButton>(find.byKey(const ValueKey('queue-dock-delete-q1')))
-          .onPressed,
-      isNull,
+      tester.getBottomLeft(dock).dy,
+      lessThanOrEqualTo(tester.getTopLeft(composer).dy),
     );
-    expect(
-      tester
-          .widget<IconButton>(find.byKey(const ValueKey('queue-dock-edit-q1')))
-          .onPressed,
-      isNull,
-    );
+    expect(lastItem.hitTestable(), findsNothing);
+    await tester.ensureVisible(lastItem);
+    await tester.pumpAndSettle();
+    expect(lastItem.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'shows paused state with resume control and dims unavailable controls (U16)',
+    (tester) async {
+      final env = await open(
+        tester,
+        agent: 'claude-code',
+        paused: true,
+        items: const [
+          {'id': 'q1', 'text': 'Waiting message', 'status': 'pending'},
+        ],
+      );
+      expect(find.text('队列已暂停'), findsOneWidget);
+      final resume = find.byKey(const ValueKey('queue-dock-resume'));
+      expect(resume, findsOneWidget);
+      await tester.tap(resume);
+      await tester.pumpAndSettle();
+      expect(env.client.dispatched.single.$1, 'queue-resume');
+      expect(find.text('队列已暂停'), findsNothing);
+      expect(find.text('Waiting message'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(
+              find.descendant(
+                of: find.byKey(const ValueKey('queue-dock-pause')),
+                matching: find.byType(TextButton),
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+
+      // Offline dims actions silently without showing error prose (U16).
+      env.client.updates.add(
+        ConversationUpdate(
+          state: ConversationState(
+            sessionId: 'session-test',
+            live: env.client.state,
+          ),
+          event: const HostEvent(type: 'disconnected'),
+          connected: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('queue-dock-delete-q1')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('queue-dock-edit-q1')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
