@@ -71,6 +71,7 @@ class _SlotTestClient extends FakeHostClient {
   final List<(String action, int expectedRevision, Map<String, Object?> params)>
   dispatched = [];
   int reconcileCalls = 0;
+  final endWriterRevisions = <int?>[];
   final List<String> projectAgentOps = [];
 
   @override
@@ -184,9 +185,11 @@ class _SlotTestClient extends FakeHostClient {
     String? name,
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) async {
     if (action == 'reconcile') {
       reconcileCalls++;
+      if (endOwnedProcess) endWriterRevisions.add(expectedRevision);
       if (onReconcile != null) return onReconcile!();
       state = state.merge({'schedule': null, 'revision': state.revision + 1});
       return ControlResult.fromJson({
@@ -208,6 +211,7 @@ class _SlotTestClient extends FakeHostClient {
       name: name,
       prompt: prompt,
       expectedRevision: expectedRevision,
+      endOwnedProcess: endOwnedProcess,
     );
   }
 
@@ -306,6 +310,255 @@ void main() {
     await tester.pumpAndSettle();
     return (host: host, client: client);
   }
+
+  group('D20 writer restart', () {
+    final locked = LiveState.fromJson({
+      ...idleLive(12).json,
+      'executionMode': 'claude-managed',
+      'status': 'outcome-unknown',
+      'sendEnabled': false,
+    });
+    SessionCapabilities capabilities([Map<String, Object?> extra = const {}]) =>
+        SessionCapabilities.fromJson({
+          'sessionId': 'session-test',
+          'executionMode': 'claude-managed',
+          'status': 'outcome-unknown',
+          'features': {
+            'writer-cleanup-restart': {'available': true},
+            ...extra,
+          },
+        });
+    final lock = find.byKey(const ValueKey('composer-writer-lock'));
+    final draftChip = find.byKey(const ValueKey('writer-lock-draft'));
+    final editor = find.descendant(
+      of: find.byType(ChatComposer),
+      matching: find.byType(TextField),
+    );
+
+    testWidgets(
+      'replaces the editor, shows the draft, and restores it on unlock',
+      (tester) async {
+        final fixture = await openSession(tester, capabilities: capabilities());
+        await tester.enterText(editor, '保留这份草稿');
+        fixture.client.state = locked;
+        fixture.client.ready();
+        await tester.pumpAndSettle();
+
+        expect(lock, findsOneWidget);
+        expect(find.byType(ChatComposer), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
+        expect(find.text('写入锁定 · 需重启电脑'), findsOneWidget);
+        expect(find.text('保留这份草稿'), findsNothing);
+        await tester.tap(draftChip);
+        await tester.pumpAndSettle();
+        expect(find.text('保留这份草稿'), findsOneWidget);
+        expect(find.text('复制'), findsOneWidget);
+        Navigator.of(tester.element(find.text('保留这份草稿'))).pop();
+        await tester.pumpAndSettle();
+
+        fixture.client.state = idleLive(
+          13,
+        ).merge({'executionMode': 'claude-managed'});
+        fixture.client.ready();
+        await tester.pumpAndSettle();
+        expect(lock, findsNothing);
+        expect(tester.widget<TextField>(editor).controller!.text, '保留这份草稿');
+        expect(fixture.client.sends, 0);
+      },
+    );
+
+    testWidgets('no send permission puts View only below the restart header', (
+      tester,
+    ) async {
+      final fixture = await openSession(
+        tester,
+        live: locked,
+        capabilities: capabilities({
+          'recovery-fork': {'available': true},
+          'fork': {'available': true},
+        }),
+        deviceOverrides: {'send': false, 'organize': true},
+      );
+      expect(lock, findsOneWidget);
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(find.text('仅可查看'), findsOneWidget);
+      expect(find.byType(AppPageHeader), findsOneWidget);
+      expect(
+        tester.widget<AppPageHeader>(find.byType(AppPageHeader)).detail,
+        startsWith('需重启电脑'),
+      );
+      expect(find.text('写入锁定 · 需重启电脑'), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+      expect(find.byKey(const ValueKey('writer-lock-fork')), findsNothing);
+      expect(fixture.client.dispatched, isEmpty);
+    });
+
+    testWidgets('restart offers a fork and never offers to end the process', (
+      tester,
+    ) async {
+      final fixture = await openSession(
+        tester,
+        live: locked,
+        capabilities: capabilities({
+          'end-process': {'available': true},
+          'recovery-fork': {'available': true},
+          'fork': {'available': true},
+        }),
+        deviceOverrides: {'organize': true},
+      );
+      final end = find.byKey(const ValueKey('writer-lock-end-process'));
+      final fork = find.byKey(const ValueKey('writer-lock-fork'));
+      expect(end, findsNothing);
+      expect(find.byKey(const ValueKey('slot-b-end-process')), findsNothing);
+      expect(fork, findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(fixture.client.endWriterRevisions, isEmpty);
+
+      fixture.client.identity = Access.fromJson({
+        ...fixture.client.identity!.json,
+        'device': {...fixture.client.identity!.device!.json, 'manage': false},
+      });
+      fixture.host.synchronizeAccess();
+      fixture.client.ready();
+      await tester.pumpAndSettle();
+      expect(lock, findsOneWidget);
+      expect(end, findsNothing);
+      expect(fork, findsNothing);
+    });
+
+    testWidgets(
+      'an older host and contradictory lease never request a restart',
+      (tester) async {
+        final fixture = await openSession(tester, live: locked);
+        expect(lock, findsNothing);
+        expect(find.byType(ChatComposer), findsOneWidget);
+
+        fixture.client.capsOverride = capabilities();
+        fixture.client.state = locked.merge({
+          'state': {
+            'lease': {'reason': 'takeover-unconfirmed'},
+          },
+        });
+        final controller = tester
+            .widget<ConversationStatusStrip>(
+              find.byType(ConversationStatusStrip),
+            )
+            .controller;
+        await controller.refreshCapabilities();
+        fixture.client.ready();
+        await tester.pumpAndSettle();
+        expect(lock, findsNothing);
+        expect(find.byType(ChatComposer), findsOneWidget);
+      },
+    );
+  });
+
+  group('M670 owned writer recovery', () {
+    final fenced = idleLive(12).merge({
+      'executionMode': 'claude-managed',
+      'status': 'outcome-unknown',
+      'sendEnabled': false,
+      'state': {
+        'lease': {'reason': 'writer-unconfirmed'},
+      },
+    });
+
+    SessionCapabilities capabilities({bool available = true}) =>
+        SessionCapabilities.fromJson({
+          'sessionId': 'session-test',
+          'executionMode': 'claude-managed',
+          'features': {
+            'end-process': {'available': available},
+          },
+        });
+
+    final end = find.byKey(const ValueKey('slot-b-end-process'));
+
+    testWidgets('manage without send can end the writer once at its revision', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: fenced,
+        capabilities: capabilities(),
+        deviceOverrides: {'send': false},
+      );
+      final result = Completer<ControlResult>();
+      env.client.onReconcile = () => result.future;
+      expect(find.byKey(const ValueKey('composer-writer-lock')), findsNothing);
+      expect(end, findsOneWidget);
+      expect(find.text('后台进程'), findsOneWidget);
+      expect(find.byKey(const ValueKey('slot-b-fork-continue')), findsNothing);
+
+      await tester.tap(end);
+      await tester.pump();
+      expect(env.client.endWriterRevisions, [12]);
+      await tester.tap(end);
+      await tester.pump();
+      expect(env.client.endWriterRevisions, [12]);
+
+      env.client.state = idleLive(
+        13,
+      ).merge({'executionMode': 'claude-managed'});
+      result.complete(
+        ControlResult.fromJson({
+          'accepted': true,
+          'reconciled': true,
+          'live': env.client.state.json,
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(end, findsNothing);
+      expect(env.client.endWriterRevisions, [12]);
+    });
+
+    for (final (label, manage, available, live) in [
+      ('no manage grant', false, true, fenced),
+      ('capability unavailable', true, false, fenced),
+      ('writer no longer fenced', true, true, idleLive(13)),
+      (
+        'writer already reconciling',
+        true,
+        true,
+        fenced.merge({
+          'reconciliation': {'phase': 'reconciling'},
+        }),
+      ),
+    ]) {
+      testWidgets('no end process action when $label', (tester) async {
+        final env = await openSession(
+          tester,
+          live: live,
+          capabilities: capabilities(available: available),
+          deviceOverrides: {'manage': manage},
+        );
+        expect(end, findsNothing);
+        expect(env.client.endWriterRevisions, isEmpty);
+      });
+    }
+
+    testWidgets('a pending reconcile receipt prevents another end request', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: fenced,
+        capabilities: capabilities(),
+        pending: const [
+          PendingControl(
+            requestId: 'pending-end',
+            kind: 'reconcile',
+            sessionId: 'session-test',
+          ),
+        ],
+      );
+      expect(end, findsNothing);
+      expect(env.client.endWriterRevisions, isEmpty);
+    });
+  });
 
   group('Slot B — reconcile & #514 schedule states', () {
     testWidgets(

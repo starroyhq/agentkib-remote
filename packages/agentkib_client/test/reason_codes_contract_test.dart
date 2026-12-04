@@ -47,6 +47,37 @@ void main() {
   );
 
   test(
+    'Directory scan progress requires every incomplete source to opt in',
+    () {
+      const progress = {
+        'workspaceId': 'allowed',
+        'agent': 'codex',
+        'progressOnly': true,
+      };
+      const legacy = {'workspaceId': 'allowed', 'agent': 'devin'};
+      ConversationCatalog partial(List<JsonMap> scopes) =>
+          ConversationCatalog.fromJson({
+            'complete': false,
+            'incompleteSources': scopes,
+            'sessions': <Object?>[],
+          });
+
+      expect(partial([progress]).incompleteSources.single.progressOnly, isTrue);
+      expect(partial([progress]).hasOnlyScanProgress, isTrue);
+      expect(partial([legacy]).incompleteSources.single.progressOnly, isFalse);
+      expect(partial([legacy]).hasOnlyScanProgress, isFalse);
+      expect(partial([progress, legacy]).hasOnlyScanProgress, isFalse);
+      expect(partial([]).hasOnlyScanProgress, isFalse);
+      expect(
+        partial([
+          {...progress, 'progressOnly': 'true'},
+        ]).hasOnlyScanProgress,
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'ConversationHistory retains DSH warnings when offline and clears them on fresh recovery read',
     () {
       final history = ConversationHistory();

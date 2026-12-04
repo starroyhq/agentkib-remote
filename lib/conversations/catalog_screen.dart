@@ -126,6 +126,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final reasons = [for (final issue in issues) ...issue.reasons];
     if (reasons.isEmpty &&
         (catalog.complete != false ||
+            (host.hasUsableCatalog && catalog.hasOnlyScanProgress) ||
             (issues.isEmpty && catalog.sourceIssues.isNotEmpty))) {
       return null;
     }

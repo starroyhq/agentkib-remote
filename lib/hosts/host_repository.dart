@@ -279,6 +279,7 @@ class HostRepository extends ChangeNotifier {
   DateTime? catalogFetchedAt;
   bool _catalogStale = false, _catalogCached = false;
   bool _hasVerifiedCatalog = false;
+  bool _hasUsableCatalog = false;
   int _connectionFailures = 0;
   bool _refreshVisible = false, _showRecovery = false;
   Timer? _recoveryIndicator;
@@ -434,6 +435,10 @@ class HostRepository extends ChangeNotifier {
   String? _snapshotBootId, _snapshotDeviceId;
   bool get requiresAuthorization => access != null && !access!.approved;
   bool get hasCatalogSnapshot => catalog != null && !requiresAuthorization;
+
+  /// Presentation only. An empty first partial read is not a usable directory.
+  bool get hasUsableCatalog =>
+      _hasUsableCatalog && hasCatalogSnapshot && access?.approved == true;
 
   /// 目录不能当作这台电脑的现状展示：connect() 或 accessWhenAvailable() 还没
   /// 为目录所属的 boot 批准这台设备、上次读取失败、访问未获批准，或线路正在
@@ -1830,6 +1835,7 @@ class HostRepository extends ChangeNotifier {
     _resetTaskSummary();
     _stopBackgroundRetry();
     _hasVerifiedCatalog = false;
+    _hasUsableCatalog = false;
     _connectionFailures = 0;
     refreshError = null;
     _catalogReadError = null;
@@ -1917,6 +1923,10 @@ class HostRepository extends ChangeNotifier {
     }
     _catalogReadError = null;
     _hasVerifiedCatalog = true;
+    _hasUsableCatalog =
+        _hasUsableCatalog ||
+        next.complete != false ||
+        next.sessions.any(isSessionVisible);
     catalogFetchedAt = fetchedAt;
     _catalogStale = _catalogCached = false;
     _snapshotInvalidated = false;

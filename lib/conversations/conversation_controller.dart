@@ -1261,6 +1261,76 @@ class ConversationController extends ChangeNotifier {
       client.connection.isOfficialRelay &&
       (!connected || client.routeState == ConnectionRouteState.recovering);
 
+  bool get _hasUnconfirmedWriter {
+    final current = live;
+    if (!valid ||
+        connectionRestoring ||
+        loading ||
+        host.access?.approved != true ||
+        current?.sessionId != session.id ||
+        current?.executionMode != 'claude-managed' ||
+        current?.status != 'outcome-unknown' ||
+        current?.json['sendEnabled'] != false ||
+        capabilities?.sessionId != session.id) {
+      return false;
+    }
+    if (current!.json['reconciliation'] case {'phase': 'reconciling'}) {
+      return false;
+    }
+    return true;
+  }
+
+  /// The restart hint is valid only for the current, still-fenced writer.
+  /// A newer live lease or a working send channel supersedes it.
+  bool get writerRestartRequired {
+    if (!_hasUnconfirmedWriter ||
+        capabilities?.allows('writer-cleanup-restart') != true) {
+      return false;
+    }
+    final state = live!.json['state'];
+    final lease = state is Map ? state['lease'] : null;
+    return lease == null ||
+        lease is Map && lease['reason'] == 'writer-unconfirmed';
+  }
+
+  bool _endingOwnedProcess = false;
+  bool get endingOwnedProcess => _endingOwnedProcess;
+
+  bool get canEndOwnedProcess =>
+      !_endingOwnedProcess &&
+      _hasUnconfirmedWriter &&
+      capabilities?.allows('writer-cleanup-restart') != true &&
+      canControl &&
+      host.access?.device?.manage == true &&
+      live!.revision >= 0 &&
+      capabilities?.allows('end-process') == true &&
+      !pending.any(
+        (entry) => entry.sessionId == session.id && entry.kind == 'reconcile',
+      );
+
+  Future<void> endOwnedProcess(int revision) async {
+    if (!canEndOwnedProcess || live?.revision != revision) return;
+    _endingOwnedProcess = true;
+    try {
+      await run(
+        (_) => client.managedAction(
+          'reconcile',
+          agent: session.agent,
+          sessionId: session.id,
+          expectedRevision: revision,
+          endOwnedProcess: true,
+        ),
+      );
+    } finally {
+      try {
+        if (valid) await reconcile();
+      } finally {
+        _endingOwnedProcess = false;
+        _changed();
+      }
+    }
+  }
+
   bool get canSend =>
       _usesSendAdmission(_draftText) ? _canSendWithAdmission : _canSendLegacy;
 
