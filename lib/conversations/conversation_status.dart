@@ -387,6 +387,8 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ),
       _ when live?.status == 'running' || live?.externalTurn?.running == true =>
         (StatusTone.running, s.conversationWorking, null, null, null),
+      // The restart hint already owns the header and composer replacement.
+      _ when controller.writerRestartRequired => null,
       // Native ownership by itself is not evidence of ongoing work.
       _ when elsewhere => null,
       // A Devin turn that ended without running leaves the session idle and

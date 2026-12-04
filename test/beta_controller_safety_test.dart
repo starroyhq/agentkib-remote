@@ -120,6 +120,7 @@ class _SafetyClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) async {
     managedActions++;
     return ControlResult.fromJson({'accepted': true, 'reconciled': true});
