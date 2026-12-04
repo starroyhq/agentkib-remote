@@ -2253,25 +2253,7 @@
   "readStateConflict": "Read status changed",
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
-  "queueDockTitle": "Queued · {count}",
-  "@queueDockTitle": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "queueDockPaused": "Queue paused",
-  "queueDockPausedCount": "Queue paused · {count}",
-  "@queueDockPausedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "queueDockExpand": "Expand queue",
-  "queueDockCollapse": "Collapse queue",
   "statusSlotEndProcess": "End process",
   "statusSlotForkContinue": "Fork to continue",
   "statusSlotScopeSettings": "Settings",

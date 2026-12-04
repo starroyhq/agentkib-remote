@@ -711,6 +711,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final availability = controller.composerAvailability;
     final disconnected =
         controller.valid &&
+        controller.shouldReportConnectionLoss &&
         (controller.relayConnectionInterrupted ||
             availability == ComposerAvailability.reconnecting ||
             (controller.connectionRestoring &&
@@ -1802,6 +1803,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ),
                               child: QueueDock(
                                 controls: controls,
+                                maxListHeight: math.min(
+                                  220,
+                                  constraints.maxHeight / 2,
+                                ),
                                 scheduleHandledBySlot: scheduleHandledBySlot,
                               ),
                             ),

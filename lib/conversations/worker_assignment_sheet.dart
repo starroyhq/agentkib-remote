@@ -7,6 +7,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
@@ -410,7 +411,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                 const SizedBox(width: 8),
                 const SizedBox.square(
                   dimension: 18,
-                  child: LiquidGlassActivityIndicator(),
+                  child: AppActivityIndicator(),
                 ),
               ],
             ],
@@ -468,7 +469,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
               height: 120,
               child: Center(
                 child: _showLoading
-                    ? const LiquidGlassActivityIndicator()
+                    ? const AppActivityIndicator()
                     : const SizedBox.shrink(),
               ),
             )

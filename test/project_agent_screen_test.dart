@@ -67,6 +67,36 @@ ConversationCatalog _catalog(List<Map<String, Object?>> sessions) =>
     });
 
 void main() {
+  test(
+    'uses the disconnected Worker label for both Claude handover reasons',
+    () {
+      const locales = [
+        Locale('zh', 'CN'),
+        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        Locale('en'),
+        Locale('ja'),
+      ];
+      for (final locale in locales) {
+        for (final code in [
+          'claude-handover-initialize-unconfirmed',
+          'claude-handover-settings-unconfirmed',
+        ]) {
+          final failure = extractProjectAgentFailure(
+            StateError('Request refused [reason=$code]'),
+            locale,
+          );
+          expect(failure.code, code);
+          expect(
+            failure.phrase,
+            projectAgentReasonPhrase(locale, 'worker-terminal-disconnected'),
+          );
+          expect(failure.retry, ProjectAgentRetryPolicy.afterRefresh);
+          expect(failure.recovery, ProjectAgentRecoveryKind.refresh);
+        }
+      }
+    },
+  );
+
   late _Host host;
   late _Client client;
   late _Controller controller;

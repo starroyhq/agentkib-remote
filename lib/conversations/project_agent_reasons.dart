@@ -389,9 +389,15 @@ final Set<String> _registeredErrorCodes = AgentKibRemoteContract
     .values
     .toSet();
 
+const _claudeHandoverDisconnected = {
+  'claude-handover-initialize-unconfirmed',
+  'claude-handover-settings-unconfirmed',
+};
+
 final List<String> _knownReasonTokens =
     ({
       ..._contractRetry.keys,
+      ..._claudeHandoverDisconnected,
       ..._phrases[ProjectAgentLocale.zhCn]!.keys,
     }..remove('unknown')).toList()
       ..sort((a, b) => b.length.compareTo(a.length));
@@ -404,12 +410,16 @@ final RegExp _taggedReason = RegExp(
 String? _normalizeReasonKey(String? code) {
   if (code == null || code.isEmpty) return null;
   if (code.startsWith('native-policy-')) return 'native-policy-mismatch';
+  if (_claudeHandoverDisconnected.contains(code)) {
+    return 'worker-terminal-disconnected';
+  }
   return code;
 }
 
 String? _knownReason(String? value) {
   if (value == null || value.isEmpty) return null;
   if (_registeredErrorCodes.contains(value) ||
+      _claudeHandoverDisconnected.contains(value) ||
       _phrases[ProjectAgentLocale.zhCn]!.containsKey(value) ||
       value.startsWith('native-policy-')) {
     return value;
