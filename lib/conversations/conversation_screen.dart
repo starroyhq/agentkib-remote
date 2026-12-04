@@ -711,6 +711,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final availability = controller.composerAvailability;
     final disconnected =
         controller.valid &&
+        controller.shouldReportConnectionLoss &&
         (controller.relayConnectionInterrupted ||
             availability == ComposerAvailability.reconnecting ||
             (controller.connectionRestoring &&

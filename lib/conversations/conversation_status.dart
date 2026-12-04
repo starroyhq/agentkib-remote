@@ -244,6 +244,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
 
   bool get _disconnected =>
       controller.valid &&
+      controller.shouldReportConnectionLoss &&
       (controller.relayConnectionInterrupted ||
           controller.composerAvailability ==
               ComposerAvailability.reconnecting ||
