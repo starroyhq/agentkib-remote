@@ -702,6 +702,43 @@ void main() {
     });
   }
 
+  test('ending a Claude writer requires a revision and uses managed reconcile', () async {
+    final h = Harness();
+    addTearDown(h.client.close);
+    final ctx = await h.ready();
+    final requestCount = h.requests.length;
+
+    expect(
+      () => h.client.managedAction(
+        'reconcile',
+        sessionId: ctx.sessionId,
+        agent: 'claude-code',
+        endOwnedProcess: true,
+      ),
+      throwsA(apiError('invalid_operation', outcome: 'not-dispatched')),
+    );
+    expect(h.requests, hasLength(requestCount));
+
+    final result = await h.client.managedAction(
+      'reconcile',
+      sessionId: ctx.sessionId,
+      agent: 'claude-code',
+      expectedRevision: ctx.expectedRevision,
+      endOwnedProcess: true,
+    );
+    final request = h.requests.last;
+    expect(request.method, 'POST');
+    expect(endpoint(request), 'managed/reconcile');
+    expect(requestBody(request), {
+      'agent': 'claude-code',
+      'sessionId': ctx.sessionId,
+      'bootId': ctx.bootId,
+      'requestId': result.requestId,
+      'expectedRevision': ctx.expectedRevision,
+      'endOwnedProcess': true,
+    });
+  });
+
   test('legacy managed adoption is rejected without a request', () async {
     final h = Harness();
     addTearDown(h.client.close);

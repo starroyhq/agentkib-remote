@@ -1168,6 +1168,60 @@ class ConversationController extends ChangeNotifier {
       client.connection.isOfficialRelay &&
       (!connected || client.routeState == ConnectionRouteState.recovering);
 
+  /// The restart hint is valid only for the current, still-fenced Claude
+  /// session. A newer live lease or a working send channel supersedes it.
+  bool get writerRestartRequired {
+    final current = live;
+    if (!valid ||
+        connectionRestoring ||
+        loading ||
+        host.access?.approved != true ||
+        session.agent != 'claude-code' ||
+        current?.sessionId != session.id ||
+        current?.executionMode != 'claude-managed' ||
+        current?.status != 'outcome-unknown' ||
+        current?.json['sendEnabled'] != false ||
+        capabilities?.sessionId != session.id) {
+      return false;
+    }
+    if (current!.json['reconciliation'] case {'phase': 'reconciling'}) {
+      return false;
+    }
+    final state = current.json['state'];
+    final lease = state is Map ? state['lease'] : null;
+    return (lease == null ||
+            lease is Map && lease['reason'] == 'writer-unconfirmed') &&
+        capabilities?.allows('writer-cleanup-restart') == true;
+  }
+
+  bool get canEndWriterProcess =>
+      writerRestartRequired &&
+      canControl &&
+      host.access?.device?.manage == true &&
+      host.access?.device?.send == true &&
+      live!.revision >= 0 &&
+      capabilities?.allows('end-process') == true &&
+      !pending.any(
+        (entry) => entry.sessionId == session.id && entry.kind == 'reconcile',
+      );
+
+  Future<void> endWriterProcess(int revision) async {
+    if (!canEndWriterProcess || live?.revision != revision) return;
+    try {
+      await run(
+        (_) => client.managedAction(
+          'reconcile',
+          agent: session.agent,
+          sessionId: session.id,
+          expectedRevision: revision,
+          endOwnedProcess: true,
+        ),
+      );
+    } finally {
+      if (valid) await reconcile();
+    }
+  }
+
   bool get canSend =>
       canControl &&
           live!.sendEnabled &&
