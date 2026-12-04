@@ -1176,7 +1176,6 @@ class ConversationController extends ChangeNotifier {
         connectionRestoring ||
         loading ||
         host.access?.approved != true ||
-        session.agent != 'claude-code' ||
         current?.sessionId != session.id ||
         current?.executionMode != 'claude-managed' ||
         current?.status != 'outcome-unknown' ||
