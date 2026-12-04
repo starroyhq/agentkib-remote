@@ -1802,6 +1802,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ),
                               child: QueueDock(
                                 controls: controls,
+                                maxListHeight: math.min(
+                                  220,
+                                  constraints.maxHeight / 2,
+                                ),
                                 scheduleHandledBySlot: scheduleHandledBySlot,
                               ),
                             ),

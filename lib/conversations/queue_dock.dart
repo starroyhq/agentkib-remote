@@ -10,26 +10,20 @@ import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 
-/// Collapsible inline queue dock sitting directly above the chat composer.
-///
-/// Hidden when the queue is empty and not paused (and has no pending queue
-/// verification). Expanding shows queued items with per-item steer/move-up,
-/// edit and remove actions; unavailable controls stay silently dimmed (U16).
+/// Queued items directly above the composer, with per-item steer/move-up,
+/// edit and remove actions. Unavailable controls stay silently dimmed (U16).
 class QueueDock extends StatefulWidget {
   const QueueDock({
     super.key,
     required this.controls,
-    this.initiallyExpanded = false,
+    required this.maxListHeight,
     this.scheduleHandledBySlot = false,
   });
 
   final ConversationControls controls;
-  final bool initiallyExpanded;
+  final double maxListHeight;
 
-  /// When true, the session status slot below the dock already surfaces the
-  /// host's paused/reconcile schedule state and primary action, so an empty
-  /// paused dock hides completely and a non-empty dock avoids repeating the
-  /// paused banner or duplicate resume action.
+  /// The session status slot below the dock owns the paused schedule action.
   final bool scheduleHandledBySlot;
 
   @override
@@ -37,7 +31,6 @@ class QueueDock extends StatefulWidget {
 }
 
 class _QueueDockState extends State<QueueDock> {
-  late bool _expanded = widget.initiallyExpanded;
   bool _rebuildScheduled = false;
 
   ConversationControls get controls => widget.controls;
@@ -82,69 +75,49 @@ class _QueueDockState extends State<QueueDock> {
   Widget build(BuildContext context) {
     final c = controls.c;
     final q = controls.queue;
-    final items = q?.items ?? const <QueueItem>[];
-    final paused = q?.paused == true || q?.requiresResume == true;
-    final showPausedInDock =
-        paused &&
-        items.any(controls.pendingItem) &&
-        !widget.scheduleHandledBySlot &&
-        controls.queueFresh &&
-        controls.allowed('queue-resume', revision: controls.queueRevision);
-    final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
-    if (!c.valid ||
-        !controls.queueReadable ||
-        q == null ||
-        (items.isEmpty && !showPausedInDock && !verifying)) {
+    if (!c.valid || !controls.queueReadable || q == null) {
       return const SizedBox.shrink();
     }
+    final items = q.items;
+    if (items.isEmpty) return const SizedBox.shrink();
+
     final s = context.strings, colors = AppColors.of(context);
     final fresh = controls.queueFresh;
     bool can(String action) =>
         fresh && controls.allowed(action, revision: controls.queueRevision);
     final stale = !fresh && !controls.loading && controls.error == null;
-    final canExpand = items.isNotEmpty || verifying || stale;
-    final expanded = _expanded && canExpand;
-    final title = showPausedInDock
-        ? (items.isEmpty
-              ? s.queueDockPaused
-              : s.queueDockPausedCount(items.length))
-        : s.queueDockTitle(items.length);
-    final dotColor = paused || verifying
-        ? colors.waiting.main
-        : colors.running.main;
-
-    Widget? stateAction;
-    if (showPausedInDock && controls.queueOffers('resume')) {
-      stateAction = _DockStateButton(
-        key: const ValueKey('queue-dock-resume'),
-        label: s.resume,
-        onPressed: can('queue-resume')
-            ? () => controls.runQueue(context, q, 'queue-resume')
-            : null,
-      );
-    } else if (!paused &&
-        expanded &&
-        items.isNotEmpty &&
-        controls.queueOffers('pause')) {
-      stateAction = _DockStateButton(
-        key: const ValueKey('queue-dock-pause'),
-        label: s.pause,
-        onPressed: can('queue-pause')
-            ? () => controls.runQueue(context, q, 'queue-pause')
-            : null,
-      );
-    } else if (!paused &&
-        items.isNotEmpty &&
-        controls.queueOffers('start') &&
-        c.live?.status == 'idle') {
-      stateAction = _DockStateButton(
-        key: const ValueKey('queue-dock-start'),
-        label: s.start,
-        onPressed: can('queue-start')
-            ? () => controls.runQueue(context, q, 'queue-start')
-            : null,
-      );
-    }
+    final paused = q.paused || q.requiresResume;
+    final showPausedInDock =
+        paused &&
+        !widget.scheduleHandledBySlot &&
+        items.any(controls.pendingItem) &&
+        can('queue-resume');
+    final stateActions = <Widget>[
+      if (showPausedInDock)
+        _DockStateButton(
+          key: const ValueKey('queue-dock-resume'),
+          label: s.resume,
+          onPressed: () => controls.runQueue(context, q, 'queue-resume'),
+        ),
+      if (!paused) ...[
+        if (controls.queueOffers('start') && c.live?.status == 'idle')
+          _DockStateButton(
+            key: const ValueKey('queue-dock-start'),
+            label: s.start,
+            onPressed: can('queue-start')
+                ? () => controls.runQueue(context, q, 'queue-start')
+                : null,
+          ),
+        if (controls.queueOffers('pause'))
+          _DockStateButton(
+            key: const ValueKey('queue-dock-pause'),
+            label: s.pause,
+            onPressed: can('queue-pause')
+                ? () => controls.runQueue(context, q, 'queue-pause')
+                : null,
+          ),
+      ],
+    ];
 
     final card = DecoratedBox(
       key: const ValueKey('queue-dock'),
@@ -161,69 +134,67 @@ class _QueueDockState extends State<QueueDock> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _DockHeader(
-                title: title,
-                dotColor: dotColor,
-                expanded: expanded,
-                canExpand: canExpand,
-                stateAction: stateAction,
-                onToggle: canExpand
-                    ? () => setState(() => _expanded = !_expanded)
-                    : null,
-              ),
-              if (expanded) ...[
-                Divider(height: 1, color: colors.separator),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 220),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (verifying)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-                            child: OutcomeBanner(
-                              key: const ValueKey('queue-verify'),
-                              message: c.reconciling
-                                  ? s.statusChecking
-                                  : s.outcomeUnconfirmed,
-                            ),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: widget.maxListHeight),
+                child: SingleChildScrollView(
+                  primary: false,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (stale)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+                          child: InlineNotice(
+                            key: const ValueKey('queue-stale'),
+                            tone: NoticeTone.warning,
+                            text: s.staleDraft,
+                            actionLabel: s.reloadDraft,
+                            onAction: controls.loading ? null : controls.load,
                           ),
-                        if (stale)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-                            child: InlineNotice(
-                              key: const ValueKey('queue-stale'),
-                              tone: NoticeTone.warning,
-                              text: s.staleDraft,
-                              actionLabel: s.reloadDraft,
-                              onAction: controls.loading
-                                  ? null
-                                  : controls.load,
-                            ),
+                        ),
+                      for (final (index, item) in items.indexed) ...[
+                        if (index > 0)
+                          Divider(
+                            height: 1,
+                            indent: 12,
+                            endIndent: 12,
+                            color: colors.separator,
                           ),
-                        for (final (index, item) in items.indexed) ...[
-                          if (index > 0)
-                            Divider(
-                              height: 1,
-                              indent: 12,
-                              endIndent: 12,
-                              color: colors.separator,
-                            ),
-                          _QueueDockItem(
-                            key: ValueKey('queue-dock-item-${item.id}'),
-                            item: item,
-                            index: index,
-                            controls: controls,
-                            queue: q,
-                            can: can,
-                          ),
-                        ],
+                        _QueueDockItem(
+                          key: ValueKey('queue-dock-item-${item.id}'),
+                          item: item,
+                          index: index,
+                          controls: controls,
+                          queue: q,
+                          can: can,
+                        ),
                       ],
-                    ),
+                    ],
+                  ),
+                ),
+              ),
+              if (stateActions.isNotEmpty) ...[
+                Divider(height: 1, color: colors.separator),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (showPausedInDock)
+                        Expanded(
+                          child: Text(
+                            s.queueDockPaused,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.meta.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ...stateActions,
+                    ],
                   ),
                 ),
               ],
@@ -238,94 +209,6 @@ class _QueueDockState extends State<QueueDock> {
       curve: Curves.easeOutCubic,
       alignment: Alignment.bottomCenter,
       child: card,
-    );
-  }
-}
-
-class _DockHeader extends StatelessWidget {
-  const _DockHeader({
-    required this.title,
-    required this.dotColor,
-    required this.expanded,
-    required this.canExpand,
-    this.stateAction,
-    this.onToggle,
-  });
-
-  final String title;
-  final Color dotColor;
-  final bool expanded;
-  final bool canExpand;
-  final Widget? stateAction;
-  final VoidCallback? onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.strings, colors = AppColors.of(context);
-    return Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            button: canExpand,
-            toggled: canExpand ? expanded : null,
-            label: canExpand
-                ? '$title, ${expanded ? s.queueDockCollapse : s.queueDockExpand}'
-                : title,
-            excludeSemantics: true,
-            child: InkWell(
-              key: const ValueKey('queue-dock-toggle'),
-              onTap: onToggle,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 40),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 8, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: dotColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.rowSubtitle.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: colors.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        ?stateAction,
-        if (canExpand)
-          IconButton(
-            key: const ValueKey('queue-dock-chevron'),
-            tooltip: expanded ? s.queueDockCollapse : s.queueDockExpand,
-            onPressed: onToggle,
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-            icon: Icon(
-              expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up,
-              size: AppIconSize.small,
-              color: colors.textSecondary,
-            ),
-          )
-        else
-          const SizedBox(width: 6),
-      ],
     );
   }
 }
@@ -441,11 +324,7 @@ class _QueueDockItem extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           if (item.containsAttachments) ...[
-            Icon(
-              Icons.attach_file,
-              size: 14,
-              color: colors.textSecondary,
-            ),
+            Icon(Icons.attach_file, size: 14, color: colors.textSecondary),
             const SizedBox(width: 4),
           ],
           Expanded(
