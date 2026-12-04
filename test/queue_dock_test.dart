@@ -223,12 +223,17 @@ void main() {
     },
   );
 
-  testWidgets('keeps the lost steer receipt visible until reconciliation', (
+  testWidgets('checks a lost steer receipt without showing a notice', (
     tester,
   ) async {
+    void expectNoReceiptNotice() {
+      expect(find.byKey(const ValueKey('queue-verify')), findsNothing);
+      expect(find.text('结果未确认'), findsNothing);
+      expect(find.text('核对中'), findsNothing);
+    }
+
     final env = await open(
       tester,
-      locale: const Locale('en'),
       items: const [
         {
           'id': 'q1',
@@ -244,14 +249,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('queue-dock-steer-q1')));
     await tester.pumpAndSettle();
 
-    final status = find.byKey(const ValueKey('queue-verify'));
-    expect(status, findsOneWidget);
-    expect(tester.widget<OutcomeBanner>(status).message, 'Outcome unconfirmed');
+    expectNoReceiptNotice();
     expect(find.text('Queued item'), findsOneWidget);
-    expect(find.text('Queued · 1'), findsNothing);
 
     final lookup = Completer<List<PendingControl>>();
-    env.client.onReconcilePending = () => lookup.future;
+    var checking = false;
+    env.client.onReconcilePending = () {
+      checking = true;
+      return lookup.future;
+    };
     env.client.updates.add(
       ConversationUpdate(
         state: ConversationState(
@@ -266,15 +272,16 @@ void main() {
     await tester.pump();
     env.client.ready();
     await tester.pumpAndSettle();
-    expect(tester.widget<OutcomeBanner>(status).message, 'Checking');
+    expect(checking, isTrue);
+    expectNoReceiptNotice();
 
     lookup.complete(const []);
     await tester.pumpAndSettle();
-    expect(status, findsNothing);
+    expectNoReceiptNotice();
     expect(env.client.dispatched.single.$1, 'queue-steer');
   });
 
-  testWidgets('retains just the receipt notice when the queue is empty', (
+  testWidgets('a pending receipt does not keep an empty queue dock open', (
     tester,
   ) async {
     await open(
@@ -284,14 +291,9 @@ void main() {
       pending: const [_pendingSteer],
     );
 
-    final dock = find.byKey(const ValueKey('queue-dock'));
-    expect(dock, findsOneWidget);
-    expect(
-      find.descendant(of: dock, matching: find.text('结果未确认')),
-      findsOneWidget,
-    );
-    expect(find.byKey(const ValueKey('queue-dock-start')), findsNothing);
-    expect(find.byKey(const ValueKey('queue-dock-pause')), findsNothing);
+    expect(find.byKey(const ValueKey('queue-dock')), findsNothing);
+    expect(find.text('结果未确认'), findsNothing);
+    expect(find.text('核对中'), findsNothing);
   });
 
   for (final (locale, title) in [

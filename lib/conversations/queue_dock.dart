@@ -79,18 +79,13 @@ class _QueueDockState extends State<QueueDock> {
       return const SizedBox.shrink();
     }
     final items = q.items;
-    final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
-    if (items.isEmpty && !verifying) return const SizedBox.shrink();
+    if (items.isEmpty) return const SizedBox.shrink();
 
     final s = context.strings, colors = AppColors.of(context);
     final fresh = controls.queueFresh;
     bool can(String action) =>
         fresh && controls.allowed(action, revision: controls.queueRevision);
-    final stale =
-        items.isNotEmpty &&
-        !fresh &&
-        !controls.loading &&
-        controls.error == null;
+    final stale = !fresh && !controls.loading && controls.error == null;
     final paused = q.paused || q.requiresResume;
     final showPausedInDock =
         paused &&
@@ -104,7 +99,7 @@ class _QueueDockState extends State<QueueDock> {
           label: s.resume,
           onPressed: () => controls.runQueue(context, q, 'queue-resume'),
         ),
-      if (!paused && items.isNotEmpty) ...[
+      if (!paused) ...[
         if (controls.queueOffers('start') && c.live?.status == 'idle')
           _DockStateButton(
             key: const ValueKey('queue-dock-start'),
@@ -148,16 +143,6 @@ class _QueueDockState extends State<QueueDock> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (verifying)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-                          child: OutcomeBanner(
-                            key: const ValueKey('queue-verify'),
-                            message: c.reconciling
-                                ? s.statusChecking
-                                : s.outcomeUnconfirmed,
-                          ),
-                        ),
                       if (stale)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
