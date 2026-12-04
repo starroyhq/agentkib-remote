@@ -184,6 +184,8 @@ void main() {
     ]);
     expect(find.text('Building release'), findsOneWidget);
     expect(notice, findsNothing);
+    await replaceSummary('interrupted-first-scan', ['not-scanned']);
+    expect(notice, findsOneWidget);
     await replaceSummary('mixed', ['refreshing', 'read-state-stale']);
     expect(notice, findsOneWidget);
     await replaceSummary(

@@ -164,8 +164,12 @@ class TaskCoverage {
     return unfinished.isNotEmpty &&
         unfinished.every(
           (source) =>
-              source.reasons.isNotEmpty &&
-              source.reasons.every(scanReasons.contains),
+              source.reasons.every(scanReasons.contains) &&
+              source.reasons.any(
+                (reason) =>
+                    reason == 'refreshing' ||
+                    reason == 'classification-pending',
+              ),
         );
   }
 
