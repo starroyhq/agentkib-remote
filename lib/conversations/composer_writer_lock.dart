@@ -13,14 +13,13 @@ class ComposerWriterLock extends StatelessWidget {
     required this.readOnly,
     this.draftText = '',
     this.draftItems = const [],
-    this.onEndProcess,
     this.onFork,
   });
 
   final bool readOnly;
   final String draftText;
   final List<String> draftItems;
-  final VoidCallback? onEndProcess, onFork;
+  final VoidCallback? onFork;
 
   Future<void> _showDraft(BuildContext context, BuildContext anchor) =>
       showPaneAwarePopover<void>(
@@ -135,13 +134,6 @@ class ComposerWriterLock extends StatelessWidget {
                           label: Text(s.writerLockDraftSaved),
                           onPressed: () => _showDraft(context, anchor),
                         ),
-                      ),
-                    if (onEndProcess != null)
-                      TextButton(
-                        key: const ValueKey('writer-lock-end-process'),
-                        onPressed: onEndProcess,
-                        style: actionStyle,
-                        child: Text(s.writerLockEndProcess),
                       ),
                     if (onFork != null)
                       TextButton(

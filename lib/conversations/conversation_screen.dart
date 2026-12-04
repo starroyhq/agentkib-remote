@@ -1721,7 +1721,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           resumingDelegation: _resumingDelegation,
           onResumeDelegation: _resumeDelegation,
         );
-        final outcomeSlot = writerRestart
+        final writerRecovery =
+            controller.canEndOwnedProcess || controller.endingOwnedProcess;
+        final outcomeSlot =
+            writerRestart || (writerRecovery && requests == null)
             ? null
             : _notSentSlot(
                 context,
@@ -1739,6 +1742,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 onResumeSchedule: () =>
                     unawaited(controls.resumeSchedule(context)),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+                onEndProcess: (revision) => unawaited(
+                  perform(
+                    context,
+                    () => controller.endOwnedProcess(revision),
+                    errorMessage: (error) =>
+                        error is ApiException && error.outcomeUnknown
+                        ? null
+                        : s.errorText(error),
+                  ),
+                ),
+                onRecoveryFork: (revision) => unawaited(
+                  controls.run(context, 'fork', revision: revision),
+                ),
               );
         final activeSlotB =
             outcomeSlot ??
@@ -2342,18 +2358,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         for (final _ in controller.references) s.reference,
         for (final _ in controller.resourceIds) s.resources,
       ],
-      onEndProcess: !readOnly && controller.canEndWriterProcess
-          ? () => unawaited(
-              perform(
-                context,
-                () => controller.endWriterProcess(revision),
-                errorMessage: (error) =>
-                    error is ApiException && error.outcomeUnknown
-                    ? null
-                    : s.errorText(error),
-              ),
-            )
-          : null,
       onFork: canFork
           ? () {
               if (controller.writerRestartRequired &&
