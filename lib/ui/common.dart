@@ -114,11 +114,22 @@ Future<bool> confirmAction(
   String message, {
   bool destructive = false,
   String? confirmLabel,
+  Widget? detail,
 }) async =>
     await showPaneAwareAlert<bool>(
       context: context,
       title: Text(title),
-      content: Text(message),
+      content: detail == null
+          ? Text(message)
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(message, textAlign: TextAlign.start),
+                const SizedBox(height: 12),
+                detail,
+              ],
+            ),
       semanticLabel: title,
       actions: [
         LiquidGlassAlertAction(

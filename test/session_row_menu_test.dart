@@ -395,6 +395,87 @@ void main() {
     }
   }
 
+  group('delete confirmation consequences', () {
+    final cases = <(String, JsonMap?, String?)>[
+      (
+        'workers and pending reports',
+        {'role': 'lead', 'workers': 3, 'reports': 2},
+        'This also stops it from being a Project Agent. 3 workers return to '
+            'ordinary sessions (unstarted tasks are withdrawn), and 2 pending '
+            'reports are discarded.',
+      ),
+      (
+        'one worker',
+        {'role': 'lead', 'workers': 1, 'reports': 0},
+        'This also stops it from being a Project Agent. 1 worker returns to '
+            'ordinary sessions (unstarted tasks are withdrawn).',
+      ),
+      (
+        'one pending report',
+        {'role': 'lead', 'workers': 0, 'reports': 1},
+        'This also stops it from being a Project Agent, and 1 pending report '
+            'is discarded.',
+      ),
+      (
+        'empty lead',
+        {'role': 'lead', 'workers': 0, 'reports': 0},
+        'This also stops it from being a Project Agent.',
+      ),
+      (
+        'omitted report count',
+        {'role': 'lead', 'workers': 3},
+        'This also stops it from being a Project Agent.',
+      ),
+      (
+        'unverified report count',
+        {
+          'role': 'lead',
+          'workers': 3,
+          'reports': 2,
+          'reportsUnavailable': true,
+        },
+        'This also stops it from being a Project Agent.',
+      ),
+      (
+        'worker',
+        {'role': 'worker', 'leadId': 'lead-1'},
+        'It is also removed from its Project Agent.',
+      ),
+      ('ordinary session', null, null),
+    ];
+    for (final (label, role, consequence) in cases) {
+      testWidgets(label, (tester) async {
+        final host = await _mount(
+          tester,
+          session: {
+            ..._session(agent: 'claude-code'),
+            'orchestration': ?role,
+          },
+          features: {
+            'delete': {'available': true},
+          },
+          organize: true,
+        );
+        await _openMenu(tester);
+        await tester.tap(find.byKey(const ValueKey('session-menu-delete')));
+        await tester.pumpAndSettle();
+
+        expect(find.text(en.deleteSessionTitle), findsOneWidget);
+        expect(find.text(en.deleteClaudeDetail), findsOneWidget);
+        expect(
+          consequence == null
+              ? find.textContaining('Project Agent')
+              : find.text(consequence),
+          consequence == null ? findsNothing : findsOneWidget,
+        );
+        expect(find.text(en.deleteConfirm), findsOneWidget);
+        await tester.tap(find.text(en.cancel));
+        await tester.pumpAndSettle();
+        expect((host.client! as _MenuClient).manageCalls, 0);
+      });
+    }
+  });
+
   testWidgets('delete rechecks the current role before dispatch', (
     tester,
   ) async {
