@@ -82,6 +82,7 @@ Future<HostRepository> _mount(
   ApiException? outcome,
   ApiException? pinOutcome,
   bool organize = false,
+  bool manage = true,
 }) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
@@ -99,7 +100,11 @@ Future<HostRepository> _mount(
           )
           ..identity = Access.fromJson({
             ...approvedAccess().json,
-            'device': {...approvedAccess().device!.json, 'organize': organize},
+            'device': {
+              ...approvedAccess().device!.json,
+              'organize': organize,
+              'manage': manage,
+            },
           }),
   );
   await host.connect('https://synthetic.example.test');
@@ -314,7 +319,9 @@ void main() {
     );
     final theme = Theme.of(tester.element(delete));
     final deleteTextStyle = tester.widget<DefaultTextStyle>(
-      find.descendant(of: delete, matching: find.byType(DefaultTextStyle)).first,
+      find
+          .descendant(of: delete, matching: find.byType(DefaultTextStyle))
+          .first,
     );
     expect(deleteTextStyle.style.color, isNot(theme.colorScheme.error));
     expect(deleteTextStyle.style.color, theme.colorScheme.onSurface);
@@ -329,12 +336,101 @@ void main() {
     expect(find.text(en.deleteOwnerBusy), findsNothing);
   });
 
+  for (final role in ['lead', 'worker']) {
+    for (final (organize, manage) in [
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
+      testWidgets('$role delete with organize=$organize and manage=$manage', (
+        tester,
+      ) async {
+        final host = await _mount(
+          tester,
+          session: {
+            ..._session(agent: role == 'lead' ? 'claude-code' : 'codex'),
+            'orchestration': {
+              'role': role,
+              if (role == 'worker') 'leadId': 'lead-1',
+            },
+          },
+          // Model an older host that reports delete available without the
+          // additional manage check.
+          features: {
+            'delete': {'available': true},
+          },
+          organize: organize,
+          manage: manage,
+        );
+        await _openMenu(tester);
+        final delete = find.byKey(const ValueKey('session-menu-delete'));
+        final action = tester.widget<InkWell>(
+          find.descendant(of: delete, matching: find.byType(InkWell)),
+        );
+        final theme = Theme.of(tester.element(delete));
+        final text = tester.widget<DefaultTextStyle>(
+          find
+              .descendant(of: delete, matching: find.byType(DefaultTextStyle))
+              .first,
+        );
+        final client = host.client! as _MenuClient;
+        if (organize && manage) {
+          expect(action.onTap, isNotNull);
+          expect(text.style.color, theme.colorScheme.error);
+          await tester.tap(delete);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(en.deleteConfirm));
+          await tester.pumpAndSettle();
+          expect(client.manageCalls, 1);
+          expect(client.lastAction, 'delete');
+        } else {
+          expect(action.onTap, isNull);
+          expect(text.style.color, theme.colorScheme.onSurface);
+          await tester.tap(delete);
+          await tester.pumpAndSettle();
+          expect(find.text(en.deleteSessionTitle), findsNothing);
+          expect(client.manageCalls, 0);
+        }
+      });
+    }
+  }
+
+  testWidgets('delete rechecks the current role before dispatch', (
+    tester,
+  ) async {
+    final session = _session();
+    final host = await _mount(
+      tester,
+      session: session,
+      features: {
+        'delete': {'available': true},
+      },
+      organize: true,
+      manage: false,
+    );
+    final client = host.client! as _MenuClient;
+    await _openMenu(tester);
+    await tester.tap(find.byKey(const ValueKey('session-menu-delete')));
+    await tester.pumpAndSettle();
+    expect(find.text(en.deleteSessionTitle), findsOneWidget);
+
+    session['orchestration'] = {'role': 'lead'};
+    await host.refresh();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(en.deleteConfirm));
+    await tester.pumpAndSettle();
+    expect(client.manageCalls, 0);
+    expect(find.byKey(const ValueKey('session:S1')), findsOneWidget);
+  });
+
   testWidgets('an actionable delete stays destructive red in the menu', (
     tester,
   ) async {
     await _mount(
       tester,
       session: _session(),
+      organize: true,
+      manage: false,
       features: {
         'rename': {'available': true},
         'delete': {'available': true},
@@ -352,7 +448,9 @@ void main() {
     );
     final theme = Theme.of(tester.element(delete));
     final deleteTextStyle = tester.widget<DefaultTextStyle>(
-      find.descendant(of: delete, matching: find.byType(DefaultTextStyle)).first,
+      find
+          .descendant(of: delete, matching: find.byType(DefaultTextStyle))
+          .first,
     );
     expect(deleteTextStyle.style.color, theme.colorScheme.error);
   });
@@ -403,6 +501,7 @@ void main() {
     final host = await _mount(
       tester,
       session: _session(),
+      organize: true,
       features: {
         'delete': {'available': true},
       },
@@ -426,6 +525,7 @@ void main() {
     final host = await _mount(
       tester,
       session: _session(),
+      organize: true,
       features: {
         'delete': {'available': true},
       },

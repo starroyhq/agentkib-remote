@@ -73,6 +73,16 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   bool get _isClaude => session.agent == 'claude-code';
   bool get _canManage => _managedAgents.contains(session.agent);
 
+  bool get _hasDeletePermissions {
+    final access = host.access;
+    final device = access?.device;
+    if (access?.approved != true || device == null || !device.organize) {
+      return false;
+    }
+    final role = session.orchestration;
+    return device.manage || (role?.isLead != true && role?.isWorker != true);
+  }
+
   bool _canPin(AgentKibClient client) =>
       client.supportsControl &&
       host.access?.approved == true &&
@@ -196,7 +206,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           enabled: enabled(archiveAction),
         ),
     ];
-    final deleteEnabled = enabled('delete');
+    final deleteEnabled = enabled('delete') && _hasDeletePermissions;
     final destructive = <LiquidGlassMenuItem<String>>[
       if (features['delete'] != null)
         LiquidGlassMenuItem(
@@ -242,7 +252,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
       case 'session-menu-rename':
         await _rename();
       case 'session-menu-delete':
-        await _delete();
+        if (deleteEnabled && _hasDeletePermissions) await _delete(current);
       case 'session-menu-archive':
         await _toggleArchive(archiveAction);
     }
@@ -350,7 +360,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     await _run(action);
   }
 
-  Future<void> _delete() async {
+  Future<void> _delete(bool Function() current) async {
     final s = context.strings;
     final confirmed = await confirmAction(
       context,
@@ -359,7 +369,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
       destructive: true,
       confirmLabel: s.deleteConfirm,
     );
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !current()) return;
     await _run('delete');
   }
 
@@ -368,6 +378,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   Future<void> _run(String action, {String? name}) async {
     final client = host.client;
     if (!mounted || _busy || client == null) return;
+    if (action == 'delete' && !_hasDeletePermissions) return;
     setState(() => _busy = true);
     widget.onStatusError?.call(null);
     final s = context.strings;
