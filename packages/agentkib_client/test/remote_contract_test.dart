@@ -494,10 +494,12 @@ void main() {
       expect(options.eligibility?.executionSide, 'agentkib');
       expect(options.eligibility?.availability.available, isTrue);
       expect(options.eligibility?.toolsReady, isNull);
-      expect(options.candidates, hasLength(3));
+      expect(options.candidates, hasLength(5));
       expect(options.candidates.map((candidate) => candidate.agent), [
         'codex',
         'claude-code',
+        'devin',
+        'devin',
         'codex',
       ]);
       expect(
@@ -516,9 +518,15 @@ void main() {
         options.candidates[1].eligibility?.availability.available,
         isFalse,
       );
-      expect(options.candidates[2].sessionId, 'example-assigned-worker');
-      expect(options.candidates[2].assigned, isTrue);
+      expect(options.candidates[2].sessionId, 'example-devin-untrusted');
+      expect(options.candidates[2].reason, 'devin-workspace-untrusted');
       expect(options.candidates[2].selectable, isFalse);
+      expect(options.candidates[3].sessionId, 'example-devin-trust-unverified');
+      expect(options.candidates[3].reason, 'devin-workspace-trust-unverified');
+      expect(options.candidates[3].selectable, isFalse);
+      expect(options.candidates[4].sessionId, 'example-assigned-worker');
+      expect(options.candidates[4].assigned, isTrue);
+      expect(options.candidates[4].selectable, isFalse);
 
       final assigned = ProjectAgentAssignWorkersResult.fromJson(
         jsonObject(sample['assigned']),
