@@ -178,9 +178,11 @@ class ConversationStatusStrip extends StatefulWidget {
   const ConversationStatusStrip({
     super.key,
     required this.controller,
+    required this.hasConnected,
     this.onOpenRequests,
   });
   final ConversationController controller;
+  final bool hasConnected;
 
   final VoidCallback? onOpenRequests;
 
@@ -221,8 +223,8 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       _showDisconnectStatus = false;
       _disconnectTimer?.cancel();
       _disconnectTimer = null;
-      _observeDisconnect();
     }
+    _observeDisconnect();
   }
 
   @override
@@ -234,7 +236,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
 
   bool get _lost =>
       controller.connectionRestoring &&
-      (controller.hasConnected ||
+      (widget.hasConnected ||
           controller.client.routeState == ConnectionRouteState.recovering);
 
   bool get _disconnected =>
@@ -276,9 +278,9 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     AppLocalizations s,
   ) {
     final live = controller.live;
-    final connectionLabel = controller.hasConnected
+    final connectionLabel = widget.hasConnected
         ? s.connectionLost
-        : s.connecting;
+        : s.conversationConnecting;
     if (controller.relaySendFailure case final error?) {
       final reason = switch (error.code) {
         'send_unavailable' => s.unavailable,

@@ -753,7 +753,6 @@ class ConversationController extends ChangeNotifier {
   bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
   int _resumeEpoch = 0;
-  bool _hasConnected = false;
   bool _streamWasReady = false;
   bool _recoveryRefresh = false, _controlRefresh = false;
   bool _receiptRecoveryRefresh = false;
@@ -984,9 +983,6 @@ class ConversationController extends ChangeNotifier {
   String get draftText => _draftText;
   bool get suspended => _suspended;
   bool get resuming => _resumeFlight != null;
-
-  /// Connection history for this conversation survives resubscription.
-  bool get hasConnected => _hasConnected;
 
   /// A deliberate suspension releases the stream without reporting a loss.
   bool get shouldReportConnectionLoss => !_suspended || _resumeRequested;
@@ -1224,7 +1220,6 @@ class ConversationController extends ChangeNotifier {
 
   void _changed() {
     if (_disposed || _disposeAfterModel) return;
-    if (connected) _hasConnected = true;
     _retireConfirmedSubmissions();
     notifyListeners();
     _scheduleConnectedRefresh();

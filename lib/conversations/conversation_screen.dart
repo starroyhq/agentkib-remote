@@ -158,6 +158,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   List<ConversationItem>? _transcriptItems;
   String _dockedQuestionKey = '';
   List<_TranscriptBlock> _transcriptBlocks = const [];
+  // A new page starts its own connection even when it reuses cached history.
+  bool _hasConnected = false;
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
@@ -706,6 +708,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   void _observeConnection() {
+    if (controller.connected) _hasConnected = true;
     final availability = controller.composerAvailability;
     final disconnected =
         controller.valid &&
@@ -713,7 +716,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (controller.relayConnectionInterrupted ||
             availability == ComposerAvailability.reconnecting ||
             (controller.connectionRestoring &&
-                (controller.hasConnected ||
+                (_hasConnected ||
                     controller.client.routeState ==
                         ConnectionRouteState.recovering)));
     if (disconnected == _disconnectPending) return;
@@ -2077,6 +2080,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ConversationStatusStrip(
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
+                      hasConnected: _hasConnected,
                       onOpenRequests: _openRequests,
                     ),
                   ],

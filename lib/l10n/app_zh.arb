@@ -267,6 +267,7 @@
   "resources": "资源",
   "reference": "加入上下文",
   "connectionLost": "连接中断",
+  "conversationConnecting": "连接中",
   "permissionDenied": "电脑尚未授予此权限",
   "lanWarning": "局域网 HTTP 未加密且功能受限，请仅在可信网络使用",
   "forgetPairing": "结束本机访问",

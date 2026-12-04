@@ -267,6 +267,7 @@
   "resources": "リソース",
   "reference": "コンテキストに追加",
   "connectionLost": "接続が切れました",
+  "conversationConnecting": "接続中",
   "permissionDenied": "この権限が付与されていません",
   "lanWarning": "LAN HTTPは暗号化されず機能が制限されます。信頼できるネットワークのみで使用してください",
   "forgetPairing": "この端末のアクセスを終了",

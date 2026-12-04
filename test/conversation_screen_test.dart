@@ -514,6 +514,63 @@ void main() {
     expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsOneWidget);
   });
 
+  testWidgets('reopening a cached conversation shows Connecting at 2s', (
+    tester,
+  ) async {
+    final session = testSession();
+    final open = ValueNotifier(true);
+    addTearDown(open.dispose);
+    providerOwnsHost = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [hostProvider.overrideWith((ref) => host)],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: ValueListenableBuilder(
+            valueListenable: open,
+            builder: (context, isOpen, _) => isOpen
+                ? ConversationScreen(session: session)
+                : const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    client.ready();
+    await tester.pumpAndSettle();
+
+    final strip = find.byType(ConversationStatusStrip);
+    final controller = tester.widget<ConversationStatusStrip>(strip).controller;
+    expect(controller.connected, isTrue);
+    open.value = false;
+    await tester.pump();
+    expect(strip, findsNothing);
+    expect(controller.suspended, isTrue);
+
+    final access = client.foregroundAccess = Completer<Access>();
+    addTearDown(() => access.complete(client.identity!));
+    open.value = true;
+    await tester.pump();
+    await tester.pump();
+    expect(
+      tester.widget<ConversationStatusStrip>(strip).controller,
+      same(controller),
+    );
+    final connecting = find.text('Connecting');
+    final lost = find.text('Connection lost');
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(connecting, findsNothing);
+    expect(lost, findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(lost, findsNothing);
+    expect(connecting, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('slot-a-retry-connection')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('foreground resubscription keeps each message once', (tester) async {
     await chat(tester);
     final dot = find.byKey(const ValueKey('conversation-connection-dot'));
