@@ -7,6 +7,7 @@ import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/tokens.dart';
 import 'read_state_repository.dart';
 
 /// Agents whose older management route offers rename, archive and delete.
@@ -72,6 +73,16 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   HostRepository get host => widget.host;
   bool get _isClaude => session.agent == 'claude-code';
   bool get _canManage => _managedAgents.contains(session.agent);
+
+  bool get _hasDeletePermissions {
+    final access = host.access;
+    final device = access?.device;
+    if (access?.approved != true || device == null || !device.organize) {
+      return false;
+    }
+    final role = session.orchestration;
+    return device.manage || (role?.isLead != true && role?.isWorker != true);
+  }
 
   bool _canPin(AgentKibClient client) =>
       client.supportsControl &&
@@ -196,7 +207,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
           enabled: enabled(archiveAction),
         ),
     ];
-    final deleteEnabled = enabled('delete');
+    final deleteEnabled = enabled('delete') && _hasDeletePermissions;
     final destructive = <LiquidGlassMenuItem<String>>[
       if (features['delete'] != null)
         LiquidGlassMenuItem(
@@ -242,7 +253,7 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
       case 'session-menu-rename':
         await _rename();
       case 'session-menu-delete':
-        await _delete();
+        if (deleteEnabled && _hasDeletePermissions) await _delete(current);
       case 'session-menu-archive':
         await _toggleArchive(archiveAction);
     }
@@ -350,17 +361,66 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
     await _run(action);
   }
 
-  Future<void> _delete() async {
+  Future<void> _delete(bool Function() current) async {
     final s = context.strings;
+    final role = session.orchestration;
+    final impact = _deleteImpactText(s, role);
     final confirmed = await confirmAction(
       context,
       s.deleteSessionTitle,
       _isClaude ? s.deleteClaudeDetail : s.deleteCodexDetail,
       destructive: true,
       confirmLabel: s.deleteConfirm,
+      detail: impact == null
+          ? null
+          : _deleteImpactBlock(impact, isLead: role?.isLead == true),
     );
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !current()) return;
     await _run('delete');
+  }
+
+  String? _deleteImpactText(AppLocalizations s, SessionOrchestration? role) {
+    if (role == null) return null;
+    if (role.isWorker) return s.deleteWorkerImpact;
+    if (!role.isLead) return null;
+    if (role.json case {
+      'workers': final int workers,
+      'reports': final int reports,
+    } when !role.flag('reportsUnavailable') && workers >= 0 && reports >= 0) {
+      if (workers > 0 && reports > 0) {
+        return s.deleteLeadImpactWorkersAndReports(workers, reports);
+      }
+      if (workers > 0) return s.deleteLeadImpactWorkers(workers);
+      if (reports > 0) return s.deleteLeadImpactReports(reports);
+    }
+    return s.deleteLeadImpactFallback;
+  }
+
+  Widget _deleteImpactBlock(String text, {required bool isLead}) {
+    final colors = AppColors.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final warning = colors.failed;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: isLead
+            ? warning.main.withValues(alpha: dark ? 0.12 : 0.06)
+            : colors.surface2,
+        border: Border.all(
+          color: isLead
+              ? warning.main.withValues(alpha: 0.22)
+              : colors.separator,
+        ),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.start,
+        style: AppText.rowSubtitle.copyWith(
+          color: isLead ? warning.text : colors.textPrimary,
+        ),
+      ),
+    );
   }
 
   /// 跑一个管理动作。接收成功后：删除先把行移出围栏再刷新，其余直接刷新。
@@ -368,8 +428,9 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   Future<void> _run(String action, {String? name}) async {
     final client = host.client;
     if (!mounted || _busy || client == null) return;
-    setState(() => _busy = true);
     widget.onStatusError?.call(null);
+    if (action == 'delete' && !_hasDeletePermissions) return;
+    setState(() => _busy = true);
     final s = context.strings;
     try {
       await client.runSessionManagement(

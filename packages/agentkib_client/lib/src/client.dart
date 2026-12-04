@@ -4093,6 +4093,7 @@ class AgentKibClient {
     // Devin starts a session with its first message, so the create carries it.
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) {
     _agent(agent);
     if (!{'create', 'release', 'reconcile'}.contains(operation)) {
@@ -4106,6 +4107,16 @@ class AgentKibClient {
         !supportsControl) {
       throw ApiException(
         _errors['permissionDenied']!,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
+    if (endOwnedProcess &&
+        (agent != 'claude-code' ||
+            operation != 'reconcile' ||
+            expectedRevision == null ||
+            expectedRevision < 0)) {
+      throw ApiException(
+        _errors['invalidOperation']!,
         controlOutcome: _outcomes['notDispatched'],
       );
     }
@@ -4142,6 +4153,7 @@ class AgentKibClient {
       'agentPreset': ?agentPreset,
       'prompt': ?prompt,
       'expectedRevision': ?expectedRevision,
+      if (endOwnedProcess) 'endOwnedProcess': true,
     }, agent: agent);
   }
 

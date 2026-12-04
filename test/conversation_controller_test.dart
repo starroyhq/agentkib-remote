@@ -1736,6 +1736,7 @@ class ReviewClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) async {
     managedCalls++;
     return managedResult;

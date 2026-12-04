@@ -36,6 +36,7 @@ import 'conversation_controller.dart';
 import 'outcome_status_slot.dart';
 import 'chat_composer.dart';
 import 'composer_attachments.dart';
+import 'composer_writer_lock.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'delegation.dart';
@@ -158,7 +159,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   List<ConversationItem>? _transcriptItems;
   String _dockedQuestionKey = '';
   List<_TranscriptBlock> _transcriptBlocks = const [];
-  bool _wasConnected = false;
+  // A new page starts its own connection even when it reuses cached history.
+  bool _hasConnected = false;
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
@@ -707,7 +709,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   void _observeConnection() {
-    if (controller.connected) _wasConnected = true;
+    if (controller.connected) _hasConnected = true;
     final availability = controller.composerAvailability;
     final disconnected =
         controller.valid &&
@@ -715,7 +717,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (controller.relayConnectionInterrupted ||
             availability == ComposerAvailability.reconnecting ||
             (controller.connectionRestoring &&
-                (_wasConnected ||
+                (_hasConnected ||
                     controller.client.routeState ==
                         ConnectionRouteState.recovering)));
     if (disconnected == _disconnectPending) return;
@@ -1527,8 +1529,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         access = controller.host.access?.device;
     final title = controller.title.isEmpty ? s.sessions : controller.title;
     // Offline, the last known state may be stale; the dot says so instead.
+    final writerRestart = controller.writerRestartRequired;
     final turnStatus = _showDisconnectDot
         ? null
+        : writerRestart
+        ? s.restartComputerShort
         : sessionTurnStatus(s, Localizations.localeOf(context), live);
     final current = controller.host.current;
     final computer = current == null ? null : context.computerName(current);
@@ -1539,7 +1544,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _ => false,
     };
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final composerBottom = readOnly
+    final composerBottom = readOnly || writerRestart
         ? 4.0
         : math.max(4.0, bottomInset - (_composerExpanded ? 0 : 12));
     return Scaffold(
@@ -1620,6 +1625,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   live,
                   composerBottom,
                   readOnly: readOnly,
+                  writerRestart: writerRestart,
                 ),
               ),
           ],
@@ -1669,6 +1675,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     LiveState? live,
     double composerBottom, {
     required bool readOnly,
+    required bool writerRestart,
   }) {
     _scheduleFooterMeasure();
     return LayoutBuilder(
@@ -1714,12 +1721,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           resumingDelegation: _resumingDelegation,
           onResumeDelegation: _resumeDelegation,
         );
-        final outcomeSlot = _notSentSlot(
-          context,
-          readOnly: readOnly,
-          hasActiveRequests: requests != null,
-        );
-        final composerSlot = outcomeSlot != null
+        final writerRecovery =
+            controller.canEndOwnedProcess || controller.endingOwnedProcess;
+        final outcomeSlot =
+            writerRestart || (writerRecovery && requests == null)
+            ? null
+            : _notSentSlot(
+                context,
+                readOnly: readOnly,
+                hasActiveRequests: requests != null,
+              );
+        final composerSlot = writerRestart || outcomeSlot != null
             ? null
             : resolveComposerStatusSlot(
                 strings: s,
@@ -1730,6 +1742,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 onResumeSchedule: () =>
                     unawaited(controls.resumeSchedule(context)),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+                onEndProcess: (revision) => unawaited(
+                  perform(
+                    context,
+                    () => controller.endOwnedProcess(revision),
+                    errorMessage: (error) =>
+                        error is ApiException && error.outcomeUnknown
+                        ? null
+                        : s.errorText(error),
+                  ),
+                ),
+                onRecoveryFork: (revision) => unawaited(
+                  controls.run(context, 'fork', revision: revision),
+                ),
               );
         final activeSlotB =
             outcomeSlot ??
@@ -1832,12 +1857,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ),
                               child: SafeArea(
                                 top: false,
-                                bottom: readOnly,
+                                bottom: readOnly || writerRestart,
                                 child: KeyedSubtree(
                                   key: readOnly
                                       ? const ValueKey('composer-read-only')
                                       : null,
-                                  child: _composer(context, readOnly: readOnly),
+                                  child: writerRestart
+                                      ? _writerLock(context, readOnly: readOnly)
+                                      : _composer(context, readOnly: readOnly),
                                 ),
                               ),
                             ),
@@ -2079,6 +2106,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ConversationStatusStrip(
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
+                      hasConnected: _hasConnected,
                       onOpenRequests: _openRequests,
                     ),
                   ],
@@ -2309,6 +2337,36 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ],
         ),
       ),
+    );
+  }
+
+  Widget _writerLock(BuildContext context, {required bool readOnly}) {
+    final s = context.strings;
+    final revision = controller.live!.revision;
+    final canFork =
+        !readOnly &&
+        controller.capabilities?.allows('recovery-fork') == true &&
+        controls.allowed('fork', revision: revision);
+    return ComposerWriterLock(
+      key: const ValueKey('composer-writer-lock'),
+      readOnly: readOnly,
+      draftText: composer.text,
+      draftItems: [
+        for (final item in controller.attachments)
+          item.name.isNotEmpty ? item.name : s.permAttachments,
+        for (final item in controller.draftUploads) item.name,
+        for (final _ in controller.references) s.reference,
+        for (final _ in controller.resourceIds) s.resources,
+      ],
+      onFork: canFork
+          ? () {
+              if (controller.writerRestartRequired &&
+                  controller.host.access?.device?.send == true &&
+                  controller.capabilities?.allows('recovery-fork') == true) {
+                unawaited(controls.run(context, 'fork', revision: revision));
+              }
+            }
+          : null,
     );
   }
 

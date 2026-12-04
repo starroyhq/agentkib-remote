@@ -508,7 +508,8 @@
   "budget": "Budget",
   "resources": "Resources",
   "reference": "Add to context",
-  "connectionLost": "Connection interrupted. Reconnecting…",
+  "connectionLost": "Connection lost",
+  "conversationConnecting": "Connecting",
   "permissionDenied": "This computer has not granted this permission",
   "lanWarning": "LAN HTTP is unencrypted and has limited controls. Use only on a trusted network",
   "forgetPairing": "End this device’s access",
@@ -896,7 +897,6 @@
   "sessionSettings": "Conversation settings",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
-  "reconnectingShort": "Reconnecting",
   "relaySendUnavailable": "Remote access temporarily unavailable",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
   "@toolCommands": {
@@ -1487,6 +1487,27 @@
   "deleteConfirm": "Delete permanently",
   "deleteCodexDetail": "The session is deleted in Codex, so Codex Desktop and the terminal no longer show it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
   "deleteClaudeDetail": "The session's transcript is deleted from Claude Code, so claude --resume no longer lists it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
+  "deleteLeadImpactWorkersAndReports": "This also stops it from being a Project Agent. {workers, plural, one {1 worker returns} other {{workers} workers return}} to ordinary sessions (unstarted tasks are withdrawn), and {reports, plural, one {1 pending report is} other {{reports} pending reports are}} discarded.",
+  "@deleteLeadImpactWorkersAndReports": {
+    "placeholders": {
+      "workers": {"type": "int"},
+      "reports": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactWorkers": "This also stops it from being a Project Agent. {workers, plural, one {1 worker returns} other {{workers} workers return}} to ordinary sessions (unstarted tasks are withdrawn).",
+  "@deleteLeadImpactWorkers": {
+    "placeholders": {
+      "workers": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactReports": "This also stops it from being a Project Agent, and {reports, plural, one {1 pending report is} other {{reports} pending reports are}} discarded.",
+  "@deleteLeadImpactReports": {
+    "placeholders": {
+      "reports": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactFallback": "This also stops it from being a Project Agent.",
+  "deleteWorkerImpact": "It is also removed from its Project Agent.",
   "deleteOwnerBusy": "Session in use, not deleted",
   "deleteClaudeOwnerBusy": "Session in use, not deleted",
   "worktreeRunningIn": "Running in git worktree {name}",
@@ -2254,8 +2275,12 @@
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
   "queueDockPaused": "Queue paused",
+  "writeLockedRestartComputer": "Writes locked · Restart computer",
+  "restartComputerShort": "Restart computer",
+  "writerLockFork": "Fork session",
+  "writerLockDraftSaved": "Draft saved",
   "statusSlotEndProcess": "End process",
-  "statusSlotForkContinue": "Fork to continue",
+  "statusSlotForkContinue": "Fork & continue",
   "statusSlotScopeSettings": "Settings",
   "statusSlotScopeSend": "Send",
   "statusSlotScopeApproval": "Approval",
@@ -2287,7 +2312,8 @@
     }
   },
   "statusSlotReconnecting": "Reconnecting",
-  "statusSlotOccupied": "Occupied",
+  "statusSlotOccupied": "In use",
+  "statusSlotBackgroundProcess": "Background process",
   "statusSlotTakeOver": "Take over",
   "statusSlotNotConnected": "Not connected",
   "statusSlotViewOnly": "View only",

@@ -947,6 +947,7 @@ class IncompleteSessionSource extends WireModel {
   IncompleteSessionSource.fromJson(super.value);
   String get workspaceId => string('workspaceId');
   String get agent => string('agent');
+  bool get progressOnly => json['progressOnly'] == true;
 }
 
 /// Registered source-level failure projected onto a workspace visible to this
@@ -1018,6 +1019,13 @@ class ConversationCatalog extends WireModel {
     'incompleteSources',
     (v) => IncompleteSessionSource.fromJson(jsonObject(v)),
   );
+
+  /// Hosts without the optional hint and unscoped gaps are not scan progress.
+  bool get hasOnlyScanProgress {
+    if (complete != false) return false;
+    final sources = incompleteSources;
+    return sources.isNotEmpty && sources.every((source) => source.progressOnly);
+  }
 
   /// Registered failures for workspace sources visible to this device.
   List<ConversationCatalogSourceIssue> get sourceIssues => List.unmodifiable(

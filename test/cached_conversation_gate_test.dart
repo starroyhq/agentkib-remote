@@ -749,8 +749,8 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Keep my unsent draft');
       await tester.pump();
 
-      // Network drops: stay on ConversationScreen with concise Reconnecting
-      // status in the status strip, never a full-page connecting gate.
+      // Network drops: keep the conversation visible with the inline connection loss
+      // status.
       client.offline = true;
       client.updates.add(
         ConversationUpdate(
@@ -782,7 +782,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Reconnecting'),
+          matching: find.text('Connection lost'),
         ),
         findsOneWidget,
       );
@@ -809,7 +809,7 @@ void main() {
       await _pump(tester);
 
       expect(find.byType(ConversationScreen), findsOneWidget);
-      expect(find.text('Reconnecting'), findsNothing);
+      expect(find.text('Connection lost'), findsNothing);
       expect(find.text('Loaded transcript body stays visible'), findsOneWidget);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
