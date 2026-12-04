@@ -476,6 +476,59 @@ void main() {
     );
   }
 
+  testWidgets('background time does not count toward a disconnect notice', (
+    tester,
+  ) async {
+    await chat(tester);
+    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
+    final reconnecting = find.text('Reconnecting');
+
+    host.setForeground(false);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 4));
+
+    client.page = ConversationEventPage.fromJson({
+      'events': [
+        ...client.page.events.map((item) => item.json),
+        {
+          'id': 'while-away',
+          'kind': 'user-message',
+          'content': 'Message written in the background',
+        },
+      ],
+    });
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(dot, findsNothing);
+    expect(reconnecting, findsNothing);
+
+    await tester.runAsync(() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await host.resume();
+    });
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(dot, findsNothing);
+    expect(reconnecting, findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+    expect(
+      find.text('Message written in the background'),
+      findsOneWidget,
+    );
+
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(dot, findsNothing);
+    expect(reconnecting, findsNothing);
+    expect(
+      find.text('Message written in the background'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('not dispatched leaves the original draft for a manual send', (
     tester,
   ) async {

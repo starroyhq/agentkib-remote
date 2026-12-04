@@ -989,6 +989,9 @@ class ConversationController extends ChangeNotifier {
   String get draftText => _draftText;
   bool get suspended => _suspended;
   bool get resuming => _resumeFlight != null;
+
+  /// A deliberate suspension releases the stream without reporting a loss.
+  bool get shouldReportConnectionLoss => !_suspended || _resumeRequested;
   bool get connectionRestoring =>
       _suspended ||
       !connected ||
@@ -1126,6 +1129,7 @@ class ConversationController extends ChangeNotifier {
       }
     }();
     _resumeFlight = operation;
+    if (_suspended) _changed();
     return operation.whenComplete(() {
       if (!identical(_resumeFlight, operation)) return;
       _resumeFlight = null;

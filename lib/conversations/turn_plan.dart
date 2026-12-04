@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
 import '../ui/sheets.dart';
@@ -123,7 +124,7 @@ class _PlanChecklist extends StatelessWidget {
         else ...[
           Text(completed, style: AppText.rowTitle),
           const SizedBox(height: 10),
-          LiquidGlassProgressView(
+          AppProgressView(
             progress: (plan.completed / plan.steps.length).clamp(0.0, 1.0),
             height: 6,
             semanticLabel: completed,

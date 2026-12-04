@@ -6,9 +6,9 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 
@@ -1009,7 +1009,7 @@ class _DelayedUploadOverlayState extends State<_DelayedUploadOverlay> {
                     trackColor: colors.separator,
                   ),
                 )
-              : LiquidGlassActivityIndicator(
+              : AppActivityIndicator(
                   size: 18,
                   color: colors.textPrimary,
                 ),

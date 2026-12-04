@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/editor_popup.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
@@ -562,7 +563,7 @@ class ComposerCircleButton extends StatelessWidget {
                 dimension: 38,
                 child: Center(
                   child: loading
-                      ? LiquidGlassActivityIndicator(
+                      ? AppActivityIndicator(
                           size: 18,
                           style: LiquidGlassActivityIndicatorStyle.medium,
                           color: fg,
