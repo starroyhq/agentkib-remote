@@ -27,7 +27,9 @@ class InboxCoverage extends StatelessWidget {
     final partial = summary != null
         ? host.taskSummaryCurrent &&
               !summary.coverage.complete &&
-              !(host.hasUsableCatalog && summary.coverage.hasOnlyScanProgress)
+              !(host.hasUsableCatalog &&
+                  host.catalog?.hasOnlyScanProgress == true &&
+                  summary.coverage.hasOnlyScanProgress)
         : !host.supportsTaskSummary && inbox.unreported;
     if (host.access?.approved != true || !partial) {
       return const SizedBox.shrink();

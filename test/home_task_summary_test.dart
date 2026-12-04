@@ -50,12 +50,28 @@ JsonMap _summary(
   },
 };
 
+JsonMap _partialCatalog({bool empty = false, bool? progressOnly}) => {
+  'complete': false,
+  'sessions': [if (!empty) testSession().json],
+  'workspaces': [
+    {'id': 'workspace-test', 'name': 'Synthetic'},
+  ],
+  'incompleteSources': [
+    {
+      'workspaceId': 'workspace-test',
+      'agent': 'codex',
+      'progressOnly': ?progressOnly,
+    },
+  ],
+};
+
 class _HomeSummaryClient extends FakeHostClient {
-  _HomeSummaryClient(super.connection, this.snapshot) {
+  _HomeSummaryClient(super.connection, this.snapshot, this.catalogResponse) {
     identity = Access.fromJson({...identity!.json, 'taskSummaryVersion': 1});
   }
 
   JsonMap snapshot;
+  final JsonMap? catalogResponse;
   Completer<TaskSummary?>? summaryGate;
   final approvalResult = Completer<ControlResult>();
   int approvals = 0, catalogReads = 0, summaryReads = 0;
@@ -63,14 +79,17 @@ class _HomeSummaryClient extends FakeHostClient {
   @override
   Future<ConversationCatalog> catalog() async {
     ++catalogReads;
-    return ConversationCatalog.fromJson({
-      'sessions': [
-        {...testSession().json, 'pendingInteraction': false},
-      ],
-      'workspaces': [
-        {'id': 'workspace-test', 'name': 'Synthetic'},
-      ],
-    });
+    return ConversationCatalog.fromJson(
+      catalogResponse ??
+          {
+            'sessions': [
+              {...testSession().json, 'pendingInteraction': false},
+            ],
+            'workspaces': [
+              {'id': 'workspace-test', 'name': 'Synthetic'},
+            ],
+          },
+    );
   }
 
   @override
@@ -105,6 +124,7 @@ Future<_HomeSummaryClient> _mount(
   JsonMap initial, {
   LiveState? live,
   JsonMap? disabledProviders,
+  JsonMap? catalogResponse,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
@@ -115,7 +135,7 @@ Future<_HomeSummaryClient> _mount(
   final host = HostRepository(
     secrets,
     clientFactory: (connection, _, _) {
-      client = _HomeSummaryClient(connection, initial);
+      client = _HomeSummaryClient(connection, initial, catalogResponse);
       if (disabledProviders != null) {
         client.identity = Access.fromJson({
           ...client.identity!.json,
@@ -153,13 +173,51 @@ Finder _badge(String value) => find.descendant(
 );
 
 void main() {
+  testWidgets('Home shows coverage on its first empty scanning catalog', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      _summary(
+        'first-scan',
+        {},
+        complete: false,
+        sourceReasons: ['refreshing'],
+      ),
+      catalogResponse: _partialCatalog(empty: true, progressOnly: true),
+    );
+    expect(find.text('Incomplete catalog'), findsOneWidget);
+    expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+  });
+
+  testWidgets('Home shows coverage when the host omits the progress hint', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      _summary(
+        'legacy-scan',
+        {},
+        complete: false,
+        sourceReasons: ['refreshing'],
+      ),
+      catalogResponse: _partialCatalog(),
+    );
+    expect(find.text('Incomplete catalog'), findsOneWidget);
+    expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
+  });
+
   testWidgets('Home hides pure scan progress but keeps mixed and global gaps', (
     tester,
   ) async {
     final running = {
       TaskKind.running: [_entry('running-one', 'Building release')],
     };
-    final client = await _mount(tester, _summary('ready', running));
+    final client = await _mount(
+      tester,
+      _summary('ready', running),
+      catalogResponse: _partialCatalog(progressOnly: true),
+    );
     final notice = find.byKey(const ValueKey('home-task-coverage'));
     Future<void> replaceSummary(
       String version,
