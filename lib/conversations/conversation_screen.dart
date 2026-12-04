@@ -158,7 +158,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   List<ConversationItem>? _transcriptItems;
   String _dockedQuestionKey = '';
   List<_TranscriptBlock> _transcriptBlocks = const [];
-  bool _wasConnected = false;
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
@@ -707,7 +706,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }
 
   void _observeConnection() {
-    if (controller.connected) _wasConnected = true;
     final availability = controller.composerAvailability;
     final disconnected =
         controller.valid &&
@@ -715,7 +713,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (controller.relayConnectionInterrupted ||
             availability == ComposerAvailability.reconnecting ||
             (controller.connectionRestoring &&
-                (_wasConnected ||
+                (controller.hasConnected ||
                     controller.client.routeState ==
                         ConnectionRouteState.recovering)));
     if (disconnected == _disconnectPending) return;

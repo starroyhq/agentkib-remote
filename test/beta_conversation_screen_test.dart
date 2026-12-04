@@ -367,7 +367,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Reconnecting'),
+          matching: find.text('Connection lost'),
         ),
         findsOneWidget,
       );

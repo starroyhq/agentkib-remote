@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
@@ -476,18 +478,50 @@ void main() {
     );
   }
 
-  testWidgets('background time does not count toward a disconnect notice', (
-    tester,
-  ) async {
-    await chat(tester);
-    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
-    final reconnecting = find.text('Reconnecting');
-
+  Future<void> pauseAndReturnInactive(WidgetTester tester) async {
     host.setForeground(false);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump(const Duration(seconds: 4));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+  }
+
+  testWidgets('an offline foreground resume reports connection lost at 2s', (
+    tester,
+  ) async {
+    await chat(tester);
+    final access = client.foregroundAccess = Completer<Access>();
+    addTearDown(() => access.complete(client.identity!));
+    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
+    final lost = find.text('Connection lost');
+
+    await pauseAndReturnInactive(tester);
+    expect(dot, findsNothing);
+    expect(lost, findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    const lastTick = Duration(milliseconds: 1);
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(dot, findsNothing);
+    expect(lost, findsNothing);
+
+    await tester.pump(lastTick);
+    expect(dot, findsOneWidget);
+    expect(lost, findsOneWidget);
+    expect(find.text('Connecting'), findsNothing);
+    expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsOneWidget);
+  });
+
+  testWidgets('foreground resubscription keeps each message once', (tester) async {
+    await chat(tester);
+    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
+    final lost = find.text('Connection lost');
+
+    await pauseAndReturnInactive(tester);
+    expect(dot, findsNothing);
+    expect(lost, findsNothing);
 
     client.page = ConversationEventPage.fromJson({
       'events': [
@@ -499,11 +533,6 @@ void main() {
         },
       ],
     });
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    await tester.pump();
-    expect(dot, findsNothing);
-    expect(reconnecting, findsNothing);
 
     await tester.runAsync(() async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -512,21 +541,59 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 350));
     expect(dot, findsNothing);
-    expect(reconnecting, findsNothing);
+    expect(lost, findsNothing);
     expect(find.text('Hello'), findsOneWidget);
     expect(
       find.text('Message written in the background'),
       findsOneWidget,
     );
 
-    client.ready();
-    await tester.pumpAndSettle();
-    expect(dot, findsNothing);
-    expect(reconnecting, findsNothing);
-    expect(
-      find.text('Message written in the background'),
-      findsOneWidget,
+    var stream = ConversationState(sessionId: testSession().id);
+    void deliver(String type, int seq, JsonMap payload) {
+      final event = SessionStreamEvent.fromJson({
+        'protocolVersion': 2,
+        'subscriptionId': 'resumed-stream',
+        'sessionId': stream.sessionId,
+        'runtimeBootId': 'boot-1',
+        'epoch': 1,
+        'seq': seq,
+        'cursor': 'resumed-$seq',
+        'type': type,
+        'payload': payload,
+      });
+      stream = reduceSessionEvent(stream, event);
+      client.updates.add(
+        ConversationUpdate(
+          state: stream,
+          event: HostEvent(type: 'session-event', data: event.json),
+        ),
+      );
+    }
+
+    deliver('snapshot', 0, {
+      'live': client.state.json,
+      'items': client.page.events.map((item) => item.json).toList(),
+    });
+    stream = stream.copyWith(ready: true);
+    client.updates.add(
+      ConversationUpdate(
+        state: stream,
+        event: const HostEvent(type: 'session-ready'),
+      ),
     );
+    await tester.pumpAndSettle();
+    deliver('item-upsert', 1, {
+      'id': 'after-resubscribe',
+      'kind': 'user-message',
+      'content': 'Message received on the new stream',
+    });
+    await tester.pumpAndSettle();
+
+    expect(dot, findsNothing);
+    expect(lost, findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+    expect(find.text('Message written in the background'), findsOneWidget);
+    expect(find.text('Message received on the new stream'), findsOneWidget);
   });
 
   testWidgets('not dispatched leaves the original draft for a manual send', (
@@ -1601,6 +1668,12 @@ void main() {
 class ScreenClient extends FakeHostClient {
   ScreenClient(super.connection);
   final sentDrafts = <String>[];
+  Completer<Access>? foregroundAccess;
+
+  @override
+  Future<Access> accessWhenAvailable() =>
+      foregroundAccess?.future ?? super.accessWhenAvailable();
+
   @override
   Future<ControlResult> send(
     ControlContext context, {

@@ -508,7 +508,7 @@
   "budget": "Budget",
   "resources": "Resources",
   "reference": "Add to context",
-  "connectionLost": "Connection interrupted. Reconnecting…",
+  "connectionLost": "Connection lost",
   "permissionDenied": "This computer has not granted this permission",
   "lanWarning": "LAN HTTP is unencrypted and has limited controls. Use only on a trusted network",
   "forgetPairing": "End this device’s access",
@@ -896,7 +896,6 @@
   "sessionSettings": "Conversation settings",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
-  "reconnectingShort": "Reconnecting",
   "relaySendUnavailable": "Remote access temporarily unavailable",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
   "@toolCommands": {
