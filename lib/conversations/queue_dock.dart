@@ -9,6 +9,7 @@ import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
+import 'queue_item_preview.dart';
 
 /// Queued items directly above the composer, with per-item steer/move-up,
 /// edit and remove actions. Unavailable controls stay silently dimmed (U16).
@@ -277,8 +278,9 @@ class _QueueDockItem extends StatelessWidget {
             'dispatched' || 'unknown' => s.statusVerify,
             _ => s.advancedStatus(item.status),
           };
-    final displayText = item.text.isNotEmpty || !item.containsAttachments
-        ? item.text
+    final preview = queueItemPreview(item.text);
+    final displayText = preview.isNotEmpty || !item.containsAttachments
+        ? preview
         : s.permAttachments;
 
     Widget actionButton({

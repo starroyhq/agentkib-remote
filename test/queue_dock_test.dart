@@ -396,6 +396,66 @@ void main() {
     },
   );
 
+  testWidgets(
+    'previews the assigned task while editing and steering the full item',
+    (tester) async {
+      const assigned =
+          'Project Agent notice:\nRelease notice\n\nA second paragraph.\n\n'
+          'Worker role: "Reviewer"\nReview changes.\n\n'
+          'Task from your Project Agent:\nRun the queue tests.';
+      const manual = 'Project Agent notice:\nAn ordinary draft.';
+      final env = await open(
+        tester,
+        items: const [
+          {
+            'id': 'assigned',
+            'text': assigned,
+            'status': 'pending',
+            'actions': {
+              'steer': {'available': true},
+            },
+          },
+          {
+            'id': 'notice-only',
+            'text':
+                'Project Agent notice:\nRelease status.\n\n'
+                'Task from your Project Agent:\nCheck the mobile build.',
+            'status': 'pending',
+          },
+          {'id': 'manual', 'text': manual, 'status': 'pending'},
+        ],
+      );
+      final toggle = find.byKey(const ValueKey('queue-dock-toggle'));
+      if (toggle.evaluate().isNotEmpty) {
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Run the queue tests.'), findsOneWidget);
+      expect(find.text('Check the mobile build.'), findsOneWidget);
+      expect(find.textContaining('Release notice'), findsNothing);
+      expect(find.text(manual), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('queue-dock-edit-assigned')));
+      await tester.pumpAndSettle();
+      final editor = find.byType(AppTextField);
+      expect(tester.widget<AppTextField>(editor).controller.text, assigned);
+      await tapSheetAction(tester, 'input-confirm');
+      await tester.pumpAndSettle();
+      final (edit, editParameters) = env.client.dispatched.single;
+      expect(edit, 'queue-update');
+      expect(editParameters, {
+        'queuedSubmissionId': 'assigned',
+        'text': assigned,
+      });
+
+      await tester.tap(find.byKey(const ValueKey('queue-dock-steer-assigned')));
+      await tester.pumpAndSettle();
+      final (dispatch, dispatchParameters) = env.client.dispatched.last;
+      expect(dispatch, 'queue-steer');
+      expect(dispatchParameters, {'queuedSubmissionId': 'assigned'});
+    },
+  );
+
   for (final shrinksWhileEditing in [false, true]) {
     testWidgets(
       shrinksWhileEditing
