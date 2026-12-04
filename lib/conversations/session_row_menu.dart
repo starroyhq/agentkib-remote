@@ -378,9 +378,9 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
   Future<void> _run(String action, {String? name}) async {
     final client = host.client;
     if (!mounted || _busy || client == null) return;
+    widget.onStatusError?.call(null);
     if (action == 'delete' && !_hasDeletePermissions) return;
     setState(() => _busy = true);
-    widget.onStatusError?.call(null);
     final s = context.strings;
     try {
       await client.runSessionManagement(

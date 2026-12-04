@@ -423,6 +423,55 @@ void main() {
     expect(find.byKey(const ValueKey('session:S1')), findsOneWidget);
   });
 
+  testWidgets('a delete retry clears the row error after it becomes a lead', (
+    tester,
+  ) async {
+    final session = _session();
+    const failure = ApiException(
+      'request_failed',
+      controlOutcome: 'not-dispatched',
+    );
+    final host = await _mount(
+      tester,
+      session: session,
+      features: {
+        'delete': {'available': true},
+      },
+      outcome: failure,
+      organize: true,
+      manage: false,
+    );
+    final client = host.client! as _MenuClient;
+    final delete = find.byKey(const ValueKey('session-menu-delete'));
+    final retry = find.text(en.retry);
+    final error = find.text(en.errorText(failure));
+
+    await _openMenu(tester);
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(en.deleteConfirm));
+    await tester.pumpAndSettle();
+    expect(client.manageCalls, 1);
+    expect(error, findsOneWidget);
+    expect(retry, findsOneWidget);
+
+    session['orchestration'] = {'role': 'lead'};
+    await host.refresh();
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(client.manageCalls, 1);
+    expect(error, findsNothing);
+    expect(retry, findsNothing);
+    expect(find.byKey(const ValueKey('session:S1')), findsOneWidget);
+
+    await _openMenu(tester);
+    final action = tester.widget<InkWell>(
+      find.descendant(of: delete, matching: find.byType(InkWell)),
+    );
+    expect(action.onTap, isNull);
+  });
+
   testWidgets('an actionable delete stays destructive red in the menu', (
     tester,
   ) async {
