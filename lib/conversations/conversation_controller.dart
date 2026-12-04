@@ -1062,7 +1062,9 @@ class ConversationController extends ChangeNotifier {
       return false;
     }
     if (hasPendingAttachmentValidation) return false;
-    if (operation == 'send') return _canSend(draftText);
+    if (operation == 'send') {
+      return useSendAdmission ? _canSendWithAdmission : _canSendLegacy;
+    }
     if (!{'steer', 'queue-add'}.contains(operation) ||
         !canControl ||
         !AgentKibClient.controlledAgents.contains(session.agent) ||
@@ -1160,24 +1162,6 @@ class ConversationController extends ChangeNotifier {
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       live?.sessionId == session.id;
-  bool get canSendViaRelaySnapshot =>
-      relayConnectionInterrupted &&
-      valid &&
-      !_suspended &&
-      !loading &&
-      host.isForeground &&
-      !acting &&
-      !resolvingReferences &&
-      host.access?.experimentalEnabled == true &&
-      host.access?.device?.send == true &&
-      AgentKibClient.controlledAgents.contains(session.agent) &&
-      client.canSendWithHttpSnapshot;
-
-  bool get relayConnectionInterrupted =>
-      watch &&
-      client.connection.isOfficialRelay &&
-      (!connected || client.routeState == ConnectionRouteState.recovering);
-
   bool _usesSendAdmission(String text) =>
       session.agent == 'claude-code' &&
       !text.trimLeft().startsWith('/') &&
@@ -1192,8 +1176,6 @@ class ConversationController extends ChangeNotifier {
       client.routeState != ConnectionRouteState.recovering &&
       host.access?.experimentalEnabled == true &&
       host.access?.device?.send == true;
-
-  bool get canSend => _canSend(_draftText);
 
   _AdmissionTurn? _lastAcceptedAdmissionTurn;
 
@@ -1246,29 +1228,49 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  bool _canSend(String text) {
-    if (_usesSendAdmission(text)) {
-      final snapshot = live!;
-      return _hasSendAdmissionRoute &&
-          !acting &&
-          !resolvingReferences &&
-          snapshot.sessionId == session.id &&
-          snapshot.activity != 'compacting' &&
-          !snapshot.cancelling &&
-          snapshot.approvals.isEmpty &&
-          snapshot.questions.isEmpty &&
-          (snapshot.status == 'running'
-              ? _hasDisplayedReplyToLocalTurn(snapshot)
-              : snapshot.sendEnabled);
-    }
-    return canControl &&
-            live!.sendEnabled &&
-            live!.status == 'idle' &&
-            live!.activity != 'compacting' &&
-            host.access?.device?.send == true ||
-        canSendViaRelaySnapshot;
+  bool get _canSendWithAdmission {
+    final snapshot = live!;
+    return _hasSendAdmissionRoute &&
+        !acting &&
+        !resolvingReferences &&
+        snapshot.sessionId == session.id &&
+        snapshot.activity != 'compacting' &&
+        !snapshot.cancelling &&
+        snapshot.approvals.isEmpty &&
+        snapshot.questions.isEmpty &&
+        (snapshot.status == 'running'
+            ? _hasDisplayedReplyToLocalTurn(snapshot)
+            : snapshot.sendEnabled);
   }
 
+  bool get canSendViaRelaySnapshot =>
+      relayConnectionInterrupted &&
+      valid &&
+      !_suspended &&
+      !loading &&
+      host.isForeground &&
+      !acting &&
+      !resolvingReferences &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.send == true &&
+      AgentKibClient.controlledAgents.contains(session.agent) &&
+      client.canSendWithHttpSnapshot;
+
+  bool get relayConnectionInterrupted =>
+      watch &&
+      client.connection.isOfficialRelay &&
+      (!connected || client.routeState == ConnectionRouteState.recovering);
+
+  bool get canSend =>
+      _usesSendAdmission(_draftText) ? _canSendWithAdmission : _canSendLegacy;
+
+  bool get _canSendLegacy =>
+      canControl &&
+          live!.sendEnabled &&
+          live!.status == 'idle' &&
+          live!.activity != 'compacting' &&
+          host.access?.device?.send == true ||
+      canSendViaRelaySnapshot;
   bool get canStop =>
       canControl &&
       live!.stopEnabled &&
