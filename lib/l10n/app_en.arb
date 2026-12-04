@@ -1487,6 +1487,27 @@
   "deleteConfirm": "Delete permanently",
   "deleteCodexDetail": "The session is deleted in Codex, so Codex Desktop and the terminal no longer show it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
   "deleteClaudeDetail": "The session's transcript is deleted from Claude Code, so claude --resume no longer lists it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
+  "deleteLeadImpactWorkersAndReports": "This also stops it from being a Project Agent. {workers, plural, one {1 worker returns} other {{workers} workers return}} to ordinary sessions (unstarted tasks are withdrawn), and {reports, plural, one {1 pending report is} other {{reports} pending reports are}} discarded.",
+  "@deleteLeadImpactWorkersAndReports": {
+    "placeholders": {
+      "workers": {"type": "int"},
+      "reports": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactWorkers": "This also stops it from being a Project Agent. {workers, plural, one {1 worker returns} other {{workers} workers return}} to ordinary sessions (unstarted tasks are withdrawn).",
+  "@deleteLeadImpactWorkers": {
+    "placeholders": {
+      "workers": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactReports": "This also stops it from being a Project Agent, and {reports, plural, one {1 pending report is} other {{reports} pending reports are}} discarded.",
+  "@deleteLeadImpactReports": {
+    "placeholders": {
+      "reports": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactFallback": "This also stops it from being a Project Agent.",
+  "deleteWorkerImpact": "It is also removed from its Project Agent.",
   "deleteOwnerBusy": "Session in use, not deleted",
   "deleteClaudeOwnerBusy": "Session in use, not deleted",
   "worktreeRunningIn": "Running in git worktree {name}",
