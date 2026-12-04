@@ -10,7 +10,7 @@
 // the build runs under `nice -n 15`. With --check it captures into a scratch
 // directory and compares every file byte for byte with DIR instead.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
@@ -111,7 +111,7 @@ function pngSize(bytes) {
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
-/** The pixels of an 8-bit, non-interlaced PNG, or null for any other kind. */
+/** The pixels of an 8-bit, non-interlaced PNG with its width and channels, or null. */
 function pngPixels(bytes) {
   let offset = 8, header, data = [];
   while (offset < bytes.length) {
@@ -142,20 +142,39 @@ function pngPixels(bytes) {
       pixels[y * stride + x] = (row[x] + predictor) & 0xff;
     }
   }
-  return pixels;
+  return { pixels, width, channels };
 }
 
-/** The largest per-channel difference of two screenshots, or Infinity. */
-function largestDifference(fresh, kept) {
+/**
+ * How two screenshots differ: the largest per-channel difference (Infinity
+ * when they cannot be compared), how many pixels differ, and where.
+ */
+function difference(fresh, kept) {
   const a = pngPixels(fresh), b = pngPixels(kept);
-  if (!a || !b || a.length !== b.length) return Infinity;
-  let largest = 0;
-  for (let i = 0; i < a.length; i++) largest = Math.max(largest, Math.abs(a[i] - b[i]));
-  return largest;
+  if (!a || !b || a.pixels.length !== b.pixels.length || a.channels !== b.channels)
+    return { largest: Infinity };
+  let largest = 0, count = 0, left = Infinity, top = Infinity, right = -1, bottom = -1;
+  for (let pixel = 0; pixel * a.channels < a.pixels.length; pixel++) {
+    let changed = false;
+    for (let channel = 0; channel < a.channels; channel++) {
+      const index = pixel * a.channels + channel;
+      const delta = Math.abs(a.pixels[index] - b.pixels[index]);
+      if (delta) changed = true;
+      largest = Math.max(largest, delta);
+    }
+    if (!changed) continue;
+    count++;
+    const x = pixel % a.width, y = Math.floor(pixel / a.width);
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+  }
+  return { largest, count, area: `x ${left}–${right}, y ${top}–${bottom}` };
 }
 
 /** The running `flutter drive` and booted simulator, for stopping on Ctrl-C. */
-let running, booted;
+let running, booted, scratch;
 
 /** Lets go of the simulator: clears the status bar and shuts it down. */
 function release(udid) {
@@ -168,6 +187,10 @@ function release(udid) {
   }
 }
 
+// A --check stopped by Ctrl-C or an error leaves no scratch directory behind.
+process.on('exit', () => {
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+});
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     running?.kill('SIGTERM');
@@ -234,7 +257,9 @@ async function capture(udid, name, language, target) {
   return taken.size;
 }
 
-const target = check ? await mkdtemp(join(tmpdir(), 'agentkib-store-shots-')) : out;
+const target = check ? (scratch = await mkdtemp(join(tmpdir(), 'agentkib-store-shots-'))) : out;
+const screenshots = async (directory) =>
+  (await readdir(directory).catch(() => [])).filter((file) => file.endsWith('.png'));
 let differences = 0, nearly = 0;
 for (const name of chosen) {
   const udid = simulator(name);
@@ -254,9 +279,10 @@ if (check) {
   for (const language of locales)
     for (const name of chosen) {
       const size = devices[name].size.join('x');
+      // Only screenshots: Finder's .DS_Store and the like are not compared.
       const files = new Set([
-        ...(await readdir(join(target, language, size))),
-        ...(await readdir(join(out, language, size)).catch(() => [])),
+        ...(await screenshots(join(target, language, size))),
+        ...(await screenshots(join(out, language, size))),
       ]);
       for (const file of [...files].sort()) {
         const fresh = await readFile(join(target, language, size, file)).catch(() => null);
@@ -268,10 +294,10 @@ if (check) {
         }
         if (kept && fresh.equals(kept)) continue;
         // Native glass can dither a level apart between runs: said, not failed.
-        const largest = kept ? largestDifference(fresh, kept) : Infinity;
+        const { largest, count, area } = kept ? difference(fresh, kept) : { largest: Infinity };
         if (largest <= 1) {
           nearly++;
-          console.log(`within one level: ${language}/${size}/${file}`);
+          console.log(`within one level: ${language}/${size}/${file} (${count} pixels, ${area})`);
           continue;
         }
         differences++;
@@ -281,6 +307,7 @@ if (check) {
       }
     }
   await rm(target, { recursive: true, force: true });
+  scratch = undefined;
   console.log(
     differences
       ? `${differences} screenshots differ`
