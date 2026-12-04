@@ -24,6 +24,8 @@ JsonMap _summary(
   String version,
   Map<TaskKind, List<JsonMap>> tasks, {
   bool complete = true,
+  List<String> sourceReasons = const ['not-scanned', 'source-partial'],
+  List<String>? coverageReasons,
 }) => {
   'version': version,
   'groups': {
@@ -35,13 +37,14 @@ JsonMap _summary(
   },
   'coverage': {
     'complete': complete,
+    'reasons': ?coverageReasons,
     'sources': [
       if (!complete)
         {
           'workspaceId': 'workspace-test',
           'agent': 'codex',
           'complete': false,
-          'reasons': ['not-scanned'],
+          'reasons': sourceReasons,
         },
     ],
   },
@@ -150,6 +153,49 @@ Finder _badge(String value) => find.descendant(
 );
 
 void main() {
+  testWidgets('Home hides pure scan progress but keeps mixed and global gaps', (
+    tester,
+  ) async {
+    final running = {
+      TaskKind.running: [_entry('running-one', 'Building release')],
+    };
+    final client = await _mount(tester, _summary('ready', running));
+    final notice = find.byKey(const ValueKey('home-task-coverage'));
+    Future<void> replaceSummary(
+      String version,
+      List<String> reasons, {
+      List<String>? coverageReasons,
+    }) async {
+      client.snapshot = _summary(
+        version,
+        running,
+        complete: false,
+        sourceReasons: reasons,
+        coverageReasons: coverageReasons,
+      );
+      client.emit('catalog-invalidated', {'taskSummaryVersion': version});
+      await tester.pumpAndSettle();
+    }
+
+    await replaceSummary('scan', [
+      'not-scanned',
+      'refreshing',
+      'classification-pending',
+    ]);
+    expect(find.text('Building release'), findsOneWidget);
+    expect(notice, findsNothing);
+    await replaceSummary('mixed', ['refreshing', 'read-state-stale']);
+    expect(notice, findsOneWidget);
+    await replaceSummary(
+      'truncated',
+      ['refreshing'],
+      coverageReasons: ['source-partial'],
+    );
+    expect(notice, findsOneWidget);
+    await replaceSummary('unknown', []);
+    expect(notice, findsOneWidget);
+  });
+
   testWidgets('Home only shows the short all-off status when declared', (
     tester,
   ) async {
@@ -247,7 +293,9 @@ void main() {
     expect(coverage, findsOneWidget);
     await tester.tap(coverage);
     await tester.pumpAndSettle();
-    final reason = find.text('Source not scanned yet');
+    final reason = find.text(
+      'Source not scanned yet · Some records are unavailable',
+    );
     expect(reason, findsOneWidget);
     Navigator.of(tester.element(reason)).pop();
     await tester.pumpAndSettle();

@@ -14,12 +14,14 @@ import 'package:go_router/go_router.dart';
 import 'support/fakes.dart';
 
 class _CatalogClient extends FakeHostClient {
-  _CatalogClient(super.connection, this.sessions);
+  _CatalogClient(super.connection, this.sessions, this.coverage);
 
   final List<JsonMap> sessions;
+  JsonMap coverage;
 
   @override
   Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    ...coverage,
     'sessions': sessions,
     'workspaces': [
       {'id': 'public', 'name': 'Public workspace'},
@@ -50,6 +52,7 @@ Future<HostRepository> _mount(
   WidgetTester tester,
   List<JsonMap> sessions, {
   JsonMap? providers,
+  JsonMap coverage = const {},
 }) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
@@ -57,11 +60,12 @@ Future<HostRepository> _mount(
   addTearDown(tester.view.resetDevicePixelRatio);
   final host = HostRepository(
     MemorySecrets(),
-    clientFactory: (connection, _, _) => _CatalogClient(connection, sessions)
-      ..identity = Access.fromJson({
-        ...approvedAccess().json,
-        'disabledSessionProviders': ?providers,
-      }),
+    clientFactory: (connection, _, _) =>
+        _CatalogClient(connection, sessions, coverage)
+          ..identity = Access.fromJson({
+            ...approvedAccess().json,
+            'disabledSessionProviders': ?providers,
+          }),
   );
   await host.connect('https://synthetic.example.test');
   final router = GoRouter(
@@ -121,6 +125,83 @@ Future<void> _segment(WidgetTester tester, String label) async {
 
 void main() {
   final onboarding = lookupAppLocalizations(const Locale('en'));
+
+  const scanScope = {
+    'workspaceId': 'public',
+    'agent': 'codex',
+    'progressOnly': true,
+  };
+  const scan = {
+    'complete': false,
+    'incompleteSources': [scanScope],
+  };
+  final sourceNotice = find.byKey(const ValueKey('catalog-source-issues'));
+
+  testWidgets('scan-only coverage leaves a usable directory in place', (
+    tester,
+  ) async {
+    final host = await _mount(tester, [_session('Existing conversation')]);
+    final client = host.client! as _CatalogClient;
+    Future<void> refresh(JsonMap coverage) async {
+      client.coverage = coverage;
+      await host.refresh();
+      await tester.pumpAndSettle();
+    }
+
+    await refresh(scan);
+    expect(find.text('Existing conversation'), findsOneWidget);
+    expect(sourceNotice, findsNothing);
+    await refresh({
+      ...scan,
+      'incompleteSources': [
+        scanScope,
+        {'workspaceId': 'internal', 'agent': 'devin'},
+      ],
+      'sourceIssues': [
+        {
+          'workspaceId': 'internal',
+          'agent': 'devin',
+          'reasons': ['devin-source-busy'],
+        },
+      ],
+    });
+    expect(sourceNotice, findsOneWidget);
+    await refresh({'complete': false});
+    expect(sourceNotice, findsOneWidget);
+    await refresh({
+      'complete': false,
+      'incompleteSources': [
+        {'workspaceId': 'public', 'agent': 'codex'},
+      ],
+    });
+    expect(sourceNotice, findsOneWidget);
+    await refresh({'complete': true});
+    expect(sourceNotice, findsNothing);
+  });
+
+  testWidgets('an initially partial empty directory still shows its notice', (
+    tester,
+  ) async {
+    final host = await _mount(tester, [], coverage: scan);
+    expect(sourceNotice, findsOneWidget);
+
+    final client = host.client! as _CatalogClient;
+    client.sessions.add(_session('Auxiliary', origin: 'auxiliary'));
+    await host.refresh();
+    await tester.pumpAndSettle();
+    expect(sourceNotice, findsOneWidget);
+
+    client.sessions.clear();
+    client.coverage = {'complete': true};
+    await host.refresh();
+    await tester.pumpAndSettle();
+    expect(sourceNotice, findsNothing);
+
+    client.coverage = scan;
+    await host.refresh();
+    await tester.pumpAndSettle();
+    expect(sourceNotice, findsNothing);
+  });
 
   testWidgets('a disabled Agent clears the open filter and disappears', (
     tester,

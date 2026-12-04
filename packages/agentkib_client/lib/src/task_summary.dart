@@ -156,6 +156,19 @@ class TaskCoverage {
   /// Gaps not attributable to one authorized source.
   final List<String> reasons;
 
+  /// Task summaries report the source reasons rather than the directory hint.
+  bool get hasOnlyScanProgress {
+    if (complete || reasons.isNotEmpty) return false;
+    final unfinished = sources.where((source) => !source.complete);
+    const scanReasons = {'not-scanned', 'refreshing', 'classification-pending'};
+    return unfinished.isNotEmpty &&
+        unfinished.every(
+          (source) =>
+              source.reasons.isNotEmpty &&
+              source.reasons.every(scanReasons.contains),
+        );
+  }
+
   static TaskCoverage? _decode(Object? value) {
     if (value case {
       'complete': final bool complete,
