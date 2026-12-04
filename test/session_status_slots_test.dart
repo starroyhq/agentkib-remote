@@ -396,7 +396,7 @@ void main() {
       expect(fixture.client.dispatched, isEmpty);
     });
 
-    testWidgets('offers only advertised actions to a device that can manage', (
+    testWidgets('restart offers a fork and never offers to end the process', (
       tester,
     ) async {
       final fixture = await openSession(
@@ -411,12 +411,11 @@ void main() {
       );
       final end = find.byKey(const ValueKey('writer-lock-end-process'));
       final fork = find.byKey(const ValueKey('writer-lock-fork'));
-      expect(end, findsOneWidget);
+      expect(end, findsNothing);
+      expect(find.byKey(const ValueKey('slot-b-end-process')), findsNothing);
       expect(fork, findsOneWidget);
       expect(find.text('重试'), findsNothing);
-      await tester.tap(end);
-      await tester.pumpAndSettle();
-      expect(fixture.client.endWriterRevisions, [12]);
+      expect(fixture.client.endWriterRevisions, isEmpty);
 
       fixture.client.identity = Access.fromJson({
         ...fixture.client.identity!.json,
@@ -455,6 +454,110 @@ void main() {
         expect(find.byType(ChatComposer), findsOneWidget);
       },
     );
+  });
+
+  group('M670 owned writer recovery', () {
+    final fenced = idleLive(12).merge({
+      'executionMode': 'claude-managed',
+      'status': 'outcome-unknown',
+      'sendEnabled': false,
+      'state': {
+        'lease': {'reason': 'writer-unconfirmed'},
+      },
+    });
+
+    SessionCapabilities capabilities({bool available = true}) =>
+        SessionCapabilities.fromJson({
+          'sessionId': 'session-test',
+          'executionMode': 'claude-managed',
+          'features': {
+            'end-process': {'available': available},
+          },
+        });
+
+    final end = find.byKey(const ValueKey('slot-b-end-process'));
+
+    testWidgets('manage without send can end the writer once at its revision', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: fenced,
+        capabilities: capabilities(),
+        deviceOverrides: {'send': false},
+      );
+      final result = Completer<ControlResult>();
+      env.client.onReconcile = () => result.future;
+      expect(find.byKey(const ValueKey('composer-writer-lock')), findsNothing);
+      expect(end, findsOneWidget);
+      expect(find.text('后台进程'), findsOneWidget);
+      expect(find.byKey(const ValueKey('slot-b-fork-continue')), findsNothing);
+
+      await tester.tap(end);
+      await tester.pump();
+      expect(env.client.endWriterRevisions, [12]);
+      await tester.tap(end);
+      await tester.pump();
+      expect(env.client.endWriterRevisions, [12]);
+
+      env.client.state = idleLive(
+        13,
+      ).merge({'executionMode': 'claude-managed'});
+      result.complete(
+        ControlResult.fromJson({
+          'accepted': true,
+          'reconciled': true,
+          'live': env.client.state.json,
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(end, findsNothing);
+      expect(env.client.endWriterRevisions, [12]);
+    });
+
+    for (final (label, manage, available, live) in [
+      ('no manage grant', false, true, fenced),
+      ('capability unavailable', true, false, fenced),
+      ('writer no longer fenced', true, true, idleLive(13)),
+      (
+        'writer already reconciling',
+        true,
+        true,
+        fenced.merge({
+          'reconciliation': {'phase': 'reconciling'},
+        }),
+      ),
+    ]) {
+      testWidgets('no end process action when $label', (tester) async {
+        final env = await openSession(
+          tester,
+          live: live,
+          capabilities: capabilities(available: available),
+          deviceOverrides: {'manage': manage},
+        );
+        expect(end, findsNothing);
+        expect(env.client.endWriterRevisions, isEmpty);
+      });
+    }
+
+    testWidgets('a pending reconcile receipt prevents another end request', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: fenced,
+        capabilities: capabilities(),
+        pending: const [
+          PendingControl(
+            requestId: 'pending-end',
+            kind: 'reconcile',
+            sessionId: 'session-test',
+          ),
+        ],
+      );
+      expect(end, findsNothing);
+      expect(env.client.endWriterRevisions, isEmpty);
+    });
   });
 
   group('Slot B — reconcile & #514 schedule states', () {

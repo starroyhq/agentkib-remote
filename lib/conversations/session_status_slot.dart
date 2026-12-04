@@ -62,14 +62,13 @@ class SessionStatusSlotData {
     this.semanticLabel,
   }) : assert(actions.length <= 2, 'Status slots hold at most two actions');
 
-  /// Ready-to-bind Slot B factory for physically stuck owned background
-  /// processes (`占用中 [后台进程]`, prepared for backend PR #504) with dual
-  /// escape-hatch actions (`结束进程` + `另开分叉继续`).
+  /// Recovery for a background writer that the host can stop.
   factory SessionStatusSlotData.occupiedProcessEscape({
     required AppLocalizations strings,
     String? scopePill,
     VoidCallback? onEndProcess,
     VoidCallback? onForkContinue,
+    bool busy = false,
   }) => SessionStatusSlotData(
     slotKey: const ValueKey('session-status-slot-b'),
     placement: SessionStatusPlacement.composerDock,
@@ -77,6 +76,7 @@ class SessionStatusSlotData {
     icon: Icons.error_outline,
     title: strings.statusSlotOccupied,
     pill: scopePill,
+    busy: busy,
     actions: [
       SessionStatusAction(
         key: const ValueKey('slot-b-end-process'),
@@ -85,12 +85,13 @@ class SessionStatusSlotData {
         destructive: true,
         onPressed: onEndProcess,
       ),
-      SessionStatusAction(
-        key: const ValueKey('slot-b-fork-continue'),
-        label: strings.statusSlotForkContinue,
-        style: SessionStatusActionStyle.primary,
-        onPressed: onForkContinue,
-      ),
+      if (onForkContinue != null)
+        SessionStatusAction(
+          key: const ValueKey('slot-b-fork-continue'),
+          label: strings.statusSlotForkContinue,
+          style: SessionStatusActionStyle.primary,
+          onPressed: onForkContinue,
+        ),
     ],
   );
 
@@ -595,11 +596,31 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   required bool hasActiveRequestCard,
   required VoidCallback onResumeSchedule,
   required VoidCallback onTakeOver,
+  required ValueChanged<int> onEndProcess,
+  required ValueChanged<int> onRecoveryFork,
 }) {
   if (!controller.valid) return null;
   final live = controller.live;
   final schedule = controls.schedule;
   if (controller.loading || hasActiveRequestCard) return null;
+
+  final busy = controller.endingOwnedProcess;
+  final revision = live?.revision;
+  if (revision != null &&
+      !controller.connectionRestoring &&
+      (busy || controller.canEndOwnedProcess)) {
+    final canFork =
+        !busy &&
+        controller.capabilities?.allows('recovery-fork') == true &&
+        controls.allowed('fork', revision: revision);
+    return SessionStatusSlotData.occupiedProcessEscape(
+      strings: strings,
+      scopePill: strings.statusSlotBackgroundProcess,
+      busy: busy,
+      onEndProcess: busy ? null : () => onEndProcess(revision),
+      onForkContinue: canFork ? () => onRecoveryFork(revision) : null,
+    );
+  }
 
   final availability = controller.composerAvailability;
   if (controls.terminalClaude &&

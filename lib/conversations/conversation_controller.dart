@@ -1168,9 +1168,7 @@ class ConversationController extends ChangeNotifier {
       client.connection.isOfficialRelay &&
       (!connected || client.routeState == ConnectionRouteState.recovering);
 
-  /// The restart hint is valid only for the current, still-fenced Claude
-  /// session. A newer live lease or a working send channel supersedes it.
-  bool get writerRestartRequired {
+  bool get _hasUnconfirmedWriter {
     final current = live;
     if (!valid ||
         connectionRestoring ||
@@ -1186,26 +1184,40 @@ class ConversationController extends ChangeNotifier {
     if (current!.json['reconciliation'] case {'phase': 'reconciling'}) {
       return false;
     }
-    final state = current.json['state'];
-    final lease = state is Map ? state['lease'] : null;
-    return (lease == null ||
-            lease is Map && lease['reason'] == 'writer-unconfirmed') &&
-        capabilities?.allows('writer-cleanup-restart') == true;
+    return true;
   }
 
-  bool get canEndWriterProcess =>
-      writerRestartRequired &&
+  /// The restart hint is valid only for the current, still-fenced writer.
+  /// A newer live lease or a working send channel supersedes it.
+  bool get writerRestartRequired {
+    if (!_hasUnconfirmedWriter ||
+        capabilities?.allows('writer-cleanup-restart') != true) {
+      return false;
+    }
+    final state = live!.json['state'];
+    final lease = state is Map ? state['lease'] : null;
+    return lease == null ||
+        lease is Map && lease['reason'] == 'writer-unconfirmed';
+  }
+
+  bool _endingOwnedProcess = false;
+  bool get endingOwnedProcess => _endingOwnedProcess;
+
+  bool get canEndOwnedProcess =>
+      !_endingOwnedProcess &&
+      _hasUnconfirmedWriter &&
+      capabilities?.allows('writer-cleanup-restart') != true &&
       canControl &&
       host.access?.device?.manage == true &&
-      host.access?.device?.send == true &&
       live!.revision >= 0 &&
       capabilities?.allows('end-process') == true &&
       !pending.any(
         (entry) => entry.sessionId == session.id && entry.kind == 'reconcile',
       );
 
-  Future<void> endWriterProcess(int revision) async {
-    if (!canEndWriterProcess || live?.revision != revision) return;
+  Future<void> endOwnedProcess(int revision) async {
+    if (!canEndOwnedProcess || live?.revision != revision) return;
+    _endingOwnedProcess = true;
     try {
       await run(
         (_) => client.managedAction(
@@ -1217,7 +1229,12 @@ class ConversationController extends ChangeNotifier {
         ),
       );
     } finally {
-      if (valid) await reconcile();
+      try {
+        if (valid) await reconcile();
+      } finally {
+        _endingOwnedProcess = false;
+        _changed();
+      }
     }
   }
 
