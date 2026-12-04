@@ -178,9 +178,11 @@ class ConversationStatusStrip extends StatefulWidget {
   const ConversationStatusStrip({
     super.key,
     required this.controller,
+    required this.hasConnected,
     this.onOpenRequests,
   });
   final ConversationController controller;
+  final bool hasConnected;
 
   final VoidCallback? onOpenRequests;
 
@@ -198,10 +200,6 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
   @override
   bool get wantKeepAlive => true;
 
-  /// Whether this conversation has been connected while the strip was
-  /// shown. Before that, a missing connection is still being made rather
-  /// than lost.
-  bool _wasConnected = false;
   bool _disconnectPending = false;
   bool _showDisconnectStatus = false;
   Timer? _disconnectTimer;
@@ -221,13 +219,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     if (oldWidget.controller != controller) {
       oldWidget.controller.removeListener(_changed);
       controller.addListener(_changed);
-      _wasConnected = false;
       _disconnectPending = false;
       _showDisconnectStatus = false;
       _disconnectTimer?.cancel();
       _disconnectTimer = null;
-      _observeDisconnect();
     }
+    _observeDisconnect();
   }
 
   @override
@@ -239,7 +236,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
 
   bool get _lost =>
       controller.connectionRestoring &&
-      (_wasConnected ||
+      (widget.hasConnected ||
           controller.client.routeState == ConnectionRouteState.recovering);
 
   bool get _disconnected =>
@@ -251,7 +248,6 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
           _lost);
 
   void _observeDisconnect() {
-    if (controller.connected) _wasConnected = true;
     final disconnected = _disconnected;
     if (disconnected == _disconnectPending) return;
     _disconnectPending = disconnected;
@@ -282,6 +278,9 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     AppLocalizations s,
   ) {
     final live = controller.live;
+    final connectionLabel = widget.hasConnected
+        ? s.connectionLost
+        : s.conversationConnecting;
     if (controller.relaySendFailure case final error?) {
       final reason = switch (error.code) {
         'send_unavailable' => s.unavailable,
@@ -300,7 +299,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       return _showDisconnectStatus
           ? (
               StatusTone.neutral,
-              _wasConnected ? s.reconnectingShort : s.connecting,
+              connectionLabel,
               null,
               true,
               null,
@@ -348,7 +347,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         _showDisconnectStatus
             ? (
                 StatusTone.neutral,
-                _wasConnected ? s.reconnectingShort : s.connecting,
+                connectionLabel,
                 null,
                 true,
                 null,
@@ -372,7 +371,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         _showDisconnectStatus
             ? (
                 StatusTone.neutral,
-                _wasConnected ? s.reconnectingShort : s.connecting,
+                connectionLabel,
                 null,
                 true,
                 null,
