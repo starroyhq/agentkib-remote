@@ -82,7 +82,22 @@ void main() {
       addTearDown(first.dispose);
       await first.initialize();
       first.recordError(
-        const ApiException('stale_state', statusCode: 409),
+        const ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: 'send-admission-revision-unavailable',
+        ),
+        request: DiagnosticRequest.send,
+        source: DiagnosticErrorSource.conversation,
+      );
+      first.recordError(
+        const ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: secret,
+        ),
         request: DiagnosticRequest.send,
         source: DiagnosticErrorSource.conversation,
       );
@@ -95,16 +110,49 @@ void main() {
       final second = AppDiagnostics(loadStore: () async => store);
       addTearDown(second.dispose);
       await second.initialize();
-      final [send, access] = events(second);
+      final [send, sendWithoutKnownReason, access] = events(second);
       expect(send['request'], 'send');
-      expect(send['code'], 'stale_state');
+      expect(send['code'], 'send-admission-revision-unavailable');
       expect(send['httpStatus'], 409);
+      expect(sendWithoutKnownReason['code'], 'stale_state');
       expect(access['request'], 'access');
       expect(access.containsKey('code'), isFalse);
       expect(access['httpStatus'], 409);
       expect(second.exportJson(), isNot(contains(secret)));
     },
   );
+
+  test('only a definite send refusal replaces the top-level code', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await SharedPreferences.getInstance();
+    final log = AppDiagnostics(loadStore: () async => store);
+    addTearDown(log.dispose);
+    await log.initialize();
+    log.recordError(
+      const ApiException(
+        'outcome_unknown',
+        statusCode: 504,
+        controlOutcome: 'unknown',
+        reason: 'runtime_read_timeout',
+      ),
+      request: DiagnosticRequest.send,
+      source: DiagnosticErrorSource.conversation,
+    );
+    log.recordError(
+      const ApiException(
+        'stale_state',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        reason: 'turn-interleaved',
+      ),
+      request: DiagnosticRequest.steer,
+      source: DiagnosticErrorSource.conversation,
+    );
+    expect(events(log).map((event) => event['code']), [
+      'outcome_unknown',
+      'stale_state',
+    ]);
+  });
 
   testWidgets('recent failures use only the status and optional HTTP code', (
     tester,
