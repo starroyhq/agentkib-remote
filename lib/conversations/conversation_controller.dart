@@ -2301,12 +2301,17 @@ class ConversationController extends ChangeNotifier {
     error = null;
     _changed();
     try {
+      final delivered = _liveDelivery;
       final result = await action();
       if (!valid) throw const ApiException('connection_closed');
       final next = result.live;
+      final before = live;
       if (_current(epoch) &&
-          next?.sessionId == session.id &&
-          next!.revision >= (live?.revision ?? -1)) {
+          next != null &&
+          next.sessionId == session.id &&
+          (before != null && !_sameLiveRevisionSource(before, next)
+              ? delivered == _liveDelivery
+              : next.revision >= (before?.revision ?? -1))) {
         live = next;
       }
       return result;
