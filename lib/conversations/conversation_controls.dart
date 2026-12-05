@@ -167,6 +167,9 @@ class ConversationControls extends ChangeNotifier {
 
   List<QueueItem> get pendingQueue =>
       queueReadable ? queue?.items.where(pendingItem).toList() ?? const [] : [];
+  bool get queueHasVisibleItems =>
+      c.valid && queueReadable && queue?.items.isNotEmpty == true;
+
   bool get queueFresh =>
       queueReadable &&
       !loading &&

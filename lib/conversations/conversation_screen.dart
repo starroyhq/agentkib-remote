@@ -1756,12 +1756,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   controls.run(context, 'fork', revision: revision),
                 ),
               );
+        final scheduleResumeInline = controls.queueHasVisibleItems
+            ? composerSlot?.queueResumeAction
+            : null;
         final activeSlotB =
             outcomeSlot ??
-            (composerSlot != null
+            (composerSlot != null && scheduleResumeInline == null
                 ? SessionStatusSlot(data: composerSlot)
                 : null);
-        final scheduleHandledBySlot = schedule?.paused == true;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1832,7 +1834,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                                   220,
                                   constraints.maxHeight / 2,
                                 ),
-                                scheduleHandledBySlot: scheduleHandledBySlot,
+                                schedulePaused: schedule?.paused == true,
+                                scheduleResumeAction: scheduleResumeInline,
                               ),
                             ),
                             if (activeSlotB != null)

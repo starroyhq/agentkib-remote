@@ -549,6 +549,92 @@ void main() {
     ]);
   });
 
+  testWidgets('pauses a running queue beside its first item (U243)', (
+    tester,
+  ) async {
+    final env = await open(
+      tester,
+      agent: 'claude-code',
+      items: const [
+        {'id': 'q1', 'text': 'First message', 'status': 'pending'},
+        {'id': 'q2', 'text': 'Second message', 'status': 'pending'},
+      ],
+    );
+
+    final dock = find.byKey(const ValueKey('queue-dock'));
+    final editFirst = find.byKey(const ValueKey('queue-dock-edit-q1'));
+    final editSecond = find.byKey(const ValueKey('queue-dock-edit-q2'));
+    final pause = find.byKey(const ValueKey('queue-dock-pause'));
+    expect(tester.getCenter(pause).dy, tester.getCenter(editFirst).dy);
+    expect(
+      tester.getCenter(pause).dy,
+      lessThan(tester.getCenter(editSecond).dy),
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('queue-dock-item-q1'))).dy,
+      tester.getTopLeft(dock).dy + 4,
+    );
+    expect(find.text('暂停队列'), findsNothing);
+    expect(find.textContaining('条待发'), findsNothing);
+    expect(tester.widget<IconButton>(pause).tooltip, '暂停队列');
+
+    await tester.tap(pause);
+    await tester.pumpAndSettle();
+    expect(env.client.dispatched.single.$1, 'queue-pause');
+    expect(pause, findsNothing);
+    expect(find.byKey(const ValueKey('queue-dock-resume')), findsOneWidget);
+    expect(find.text('First message'), findsOneWidget);
+    expect(find.text('Second message'), findsOneWidget);
+  });
+
+  testWidgets('reloads a stale queue beside the first item (U243)', (
+    tester,
+  ) async {
+    final env = await open(
+      tester,
+      items: const [
+        {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
+      ],
+    );
+    env.client.state = env.client.state.merge({'revision': 6});
+    final event = SessionStreamEvent.fromJson({
+      'protocolVersion': 2,
+      'subscriptionId': 'subscription',
+      'sessionId': 'session-test',
+      'runtimeBootId': 'boot-test',
+      'epoch': 'epoch',
+      'seq': 1,
+      'cursor': '1',
+      'type': 'state',
+      'payload': env.client.state.json,
+    });
+    env.client.updates.add(
+      ConversationUpdate(
+        state: ConversationState(
+          sessionId: 'session-test',
+          live: env.client.state,
+          ready: true,
+          seq: event.seq,
+          cursor: event.cursor,
+        ),
+        event: HostEvent(type: 'session-event', data: event.json),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final refresh = find.byKey(const ValueKey('queue-dock-refresh'));
+    final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+    expect(tester.widget<IconButton>(edit).onPressed, isNull);
+    expect(tester.getCenter(refresh).dy, tester.getCenter(edit).dy);
+    expect(find.byKey(const ValueKey('queue-stale')), findsNothing);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+
+    expect(refresh, findsNothing);
+    expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
+    expect(find.text('Pending changes'), findsOneWidget);
+  });
+
   testWidgets('keeps start reachable on an idle queue without a title', (
     tester,
   ) async {
@@ -607,25 +693,29 @@ void main() {
           {'id': 'q1', 'text': 'Waiting message', 'status': 'pending'},
         ],
       );
-      expect(find.text('队列已暂停'), findsOneWidget);
+      expect(find.text('队列已暂停'), findsNothing);
+      expect(find.text('恢复'), findsNothing);
       final resume = find.byKey(const ValueKey('queue-dock-resume'));
-      expect(resume, findsOneWidget);
+      final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+      expect(tester.widget<IconButton>(resume).tooltip, '恢复');
+      expect(tester.getCenter(resume).dy, tester.getCenter(edit).dy);
+      final actionPosition = tester.getCenter(resume);
       await tester.tap(resume);
       await tester.pumpAndSettle();
       expect(env.client.dispatched.single.$1, 'queue-resume');
-      expect(find.text('队列已暂停'), findsNothing);
       expect(find.text('Waiting message'), findsOneWidget);
+      final pause = find.byKey(const ValueKey('queue-dock-pause'));
+      expect(tester.widget<IconButton>(pause).onPressed, isNotNull);
+      expect(tester.widget<IconButton>(pause).tooltip, '暂停队列');
+      expect(tester.getCenter(pause), actionPosition);
       expect(
-        tester
-            .widget<TextButton>(
-              find.descendant(
-                of: find.byKey(const ValueKey('queue-dock-pause')),
-                matching: find.byType(TextButton),
-              ),
-            )
-            .onPressed,
-        isNotNull,
+        find.descendant(
+          of: find.byKey(const ValueKey('queue-dock-item-q1')),
+          matching: pause,
+        ),
+        findsNothing,
       );
+      expect(find.text('暂停队列'), findsNothing);
 
       // Offline dims actions silently without showing error prose (U16).
       env.client.updates.add(

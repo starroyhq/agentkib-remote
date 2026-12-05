@@ -2274,7 +2274,7 @@
   "readStateConflict": "Read status changed",
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
-  "queueDockPaused": "Queue paused",
+  "pauseQueue": "Pause queue",
   "writeLockedRestartComputer": "Writes locked · Restart computer",
   "restartComputerShort": "Restart computer",
   "writerLockFork": "Fork session",
