@@ -2355,15 +2355,8 @@ class ConversationController extends ChangeNotifier {
       if (!_current(epoch) ||
           !host.isForeground ||
           next.sessionId != session.id ||
-          delivery != _liveDelivery) {
-        return;
-      }
-      final previousBoot = live?.json['runtimeBootId'];
-      final nextBoot = next.json['runtimeBootId'];
-      if (next.revision < (live?.revision ?? -1) &&
-          !(previousBoot is String &&
-              nextBoot is String &&
-              nextBoot != previousBoot)) {
+          delivery != _liveDelivery ||
+          !_shouldApplyRefreshedLive(next)) {
         return;
       }
       live = next;
@@ -2375,6 +2368,19 @@ class ConversationController extends ChangeNotifier {
       // Keep the proven refusal and its draft even when this read fails.
     }
   }
+
+  bool _shouldApplyRefreshedLive(LiveState next) {
+    final before = live;
+    // Each execution source has its own revision counter.
+    return before == null ||
+        !_sameLiveRevisionSource(before, next) ||
+        next.revision >= before.revision;
+  }
+
+  bool _sameLiveRevisionSource(LiveState before, LiveState next) =>
+      next.json['runtimeBootId'] == before.json['runtimeBootId'] &&
+      next.executionMode == before.executionMode &&
+      next.json['connectionGeneration'] == before.json['connectionGeneration'];
 
   void updateDraft(String text) {
     if (_draftText != text) {
@@ -2619,10 +2625,7 @@ class ConversationController extends ChangeNotifier {
 
   bool _sameQueueAppend(LiveState before, LiveState next) =>
       next.sessionId == before.sessionId &&
-      next.json['runtimeBootId'] == before.json['runtimeBootId'] &&
-      next.executionMode == before.executionMode &&
-      next.json['connectionGeneration'] ==
-          before.json['connectionGeneration'] &&
+      _sameLiveRevisionSource(before, next) &&
       sameJson(
         next.json['queueAppendScope'],
         before.json['queueAppendScope'],
@@ -3264,13 +3267,7 @@ class ConversationController extends ChangeNotifier {
         () => client.live(session.id),
       );
       if (_current(epoch) && state.sessionId == session.id) {
-        final previousBoot = live?.json['runtimeBootId'];
-        final nextBoot = state.json['runtimeBootId'];
-        if (delivered == _liveDelivery &&
-            (state.revision >= (live?.revision ?? -1) ||
-                previousBoot is String &&
-                    nextBoot is String &&
-                    nextBoot != previousBoot)) {
+        if (delivered == _liveDelivery && _shouldApplyRefreshedLive(state)) {
           live = state;
           streamText = state.streamText;
         }

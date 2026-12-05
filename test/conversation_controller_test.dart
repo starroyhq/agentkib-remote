@@ -429,6 +429,65 @@ void main() {
     );
   }
 
+  for (final afterRefusal in [true, false]) {
+    for (final (scenario, sourceChange) in const <(String, JsonMap)>[
+      ('same source', {}),
+      ('new runtime boot', {'runtimeBootId': 'new-runtime'}),
+      ('terminal follower', {'executionMode': 'claude-follower'}),
+      ('new connection generation', {'connectionGeneration': 2}),
+    ]) {
+      final refresh = afterRefusal ? 'Send refusal' : 'Control refresh';
+      test(
+        '$refresh orders revisions within a source only: $scenario',
+        () async {
+          controller.dispose();
+          client.identity = Access.fromJson({
+            ...approvedAccess().json,
+            'sendAdmissionVersion': 1,
+          });
+          host.synchronizeAccess();
+          final before = idleLive(533).merge({
+            'sendAdmissionVersion': 1,
+            'executionMode': 'claude-managed',
+            'runtimeBootId': 'runtime',
+            'connectionGeneration': 1,
+          });
+          client.state = before;
+          controller = ConversationController(
+            host,
+            testSession(agent: 'claude-code'),
+          );
+          await ready();
+
+          final readsBefore = client.liveReads;
+          final next = before.merge({'revision': 57, ...sourceChange});
+          client.state = next;
+          if (afterRefusal) {
+            const refusal = ApiException(
+              'stale_state',
+              statusCode: 409,
+              controlOutcome: 'not-dispatched',
+              reason: 'send-admission-revision-unavailable',
+            );
+            client.onAdmission = (_, _) async => throw refusal;
+            const draft = 'Keep this draft';
+            controller.updateDraft(draft);
+            await expectLater(controller.send(draft), throwsA(same(refusal)));
+            expect(client.admissionSends.single.expectedRevision, 533);
+          } else {
+            await controller.reconcile();
+          }
+
+          expect(client.liveReads, readsBefore + 1);
+          expect(
+            controller.live?.json,
+            (sourceChange.isEmpty ? before : next).json,
+          );
+        },
+      );
+    }
+  }
+
   for (final (scenario, refusal) in const [
     (
       'no confirmed outcome',
