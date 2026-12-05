@@ -624,6 +624,58 @@ void main() {
     expect(find.text('Second message'), findsOneWidget);
   });
 
+  for (final (description, hasVisibleItems, latency) in [
+    ('visible queue, immediate response', true, Duration.zero),
+    ('visible queue, 250 ms response', true, const Duration(milliseconds: 250)),
+    ('empty queue', false, Duration.zero),
+  ]) {
+    testWidgets('coalesces 40 live revisions for $description', (tester) async {
+      final env = await open(
+        tester,
+        agent: 'claude-code',
+        items: [
+          if (hasVisibleItems)
+            {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
+        ],
+      );
+      final client = env.client;
+      final readsBefore = client.queueReads;
+      client.onQueue = () async {
+        if (latency > Duration.zero) await Future<void>.delayed(latency);
+        return client.queueSnapshot();
+      };
+
+      for (var revision = 6; revision < 46; revision++) {
+        client.updateLive({
+          'revision': revision,
+          'executionMode': 'claude-managed',
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(client.queueReads - readsBefore, 0);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(latency);
+      await tester.pumpAndSettle();
+
+      expect(client.queueReads - readsBefore, hasVisibleItems ? 1 : 0);
+      if (hasVisibleItems) {
+        final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+        expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
+      } else {
+        expect(find.byKey(const ValueKey('queue-dock')), findsNothing);
+        client.queueItems = [
+          {'id': 'q1', 'text': 'New item', 'status': 'pending'},
+        ];
+        client.ready();
+        await tester.pumpAndSettle();
+        expect(client.queueReads - readsBefore, 1);
+        expect(find.text('New item'), findsOneWidget);
+      }
+    });
+  }
+
   testWidgets('rechecks a stale queue and coalesces newer revisions (U49)', (
     tester,
   ) async {
@@ -643,6 +695,8 @@ void main() {
     final dock = find.byKey(const ValueKey('queue-dock'));
 
     client.updateLive({'revision': 6});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 1);
     expect(tester.widget<IconButton>(edit).onPressed, isNull);
@@ -653,9 +707,20 @@ void main() {
     client.updateLive({'revision': 8});
     await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 1);
-    firstRead.complete(SessionQueue.fromJson({'data': []}));
+    firstRead.complete(
+      SessionQueue.fromJson({
+        'data': [
+          {'id': 'q1', 'text': 'First read result', 'status': 'pending'},
+        ],
+      }),
+    );
     await tester.pumpAndSettle();
+    expect(client.queueReads, readsBefore + 1);
+    expect(find.text('First read result'), findsOneWidget);
+    expect(tester.widget<IconButton>(edit).onPressed, isNull);
 
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 2);
     expect(dock, findsOneWidget);
     expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
@@ -675,8 +740,12 @@ void main() {
     final readsBefore = client.queueReads;
     client.onQueue = () async => throw const ApiException('request_failed');
     client.updateLive({'revision': 6});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     client.updateLive({'revision': 7});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 1);
 
@@ -715,6 +784,8 @@ void main() {
             .millisecondsSinceEpoch,
       },
     });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
 
     final pause = find.byKey(const ValueKey('queue-dock-pause'));

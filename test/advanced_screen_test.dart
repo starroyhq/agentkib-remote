@@ -608,6 +608,7 @@ void main() {
     // A revision change rechecks the queue even without a queue invalidation.
     live = live.merge({'revision': 2});
     controller.changes.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.text('Queue · 1'), findsOneWidget);
     expect(controls.queueRevision, 2);

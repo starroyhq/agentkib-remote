@@ -79,7 +79,9 @@ Future<void> confirmAndHandoverTerminal(
 /// ([advancedActionAvailable]) and carries the revision it was read at.
 /// Nothing here retries an action whose outcome is unknown.
 class ConversationControls extends ChangeNotifier {
-  ConversationControls(this.c) : _queueChanges = c.queueChanges {
+  ConversationControls(this.c)
+    : _queueChanges = c.queueChanges,
+      _lastLiveRevision = c.live?.revision {
     c.addListener(_changed);
   }
 
@@ -95,7 +97,11 @@ class ConversationControls extends ChangeNotifier {
   bool _hadScheduleReconcile = false;
   int _epoch = 0;
   int _queueChanges;
+  int? _lastLiveRevision;
+  Timer? _queueRevisionRefresh;
   bool _disposed = false;
+
+  static const _queueRevisionQuietPeriod = Duration(milliseconds: 400);
 
   bool get supported =>
       AgentKibClient.controlledAgents.contains(c.session.agent);
@@ -309,20 +315,35 @@ class ConversationControls extends ChangeNotifier {
     // Queue invalidation can arrive at the same live revision. Stop accepting
     // actions on the previous snapshot while its replacement is in flight.
     final queueChanged = c.queueChanges != _queueChanges;
+    final liveRevision = c.live?.revision;
+    final revisionChanged = liveRevision != _lastLiveRevision;
+    _lastLiveRevision = liveRevision;
     if (queueChanged) {
       _queueChanges = c.queueChanges;
       queueRevision = null;
-    }
-    final liveRevision = c.live?.revision;
-    final revisionChanged =
-        queue != null &&
-        error == null &&
-        liveRevision != null &&
-        queueRevision != liveRevision;
-    if (queueReadable && !loading && (queueChanged || revisionChanged)) {
-      unawaited(load(capabilities: false));
+      _queueRevisionRefresh?.cancel();
+      if (queueReadable && !loading) unawaited(load(capabilities: false));
+    } else if (revisionChanged || !queueHasVisibleItems) {
+      _scheduleQueueRevisionRead();
     }
     notifyListeners();
+  }
+
+  bool get _needsQueueRevisionRead =>
+      !_disposed &&
+      !loading &&
+      error == null &&
+      queueHasVisibleItems &&
+      c.live?.revision != null &&
+      queueRevision != c.live?.revision;
+
+  void _scheduleQueueRevisionRead() {
+    _queueRevisionRefresh?.cancel();
+    if (!_needsQueueRevisionRead) return;
+    // Streaming output can advance the live revision on every frame.
+    _queueRevisionRefresh = Timer(_queueRevisionQuietPeriod, () {
+      if (_needsQueueRevisionRead) unawaited(load(capabilities: false));
+    });
   }
 
   void _notify() {
@@ -336,6 +357,7 @@ class ConversationControls extends ChangeNotifier {
     if (_disposed || !c.valid || !supported || !c.client.supportsControl) {
       return;
     }
+    _queueRevisionRefresh?.cancel();
     final current = ++_epoch;
     loading = true;
     error = null;
@@ -351,16 +373,15 @@ class ConversationControls extends ChangeNotifier {
           agent: c.session.agent,
         );
         if (_disposed || current != _epoch || !queueReadable) return;
-        // One read stays in flight. If the host moves on while it runs,
-        // verify the newest snapshot before enabling mutations.
-        if (changes != c.queueChanges || revision != c.live?.revision) continue;
+        // Only an explicit queue invalidation requires an immediate reread.
+        if (changes != c.queueChanges) continue;
         if (result.sessionId != null && result.sessionId != c.session.id) {
           queue = null;
           queueRevision = null;
           throw const ApiException('invalid_response');
         }
         queue = result;
-        queueRevision = revision;
+        queueRevision = revision == c.live?.revision ? revision : null;
         break;
       }
     } catch (e) {
@@ -368,6 +389,7 @@ class ConversationControls extends ChangeNotifier {
     } finally {
       if (!_disposed && current == _epoch) {
         loading = false;
+        _scheduleQueueRevisionRead();
         _notify();
       }
     }
@@ -637,6 +659,7 @@ class ConversationControls extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _queueRevisionRefresh?.cancel();
     ++_epoch;
     c.removeListener(_changed);
     super.dispose();
