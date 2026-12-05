@@ -631,7 +631,9 @@ void main() {
     ('visible queue, 250 ms response', true, const Duration(milliseconds: 250)),
     ('empty queue', false, Duration.zero),
   ]) {
-    testWidgets('ignores 40 output revisions for $description', (tester) async {
+    testWidgets('coalesces 40 output revisions for $description', (
+      tester,
+    ) async {
       final env = await open(
         tester,
         agent: 'claude-code',
@@ -657,27 +659,59 @@ void main() {
       }
       expect(client.queueReads - readsBefore, 0);
 
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 299));
       expect(client.queueReads - readsBefore, 0);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump(latency);
+      await tester.pumpAndSettle();
+      expect(client.queueReads - readsBefore, hasVisibleItems ? 1 : 0);
 
       if (!hasVisibleItems) {
         expect(find.byKey(const ValueKey('queue-dock')), findsNothing);
         client.queueItems = [
           {'id': 'q1', 'text': 'New item', 'status': 'pending'},
         ];
+        client.updateLive({'revision': 46, 'turnId': 'turn-2'});
+        await tester.pumpAndSettle();
+        expect(client.queueReads - readsBefore, 1);
       }
-      client.updateLive({'revision': 46, 'turnId': 'turn-2'});
-      await tester.pump();
-      await tester.pump(latency);
-      await tester.pumpAndSettle();
-      expect(client.queueReads - readsBefore, 1);
       final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
       expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
     });
   }
 
-  testWidgets('coalesces queue invalidations but ignores live revision drift', (
+  testWidgets('a completed turn with the same ID rechecks the queue', (
+    tester,
+  ) async {
+    final env = await open(
+      tester,
+      agent: 'claude-code',
+      items: const [
+        {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
+      ],
+    );
+    final client = env.client;
+    final readsBefore = client.queueReads;
+    final turnId = client.state.turnId;
+    final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+
+    client.updateLive({'revision': 6, 'executionMode': 'claude-managed'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    client.updateLive({'revision': 7, 'status': 'idle'});
+    await tester.pump();
+    expect(client.state.turnId, turnId);
+    expect(tester.widget<IconButton>(edit).onPressed, isNull);
+    await tester.pump(const Duration(milliseconds: 399));
+    expect(client.queueReads, readsBefore);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(client.queueReads, readsBefore + 1);
+    expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
+  });
+
+  testWidgets('coalesces invalidations and cancels a pending quiet reread', (
     tester,
   ) async {
     final env = await open(
@@ -718,7 +752,7 @@ void main() {
     expect(find.text('First read result'), findsOneWidget);
     expect(tester.widget<IconButton>(edit).onPressed, isNull);
 
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(client.queueReads, readsBefore + 1);
 
     final invalidatedRead = Completer<SessionQueue>();
@@ -738,6 +772,7 @@ void main() {
     invalidatedRead.complete(SessionQueue.fromJson({'data': []}));
     await tester.pumpAndSettle();
 
+    await tester.pump(const Duration(milliseconds: 400));
     expect(client.queueReads, readsBefore + 3);
     expect(dock, findsOneWidget);
     expect(tester.widget<IconButton>(edit).onPressed, isNotNull);

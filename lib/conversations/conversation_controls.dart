@@ -81,6 +81,7 @@ Future<void> confirmAndHandoverTerminal(
 class ConversationControls extends ChangeNotifier {
   ConversationControls(this.c) {
     _observedQueueReadKey = _queueReadKey;
+    _observedLiveRevision = c.live?.revision;
     c.addListener(_changed);
   }
 
@@ -96,8 +97,12 @@ class ConversationControls extends ChangeNotifier {
   bool _hadScheduleReconcile = false;
   int _epoch = 0;
   late (int, int?, String?) _observedQueueReadKey;
+  int? _observedLiveRevision;
+  Timer? _quietQueueRead;
   bool _queueReadFailed = false;
   bool _disposed = false;
+
+  static const _queueQuietPeriod = Duration(milliseconds: 400);
 
   // Queue/receipt invalidation and stream baselines advance queueChanges.
   // Live revisions also advance on output frames, which do not change the queue.
@@ -332,14 +337,39 @@ class ConversationControls extends ChangeNotifier {
       loading = false;
     }
     final key = _queueReadKey;
+    final liveRevision = c.live?.revision;
+    final revisionChanged = liveRevision != _observedLiveRevision;
+    _observedLiveRevision = liveRevision;
     if (key != _observedQueueReadKey) {
       _observedQueueReadKey = key;
       queueRevision = null;
+      _quietQueueRead?.cancel();
       if (queueReadable && c.connected && !loading) {
         unawaited(load(capabilities: false));
       }
+    } else if (revisionChanged || !queueHasVisibleItems) {
+      _scheduleQuietQueueRead();
     }
     notifyListeners();
+  }
+
+  bool get _needsQuietQueueRead =>
+      !_disposed &&
+      !loading &&
+      error == null &&
+      queueHasVisibleItems &&
+      c.connected &&
+      c.live != null &&
+      queueRevision != c.live?.revision;
+
+  void _scheduleQuietQueueRead() {
+    _quietQueueRead?.cancel();
+    if (!_needsQuietQueueRead) return;
+    // Mutations still need the current live revision, even if only output
+    // advanced it. Wait for a pause instead of reading on every frame.
+    _quietQueueRead = Timer(_queueQuietPeriod, () {
+      if (_needsQuietQueueRead) unawaited(load(capabilities: false));
+    });
   }
 
   void _notify() {
@@ -353,6 +383,7 @@ class ConversationControls extends ChangeNotifier {
     if (_disposed || !c.valid || !supported || !c.client.supportsControl) {
       return;
     }
+    _quietQueueRead?.cancel();
     final current = ++_epoch;
     loading = true;
     error = null;
@@ -389,6 +420,7 @@ class ConversationControls extends ChangeNotifier {
     } finally {
       if (!_disposed && current == _epoch) {
         loading = false;
+        _scheduleQuietQueueRead();
         _notify();
       }
     }
@@ -658,6 +690,7 @@ class ConversationControls extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _quietQueueRead?.cancel();
     ++_epoch;
     c.removeListener(_changed);
     super.dispose();
