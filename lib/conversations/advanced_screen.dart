@@ -18,11 +18,15 @@ import '../ui/pickers.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
+import 'advanced_settings_draft.dart';
 import 'advanced_strings.dart';
+import 'approval_panel.dart';
 import 'policy_labels.dart';
 import 'conversation_controller.dart';
 import 'conversation_status.dart';
 import 'conversation_controls.dart';
+
+export 'advanced_settings_draft.dart' show AdvancedSettingsDraft;
 
 /// The two shortcuts in the expanded composer. The menu opens the full sheet.
 enum SessionSettingsPanel { approval, model }
@@ -420,151 +424,6 @@ class _UnavailableActionsState extends State<_UnavailableActions> {
   }
 }
 
-/// A draft sends only writable fields the user actually changed. Claude's
-/// empty effort means inherit (null); Codex has no equivalent wire operation.
-class AdvancedSettingsDraft {
-  AdvancedSettingsDraft(
-    this.settings, {
-    required this.claude,
-    this.devin = false,
-    this.antigravity = false,
-  }) {
-    final selected = settings.selected;
-    final current = settings.current;
-    model = selected?.modelId ?? current.modelId ?? '';
-    model =
-        settings.options.models
-            .where((v) => v.id == model || v.resolvedModel == model)
-            .firstOrNull
-            ?.id ??
-        model;
-    effort = claude && selected?.json.containsKey('effort') == true
-        ? selected?.effort ?? ''
-        : selected?.effort ?? current.effort ?? '';
-    mode = selected?.mode ?? current.mode ?? '';
-    policy = selected?.policyId ?? current.policyId ?? '';
-    tier = selected?.serviceTierId ?? current.serviceTierId ?? '';
-    permission = selected?.permissionMode ?? current.permissionMode ?? '';
-  }
-  final SessionSettings settings;
-  final bool claude;
-  static const claudePermissions = ['default', 'plan', 'acceptEdits', 'auto'];
-  // Devin's settings are a model and one of its own permission modes.
-  final bool devin;
-  static const devinPermissions = [
-    'accept-edits',
-    'auto',
-    'smart',
-    'dangerous',
-  ];
-  // Antigravity's settings are a model, a thought level and one of its modes.
-  final bool antigravity;
-  static const antigravityPermissions = [
-    'default',
-    'accept-edits',
-    'auto',
-    'plan',
-  ];
-  late String model, effort, mode, policy, tier, permission;
-  final edited = <String>{};
-  bool writable(String key) => settings.writable[key]?.available == true;
-  ModelOption? get modelOption =>
-      settings.options.models.where((v) => v.id == model).firstOrNull;
-  void setModel(String value) {
-    model = value;
-    edited.add('model');
-    if (modelOption?.efforts.contains(effort) != true) {
-      effort = modelOption?.defaultEffort ?? '';
-      edited.add('effort');
-    }
-    if (tier.isNotEmpty && modelOption?.serviceTierIds.contains(tier) != true) {
-      tier = '';
-      edited.add('serviceTier');
-    }
-  }
-
-  bool _claudePermissionSelectable(String id) {
-    if (!claudePermissions.contains(id)) return false;
-    final reported = settings.options.permissionModes
-        .where((v) => v.id == id)
-        .firstOrNull;
-    if (id == 'auto') return reported != null && reported.available;
-    return reported == null || reported.available;
-  }
-
-  /// Uses the latest host values and keeps edits for fields still in the draft.
-  AdvancedSettingsDraft follow(
-    SessionSettings next, {
-    Set<String> submitted = const {},
-  }) {
-    final updated = AdvancedSettingsDraft(
-      next,
-      claude: claude,
-      devin: devin,
-      antigravity: antigravity,
-    );
-    updated.edited.addAll(edited.difference(submitted));
-    if (updated.edited.contains('model')) updated.model = model;
-    if (updated.edited.contains('effort')) updated.effort = effort;
-    if (updated.edited.contains('mode')) updated.mode = mode;
-    if (updated.edited.contains('policy')) updated.policy = policy;
-    if (updated.edited.contains('serviceTier')) updated.tier = tier;
-    if (updated.edited.contains('permissionMode')) {
-      updated.permission = permission;
-    }
-    return updated;
-  }
-
-  bool _offered(List<NamedOption> options, String id) =>
-      id.isNotEmpty &&
-      options.any((option) => option.id == id && option.available);
-
-  JsonMap parameters({bool clearUnsetSpeed = false}) => {
-    if (edited.contains('model') &&
-        writable('model') &&
-        _offered(settings.options.models, model))
-      'model': model,
-    if (edited.contains('effort') &&
-        writable('effort') &&
-        (claude && effort.isEmpty ||
-            modelOption?.available == true &&
-                modelOption!.efforts.contains(effort)))
-      'effort': effort.isEmpty ? null : effort,
-    if (!claude &&
-        !devin &&
-        !antigravity &&
-        edited.contains('mode') &&
-        writable('mode') &&
-        _offered(settings.options.collaborationModes, mode))
-      'mode': mode,
-    if (!claude &&
-        !devin &&
-        !antigravity &&
-        edited.contains('policy') &&
-        writable('policy') &&
-        _offered(settings.options.policies, policy))
-      'policyId': policy,
-    if (!claude &&
-        !devin &&
-        !antigravity &&
-        edited.contains('serviceTier') &&
-        writable('serviceTier') &&
-        (clearUnsetSpeed && tier.isEmpty ||
-            _offered(settings.options.serviceTiers, tier) &&
-                (modelOption?.serviceTierIds.isNotEmpty != true ||
-                    modelOption!.serviceTierIds.contains(tier))))
-      'serviceTierId': tier.isEmpty ? null : tier,
-    if (edited.contains('permissionMode') &&
-        writable('permissionMode') &&
-        (claude && _claudePermissionSelectable(permission) ||
-            (devin && devinPermissions.contains(permission) ||
-                    antigravity &&
-                        antigravityPermissions.contains(permission)) &&
-                _offered(settings.options.permissionModes, permission)))
-      'permissionMode': permission,
-  };
-}
-
 class _SettingsSheet extends StatefulWidget {
   const _SettingsSheet({
     required this.controller,
@@ -808,63 +667,13 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   String get _approvalField =>
       _usesPermissionMode ? 'permissionMode' : 'policy';
 
-  List<NamedOption> _approvalOptions() {
-    final options = draft.settings.options;
-    final s = context.strings;
-    final locale = Localizations.localeOf(context);
-    if (_usesPermissionMode) {
-      return [
-        for (final option in options.permissionModes)
-          if (switch (c.session.agent) {
-            'claude-code' => AdvancedSettingsDraft.claudePermissions.contains(
-              option.id,
-            ),
-            'devin' => AdvancedSettingsDraft.devinPermissions.contains(
-              option.id,
-            ),
-            _ => AdvancedSettingsDraft.antigravityPermissions.contains(
-              option.id,
-            ),
-          })
-            NamedOption.fromJson({
-              ...option.json,
-              'name': switch (c.session.agent) {
-                'claude-code' =>
-                  claudePermissionLabel(option.id, locale) ?? option.name,
-                'devin' => s.devinPermissionName(option.id),
-                _ => s.antigravityPermissionName(option.id),
-              },
-            }),
-      ];
-    }
-    final policies = localizedPolicies(options.policies, locale);
-    if (c.session.agent != 'codex') return policies;
-    // The host projects the three Codex presets. Use their native menu order
-    // while leaving future registered presets in the order reported by the host.
-    const ordered = [
-      'workspace-write-on-request',
-      'workspace-write-auto-review',
-      'full-access-on-request',
-    ];
-    return [
-      for (final id in ordered)
-        for (final option in policies)
-          if (option.id == id) option,
-      ...policies.where((option) => !ordered.contains(option.id)),
-    ];
-  }
-
-  bool _riskyApproval(String id) =>
-      const {
-        'full-access-on-request',
-        'danger-full-access',
-        'dangerous',
-      }.contains(id) ||
-      draft.claude && isClaudeRiskyPermissionMode(id) ||
-      draft.antigravity && id == 'auto';
-
   Widget _approvalPicker() {
-    final options = _approvalOptions();
+    final options = approvalOptions(
+      context,
+      c.session.agent,
+      draft.settings.options,
+      usesPermissionMode: _usesPermissionMode,
+    );
     final current = _usesPermissionMode ? draft.permission : draft.policy;
     return _select(
       _approvalField,
@@ -880,7 +689,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       },
       riskyChoices: {
         for (final id in [...options.map((option) => option.id), current])
-          if (_riskyApproval(id)) id,
+          if (isRiskyPermission(c.session.agent, id)) id,
       },
     );
   }
@@ -892,7 +701,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           c.host.access?.device?.accessMode == 'full');
 
   Widget _approvalPanel(List<Widget> notices) {
-    final s = context.strings;
     final settings = draft.settings;
     final selected = settings.selected;
     final current = _usesPermissionMode
@@ -900,50 +708,42 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         : selected?.policyId ?? settings.current.policyId;
     final available =
         settings.available && _editable && draft.writable(_approvalField);
-    final options = _approvalOptions();
+    final options = approvalOptions(
+      context,
+      c.session.agent,
+      draft.settings.options,
+      usesPermissionMode: _usesPermissionMode,
+    );
 
-    return AppSheetPage(
-      key: const ValueKey('composer-approval-sheet'),
-      title: s.approvalSheetTitle,
-      footer: const SizedBox.shrink(),
-      children: [
-        ...notices,
-        if (settings.available && options.isEmpty) Text(s.unsupported),
-        if (options.isNotEmpty)
-          AppGroup(
-            children: [
-              for (final option in options)
-                _ApprovalChoice(
-                  key: ValueKey('composer-approval:${option.id}'),
-                  option: option,
-                  selected: option.id == current,
-                  risky: _riskyApproval(option.id),
-                  onTap: available && _approvalOptionEnabled(option)
-                      ? () async {
-                          if (!_editable ||
-                              !draft.writable(_approvalField) ||
-                              !_approvalOptionEnabled(option)) {
-                            return;
-                          }
-                          if (option.id == current) {
-                            Navigator.of(context).pop();
-                            return;
-                          }
-                          setState(() {
-                            draft.edited.add(_approvalField);
-                            if (_usesPermissionMode) {
-                              draft.permission = option.id;
-                            } else {
-                              draft.policy = option.id;
-                            }
-                          });
-                          await _save(closeOnSuccess: true);
-                        }
-                      : null,
-                ),
-            ],
-          ),
-      ],
+    return ApprovalPanel(
+      agent: c.session.agent,
+      current: current,
+      options: options,
+      notices: notices,
+      unsupported: settings.available && options.isEmpty,
+      onChoose: available
+          ? (option) async {
+              if (!_editable ||
+                  !draft.writable(_approvalField) ||
+                  !_approvalOptionEnabled(option)) {
+                return;
+              }
+              if (option.id == current) {
+                Navigator.of(context).pop();
+                return;
+              }
+              setState(() {
+                draft.edited.add(_approvalField);
+                if (_usesPermissionMode) {
+                  draft.permission = option.id;
+                } else {
+                  draft.policy = option.id;
+                }
+              });
+              await _save(closeOnSuccess: true);
+            }
+          : null,
+      enabled: _approvalOptionEnabled,
     );
   }
 
@@ -1315,69 +1115,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       );
     },
   );
-}
-
-class _ApprovalChoice extends StatelessWidget {
-  const _ApprovalChoice({
-    super.key,
-    required this.option,
-    required this.selected,
-    required this.risky,
-    this.onTap,
-  });
-
-  final NamedOption option;
-  final bool selected;
-  final bool risky;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final color = onTap == null && !selected
-        ? colors.textTertiary
-        : risky
-        ? colors.waiting.text
-        : colors.textPrimary;
-    final icon = switch (option.id) {
-      'workspace-write-on-request' => Icons.front_hand_outlined,
-      'workspace-write-auto-review' => Icons.verified_user_outlined,
-      _ when risky => Icons.gpp_maybe_outlined,
-      _ => Icons.shield_outlined,
-    };
-    return Semantics(
-      selected: selected,
-      enabled: onTap != null,
-      button: true,
-      child: Material(
-        color: selected && risky ? colors.waiting.soft : colors.surface2,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: color),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    option.name,
-                    style: AppText.rowTitle.copyWith(color: color),
-                  ),
-                ),
-                if (selected) ...[
-                  const SizedBox(width: 12),
-                  ExcludeSemantics(
-                    child: Icon(Icons.check, size: 20, color: color),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _GoalSheet extends StatefulWidget {

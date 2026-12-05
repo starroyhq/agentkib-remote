@@ -118,26 +118,15 @@ class ConversationHeader extends StatelessWidget {
                     AgentMark(agent: session.agent, size: 13),
                   if (first.isNotEmpty) ...[
                     const SizedBox(width: 5),
-                    Flexible(
-                      flex: 3,
+                    Expanded(
                       child: Text(
-                        first,
+                        last.isEmpty ? first : '$first · $last',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: style,
                       ),
                     ),
                   ],
-                  if (last.isNotEmpty)
-                    Flexible(
-                      flex: 2,
-                      child: Text(
-                        ' · $last',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: style,
-                      ),
-                    ),
                 ],
               ),
       ),

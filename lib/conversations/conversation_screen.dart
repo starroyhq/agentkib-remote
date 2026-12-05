@@ -41,7 +41,6 @@ import 'composer_writer_lock.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
 import 'conversation_header.dart';
-import 'new_conversation_screen.dart';
 import 'slash_command_menu.dart';
 import 'tool_details.dart';
 import 'conversation_status.dart';
@@ -139,7 +138,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   double _headerHeight = 48, _footerHeight = 0, _footerControlsHeight = 0;
   bool _footerMeasureScheduled = false;
   bool _reconnecting = false, _resumingDelegation = false;
-  bool _headerMenuOpen = false, _creatingConversation = false;
   final _messageKeys = <String, GlobalKey>{};
   bool _restoring = false, _adjustingScroll = false;
   bool _captureScheduled = false, _bottomScheduled = false;
@@ -1535,48 +1533,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     return null;
   }
 
-  Future<void> _showHeaderMenu(BuildContext anchor) async {
-    if (_headerMenuOpen || !controller.valid) return;
-    _headerMenuOpen = true;
-    try {
-      await showConversationMenu(
-        context,
-        anchorContext: anchor,
-        controls: controls,
-        usage: _usage,
-      );
-    } finally {
-      _headerMenuOpen = false;
-    }
-  }
-
-  bool get _canCreateInWorkspace {
-    final host = controller.host;
-    final session = widget.session;
-    return controller.valid &&
-        !_creatingConversation &&
-        canCreateConversation(host) &&
-        newSessionAgents.contains(session.agent) &&
-        host.access?.disabledProviderIds.contains(session.agent) != true &&
-        host.catalog?.workspaces?.any((workspace) => workspace.id == session.workspaceId) ==
-            true;
-  }
-
-  Future<void> _createInWorkspace() async {
-    if (!_canCreateInWorkspace) return;
-    setState(() => _creatingConversation = true);
-    try {
-      await createConversation(
-        context,
-        controller.host,
-        agent: widget.session.agent,
-        workspaceId: widget.session.workspaceId,
-      );
-    } finally {
-      if (mounted) setState(() => _creatingConversation = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = context.strings, live = controller.live, host = controller.host;
@@ -1646,14 +1602,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                         label: s.newSession,
                         icon: Icons.edit_square,
                         sfSymbol: 'square.and.pencil',
-                        onPressed: _canCreateInWorkspace ? _createInWorkspace : null,
+                        onPressed: controls.canCreateInWorkspace
+                            ? () => controls.createInWorkspace(context)
+                            : null,
                       ),
                       LiquidGlassAction(
                         id: 'conversation-controls',
                         label: s.sessionMenu,
                         icon: Icons.more_horiz,
                         sfSymbol: 'ellipsis',
-                        onPressed: controller.valid ? () => _showHeaderMenu(anchor) : null,
+                        onPressed: controller.valid ? () => controls.openHeaderMenu(context, anchor, usage: _usage) : null,
                       ),
                     ],
                   ),
@@ -2395,7 +2353,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _composer(BuildContext context) {
     final s = context.strings;
+    final waitingForConnection = _connectionStatus != null || _reconnecting;
     final enabled =
+        !waitingForConnection &&
         controller.valid &&
         (!controller.acting || controller.sendingDraft);
     final alternatives = [
@@ -2403,6 +2363,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         if (controller.capabilities?.features.containsKey(op) == true) op,
     ];
     final sendable =
+        !waitingForConnection &&
         !controller.hasUploadingDrafts &&
         !controller.hasFailedDraftUploads &&
         controller.validDraft(composer.text) &&
@@ -2498,7 +2459,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ),
       ],
       onChanged: (_) => setState(() {}),
-      onAdd: controller.client.supportsControl ? _add : null,
+      showAdd: controller.client.supportsControl,
+      onAdd: controller.client.supportsControl && !waitingForConnection
+          ? _add
+          : null,
       compactPermission: true,
       permission: _permissionLabel(context) ??
           (controller.effectiveSettings?.options.policies.isNotEmpty == true ||
@@ -2530,7 +2494,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             )
           : null,
       showStop: showStop,
-      onStop: controller.canStop ? _stop : null,
+      onStop: !waitingForConnection && controller.canStop ? _stop : null,
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
       onSendLongPress: sendable
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
@@ -3059,9 +3023,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   bool _permissionRisky() {
     final settings = controller.effectiveSettings;
     final policy = settings?.selected?.policyId ?? settings?.current.policyId;
-    return const {'full-access-on-request', 'danger-full-access'}.contains(policy) ||
-        controller.session.agent == 'claude-code' &&
-            isClaudeRiskyPermissionMode(_claudePermissionMode());
+    final mode = controller.session.agent == 'claude-code'
+        ? _claudePermissionMode()
+        : settings?.selected?.permissionMode ?? settings?.current.permissionMode;
+    return isRiskyPermission(controller.session.agent, policy ?? mode);
   }
 
   String? _permissionLabel(BuildContext context) {

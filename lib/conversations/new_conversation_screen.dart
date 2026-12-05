@@ -50,18 +50,6 @@ bool newSessionRequiresFullAccess(String agent, String? policy, String? mode) =>
     agent == 'devin' && const {'smart', 'dangerous'}.contains(mode) ||
     agent == 'antigravity' && mode == 'auto';
 
-bool _isRiskyPermission(String agent, String? id) {
-  if (id == null || id.isEmpty) return false;
-  if (id == 'full-access-on-request' ||
-      id == 'danger-full-access' ||
-      id == 'dangerous') {
-    return true;
-  }
-  if (agent == 'claude-code') return isClaudeRiskyPermissionMode(id);
-  if (agent == 'antigravity' && id == 'auto') return true;
-  return false;
-}
-
 const _permissionFailures = {
   'create-permission-unconfirmed',
   'dsh-create-permission-selection-unsupported',
@@ -625,7 +613,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         for (final entry in entries)
           () {
             final showRisky =
-                entry.enabled && _isRiskyPermission(_agent, entry.option.id);
+                entry.enabled && isRiskyPermission(_agent, entry.option.id);
             return LiquidGlassMenuItem<String>(
               value: 'create-permission:${entry.option.id}',
               label: entry.name,
@@ -1394,7 +1382,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
                           ? _addImages
                           : null,
                       permission: permissionLabel,
-                      permissionRisky: _isRiskyPermission(
+                      permissionRisky: isRiskyPermission(
                         _agent,
                         effectivePermission,
                       ),

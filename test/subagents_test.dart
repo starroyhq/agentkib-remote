@@ -193,6 +193,47 @@ void main() {
     expect(client.catalogReads, calls + 1);
   });
 
+  testWidgets('a background task neither counts as a child nor leaves a gap', (
+    tester,
+  ) async {
+    parent.dispose();
+    parent = ConversationController(
+      host,
+      testSession(agent: 'claude-code'),
+      loadHistory: false,
+      watch: false,
+    );
+    client.state = idleLive().merge({
+      'executionMode': 'claude-managed',
+      'activities': [
+        {
+          'id': 'background-one',
+          'kind': 'background-task',
+          'title': 'Synthetic dev server',
+          'status': 'running',
+        },
+      ],
+    });
+    client.readChildren = () async => catalog([]);
+    await parent.initialize();
+    const panel = ValueKey('empty-subagent-panel');
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topCenter,
+            child: SubagentPanel(key: panel, parent: parent),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.byKey(const ValueKey('subagents-capsule')), findsNothing);
+    expect(tester.getSize(find.byKey(panel)).height, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'changing child fences late history without changing parent state',
     (tester) async {

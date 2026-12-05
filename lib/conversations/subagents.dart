@@ -130,7 +130,7 @@ class SubagentWatch extends ChangeNotifier with WidgetsBindingObserver {
         if (row is! Map ||
             row['id'] is! String ||
             row['title'] is! String ||
-            !const {'subagent', 'background-task'}.contains(row['kind'])) {
+            row['kind'] != 'subagent') {
           continue;
         }
         final id = switch (row['childId']) {

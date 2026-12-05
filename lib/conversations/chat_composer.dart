@@ -83,6 +83,7 @@ class ChatComposer extends StatefulWidget {
     required this.onChanged,
     this.fieldKey,
     this.onAdd,
+    this.showAdd = false,
     this.model,
     this.modelDimmed = false,
     this.onModel,
@@ -118,6 +119,7 @@ class ChatComposer extends StatefulWidget {
 
   /// The model and effort of the conversation, null when it has none.
   final String? model;
+  final bool showAdd;
   final bool modelDimmed;
   final VoidCallback? onModel;
   final ValueChanged<BuildContext>? onModelAnchor;
@@ -330,7 +332,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 bottom: 0,
                 child: Row(
                   children: [
-                    if (composer.onAdd != null)
+                    if (composer.showAdd || composer.onAdd != null)
                       Builder(
                         builder: (anchor) => KeyedSubtree(
                           key: const ValueKey('composer-actions'),
@@ -339,7 +341,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             semanticLabel: s.attach,
                             icon: Icons.add,
                             prominent: false,
-                            onPressed: composer.enabled
+                            onPressed: composer.enabled && composer.onAdd != null
                                 ? () => composer.onAdd!(anchor)
                                 : null,
                           ),

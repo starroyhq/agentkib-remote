@@ -7,6 +7,7 @@ import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
@@ -19,6 +20,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'support/fakes.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'support/sheet_actions.dart';
@@ -543,6 +545,9 @@ void main() {
       of: slot,
       matching: find.byKey(const ValueKey('slot-a-retry-connection')),
     );
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'Draft remains offline');
+    await tester.pump();
     const recoveryFailure = ConnectionRouteFailure(
       route: ConnectionRouteState.public,
       stage: ConnectionRouteFailureStage.recovery,
@@ -570,6 +575,22 @@ void main() {
         matching: offline,
       ),
       findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ConversationHeader),
+        matching: find.textContaining('offline'),
+      ),
+      findsNothing,
+    );
+    final composer = tester.widget<ChatComposer>(find.byType(ChatComposer));
+    expect(composer.onAdd, isNull);
+    expect(composer.onSend, isNull);
+    expect(composer.enabled, isFalse);
+    expect(find.byKey(const ValueKey('composer-attach')), findsOneWidget);
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'Draft remains offline',
     );
     expect(retry.hitTestable(), findsOneWidget);
     expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
@@ -1110,6 +1131,195 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final worker in [false, true]) {
+    testWidgets(
+      'subtitle uses remaining width before truncation (worker=$worker)',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 667);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const computer = 'Work Mac';
+        const name = 'mobile-review-w1';
+        final session = SessionSummary.fromJson({
+          ...testSession().json,
+          if (worker) 'orchestration': {'role': 'worker', 'name': name},
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: ConversationHeader(
+                title: 'Fixture',
+                session: session,
+                workspace: worker ? 'synthetic-workspace' : 'agentkib',
+                computer: computer,
+                actions: (_) => [
+                  const LiquidGlassAction(
+                    id: 'new',
+                    label: 'New',
+                    icon: Icons.edit,
+                  ),
+                  const LiquidGlassAction(
+                    id: 'menu',
+                    label: 'Menu',
+                    icon: Icons.more_horiz,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        final subtitle = find.text(
+          worker ? '$name · synthetic-workspace' : 'agentkib · $computer',
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: subtitle, matching: find.byType(RichText)),
+        );
+        if (worker) {
+          final nameBoxes = paragraph.getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: name.length),
+          );
+          expect(nameBoxes.single.right, greaterThan(100));
+          expect(nameBoxes.single.right, lessThan(paragraph.size.width));
+        } else {
+          expect(paragraph.didExceedMaxLines, isFalse);
+        }
+      },
+    );
+  }
+
+  for (final missingWorkspace in [false, true]) {
+    testWidgets(
+      'new conversation action needs an enabled Agent and a workspace (missingWorkspace=$missingWorkspace)',
+      (tester) async {
+        client.showWorkspace = !missingWorkspace;
+        if (!missingWorkspace) {
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            'disabledSessionProviders': {'codex': 'session-unavailable'},
+          });
+        }
+        await tester.runAsync(host.refresh);
+        await chat(tester);
+        final actions = tester
+            .widget<LiquidGlassButtonGroup>(
+              find.byKey(const ValueKey('conversation-actions')),
+            )
+            .actions;
+        expect(
+          actions
+              .firstWhere((action) => action.id == 'conversation-create')
+              .onPressed,
+          isNull,
+        );
+      },
+    );
+  }
+
+  testWidgets('Devin dangerous mode marks the composer shield as risky', (
+    tester,
+  ) async {
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'device': {...client.identity!.device!.json, 'advancedControl': true, 'settings': true, 'accessMode': 'full'},
+    });
+    host.synchronizeAccess();
+    final settings = SessionSettings.fromJson({
+      'sessionId': 'session-test',
+      'revision': 1,
+      'available': true,
+      'current': {'permissionMode': 'dangerous'},
+      'options': {
+        'permissionModes': [
+          {'id': 'dangerous'},
+        ],
+      },
+    });
+    client.state = idleLive().merge({'settings': settings.json});
+    client.settingsAvailable = true;
+    await chat(tester, session: testSession(agent: 'devin'));
+    await tester.enterText(find.byType(TextField), 'Draft');
+    await tester.pumpAndSettle();
+    final shield = find.descendant(
+      of: find.byKey(const ValueKey('composer-permission')),
+      matching: find.byIcon(Icons.shield_outlined),
+    );
+    expect(shield, findsOneWidget);
+    expect(
+      tester.widget<Icon>(shield).color,
+      AppColors.of(tester.element(shield)).waiting.main,
+    );
+  });
+
+  for (final showLead in [false, true]) {
+    testWidgets(
+      'Worker menu identifies the delegation and opens a visible lead (visible=$showLead)',
+      (tester) async {
+        final worker = SessionSummary.fromJson({
+          ...testSession().json,
+          'orchestration': {
+            'role': 'worker',
+            'name': 'synthetic-worker',
+            'leadId': 'lead-fixture',
+          },
+        });
+        client.extraSessions = [
+          worker,
+          if (showLead)
+            SessionSummary.fromJson({
+              ...testSession().json,
+              'id': 'lead-fixture',
+              'title': 'Synthetic lead',
+            }),
+        ];
+        await tester.runAsync(host.refresh);
+        providerOwnsHost = true;
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => ConversationScreen(session: worker),
+            ),
+            GoRoute(
+              path: '/conversation/:id',
+              builder: (_, state) =>
+                  Scaffold(body: Text((state.extra! as SessionSummary).title)),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [hostProvider.overrideWith((ref) => host)],
+            child: MaterialApp.router(
+              routerConfig: router,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        final openLead = find.byKey(const ValueKey('menu-open-lead'));
+        expect(openLead, showLead ? findsOneWidget : findsNothing);
+        if (showLead) {
+          expect(
+            find.textContaining(
+              'synthetic-worker · Delegated by Synthetic lead',
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(openLead);
+          await tester.pumpAndSettle();
+          expect(find.text('Synthetic lead'), findsOneWidget);
+        }
+      },
+    );
+  }
+
   testWidgets(
     'adjacent actions share one glass capsule and retain real navigation and attachment actions',
     (tester) async {
@@ -1919,22 +2129,25 @@ class ScreenClient extends FakeHostClient {
     );
   }
 
-  bool menuPinning = false;
+  bool menuPinning = false, showWorkspace = true;
+  List<SessionSummary> extraSessions = [];
+  bool settingsAvailable = false;
   bool _pinned = false;
   final pinWrites = <(String, bool)>[];
 
   @override
   Future<ConversationCatalog> catalog() async {
     final data = await super.catalog();
-    if (!menuPinning) return data;
     return ConversationCatalog.fromJson({
       ...data.json,
+      if (!showWorkspace) 'workspaces': [],
       'sessions': [
-        for (final session in data.sessions)
+        for (final session
+            in extraSessions.isEmpty ? data.sessions : extraSessions)
           {
             ...session.json,
-            'pinningAvailable': true,
-            'pinned': _pinned,
+            if (menuPinning) 'pinningAvailable': true,
+            if (menuPinning) 'pinned': _pinned,
           },
       ],
     });
@@ -1955,6 +2168,10 @@ class ScreenClient extends FakeHostClient {
   }) async => SessionCapabilities.fromJson({
     'sessionId': sessionId,
     'features': {
+      if (settingsAvailable) ...{
+        'settings': {'available': true},
+        'settings-state': {'available': true},
+      },
       if (composerFeatures) 'attachments': {'available': true},
       if (composerFeatures) 'resources': {'available': true},
       if (menuFeatures)
