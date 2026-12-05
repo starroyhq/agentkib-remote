@@ -300,6 +300,76 @@ void main() {
     await settle();
   }
 
+  final managed = idleLive(533).merge({
+    'runtimeBootId': 'test-runtime',
+    'executionMode': 'claude-managed',
+    'connectionGeneration': 1,
+  });
+  final follower = managed.merge({
+    'revision': 57,
+    'executionMode': 'claude-follower',
+  });
+  final reconnectedFollower = follower.merge({
+    'revision': 58,
+    'connectionGeneration': 2,
+  });
+  for (final (scenario, before, streamed, returned, expected)
+      in <(String, LiveState, LiveState?, LiveState, LiveState)>[
+        (
+          'changed source without a stream update',
+          managed,
+          null,
+          follower,
+          follower,
+        ),
+        (
+          'old managed source after a follower frame',
+          managed,
+          follower,
+          managed.merge({'revision': 534}),
+          follower,
+        ),
+        (
+          'old follower connection after reconnection',
+          follower,
+          reconnectedFollower,
+          follower,
+          reconnectedFollower,
+        ),
+        (
+          'older revision from the same source',
+          managed,
+          null,
+          managed.merge({'revision': 532}),
+          managed,
+        ),
+      ]) {
+    test('control reply live snapshot: $scenario', () async {
+      client.state = before;
+      await controller.initialize();
+      client.frame('snapshot', 0, {'live': before.json, 'items': []});
+      client.streamReady();
+      await settle();
+
+      final reply = Completer<ControlResult>();
+      final operation = controller.run((context) {
+        expect(context.expectedRevision, before.revision);
+        return reply.future;
+      });
+      if (streamed != null) {
+        client.frame('snapshot', 1, {'live': streamed.json, 'items': []});
+        await settle();
+        expect(controller.live?.json, streamed.json);
+      }
+      reply.complete(
+        ControlResult.fromJson({'accepted': true, 'live': returned.json}),
+      );
+
+      expect((await operation).accepted, isTrue);
+      expect(controller.live?.json, expected.json);
+    });
+  }
+
   for (final version in [null, 1]) {
     test(
       'a visible reply to another device does not enable running send: $version',
