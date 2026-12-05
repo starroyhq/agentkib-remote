@@ -1199,14 +1199,29 @@ void main() {
             ...client.identity!.json,
             'disabledSessionProviders': {'codex': 'session-unavailable'},
           });
+          // A partial catalog can omit the open session. Its controller
+          // stays valid, so the current Agent must still gate the action.
+          client.extraSessions = [
+            SessionSummary.fromJson({
+              ...testSession(agent: 'devin').json,
+              'id': 'other-session',
+            }),
+          ];
         }
         await tester.runAsync(host.refresh);
         await chat(tester);
+        expect(canCreateConversation(host), isTrue);
         final actions = tester
             .widget<LiquidGlassButtonGroup>(
               find.byKey(const ValueKey('conversation-actions')),
             )
             .actions;
+        expect(
+          actions
+              .firstWhere((action) => action.id == 'conversation-controls')
+              .onPressed,
+          isNotNull,
+        );
         expect(
           actions
               .firstWhere((action) => action.id == 'conversation-create')
@@ -1222,7 +1237,12 @@ void main() {
   ) async {
     client.identity = Access.fromJson({
       ...client.identity!.json,
-      'device': {...client.identity!.device!.json, 'advancedControl': true, 'settings': true, 'accessMode': 'full'},
+      'device': {
+        ...client.identity!.device!.json,
+        'advancedControl': true,
+        'settings': true,
+        'accessMode': 'full',
+      },
     });
     host.synchronizeAccess();
     final settings = SessionSettings.fromJson({
