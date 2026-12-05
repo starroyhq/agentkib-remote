@@ -308,10 +308,19 @@ class ConversationControls extends ChangeNotifier {
     }
     // Queue invalidation can arrive at the same live revision. Stop accepting
     // actions on the previous snapshot while its replacement is in flight.
-    if (c.queueChanges != _queueChanges) {
+    final queueChanged = c.queueChanges != _queueChanges;
+    if (queueChanged) {
       _queueChanges = c.queueChanges;
       queueRevision = null;
-      if (queueReadable) unawaited(load(capabilities: false));
+    }
+    final liveRevision = c.live?.revision;
+    final revisionChanged =
+        queue != null &&
+        error == null &&
+        liveRevision != null &&
+        queueRevision != liveRevision;
+    if (queueReadable && !loading && (queueChanged || revisionChanged)) {
+      unawaited(load(capabilities: false));
     }
     notifyListeners();
   }
@@ -335,24 +344,24 @@ class ConversationControls extends ChangeNotifier {
     try {
       if (capabilities) await c.refreshCapabilities();
       if (_disposed || current != _epoch || !c.valid) return;
-      if (queueReadable) {
+      while (queueReadable) {
         final revision = c.live?.revision, changes = c.queueChanges;
         final result = await c.client.sessionQueue(
           c.session.id,
           agent: c.session.agent,
         );
         if (_disposed || current != _epoch || !queueReadable) return;
-        if (changes != c.queueChanges) {
-          await load(capabilities: false);
-          return;
-        }
+        // One read stays in flight. If the host moves on while it runs,
+        // verify the newest snapshot before enabling mutations.
+        if (changes != c.queueChanges || revision != c.live?.revision) continue;
         if (result.sessionId != null && result.sessionId != c.session.id) {
           queue = null;
           queueRevision = null;
           throw const ApiException('invalid_response');
         }
         queue = result;
-        queueRevision = c.live?.revision == revision ? revision : null;
+        queueRevision = revision;
+        break;
       }
     } catch (e) {
       if (!_disposed && current == _epoch && c.valid) error = e;

@@ -11,6 +11,8 @@ import 'conversation_controls.dart';
 import 'queue_item_preview.dart';
 import 'session_status_slot.dart' show SessionStatusAction;
 
+const double _queueStateActionWidth = 40;
+
 /// Queued items directly above the composer, with per-item steer/move-up,
 /// edit and remove actions. Unavailable controls stay silently dimmed (U16).
 class QueueDock extends StatefulWidget {
@@ -87,8 +89,7 @@ class _QueueDockState extends State<QueueDock> {
     final fresh = controls.queueFresh;
     bool can(String action) =>
         fresh && controls.allowed(action, revision: controls.queueRevision);
-    final stale = !fresh && !controls.loading && controls.error == null;
-    final paused = widget.schedulePaused || q.paused || q.requiresResume;
+    final paused = q.paused || q.requiresResume;
     final scheduleResume = widget.scheduleResumeAction;
     final canResumeQueue =
         paused &&
@@ -106,15 +107,15 @@ class _QueueDockState extends State<QueueDock> {
               ? scheduleResume.onPressed
               : () => controls.runQueue(context, q, 'queue-resume'),
         ),
-      if (stale)
+      if (controls.error != null)
         _queueDockAction(
           context,
-          key: const ValueKey('queue-dock-refresh'),
+          key: const ValueKey('queue-dock-retry'),
           icon: Icons.refresh,
-          tooltip: s.refresh,
+          tooltip: s.retry,
           onPressed: controls.load,
         )
-      else if (!paused) ...[
+      else if (scheduleResume == null && !paused) ...[
         if (controls.queueOffers('start') && controls.c.live?.status == 'idle')
           _queueDockAction(
             context,
@@ -180,7 +181,17 @@ class _QueueDockState extends State<QueueDock> {
                               can: can,
                             ),
                           ),
-                          if (index == 0) ...stateActions,
+                          SizedBox(
+                            width: _queueStateActionWidth * stateActions.length,
+                            child: index == 0
+                                ? Row(
+                                    children: [
+                                      for (final action in stateActions)
+                                        Expanded(child: action),
+                                    ],
+                                  )
+                                : null,
+                          ),
                         ],
                       ),
                     ),

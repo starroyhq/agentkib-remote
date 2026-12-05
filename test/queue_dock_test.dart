@@ -62,6 +62,8 @@ class _QueueClient extends FakeHostClient {
   bool offersStart = false;
   bool allowQueueMutations = true;
   bool loseSteerReply = false;
+  int queueReads = 0;
+  Future<SessionQueue> Function()? onQueue;
   Future<List<PendingControl>> Function()? onReconcilePending;
   final dispatched = <(String, Map<String, Object?>)>[];
 
@@ -101,11 +103,43 @@ class _QueueClient extends FakeHostClient {
   Future<SessionQueue> sessionQueue(
     String sessionId, {
     String agent = 'codex',
-  }) async => SessionQueue.fromJson({
-    'sessionId': sessionId,
+  }) async {
+    queueReads++;
+    return onQueue?.call() ?? queueSnapshot();
+  }
+
+  SessionQueue queueSnapshot() => SessionQueue.fromJson({
+    'sessionId': 'session-test',
     'paused': paused,
     'data': queueItems,
   });
+
+  void updateLive(JsonMap patch) {
+    state = state.merge(patch);
+    final event = SessionStreamEvent.fromJson({
+      'protocolVersion': 2,
+      'subscriptionId': 'subscription',
+      'sessionId': 'session-test',
+      'runtimeBootId': 'boot-test',
+      'epoch': 'epoch',
+      'seq': state.revision,
+      'cursor': '${state.revision}',
+      'type': 'state',
+      'payload': state.json,
+    });
+    updates.add(
+      ConversationUpdate(
+        state: ConversationState(
+          sessionId: 'session-test',
+          live: state,
+          ready: true,
+          seq: event.seq,
+          cursor: event.cursor,
+        ),
+        event: HostEvent(type: 'session-event', data: event.json),
+      ),
+    );
+  }
 
   @override
   Future<ControlResult> sessionAction(
@@ -565,6 +599,9 @@ void main() {
     final editFirst = find.byKey(const ValueKey('queue-dock-edit-q1'));
     final editSecond = find.byKey(const ValueKey('queue-dock-edit-q2'));
     final pause = find.byKey(const ValueKey('queue-dock-pause'));
+    final deleteFirst = find.byKey(const ValueKey('queue-dock-delete-q1'));
+    final deleteSecond = find.byKey(const ValueKey('queue-dock-delete-q2'));
+    expect(tester.getCenter(deleteFirst).dx, tester.getCenter(deleteSecond).dx);
     expect(tester.getCenter(pause).dy, tester.getCenter(editFirst).dy);
     expect(
       tester.getCenter(pause).dy,
@@ -587,7 +624,7 @@ void main() {
     expect(find.text('Second message'), findsOneWidget);
   });
 
-  testWidgets('reloads a stale queue beside the first item (U243)', (
+  testWidgets('rechecks a stale queue and coalesces newer revisions (U49)', (
     tester,
   ) async {
     final env = await open(
@@ -596,43 +633,96 @@ void main() {
         {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
       ],
     );
-    env.client.state = env.client.state.merge({'revision': 6});
-    final event = SessionStreamEvent.fromJson({
-      'protocolVersion': 2,
-      'subscriptionId': 'subscription',
-      'sessionId': 'session-test',
-      'runtimeBootId': 'boot-test',
-      'epoch': 'epoch',
-      'seq': 1,
-      'cursor': '1',
-      'type': 'state',
-      'payload': env.client.state.json,
-    });
-    env.client.updates.add(
-      ConversationUpdate(
-        state: ConversationState(
-          sessionId: 'session-test',
-          live: env.client.state,
-          ready: true,
-          seq: event.seq,
-          cursor: event.cursor,
-        ),
-        event: HostEvent(type: 'session-event', data: event.json),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final refresh = find.byKey(const ValueKey('queue-dock-refresh'));
+    final client = env.client;
+    final readsBefore = client.queueReads;
+    final firstRead = Completer<SessionQueue>();
+    client.onQueue = () => client.queueReads == readsBefore + 1
+        ? firstRead.future
+        : Future.value(client.queueSnapshot());
     final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+    final dock = find.byKey(const ValueKey('queue-dock'));
+
+    client.updateLive({'revision': 6});
+    await tester.pumpAndSettle();
+    expect(client.queueReads, readsBefore + 1);
     expect(tester.widget<IconButton>(edit).onPressed, isNull);
-    expect(tester.getCenter(refresh).dy, tester.getCenter(edit).dy);
-    expect(find.byKey(const ValueKey('queue-stale')), findsNothing);
-    await tester.tap(refresh);
+    expect(find.byKey(const ValueKey('queue-dock-refresh')), findsNothing);
+    expect(find.byKey(const ValueKey('queue-dock-retry')), findsNothing);
+
+    client.updateLive({'revision': 7});
+    client.updateLive({'revision': 8});
+    await tester.pumpAndSettle();
+    expect(client.queueReads, readsBefore + 1);
+    firstRead.complete(SessionQueue.fromJson({'data': []}));
     await tester.pumpAndSettle();
 
-    expect(refresh, findsNothing);
+    expect(client.queueReads, readsBefore + 2);
+    expect(dock, findsOneWidget);
     expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
     expect(find.text('Pending changes'), findsOneWidget);
+  });
+
+  testWidgets('offers inline retry only after reading the queue fails', (
+    tester,
+  ) async {
+    final env = await open(
+      tester,
+      items: const [
+        {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
+      ],
+    );
+    final client = env.client;
+    final readsBefore = client.queueReads;
+    client.onQueue = () async => throw const ApiException('request_failed');
+    client.updateLive({'revision': 6});
+    await tester.pumpAndSettle();
+    client.updateLive({'revision': 7});
+    await tester.pumpAndSettle();
+    expect(client.queueReads, readsBefore + 1);
+
+    final retry = find.byKey(const ValueKey('queue-dock-retry'));
+    final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+    expect(tester.widget<IconButton>(retry).tooltip, '重试');
+    expect(tester.getCenter(retry).dy, tester.getCenter(edit).dy);
+    expect(tester.widget<IconButton>(edit).onPressed, isNull);
+    expect(find.text('重试'), findsNothing);
+    client.onQueue = null;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    expect(client.queueReads, readsBefore + 2);
+    expect(retry, findsNothing);
+    expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
+  });
+
+  testWidgets('an automatic continuation does not hide queue pause', (
+    tester,
+  ) async {
+    final env = await open(
+      tester,
+      agent: 'claude-code',
+      items: const [
+        {'id': 'q1', 'text': 'Waiting message', 'status': 'pending'},
+      ],
+    );
+    env.client.updateLive({
+      'revision': 6,
+      'executionMode': 'claude-managed',
+      'schedule': {'paused': true, 'reason': 'usage-limit', 'revision': 3},
+      'usageLimit': {
+        'continueAt': DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+      },
+    });
+    await tester.pumpAndSettle();
+
+    final pause = find.byKey(const ValueKey('queue-dock-pause'));
+    expect(tester.widget<IconButton>(pause).onPressed, isNotNull);
+    expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+    await tester.tap(pause);
+    await tester.pumpAndSettle();
+    expect(env.client.dispatched.single.$1, 'queue-pause');
   });
 
   testWidgets('keeps start reachable on an idle queue without a title', (
