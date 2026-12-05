@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -78,6 +79,8 @@ Future<_Fixture> _mount(WidgetTester tester) async {
     ..locale = const Locale('en')
     ..reduceTransparency = true
     ..reduceMotion = true;
+  final diagnostics = AppDiagnostics();
+  addTearDown(diagnostics.dispose);
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -88,6 +91,7 @@ Future<_Fixture> _mount(WidgetTester tester) async {
         accountProvider.overrideWith((_) => account),
         secretStoreProvider.overrideWithValue(secrets),
         preferencesProvider.overrideWith((_) => preferences),
+        diagnosticsProvider.overrideWithValue(diagnostics),
       ],
       // Keep the production hostProvider and App account-boundary listener.
       child: const AgentKibApp(),
@@ -165,6 +169,13 @@ void main() {
           : 'account logout logs out the computer while immediately isolating its content',
       (tester) async {
         final fixture = await _mount(tester);
+        final diagnostics = fixture.host.diagnostics;
+        diagnostics.recordReceipt(
+          hostKey: _address,
+          operation: DiagnosticOperation.send,
+          outcome: DiagnosticReceiptOutcome.unknown,
+        );
+        expect(diagnostics.exportJson(), contains('sendFailureEvents'));
         final ending = rejected
             ? expectLater(
                 fixture.account.refresh(),
@@ -177,6 +188,7 @@ void main() {
         expect(fixture.host.current, isNull);
         expect(fixture.host.client, isNull);
         expect(fixture.host.catalog, isNull);
+        expect(diagnostics.exportJson(), isNot(contains('sendFailureEvents')));
         expect(fixture.computerLogouts, 1);
         expect(fixture.connection.isClosed, isFalse);
         fixture.remoteLogout.complete(_response({'ok': true}));

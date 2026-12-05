@@ -332,7 +332,7 @@
   "fullRequest": "リクエスト全体",
   "filesCount": "{n} 個のファイル",
   "diagnostics": "診断情報",
-  "diagnosticHint": "直近200件をこの端末に保存し、「エクスポート」を選んだときだけ共有します。メッセージ、ファイル内容、アドレス、認証情報は含みません。サインアウトまたはペアリング解除時に消去します",
+  "diagnosticHint": "直近200件 · 送信失敗は最大24時間 / 128 KiB",
   "exportDiagnostics": "診断をエクスポート",
   "previewDiagnostics": "JSONを確認",
   "clearDiagnostics": "記録を消去",
