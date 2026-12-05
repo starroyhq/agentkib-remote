@@ -122,6 +122,38 @@ void main() {
     },
   );
 
+  test('only a definite send refusal replaces the top-level code', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await SharedPreferences.getInstance();
+    final log = AppDiagnostics(loadStore: () async => store);
+    addTearDown(log.dispose);
+    await log.initialize();
+    log.recordError(
+      const ApiException(
+        'outcome_unknown',
+        statusCode: 504,
+        controlOutcome: 'unknown',
+        reason: 'runtime_read_timeout',
+      ),
+      request: DiagnosticRequest.send,
+      source: DiagnosticErrorSource.conversation,
+    );
+    log.recordError(
+      const ApiException(
+        'stale_state',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        reason: 'turn-interleaved',
+      ),
+      request: DiagnosticRequest.steer,
+      source: DiagnosticErrorSource.conversation,
+    );
+    expect(events(log).map((event) => event['code']), [
+      'outcome_unknown',
+      'stale_state',
+    ]);
+  });
+
   testWidgets('recent failures use only the status and optional HTTP code', (
     tester,
   ) async {
