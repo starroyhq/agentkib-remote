@@ -429,6 +429,56 @@ void main() {
     );
   }
 
+  for (final (scenario, refusal) in const [
+    (
+      'no confirmed outcome',
+      ApiException(
+        'stale_state',
+        statusCode: 409,
+        reason: 'send-admission-revision-unavailable',
+      ),
+    ),
+    (
+      'a different refusal reason',
+      ApiException(
+        'stale_state',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        reason: 'turn-interleaved',
+      ),
+    ),
+  ]) {
+    test('a send with $scenario does not refresh live', () async {
+      controller.dispose();
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'sendAdmissionVersion': 1,
+      });
+      host.synchronizeAccess();
+      client.state = idleLive(
+        13,
+      ).merge({'sendAdmissionVersion': 1, 'executionMode': 'claude-managed'});
+      controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      await ready();
+
+      var reads = 0;
+      client.onLive = () async {
+        reads++;
+        return client.state;
+      };
+      client.onAdmission = (_, _) async => throw refusal;
+      const text = 'Keep this draft';
+      controller.updateDraft(text);
+      await expectLater(controller.send(text), throwsA(same(refusal)));
+
+      expect(reads, 0);
+      expect(client.admissionSends, hasLength(1));
+    });
+  }
+
   test(
     'unknown retry receipt leaves the composer free for a new message',
     () async {
