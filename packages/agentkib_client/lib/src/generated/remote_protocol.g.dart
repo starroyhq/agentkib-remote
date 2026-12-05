@@ -33,6 +33,7 @@ abstract final class AgentKibRemoteContract {
       "sessionStateVersion": 1,
       "projectAgentAssignmentVersion": 1,
       "taskSummaryVersion": 1,
+      "sendAdmissionVersion": 1,
       "approvalRulesVersion": 1,
       "approvalAuditVersion": 1,
       "pushPolicyVersion": 2,
@@ -47,12 +48,12 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteFeatureVersions = {
-    "sendAdmissionVersion": 1,
     "readStateVersion": 1,
     "readStateMarkVersion": 1,
     "sessionStateVersion": 1,
     "projectAgentAssignmentVersion": 1,
     "taskSummaryVersion": 1,
+    "sendAdmissionVersion": 1,
     "approvalRulesVersion": 1,
     "approvalAuditVersion": 1,
     "pushPolicyVersion": 2,
@@ -72,7 +73,6 @@ abstract final class AgentKibRemoteContract {
       "approve": "approve",
     },
     "access": {
-      "sendAdmissionVersion": "sendAdmissionVersion",
       "messageTextLimitBytes": "messageTextLimitBytes",
       "readStateVersion": "readStateVersion",
       "readStateMarkVersion": "readStateMarkVersion",
@@ -80,6 +80,7 @@ abstract final class AgentKibRemoteContract {
       "sessionStateProviders": "sessionStateProviders",
       "projectAgentAssignmentVersion": "projectAgentAssignmentVersion",
       "taskSummaryVersion": "taskSummaryVersion",
+      "sendAdmissionVersion": "sendAdmissionVersion",
       "approvalRulesVersion": "approvalRulesVersion",
       "approvalAuditVersion": "approvalAuditVersion",
       "pushPolicyVersion": "pushPolicyVersion",
@@ -91,6 +92,9 @@ abstract final class AgentKibRemoteContract {
       "accountLogin": "accountLogin",
       "disabledSessionProviders": "disabledSessionProviders",
       "directConnection": "directConnection",
+    },
+    "live": {
+      "blockIdentityProjection": "blockIdentityProjection",
     },
     "device": {
       "send": "send",
@@ -116,6 +120,13 @@ abstract final class AgentKibRemoteContract {
       "context-doctor",
       "changesets",
       "catalog",
+      "catalog-display-cache",
+      "catalog-scope-proof",
+      "catalog-read-caller",
+      "session-scope-proof",
+      "session-scope-http-refusals",
+      "claude-send-admission-v1",
+      "claude-send-admission-phases",
       "memory",
       "native-memory",
       "git",
@@ -167,6 +178,74 @@ abstract final class AgentKibRemoteContract {
     "receiptField": "nativeMessageId",
     "optional": true,
     "receiptNull": "stop-waiting-for-native-row",
+  };
+
+  static const remoteConversationClaudeUpdates = {
+    "eventField": "claude_update_summary",
+    "query": "claudeUpdates",
+    "queryValue": "1",
+    "desktopSubscriptionArgument": true,
+    "peerEventCapability": "claude-update-summary",
+  };
+
+  static const remoteConversationBlockIdentityContract = {
+    "field": "block_identity",
+    "optional": true,
+    "locations": [
+      "history.events",
+      "snapshot.items",
+      "item-upsert",
+      "text-delta",
+    ],
+    "nullMeaning": "Unverified preview. Identity-aware readers withdraw the matching preview.",
+    "absentMeaning": "Use legacy reconciliation for this item or delta.",
+    "sourceScope": {
+      "field": "block_source_scope",
+      "snapshotField": "blockSourceScope",
+      "optional": true,
+      "location": "history",
+      "description": "Verified primary transcript generation, even when no history event has a block identity. A snapshot's proof also scopes its native deletion marks.",
+    },
+    "projection": {
+      "value": true,
+      "executionMode": "claude-managed",
+      "description": "Render the individual blocks. Older readers can still display streamText.",
+    },
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "message",
+        "index",
+        "kind",
+      ],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}\$",
+          "description": "Opaque transcript generation within this runtime.",
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}\$",
+          "description": "Opaque API message identity scoped to the transcript generation.",
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Zero-based position in the API message's content.",
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "text",
+            "tool-use",
+          ],
+        },
+      },
+    },
   };
 
   static const remoteHeaders = {
@@ -291,6 +370,22 @@ abstract final class AgentKibRemoteContract {
             "occurredAt": {
               "type": "string",
               "description": "ISO 8601 event time, independent of delivery time.",
+            },
+            "eventId": {
+              "type": "string",
+              "description": "Stable identity of a single report event, independent of the delivery batch.",
+            },
+            "workerTurnId": {
+              "type": "string",
+              "description": "Verified Worker turn for this report, when known.",
+            },
+            "taskRequestIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+              },
+              "minItems": 1,
+              "description": "Dispatch requests verified to have started or joined this Worker turn.",
             },
             "requiresUser": {
               "type": "boolean",
@@ -436,6 +531,165 @@ abstract final class AgentKibRemoteContract {
     "optionsOperation": "lead-assignment-options",
     "assignOperation": "lead-assign-workers",
     "assignSuccessOutcome": "accepted",
+  };
+
+  static const remoteProjectAgentOverviewContract = {
+    "leadField": "lead",
+    "continuation": {
+      "operation": "continue-worker",
+      "controlOperation": "lead-worker-continue",
+      "workerField": "continuation",
+      "optional": true,
+      "requestFields": [
+        "sessionId",
+        "worker",
+        "requestId",
+        "turnId",
+        "runtimeBootId",
+        "locale",
+      ],
+      "value": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "turnId",
+          "runtimeBootId",
+        ],
+        "properties": {
+          "turnId": {
+            "type": "string",
+          },
+          "runtimeBootId": {
+            "type": "string",
+          },
+        },
+      },
+    },
+    "autoTurnWarning": {
+      "field": "autoTurnWarning",
+      "reason": "auto-turn-milestone",
+      "runawayPauseReason": "auto-turn-runaway",
+      "optional": true,
+      "value": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "turns",
+          "id",
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "auto-turn-milestone",
+            ],
+          },
+          "turns": {
+            "type": "integer",
+          },
+          "id": {
+            "type": "string",
+          },
+        },
+      },
+    },
+    "noticeField": "notice",
+    "noticeOptional": true,
+    "notice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "expiresAt",
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+        },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Expiry as Unix epoch milliseconds.",
+        },
+      },
+    },
+  };
+
+  static const remoteProjectAgentReviewsContract = {
+    "container": "lead",
+    "field": "reviews",
+    "optional": true,
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "exchange",
+        "subject",
+        "author",
+        "reviewer",
+        "round",
+        "maxRounds",
+        "waitingFor",
+        "status",
+        "createdAt",
+      ],
+      "properties": {
+        "exchange": {
+          "type": "string",
+        },
+        "subject": {
+          "type": "string",
+        },
+        "author": {
+          "type": "string",
+        },
+        "reviewer": {
+          "type": "string",
+        },
+        "authorSessionId": {
+          "type": "string",
+          "description": "Author's session ID for navigation. Only included when both participants are visible to the caller.",
+        },
+        "reviewerSessionId": {
+          "type": "string",
+          "description": "Reviewer's session ID for navigation. Only included when both participants are visible to the caller.",
+        },
+        "round": {
+          "type": "integer",
+          "description": "Review round. Zero before the initial submission.",
+        },
+        "maxRounds": {
+          "type": "integer",
+          "enum": [
+            2,
+            3,
+          ],
+        },
+        "waitingFor": {
+          "type": "string",
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "reviewing",
+            "fixing",
+            "waiting-limit",
+            "paused",
+          ],
+        },
+        "deliveryRefusalReason": {
+          "type": "string",
+          "description": "Registered refusal code for the current pending delivery. May be awaiting automatic retry.",
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation time.",
+        },
+      },
+    },
   };
 
   static const remoteSentAttachmentContract = {
@@ -611,6 +865,17 @@ abstract final class AgentKibRemoteContract {
         "turn": {
           "\$ref": "#/\$defs/SessionStateTurn",
         },
+        "reconciliation": {
+          "oneOf": [
+            {
+              "\$ref": "#/\$defs/SessionReconciliation",
+            },
+            {
+              "const": null,
+            },
+          ],
+          "description": "Automatic receipt reconciliation. Null clears the earlier observation.",
+        },
         "unknownCommands": {
           "\$ref": "#/\$defs/SessionStateUnknownCommands",
         },
@@ -721,6 +986,36 @@ abstract final class AgentKibRemoteContract {
             },
           },
         },
+        "SessionReconciliation": {
+          "oneOf": [
+            {
+              "title": "SessionReconciliationInProgress",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "phase",
+              ],
+              "properties": {
+                "phase": {
+                  "const": "reconciling",
+                },
+              },
+            },
+            {
+              "title": "SessionReconciliationUnconfirmed",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "phase",
+              ],
+              "properties": {
+                "phase": {
+                  "const": "unconfirmed",
+                },
+              },
+            },
+          ],
+        },
         "SessionUnknownCommandKind": {
           "type": "string",
           "enum": [
@@ -795,9 +1090,7 @@ abstract final class AgentKibRemoteContract {
         "SessionRecoveryAction": {
           "type": "string",
           "enum": [
-            "reconcile",
             "reconnect",
-            "retry",
             "takeover",
             "configure-handover",
             "stop",
@@ -820,7 +1113,7 @@ abstract final class AgentKibRemoteContract {
             "control-readiness",
             "ownership-change",
             "receipt-reconciled",
-            "reconcile-ready",
+            "state-probe",
             "lease-change",
             "queue-change",
             "connection-change",
@@ -1024,7 +1317,6 @@ abstract final class AgentKibRemoteContract {
             "steer",
             "queue",
             "handback",
-            "reconcile",
             "resumeQueue",
             "report",
             "approve",
@@ -1055,9 +1347,6 @@ abstract final class AgentKibRemoteContract {
               "\$ref": "#/\$defs/SessionControlAvailability",
             },
             "handback": {
-              "\$ref": "#/\$defs/SessionControlAvailability",
-            },
-            "reconcile": {
               "\$ref": "#/\$defs/SessionControlAvailability",
             },
             "resumeQueue": {
@@ -1196,7 +1485,7 @@ abstract final class AgentKibRemoteContract {
               "enum": [
                 null,
                 "user-paused",
-                "scheduled-outcome-unknown",
+                "scheduled-input-unconfirmed",
                 "scheduled-dispatch-unconfirmed",
                 "authorization-or-prepare-failed",
                 "system-paused",
@@ -1716,12 +2005,16 @@ abstract final class AgentKibRemoteContract {
       "resume-queue": "resumeQueue",
       "stop": "stop",
       "takeover": "takeover",
-      "reconcile": "reconcile",
       "approve": "approve",
       "answer": "answer",
       "end-process": "endProcess",
       "fork": "fork",
     },
+  };
+
+  static const sessionHistoryLimits = {
+    "pageBytes": 2097152,
+    "cacheBytes": 33554432,
   };
 
   static const remoteRouteBase = "/api/web/v1";
@@ -2172,7 +2465,6 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteErrorCodes = {
-    "sendAdmissionUnsettled": "send-admission-unsettled",
     "codexAppServerUnavailable": "codex-app-server-unavailable",
     "codexContextOutsideWorkspace": "codex-context-outside-workspace",
     "codexDesktopOwnerMissing": "codex-desktop-owner-missing",
@@ -2192,6 +2484,7 @@ abstract final class AgentKibRemoteContract {
     "nativeSessionWorkspaceMismatch": "session-workspace-mismatch",
     "unverifiedSessionIdentity": "unverified-session-identity",
     "accessChanged": "access_changed",
+    "sessionScopeChanged": "access-changed",
     "accessEnded": "access_ended",
     "accountLoginRequired": "account_login_required",
     "accountLoginUnavailable": "account_login_unavailable",
@@ -2294,14 +2587,17 @@ abstract final class AgentKibRemoteContract {
     "claudeStartupModelsUnavailable": "claude-startup-models-unavailable",
     "claudeTerminalExitRefused": "claude-terminal-exit-refused",
     "claudeTerminalForegroundUnconfirmed": "claude-terminal-foreground-unconfirmed",
+    "claudeTerminalHandoverModelUnconfirmed": "claude-terminal-handover-model-unconfirmed",
+    "claudeTerminalHandoverNotResumed": "claude-terminal-handover-not-resumed",
     "claudeHandoverInitializeUnconfirmed": "claude-handover-initialize-unconfirmed",
     "claudeHandoverSettingsUnconfirmed": "claude-handover-settings-unconfirmed",
-    "claudeTerminalHandoverModelUnconfirmed": "claude-terminal-handover-model-unconfirmed",
     "claudeTerminalHandoverPermissionUnconfirmed": "claude-terminal-handover-permission-unconfirmed",
+    "claudeTerminalHandoverResumeUnconfirmed": "claude-terminal-handover-resume-unconfirmed",
     "claudeTerminalHandoverUnavailable": "claude-terminal-handover-unavailable",
     "claudeTerminalHandoverWorkspaceUnavailable": "claude-terminal-handover-workspace-unavailable",
     "claudeTerminalReportOwnerUnavailable": "claude-terminal-report-owner-unavailable",
     "claudeTerminalReportUnconfirmed": "claude-terminal-report-unconfirmed",
+    "claudeTranscriptMissing": "claude-transcript-missing",
     "clientLimit": "client_limit",
     "codexCliUnavailable": "codex-cli-unavailable",
     "codexCliVersionTooOld": "codex-cli-version-too-old",
@@ -2350,10 +2646,14 @@ abstract final class AgentKibRemoteContract {
     "devinSourceUnsupported": "devin-source-unsupported",
     "backendClosing": "backend-closing",
     "workerBusy": "worker-busy",
+    "workerQueuePaused": "worker-queue-paused",
+    "workerRemoved": "worker-removed",
     "workerCommandUnsupported": "worker-command-unsupported",
+    "workerTaskRegistrationFailed": "worker-task-registration-failed",
     "workerControlRecordFailed": "worker-control-record-failed",
     "workerFailed": "worker-failed",
     "devinWorkspaceUntrusted": "devin-workspace-untrusted",
+    "devinWorkspaceTrustUnverified": "devin-workspace-trust-unverified",
     "dshAttachmentsUnavailable": "dsh-attachments-unavailable",
     "dshCommandAttachments": "dsh-command-attachments",
     "dshCommandFailed": "dsh-command-failed",
@@ -2521,6 +2821,11 @@ abstract final class AgentKibRemoteContract {
     "ownerOpenedElsewhere": "owner-opened-elsewhere",
     "ownerRequired": "owner_required",
     "pauseOriginalGoalBeforeHandoff": "pause-original-goal-before-handoff",
+    "peerPairingAttemptsExhausted": "REMOTE_PAIRING_ATTEMPTS_EXHAUSTED",
+    "peerPairingMismatch": "REMOTE_PAIRING_MISMATCH",
+    "peerPairingTimedOut": "REMOTE_PAIRING_TIMED_OUT",
+    "peerPairingUpdateRequired": "REMOTE_PAIRING_UPDATE_REQUIRED",
+    "peerPairingWrongCode": "REMOTE_PAIRING_WRONG_CODE",
     "pendingLimit": "pending_limit",
     "pendingStorageUnavailable": "pending_storage_unavailable",
     "permissionDenied": "permission_denied",
@@ -2602,6 +2907,12 @@ abstract final class AgentKibRemoteContract {
     "sourcePartial": "source-partial",
     "sourceUnavailable": "source-unavailable",
     "staleCursor": "stale_cursor",
+    "sendAdmissionUnsettled": "send-admission-unsettled",
+    "sendAdmissionRevisionUnavailable": "send-admission-revision-unavailable",
+    "turnInterleaved": "turn-interleaved",
+    "settingsChanged": "settings-changed",
+    "bindingChanged": "binding-changed",
+    "runtimeRestarted": "runtime-restarted",
     "staleState": "stale_state",
     "staleQueueOrder": "stale-queue-order",
     "stateUnavailable": "state_unavailable",
@@ -2670,6 +2981,8 @@ abstract final class AgentKibRemoteContract {
     "workerTerminalDisconnected": "worker-terminal-disconnected",
     "workerRestartFailed": "worker-restart-failed",
     "workerRestartInProgress": "worker-restart-in-progress",
+    "workerRestartNativeInputPending": "worker-restart-native-input-pending",
+    "workerRestartNotReady": "worker-restart-not-ready",
     "workerRestartOutcomeUnknown": "worker-restart-outcome-unknown",
     "workerRestartRateLimit": "worker-restart-rate-limit",
     "workerRestartUnsupported": "worker-restart-unsupported",
@@ -2704,19 +3017,6 @@ abstract final class AgentKibRemoteContract {
   ];
 
   static const remoteErrorContract = {
-    "sendAdmissionUnsettled": {
-      "code": "send-admission-unsettled",
-      "retry": "after-refresh",
-      "http": {
-        "status": 409,
-        "reasonFor": "stale_state",
-      },
-      "ipc": {
-        "kind": "result",
-        "field": "error",
-        "reason": "send-admission-unsettled",
-      },
-    },
     "codexAppServerUnavailable": {
       "code": "codex-app-server-unavailable",
       "retry": "after-backoff",
@@ -2890,6 +3190,15 @@ abstract final class AgentKibRemoteContract {
       },
       "ipc": {
         "kind": "none",
+      },
+    },
+    "sessionScopeChanged": {
+      "code": "access-changed",
+      "retry": "after-refresh",
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "access-changed",
       },
     },
     "accessEnded": {
@@ -3740,7 +4049,7 @@ abstract final class AgentKibRemoteContract {
     },
     "catalogStaleDetail": {
       "code": "catalog-stale",
-      "retry": "unclassified",
+      "retry": "after-refresh",
       "ipc": {
         "kind": "rpc",
         "rpcCode": -32000,
@@ -3937,6 +4246,30 @@ abstract final class AgentKibRemoteContract {
         "detail": "claude-terminal-foreground-unconfirmed",
       },
     },
+    "claudeTerminalHandoverModelUnconfirmed": {
+      "code": "claude-terminal-handover-model-unconfirmed",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "claude-terminal-handover-model-unconfirmed",
+      },
+    },
+    "claudeTerminalHandoverNotResumed": {
+      "code": "claude-terminal-handover-not-resumed",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "claude-terminal-handover-not-resumed",
+      },
+    },
     "claudeHandoverInitializeUnconfirmed": {
       "code": "claude-handover-initialize-unconfirmed",
       "retry": "after-refresh",
@@ -3961,18 +4294,6 @@ abstract final class AgentKibRemoteContract {
         "reason": "claude-handover-settings-unconfirmed",
       },
     },
-    "claudeTerminalHandoverModelUnconfirmed": {
-      "code": "claude-terminal-handover-model-unconfirmed",
-      "retry": "after-refresh",
-      "http": {
-        "status": 409,
-      },
-      "ipc": {
-        "kind": "result",
-        "field": "error",
-        "reason": "claude-terminal-handover-model-unconfirmed",
-      },
-    },
     "claudeTerminalHandoverPermissionUnconfirmed": {
       "code": "claude-terminal-handover-permission-unconfirmed",
       "retry": "after-user-action",
@@ -3983,6 +4304,18 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "error",
         "reason": "claude-terminal-handover-permission-unconfirmed",
+      },
+    },
+    "claudeTerminalHandoverResumeUnconfirmed": {
+      "code": "claude-terminal-handover-resume-unconfirmed",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "claude-terminal-handover-resume-unconfirmed",
       },
     },
     "claudeTerminalHandoverUnavailable": {
@@ -4031,6 +4364,18 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "error",
         "reason": "claude-terminal-report-unconfirmed",
+      },
+    },
+    "claudeTranscriptMissing": {
+      "code": "claude-transcript-missing",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "claude-transcript-missing",
       },
     },
     "clientLimit": {
@@ -4522,9 +4867,33 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "workerQueuePaused": {
+      "code": "worker-queue-paused",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRemoved": {
+      "code": "worker-removed",
+      "retry": "never",
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "workerCommandUnsupported": {
       "code": "worker-command-unsupported",
       "retry": "never",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerTaskRegistrationFailed": {
+      "code": "worker-task-registration-failed",
+      "retry": "after-backoff",
       "http": {
         "status": 409,
       },
@@ -4559,6 +4928,18 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "reason",
         "reason": "devin-workspace-untrusted",
+      },
+    },
+    "devinWorkspaceTrustUnverified": {
+      "code": "devin-workspace-trust-unverified",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "devin-workspace-trust-unverified",
       },
     },
     "dshAttachmentsUnavailable": {
@@ -6421,6 +6802,51 @@ abstract final class AgentKibRemoteContract {
         "reason": "pause-original-goal-before-handoff",
       },
     },
+    "peerPairingAttemptsExhausted": {
+      "code": "REMOTE_PAIRING_ATTEMPTS_EXHAUSTED",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "REMOTE_PAIRING_ATTEMPTS_EXHAUSTED",
+      },
+    },
+    "peerPairingMismatch": {
+      "code": "REMOTE_PAIRING_MISMATCH",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "REMOTE_PAIRING_MISMATCH",
+      },
+    },
+    "peerPairingTimedOut": {
+      "code": "REMOTE_PAIRING_TIMED_OUT",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "REMOTE_PAIRING_TIMED_OUT",
+      },
+    },
+    "peerPairingUpdateRequired": {
+      "code": "REMOTE_PAIRING_UPDATE_REQUIRED",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "REMOTE_PAIRING_UPDATE_REQUIRED",
+      },
+    },
+    "peerPairingWrongCode": {
+      "code": "REMOTE_PAIRING_WRONG_CODE",
+      "retry": "after-user-action",
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "REMOTE_PAIRING_WRONG_CODE",
+      },
+    },
     "pendingLimit": {
       "code": "pending_limit",
       "retry": "unclassified",
@@ -7250,6 +7676,84 @@ abstract final class AgentKibRemoteContract {
         "detail": "TRANSCRIPT_CURSOR_STALE",
       },
     },
+    "sendAdmissionUnsettled": {
+      "code": "send-admission-unsettled",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "send-admission-unsettled",
+      },
+    },
+    "sendAdmissionRevisionUnavailable": {
+      "code": "send-admission-revision-unavailable",
+      "retry": "never",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "send-admission-revision-unavailable",
+      },
+    },
+    "turnInterleaved": {
+      "code": "turn-interleaved",
+      "retry": "never",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "turn-interleaved",
+      },
+    },
+    "settingsChanged": {
+      "code": "settings-changed",
+      "retry": "never",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "settings-changed",
+      },
+    },
+    "bindingChanged": {
+      "code": "binding-changed",
+      "retry": "never",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "binding-changed",
+      },
+    },
+    "runtimeRestarted": {
+      "code": "runtime-restarted",
+      "retry": "never",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "runtime-restarted",
+      },
+    },
     "staleState": {
       "code": "stale_state",
       "retry": "unclassified",
@@ -7969,6 +8473,26 @@ abstract final class AgentKibRemoteContract {
         "kind": "none",
       },
     },
+    "workerRestartNativeInputPending": {
+      "code": "worker-restart-native-input-pending",
+      "retry": "after-backoff",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "workerRestartNotReady": {
+      "code": "worker-restart-not-ready",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
     "workerRestartOutcomeUnknown": {
       "code": "worker-restart-outcome-unknown",
       "retry": "reconcile-only",
@@ -8301,6 +8825,54 @@ final class SessionStateTurn {
   }
 }
 
+sealed class SessionReconciliation {
+  const SessionReconciliation();
+
+  String get phase;
+
+  factory SessionReconciliation.fromJson(Object? json) {
+    if (json is Map<String, Object?>) {
+      switch (json["phase"]) {
+      case "reconciling":
+        return SessionReconciliationInProgress.fromJson(json);
+      case "unconfirmed":
+        return SessionReconciliationUnconfirmed.fromJson(json);
+      }
+    }
+    throw FormatException("Invalid SessionReconciliation", json);
+  }
+}
+
+final class SessionReconciliationInProgress extends SessionReconciliation {
+  const SessionReconciliationInProgress();
+
+  @override
+  final String phase = "reconciling";
+
+  factory SessionReconciliationInProgress.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["phase"]);
+    if (fields["phase"] is! String || fields["phase"] != "reconciling") {
+      throw const FormatException("Invalid SessionReconciliationInProgress.phase");
+    }
+    return const SessionReconciliationInProgress();
+  }
+}
+
+final class SessionReconciliationUnconfirmed extends SessionReconciliation {
+  const SessionReconciliationUnconfirmed();
+
+  @override
+  final String phase = "unconfirmed";
+
+  factory SessionReconciliationUnconfirmed.fromJson(Object? json) {
+    final fields = _sessionStateFields(json, const ["phase"]);
+    if (fields["phase"] is! String || fields["phase"] != "unconfirmed") {
+      throw const FormatException("Invalid SessionReconciliationUnconfirmed.phase");
+    }
+    return const SessionReconciliationUnconfirmed();
+  }
+}
+
 enum SessionUnknownCommandKind {
   send("send"),
   steer("steer"),
@@ -8387,9 +8959,7 @@ enum SessionControlReason {
 }
 
 enum SessionRecoveryAction {
-  reconcile("reconcile"),
   reconnect("reconnect"),
-  retry("retry"),
   takeover("takeover"),
   configureHandover("configure-handover"),
   stop("stop"),
@@ -8421,7 +8991,7 @@ enum SessionRecoverySignal {
   controlReadiness("control-readiness"),
   ownershipChange("ownership-change"),
   receiptReconciled("receipt-reconciled"),
-  reconcileReady("reconcile-ready"),
+  stateProbe("state-probe"),
   leaseChange("lease-change"),
   queueChange("queue-change"),
   connectionChange("connection-change");
@@ -8601,7 +9171,6 @@ final class SessionStateControls {
     required this.steer,
     required this.queue,
     required this.handback,
-    required this.reconcile,
     required this.resumeQueue,
     required this.report,
     required this.approve,
@@ -8618,7 +9187,6 @@ final class SessionStateControls {
   final SessionControlAvailability steer;
   final SessionControlAvailability queue;
   final SessionControlAvailability handback;
-  final SessionControlAvailability reconcile;
   final SessionControlAvailability resumeQueue;
   final SessionControlAvailability report;
   final SessionControlAvailability approve;
@@ -8627,7 +9195,7 @@ final class SessionStateControls {
   final SessionControlAvailability fork;
 
   factory SessionStateControls.fromJson(Object? json) {
-    final fields = _sessionStateFields(json, const ["send", "stop", "settings", "assign", "takeover", "steer", "queue", "handback", "reconcile", "resumeQueue", "report", "approve", "answer", "endProcess", "fork"]);
+    final fields = _sessionStateFields(json, const ["send", "stop", "settings", "assign", "takeover", "steer", "queue", "handback", "resumeQueue", "report", "approve", "answer", "endProcess", "fork"]);
     return SessionStateControls(
       send: SessionControlAvailability.fromJson(fields["send"]),
       stop: SessionControlAvailability.fromJson(fields["stop"]),
@@ -8637,7 +9205,6 @@ final class SessionStateControls {
       steer: SessionControlAvailability.fromJson(fields["steer"]),
       queue: SessionControlAvailability.fromJson(fields["queue"]),
       handback: SessionControlAvailability.fromJson(fields["handback"]),
-      reconcile: SessionControlAvailability.fromJson(fields["reconcile"]),
       resumeQueue: SessionControlAvailability.fromJson(fields["resumeQueue"]),
       report: SessionControlAvailability.fromJson(fields["report"]),
       approve: SessionControlAvailability.fromJson(fields["approve"]),
@@ -8753,7 +9320,7 @@ final class SessionStateQueue {
     final fields = _sessionStateFields(json, const ["state", "reason"]);
     return SessionStateQueue(
       state: _sessionStateString(fields["state"], const ["running", "paused", "unknown"]),
-      reason: fields["reason"] == null ? null : _sessionStateString(fields["reason"], const ["user-paused", "scheduled-outcome-unknown", "scheduled-dispatch-unconfirmed", "authorization-or-prepare-failed", "system-paused"]),
+      reason: fields["reason"] == null ? null : _sessionStateString(fields["reason"], const ["user-paused", "scheduled-input-unconfirmed", "scheduled-dispatch-unconfirmed", "authorization-or-prepare-failed", "system-paused"]),
     );
   }
 }
@@ -8780,6 +9347,7 @@ final class SessionState {
     required this.revision,
     required this.execution,
     required this.turn,
+    this.reconciliation,
     required this.unknownCommands,
     required this.controls,
     required this.role,
@@ -8794,6 +9362,7 @@ final class SessionState {
   final int revision;
   final SessionStateExecution execution;
   final SessionStateTurn turn;
+  final SessionReconciliation? reconciliation;
   final SessionStateUnknownCommands unknownCommands;
   final SessionStateControls controls;
   final SessionStateRole role;
@@ -8804,7 +9373,7 @@ final class SessionState {
   final bool? projectAgentToolsReady;
 
   factory SessionState.fromJson(Object? json) {
-    final fields = _sessionStateFields(json, const ["version", "revision", "execution", "turn", "unknownCommands", "controls", "role", "read", "lease", "queue", "modelEntry", "projectAgentToolsReady"]);
+    final fields = _sessionStateFields(json, const ["version", "revision", "execution", "turn", "reconciliation", "unknownCommands", "controls", "role", "read", "lease", "queue", "modelEntry", "projectAgentToolsReady"], const ["version", "revision", "execution", "turn", "unknownCommands", "controls", "role", "read", "lease", "queue", "modelEntry", "projectAgentToolsReady"]);
     _checkSessionStateContract(fields);
     if (fields["version"] is! int || fields["version"] != 1) {
       throw const FormatException("Invalid SessionState.version");
@@ -8816,6 +9385,7 @@ final class SessionState {
       revision: fields["revision"] as int,
       execution: SessionStateExecution.fromJson(fields["execution"]),
       turn: SessionStateTurn.fromJson(fields["turn"]),
+      reconciliation: fields["reconciliation"] == null ? null : SessionReconciliation.fromJson(fields["reconciliation"]),
       unknownCommands: SessionStateUnknownCommands.fromJson(fields["unknownCommands"]),
       controls: SessionStateControls.fromJson(fields["controls"]),
       role: SessionStateRole.fromJson(fields["role"]),

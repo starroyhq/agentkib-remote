@@ -832,6 +832,10 @@ class ProjectAgentAssignmentCandidate extends WireModel {
   }
 
   String get sessionId => string('sessionId');
+  String? get agent => switch (json['agent']) {
+    final String value when value.trim().isNotEmpty => value,
+    _ => null,
+  };
   String? get reason => optionalString('reason');
   bool get assigned => flag('assigned');
   bool get selectable => !assigned && reason == null;

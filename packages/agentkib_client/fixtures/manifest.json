@@ -30,16 +30,10 @@
     },
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "f6b3bae2e2922c63eb83c52002f45740cc97154c",
+      "sourceCommit": "efd1ca6a6e482cfcdd7f73130fc69a4f041c3cae",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
-      "contractVersion": 1,
-      "errorAdditions": {
-        "sourceCommit": "01bdb9cb9f33ccc477c385fd5926f29f93ff429e",
-        "keys": [
-          "claudeHandoverInitializeUnconfirmed",
-          "claudeHandoverSettingsUnconfirmed"
-        ]
-      }
+      "sourceBlob": "3d7ccfbe5573a3bbc6b580704c820ceb4ba69e53",
+      "contractVersion": 1
     },
     {
       "fixture": "session-question-preview.json",

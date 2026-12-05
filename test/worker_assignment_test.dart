@@ -194,6 +194,7 @@ void main() {
           {'sessionId': 'w-ready-1', 'reason': null},
           {'sessionId': 'w-login', 'reason': null},
           {'sessionId': 'w-disabled', 'reason': 'antigravity-acp-disabled'},
+          {'sessionId': 'w-legacy-unlisted', 'reason': null},
         ],
       ),
     );
@@ -214,7 +215,47 @@ void main() {
       find.byKey(const ValueKey('assign-worker-row-w-disabled')),
       findsOneWidget,
     );
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-legacy-unlisted')),
+      findsNothing,
+    );
   });
+
+  testWidgets(
+    'candidate Agent takes precedence over a missing or stale catalog',
+    (tester) async {
+      disabled = {'devin': 'session-unavailable'};
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          candidates: [
+            {'sessionId': 'w-unlisted', 'agent': 'codex'},
+            {'sessionId': 'w-ready-1', 'agent': 'devin'},
+            {'sessionId': 'w-login', 'agent': 'claude-code'},
+          ],
+        ),
+      );
+      await pumpScreen(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pumpAndSettle();
+
+      final unlisted = find.byKey(
+        const ValueKey('assign-worker-row-w-unlisted'),
+      );
+      expect(tester.widget<InkWell>(unlisted).onTap, isNotNull);
+      expect(find.text('未命名会话'), findsOneWidget);
+      expect(find.text('w-unlisted'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('assign-worker-row-w-ready-1')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('assign-worker-row-w-login')),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('a Provider disabled just before confirm is not assigned', (
     tester,
