@@ -257,7 +257,10 @@ void main() {
     expect(find.bySemanticsLabel('Connection lost, restoring…'), findsOneWidget);
     expect(find.text('Connection lost, restoring…'), findsNothing);
     expect(
-      find.descendant(of: status, matching: find.text('Connection lost')),
+      find.descendant(
+        of: find.byKey(const ValueKey('session-status-slot-a')),
+        matching: find.text('Connection lost'),
+      ),
       findsOneWidget,
     );
     expect(find.text('Working…'), findsNothing);

@@ -516,13 +516,15 @@ class _SlotActionButton extends StatelessWidget {
   }
 }
 
+enum SessionConnectionStatus { connecting, interrupted, computerOffline }
+
 /// Resolves Slot A (top environment bar) with strict single-row priority:
-/// 1. Computer offline / reconnecting (`电脑离线` + `重试连接`)
+/// 1. Connection status + retry
 /// 2. Project Agent delegation paused (`委派已暂停` + `[N 条汇报]` + `恢复`)
 SessionStatusSlotData? resolveTopStatusSlot({
   required AppLocalizations strings,
   required bool valid,
-  required bool offline,
+  required SessionConnectionStatus? connectionStatus,
   required bool reconnecting,
   String? computerName,
   VoidCallback? onRetryConnection,
@@ -532,16 +534,24 @@ SessionStatusSlotData? resolveTopStatusSlot({
   VoidCallback? onResumeDelegation,
 }) {
   if (!valid) return null;
-  if (offline || reconnecting) {
+  if (connectionStatus != null || reconnecting) {
     final trimmedName = computerName?.trim();
-    final title = trimmedName != null && trimmedName.isNotEmpty
-        ? strings.statusSlotComputerOfflineNamed(trimmedName)
-        : strings.statusSlotComputerOffline;
+    final title = switch (connectionStatus) {
+      SessionConnectionStatus.computerOffline =>
+        trimmedName != null && trimmedName.isNotEmpty
+            ? strings.statusSlotComputerOfflineNamed(trimmedName)
+            : strings.statusSlotComputerOffline,
+      SessionConnectionStatus.interrupted => strings.connectionLost,
+      SessionConnectionStatus.connecting || null =>
+        strings.conversationConnecting,
+    };
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-a'),
       placement: SessionStatusPlacement.topBar,
       tone: reconnecting ? SessionStatusTone.blue : SessionStatusTone.muted,
-      icon: Icons.cloud_off_outlined,
+      icon: connectionStatus == SessionConnectionStatus.connecting
+          ? Icons.sync
+          : Icons.cloud_off_outlined,
       title: title,
       busyTitle: strings.statusSlotReconnecting,
       busy: reconnecting,

@@ -708,6 +708,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _restoring = false;
   }
 
+  SessionConnectionStatus? get _connectionStatus {
+    if (!_showDisconnectDot) return null;
+    if (controller.host.hasRepeatedConnectionFailures) {
+      return SessionConnectionStatus.computerOffline;
+    }
+    return _hasConnected
+        ? SessionConnectionStatus.interrupted
+        : SessionConnectionStatus.connecting;
+  }
+
   void _observeConnection() {
     if (controller.connected) _hasConnected = true;
     final availability = controller.composerAvailability;
@@ -1528,7 +1538,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         live = controller.live,
         access = controller.host.access?.device;
     final title = controller.title.isEmpty ? s.sessions : controller.title;
-    // Offline, the last known state may be stale; the dot says so instead.
+    // Until the stream recovers, the last known turn state may be stale.
     final writerRestart = controller.writerRestartRequired;
     final turnStatus = _showDisconnectDot
         ? null
@@ -1558,7 +1568,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               statusDot: _showDisconnectDot
                   ? (
                       key: const ValueKey('conversation-connection-dot'),
-                      label: s.connectionRestoring,
+                      label:
+                          _connectionStatus == SessionConnectionStatus.connecting
+                          ? s.conversationConnecting
+                          : s.connectionRestoring,
                       color: AppColors.of(context).waiting.main,
                     )
                   : null,
@@ -1712,7 +1725,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         final topSlot = resolveTopStatusSlot(
           strings: s,
           valid: controller.valid,
-          offline: _showDisconnectDot,
+          connectionStatus: _connectionStatus,
           reconnecting: _reconnecting,
           computerName: computerName,
           onRetryConnection: _retryConnection,

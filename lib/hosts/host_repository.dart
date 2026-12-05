@@ -304,8 +304,11 @@ class HostRepository extends ChangeNotifier {
       _snapshotBootId == access?.bootId &&
       _snapshotDeviceId == access?.device?.id;
 
+  /// Requires failures at computer scope, independently of session streams.
+  bool get hasRepeatedConnectionFailures => _connectionFailures >= 2;
+
   bool get connectionIsOffline =>
-      !canDisplayConnectedContent || _connectionFailures >= 2;
+      !canDisplayConnectedContent || hasRepeatedConnectionFailures;
   bool get showConnectionRecovery =>
       _showRecovery && routeState == ConnectionRouteState.recovering;
   ConnectionRouteState get displayedRouteState =>

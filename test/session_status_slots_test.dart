@@ -1141,7 +1141,7 @@ void main() {
     );
 
     testWidgets(
-      '电脑离线 + 重试连接 supersedes 委派已暂停 in Slot A while preserving transcript and draft',
+      '连接中断 + 重试连接 supersedes 委派已暂停 in Slot A while preserving transcript and draft',
       (tester) async {
         final env = await openSession(
           tester,
@@ -1172,9 +1172,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
-        expect(find.text('MacBook Pro 离线'), findsOneWidget);
+        expect(find.text('连接中断'), findsOneWidget);
+        expect(find.text('MacBook Pro 离线'), findsNothing);
         expect(find.text('重试连接'), findsOneWidget);
-        // Only one row in Slot A: 委派已暂停 is superseded while offline.
+        // Only one row in Slot A: connection status takes priority.
         expect(find.text('委派已暂停'), findsNothing);
         // Cached transcript & draft remain intact.
         expect(find.text('Ready to continue.'), findsOneWidget);

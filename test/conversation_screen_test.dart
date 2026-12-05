@@ -489,6 +489,78 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('a pending relay stream does not report the computer offline', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => host.connect(
+        'https://00000000000000000000000000000000.control.remote.agentkib.com',
+        name: 'Synthetic computer',
+      ),
+    );
+    expect(host.connectionIsOffline, isFalse);
+    expect(client.connection.isOfficialRelay, isTrue);
+    await chat(tester, streamReady: false);
+    final slot = find.byKey(const ValueKey('session-status-slot-a'));
+    final retry = find.byKey(const ValueKey('slot-a-retry-connection'));
+    expect(slot, findsNothing);
+
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    expect(find.text('Synthetic computer offline'), findsNothing);
+    expect(
+      find.descendant(of: slot, matching: find.text('Connecting')),
+      findsOneWidget,
+    );
+    expect(find.text('Connecting'), findsOneWidget);
+    expect(retry.hitTestable(), findsOneWidget);
+
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(slot, findsNothing);
+    expect(find.text('Connecting'), findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+  });
+
+  testWidgets('only repeated computer failures show the named offline status', (
+    tester,
+  ) async {
+    await chat(tester);
+    final slot = find.byKey(const ValueKey('session-status-slot-a'));
+    final offline = find.descendant(
+      of: slot,
+      matching: find.text('synthetic.example.test offline'),
+    );
+    final lost = find.descendant(
+      of: slot,
+      matching: find.text('Connection lost'),
+    );
+    const recoveryFailure = ConnectionRouteFailure(
+      route: ConnectionRouteState.public,
+      stage: ConnectionRouteFailureStage.recovery,
+      category: ConnectionRouteFailureCategory.timeout,
+    );
+
+    client.disconnect();
+    client.changeRoute(ConnectionRouteState.recovering);
+    client.failures.add(recoveryFailure);
+    await tester.pump();
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    expect(lost, findsOneWidget);
+    expect(offline, findsNothing);
+
+    client.failures.add(recoveryFailure);
+    await settle(tester);
+    expect(lost, findsNothing);
+    expect(offline, findsOneWidget);
+    expect(find.text('Connection lost'), findsNothing);
+
+    client.changeRoute(ConnectionRouteState.public);
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(slot, findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+  });
+
   testWidgets('an offline foreground resume reports connection lost at 2s', (
     tester,
   ) async {
@@ -1726,6 +1798,28 @@ class ScreenClient extends FakeHostClient {
   ScreenClient(super.connection);
   final sentDrafts = <String>[];
   Completer<Access>? foregroundAccess;
+  final routes = StreamController<ConnectionRouteState>.broadcast();
+  final failures = StreamController<ConnectionRouteFailure>.broadcast();
+  ConnectionRouteState? _testRoute;
+  @override
+  ConnectionRouteState get routeState => _testRoute ?? super.routeState;
+  @override
+  Stream<ConnectionRouteState> get routeChanges => routes.stream;
+  @override
+  Stream<ConnectionRouteFailure> get routeFailures => failures.stream;
+
+  void changeRoute(ConnectionRouteState next) {
+    _testRoute = next;
+    routes.add(next);
+  }
+
+  @override
+  void close() {
+    if (closed) return;
+    unawaited(routes.close());
+    unawaited(failures.close());
+    super.close();
+  }
 
   @override
   Future<Access> accessWhenAvailable() =>
