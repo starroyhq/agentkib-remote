@@ -82,7 +82,22 @@ void main() {
       addTearDown(first.dispose);
       await first.initialize();
       first.recordError(
-        const ApiException('stale_state', statusCode: 409),
+        const ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: 'send-admission-revision-unavailable',
+        ),
+        request: DiagnosticRequest.send,
+        source: DiagnosticErrorSource.conversation,
+      );
+      first.recordError(
+        const ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: secret,
+        ),
         request: DiagnosticRequest.send,
         source: DiagnosticErrorSource.conversation,
       );
@@ -95,10 +110,11 @@ void main() {
       final second = AppDiagnostics(loadStore: () async => store);
       addTearDown(second.dispose);
       await second.initialize();
-      final [send, access] = events(second);
+      final [send, sendWithoutKnownReason, access] = events(second);
       expect(send['request'], 'send');
-      expect(send['code'], 'stale_state');
+      expect(send['code'], 'send-admission-revision-unavailable');
       expect(send['httpStatus'], 409);
+      expect(sendWithoutKnownReason['code'], 'stale_state');
       expect(access['request'], 'access');
       expect(access.containsKey('code'), isFalse);
       expect(access['httpStatus'], 409);

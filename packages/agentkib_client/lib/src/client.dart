@@ -2876,7 +2876,6 @@ class AgentKibClient {
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
     String? fixedRequestId,
-    bool preserveHostReason = false,
   }) async {
     final scope = _scope();
     final generation = _identityGeneration;
@@ -3056,7 +3055,7 @@ class AgentKibClient {
             (remembered || original != null
                 ? _outcomes['unknown']
                 : _outcomes['notDispatched']),
-        reason: preserveHostReason ? error.reason : null,
+        reason: kind == 'send' ? error.reason : null,
         requestId: id,
       );
     } catch (_) {
@@ -3351,7 +3350,6 @@ class AgentKibClient {
       },
       checkHttpSend: checkHttpSend,
       fixedRequestId: context.requestId,
-      preserveHostReason: useSendAdmission,
     );
   }
 

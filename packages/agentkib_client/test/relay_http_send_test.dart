@@ -78,6 +78,53 @@ class _PublicPool extends RouteFixture {
 }
 
 void main() {
+  for (final relay in [false, true]) {
+    test(
+      'send preserves a definite rejection reason (relay: $relay)',
+      () async {
+        const reason = 'send-admission-revision-unavailable';
+        final h = Harness(
+          connection: relay ? _official : null,
+          access: relay ? relayAccess() : fixture('access'),
+          live: relayLive(),
+          handler: (request) async {
+            expect(endpoint(request), 'send');
+            return response({
+              'error': 'stale_state',
+              'reason': reason,
+              'controlOutcome': 'not-dispatched',
+            }, status: 409);
+          },
+        );
+        addTearDown(h.client.close);
+        final context = await h.ready();
+        h.requests.clear();
+
+        final sending = relay
+            ? h.client.sendWithHttpSnapshot('s1', text: 'Continue')
+            : h.client.send(context, text: 'Continue');
+        await expectLater(
+          sending,
+          throwsA(
+            allOf(
+              apiError('stale_state', outcome: 'not-dispatched'),
+              isA<ApiException>().having(
+                (error) => error.reason,
+                'reason',
+                reason,
+              ),
+            ),
+          ),
+        );
+        expect(h.requests.map(endpoint), [
+          if (relay) ...['access', 'live'],
+          'send',
+        ]);
+        expect(await h.client.pendingControls(), isEmpty);
+      },
+    );
+  }
+
   test(
     'official HTTP send authenticates and dispatches the fresh revision',
     () async {

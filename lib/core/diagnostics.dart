@@ -728,7 +728,17 @@ class AppDiagnostics extends ChangeNotifier {
     String? hostKey,
     String? sessionKey,
   }) {
-    final code = _errorCode(error);
+    final refusalReason = switch (error) {
+      ApiException(
+        controlOutcome: 'not-dispatched',
+        reason: final String reason,
+      )
+          when request == DiagnosticRequest.send &&
+              _registeredHostCodes.contains(reason) =>
+        reason,
+      _ => null,
+    };
+    final code = refusalReason ?? _errorCode(error);
     final status = switch (error) {
       ApiException(:final statusCode) => statusCode,
       AccountException(:final status) => status,
