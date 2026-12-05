@@ -413,6 +413,10 @@ String? _normalizeReasonKey(String? code) {
   if (_claudeHandoverDisconnected.contains(code)) {
     return 'worker-terminal-disconnected';
   }
+  if (code == 'devin-workspace-untrusted' ||
+      code == 'devin-workspace-trust-unverified') {
+    return 'worker-not-controllable';
+  }
   return code;
 }
 

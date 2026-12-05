@@ -257,6 +257,41 @@ void main() {
     },
   );
 
+  for (final (locale, label) in const [
+    (Locale('zh'), '不可控制'),
+    (Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '不可控制'),
+    (Locale('en'), 'Not controllable'),
+    (Locale('ja'), '制御不可'),
+  ]) {
+    testWidgets('Devin trust refusals use the desktop label in $locale', (
+      tester,
+    ) async {
+      const reasons = {
+        'untrusted': 'devin-workspace-untrusted',
+        'unverified': 'devin-workspace-trust-unverified',
+      };
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          candidates: [
+            for (final entry in reasons.entries)
+              {'sessionId': entry.key, 'agent': 'devin', 'reason': entry.value},
+          ],
+        ),
+      );
+      await pumpScreen(tester, locale: locale);
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pumpAndSettle();
+
+      for (final id in reasons.keys) {
+        final row = find.byKey(ValueKey('assign-worker-row-$id'));
+        expect(find.descendant(of: row, matching: find.text(label)), findsOne);
+        expect(tester.widget<InkWell>(row).onTap, isNull);
+      }
+    });
+  }
+
   testWidgets('a Provider disabled just before confirm is not assigned', (
     tester,
   ) async {
