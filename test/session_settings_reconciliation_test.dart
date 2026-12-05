@@ -157,6 +157,23 @@ class _PlanClient extends FakeHostClient {
   }
 
   @override
+  Future<ControlResult> sendWithAdmission(
+    ControlContext context, {
+    required LiveState shown,
+    required String text,
+    required bool Function() isCurrent,
+    required void Function(LiveState) onRefresh,
+    required void Function(String) onRetry,
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) {
+    expect(isCurrent(), isTrue);
+    expect(context.expectedRevision, shown.revision);
+    return send(context, text: text);
+  }
+
+  @override
   Future<ControlResult> sessionAction(
     String action,
     ControlContext context, {
@@ -461,6 +478,70 @@ void main() {
     expect(tester.widget<TextField>(editor).controller!.text, next);
     expect(find.text(first), findsOneWidget);
   });
+
+  test(
+    'admission waits for settings but keeps click revision and skips live read',
+    () async {
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) {
+          client = _PlanClient(connection, read: _settings());
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            'sendAdmissionVersion': 1,
+          });
+          return client;
+        },
+      );
+      await host.connect('https://trial.example.test');
+      client.state = _live().merge({
+        'executionMode': 'claude-managed',
+        'runtimeBootId': 'runtime-1',
+        'connectionGeneration': 1,
+        'execution': {'owner': 'agentkib'},
+        'sendAdmissionVersion': 1,
+      });
+      final controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      addTearDown(() {
+        controller.dispose();
+        host.dispose();
+      });
+      await controller.initialize();
+      client.ready();
+      await Future<void>.delayed(Duration.zero);
+
+      final receipt = Completer<ControlResult>();
+      final started = Completer<void>();
+      client.settingsFlight = () {
+        started.complete();
+        return receipt.future;
+      };
+      const text = 'Use the new model';
+      controller.updateDraft(text);
+      controller.stageModelChoice({'model': 'model-b'});
+      final sent = controller.submitDraft('send', text);
+      await started.future;
+      expect(client.sendRevisions, isEmpty);
+      expect(controller.draftText, isEmpty);
+      expect(controller.displayItems.last.content, text);
+
+      final liveReads = client.liveReads;
+      receipt.complete(
+        ControlResult.fromJson({
+          'accepted': true,
+          'sessionId': 'session-test',
+          'appliesTo': 'next-turn',
+          'settings': {'modelId': 'model-b'},
+        }),
+      );
+      expect((await sent).accepted, isTrue);
+      expect(client.sendRevisions, [1]);
+      expect(client.liveReads, liveReads);
+    },
+  );
 
   for (final (outcome, edit) in [
     ('accepted', false),

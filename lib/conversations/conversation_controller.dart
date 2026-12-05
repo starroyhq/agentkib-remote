@@ -10,6 +10,8 @@ import 'composer_attachments.dart';
 
 enum DraftUploadStatus { uploading, failed }
 
+typedef _AdmissionTurn = ({String requestId, String runtimeBootId});
+
 /// One attachment currently uploading or failed on the composer strip, holding
 /// its local preview and an optional re-openable stream factory so failed cards
 /// can retry inline. One-shot streams (`openStream == null`) cannot retry and
@@ -463,7 +465,10 @@ class ConversationController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void>? _prepareComposerMutation({bool draftSubmitted = false}) {
+  Future<void>? _prepareComposerMutation({
+    bool draftSubmitted = false,
+    bool useSendAdmission = false,
+  }) {
     if (_composerModelWait) {
       throw const ApiException(
         'operation_unavailable',
@@ -482,6 +487,7 @@ class ConversationController extends ChangeNotifier {
     _composerModelWait = true;
     return _drainModelChoices()
         .then((_) async {
+          if (useSendAdmission) return;
           await _readLiveAfterModelWrite(epoch);
           final current = live;
           if (!_current(epoch) ||
@@ -1038,21 +1044,27 @@ class ConversationController extends ChangeNotifier {
 
   bool canSubmitDraft(String operation, {String? text}) {
     final uncertain = _uncertainSend;
+    final draftText = text ?? _draftText;
+    final useSendAdmission =
+        operation == 'send' && _usesSendAdmission(draftText);
     if (_composerModelWait ||
         hasUploadingDrafts ||
-        uncertain != null && (text ?? _draftText).trim().isEmpty && !hasDraft ||
         hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
         !attachments.every((item) => _acceptsAttachment(item.mime)) ||
-        // This is the input already sent under an unknown receipt. Changing
-        // the operation does not turn that input into a different draft.
+        // Semantic admission accepts a new editor draft even if its text is
+        // identical. A stale action without that draft cannot resend it.
         uncertain != null &&
-            (_matchesDraftPayload(uncertain, text ?? _draftText) ||
-                !hasDraft && uncertain.text == text)) {
+            (!useSendAdmission || !hasDraft || draftText != _draftText) &&
+            ((!hasDraft &&
+                    (draftText.trim().isEmpty || uncertain.text == text)) ||
+                _matchesDraftPayload(uncertain, draftText))) {
       return false;
     }
     if (hasPendingAttachmentValidation) return false;
-    if (operation == 'send') return canSend;
+    if (operation == 'send') {
+      return useSendAdmission ? _canSendWithAdmission : _canSendLegacy;
+    }
     if (!{'steer', 'queue-add'}.contains(operation) ||
         !canControl ||
         !AgentKibClient.controlledAgents.contains(session.agent) ||
@@ -1150,6 +1162,87 @@ class ConversationController extends ChangeNotifier {
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       live?.sessionId == session.id;
+  bool _usesSendAdmission(String text) =>
+      session.agent == 'claude-code' &&
+      !text.trimLeft().startsWith('/') &&
+      live?.supportsSendAdmission(host.access) == true;
+
+  bool get _hasSendAdmissionRoute =>
+      valid &&
+      !_suspended &&
+      !loading &&
+      host.isForeground &&
+      client.supportsControl &&
+      client.routeState != ConnectionRouteState.recovering &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.send == true;
+
+  _AdmissionTurn? _lastAcceptedAdmissionTurn;
+
+  bool _hasDisplayedReplyToLocalTurn(LiveState snapshot) {
+    final turnId = snapshot.turnId;
+    if (turnId == null || snapshot.ownershipReason != null) return false;
+    final turn = _admissionTurn(turnId, snapshot);
+    if (turn == null ||
+        (_lastAcceptedAdmissionTurn != turn &&
+            _uncertainSend?.admissionAttempt != turn &&
+            !_priorUncertainSends.any(
+              (draft) => draft.admissionAttempt == turn,
+            ))) {
+      return false;
+    }
+    // Managed Claude's displayed rows use the live turn ID. An earlier reply
+    // does not qualify if a tool or another visible item follows it.
+    final last = items.reversed
+        .where(
+          (item) =>
+              item.turnId == turnId &&
+              !isHiddenBlankMessage(item) &&
+              (!isHiddenWrapperTool(item) || item.toolStatus == 'running'),
+        )
+        .firstOrNull;
+    return last != null &&
+        last.kind == 'agent-message' &&
+        last.toolName == null &&
+        !last.ephemeral &&
+        !last.cliOutput &&
+        last.questionnaire == null &&
+        last.messagePhase != 'commentary' &&
+        !last.flag('claude_update_summary') &&
+        last.content.trim().isNotEmpty;
+  }
+
+  _AdmissionTurn? _admissionTurn(String requestId, LiveState? snapshot) {
+    final runtime = snapshot?.json['runtimeBootId'];
+    return runtime is String && runtime.isNotEmpty
+        ? (requestId: requestId, runtimeBootId: runtime)
+        : null;
+  }
+
+  void _rememberAcceptedAdmissionTurn(_SubmittedDraft draft, Object? runtime) {
+    final attempt = draft.admissionAttempt;
+    if (attempt != null &&
+        draft.requestId == attempt.requestId &&
+        runtime == attempt.runtimeBootId) {
+      _lastAcceptedAdmissionTurn = attempt;
+    }
+  }
+
+  bool get _canSendWithAdmission {
+    final snapshot = live!;
+    return _hasSendAdmissionRoute &&
+        !acting &&
+        !resolvingReferences &&
+        snapshot.sessionId == session.id &&
+        snapshot.activity != 'compacting' &&
+        !snapshot.cancelling &&
+        snapshot.approvals.isEmpty &&
+        snapshot.questions.isEmpty &&
+        (snapshot.status == 'running'
+            ? _hasDisplayedReplyToLocalTurn(snapshot)
+            : snapshot.sendEnabled);
+  }
+
   bool get canSendViaRelaySnapshot =>
       relayConnectionInterrupted &&
       valid &&
@@ -1239,6 +1332,9 @@ class ConversationController extends ChangeNotifier {
   }
 
   bool get canSend =>
+      _usesSendAdmission(_draftText) ? _canSendWithAdmission : _canSendLegacy;
+
+  bool get _canSendLegacy =>
       canControl &&
           live!.sendEnabled &&
           live!.status == 'idle' &&
@@ -2497,8 +2593,17 @@ class ConversationController extends ChangeNotifier {
         controlOutcome: 'not-dispatched',
       );
     }
-    final preparation = _prepareComposerMutation(draftSubmitted: true);
-    final viaRelay = operation == 'send' && canSendViaRelaySnapshot;
+    final useSendAdmission = operation == 'send' && _usesSendAdmission(text);
+    final admissionSnapshot = useSendAdmission ? live : null;
+    final admissionContext = admissionSnapshot == null
+        ? null
+        : ControlContext.from(host.access!, admissionSnapshot);
+    final preparation = _prepareComposerMutation(
+      draftSubmitted: true,
+      useSendAdmission: useSendAdmission,
+    );
+    final viaRelay =
+        !useSendAdmission && operation == 'send' && canSendViaRelaySnapshot;
     // The managed Claude runner uses the host request UUID for the native
     // user-message ID. Other routes do not promise that identity.
     final bindsNativeMessage =
@@ -2535,14 +2640,17 @@ class ConversationController extends ChangeNotifier {
     _restoreDraft(_SubmittedDraft('send', '', [], [], [], viaRelay: false));
     _changed();
     void archivePreviousUncertain() {
-      if (previousUncertain == null || identical(previousUncertain, draft)) {
+      if (previousUncertain == null ||
+          !identical(_uncertainSend, previousUncertain) ||
+          previousUncertain.phase != _DraftPhase.unknown) {
         return;
       }
       final prevId = previousUncertain.requestId;
-      if (prevId != null &&
-          !_priorUncertainSends.any((item) => item.requestId == prevId)) {
+      if (prevId == null) return;
+      if (!_priorUncertainSends.any((item) => item.requestId == prevId)) {
         _priorUncertainSends.add(previousUncertain);
       }
+      _uncertainSend = null;
     }
 
     try {
@@ -2552,10 +2660,9 @@ class ConversationController extends ChangeNotifier {
       final turnId = live?.turnId, revision = live?.revision;
       final context = viaRelay
           ? null
-          : _contextAfterModelSettings(
-              controlContext,
-              live!,
-            ).withRequestId(draft.requestId!);
+          : (admissionContext ??
+                    _contextAfterModelSettings(controlContext, live!))
+                .withRequestId(draft.requestId!);
       final result = await _runOperation(() async {
         await _resolve(draft.references, text);
         final current = live;
@@ -2566,7 +2673,11 @@ class ConversationController extends ChangeNotifier {
             context != null &&
             current?.hasProgressForManagedClaudeSteer(context) == true;
         if (!_current(epoch) ||
-            (!viaRelay &&
+            (useSendAdmission &&
+                (!_hasSendAdmissionRoute ||
+                    current?.supportsSendAdmission(host.access) != true)) ||
+            (!useSendAdmission &&
+                !viaRelay &&
                 (!connected ||
                     (current?.revision != revision && !sameManagedSteer))) ||
             (operation == 'steer' && current?.turnId != turnId) ||
@@ -2644,6 +2755,34 @@ class ConversationController extends ChangeNotifier {
             parameters: parameters,
           );
         }
+        if (admissionSnapshot != null) {
+          draft.admissionAttempt = _admissionTurn(draft.requestId!, current);
+          return client.sendWithAdmission(
+            context!,
+            shown: admissionSnapshot,
+            text: text,
+            attachmentIds: attachmentIds,
+            resourceIds: draft.resources,
+            historyReferences: draft.references,
+            isCurrent: () =>
+                _current(epoch) &&
+                _hasSendAdmissionRoute &&
+                live?.supportsSendAdmission(host.access) == true,
+            onRefresh: (fresh) {
+              live = fresh;
+              _liveDelivery++;
+              _settingsLiveUpdate++;
+              _calibrateSettings();
+              host.synchronizeAccess();
+              _changed();
+            },
+            onRetry: (requestId) {
+              draft.requestId = requestId;
+              draft.admissionAttempt = _admissionTurn(requestId, live);
+              if (bindsNativeMessage) draft.nativeMessageId = requestId;
+            },
+          );
+        }
         return client.send(
           context!,
           text: text,
@@ -2658,6 +2797,11 @@ class ConversationController extends ChangeNotifier {
         _applyNativeMessageEvidence(draft, result);
       }
       if (result.accepted) {
+        if (_current(epoch) &&
+            result.requestId == draft.requestId &&
+            result.sessionId == session.id) {
+          _rememberAcceptedAdmissionTurn(draft, result.json['runtimeBootId']);
+        }
         archivePreviousUncertain();
         _acknowledge(draft, receiptChecked: result.reconciled);
       } else {
@@ -2736,7 +2880,9 @@ class ConversationController extends ChangeNotifier {
       }
       rethrow;
     } finally {
-      if (viaRelay && identical(host.client, client)) host.synchronizeAccess();
+      if ((viaRelay || useSendAdmission) && identical(host.client, client)) {
+        host.synchronizeAccess();
+      }
     }
   }
 
@@ -2955,6 +3101,9 @@ class ConversationController extends ChangeNotifier {
         } else if (_receiptMatchesDraft(receipt, draft)) {
           _applyNativeMessageEvidence(draft, receipt.ack);
           if (receipt.status == 'accepted') {
+            if (live?.turnId == requestId) {
+              _rememberAcceptedAdmissionTurn(draft, receipt.runtimeBootId);
+            }
             _acknowledge(draft, receiptChecked: true);
             if (attachments.isNotEmpty) {
               _pendingAttachmentValidationIds.addAll(
@@ -3000,6 +3149,9 @@ class ConversationController extends ChangeNotifier {
       if (!_receiptMatchesDraft(receipt, prior)) continue;
       _applyNativeMessageEvidence(prior, receipt.ack);
       if (receipt.status == 'accepted') {
+        if (live?.turnId == priorId) {
+          _rememberAcceptedAdmissionTurn(prior, receipt.runtimeBootId);
+        }
         _acknowledge(prior, receiptChecked: true);
         _retirePriorSend(prior);
       } else if (receipt.status == 'not-dispatched') {
@@ -3775,6 +3927,7 @@ class _SubmittedDraft {
   final bool viaRelay;
   final bool waitsForSettings;
   String? requestId;
+  _AdmissionTurn? admissionAttempt;
   String? nativeMessageId;
   _NativeInputHandoff? nativeHandoff;
   bool nativeWaitEnded = false;

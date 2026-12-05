@@ -47,6 +47,7 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteFeatureVersions = {
+    "sendAdmissionVersion": 1,
     "readStateVersion": 1,
     "readStateMarkVersion": 1,
     "sessionStateVersion": 1,
@@ -71,6 +72,7 @@ abstract final class AgentKibRemoteContract {
       "approve": "approve",
     },
     "access": {
+      "sendAdmissionVersion": "sendAdmissionVersion",
       "messageTextLimitBytes": "messageTextLimitBytes",
       "readStateVersion": "readStateVersion",
       "readStateMarkVersion": "readStateMarkVersion",
@@ -2170,6 +2172,7 @@ abstract final class AgentKibRemoteContract {
   };
 
   static const remoteErrorCodes = {
+    "sendAdmissionUnsettled": "send-admission-unsettled",
     "codexAppServerUnavailable": "codex-app-server-unavailable",
     "codexContextOutsideWorkspace": "codex-context-outside-workspace",
     "codexDesktopOwnerMissing": "codex-desktop-owner-missing",
@@ -2701,6 +2704,19 @@ abstract final class AgentKibRemoteContract {
   ];
 
   static const remoteErrorContract = {
+    "sendAdmissionUnsettled": {
+      "code": "send-admission-unsettled",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+        "reasonFor": "stale_state",
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "error",
+        "reason": "send-admission-unsettled",
+      },
+    },
     "codexAppServerUnavailable": {
       "code": "codex-app-server-unavailable",
       "retry": "after-backoff",
