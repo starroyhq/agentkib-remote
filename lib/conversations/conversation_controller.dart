@@ -1847,7 +1847,10 @@ class ConversationController extends ChangeNotifier {
           _rememberHistoryBlocks(history.items);
         }
       }
-      if (update.state.live?.sessionId == session.id) {
+      // Non-live frames carry the reducer's existing snapshot. They must
+      // not replace a newer snapshot read over HTTP.
+      if ((event.type == 'snapshot' || event.type == 'state') &&
+          update.state.live?.sessionId == session.id) {
         _liveDelivery++;
         if (event.type == 'state') _settingsLiveUpdate++;
         live = update.state.live;
@@ -2290,8 +2293,9 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<ControlResult> _runOperation(
-    Future<ControlResult> Function() action,
-  ) async {
+    Future<ControlResult> Function() action, {
+    bool refreshSendRefusal = false,
+  }) async {
     final epoch = _loadEpoch;
     acting = true;
     error = null;
@@ -2307,6 +2311,9 @@ class ConversationController extends ChangeNotifier {
       }
       return result;
     } catch (e) {
+      if (refreshSendRefusal && e is ApiException) {
+        await _refreshAfterSendRefusal(e, epoch);
+      }
       if (valid) error = e;
       rethrow;
     } finally {
@@ -2323,6 +2330,49 @@ class ConversationController extends ChangeNotifier {
         _changed();
         if (valid) unawaited(refreshCapabilities());
       }
+    }
+  }
+
+  Future<void> _refreshAfterSendRefusal(ApiException refusal, int epoch) async {
+    final contract = AgentKibRemoteContract
+        .remoteErrorContract['sendAdmissionRevisionUnavailable']!;
+    final http = contract['http'] as Map<String, Object?>;
+    if (refusal.controlOutcome != 'not-dispatched' ||
+        refusal.code != http['reasonFor'] ||
+        refusal.reason != contract['code'] ||
+        refusal.statusCode != http['status'] ||
+        !_current(epoch) ||
+        !host.isForeground) {
+      return;
+    }
+    final delivery = _liveDelivery;
+    try {
+      final next = await _diagnoseRequest(
+        DiagnosticRequest.live,
+        epoch,
+        () => client.live(session.id),
+      );
+      if (!_current(epoch) ||
+          !host.isForeground ||
+          next.sessionId != session.id ||
+          delivery != _liveDelivery) {
+        return;
+      }
+      final previousBoot = live?.json['runtimeBootId'];
+      final nextBoot = next.json['runtimeBootId'];
+      if (next.revision < (live?.revision ?? -1) &&
+          !(previousBoot is String &&
+              nextBoot is String &&
+              nextBoot != previousBoot)) {
+        return;
+      }
+      live = next;
+      streamText = next.streamText;
+      _liveDelivery++;
+      _settingsLiveUpdate++;
+      _calibrateSettings();
+    } catch (_) {
+      // Keep the proven refusal and its draft even when this read fails.
     }
   }
 
@@ -2790,7 +2840,7 @@ class ConversationController extends ChangeNotifier {
           resourceIds: draft.resources,
           historyReferences: draft.references,
         );
-      });
+      }, refreshSendRefusal: operation == 'send');
       if (_current(epoch) &&
           (result.requestId == null || result.requestId == draft.requestId) &&
           (result.sessionId == null || result.sessionId == session.id)) {

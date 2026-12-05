@@ -345,6 +345,140 @@ void main() {
     );
   }
 
+  for (final refreshResult in ['fresh', 'failure', 'streamed']) {
+    test(
+      'a refused send refreshes live without replay: $refreshResult',
+      () async {
+        controller.dispose();
+        client.identity = Access.fromJson({
+          ...approvedAccess().json,
+          'sendAdmissionVersion': 1,
+        });
+        host.synchronizeAccess();
+        client.state = idleLive(
+          13,
+        ).merge({'sendAdmissionVersion': 1, 'executionMode': 'claude-managed'});
+        controller = ConversationController(
+          host,
+          testSession(agent: 'claude-code'),
+        );
+        await ready();
+        client.frame('snapshot', 0, {'live': client.state.json, 'items': []});
+        await settle();
+
+        const text = 'Keep this draft';
+        const refusal = ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: 'send-admission-revision-unavailable',
+        );
+        final refresh = Completer<LiveState>();
+        var reads = 0;
+        client.onLive = () {
+          reads++;
+          return refresh.future;
+        };
+        client.onAdmission = (_, _) async => throw refusal;
+        controller.updateDraft(text);
+        final rejected = expectLater(
+          controller.send(text),
+          throwsA(same(refusal)),
+        );
+        await settle();
+        expect(reads, 1);
+        expect(controller.acting, isTrue);
+        final first = client.admissionSends.single;
+        expect(first.expectedRevision, 13);
+
+        final fresh = client.state.merge({'revision': 533});
+        if (refreshResult == 'failure') {
+          refresh.completeError(TimeoutException('Live read timed out'));
+        } else {
+          if (refreshResult == 'streamed') {
+            final streamed = fresh.merge({'revision': 534});
+            client.frame('snapshot', 1, {'live': streamed.json, 'items': []});
+            await settle();
+            expect(controller.live!.revision, 534);
+          }
+          refresh.complete(fresh);
+        }
+        await rejected;
+        expect(controller.draftText, text);
+        expect(controller.lastSendNotDispatched, isTrue);
+        expect(controller.trackedUncertainSendRequestIds, isEmpty);
+        expect(client.receiptReads, isEmpty);
+        expect(client.admissionSends, hasLength(1));
+
+        if (refreshResult != 'failure') {
+          // An unrelated stream frame still carries its previous live state.
+          client.frame('invalidate', refreshResult == 'fresh' ? 1 : 2, {
+            'domains': ['queue'],
+          });
+          await settle();
+          client.onAdmission = (_, _) async =>
+              ControlResult.fromJson({'accepted': true});
+          expect((await controller.send(text)).accepted, isTrue);
+          expect(client.admissionSends, hasLength(2));
+          final retry = client.admissionSends.last;
+          expect(retry.expectedRevision, refreshResult == 'fresh' ? 533 : 534);
+          expect(retry.requestId, isNot(first.requestId));
+          expect(reads, 1);
+        }
+      },
+    );
+  }
+
+  for (final (scenario, refusal) in const [
+    (
+      'no confirmed outcome',
+      ApiException(
+        'stale_state',
+        statusCode: 409,
+        reason: 'send-admission-revision-unavailable',
+      ),
+    ),
+    (
+      'a different refusal reason',
+      ApiException(
+        'stale_state',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        reason: 'turn-interleaved',
+      ),
+    ),
+  ]) {
+    test('a send with $scenario does not refresh live', () async {
+      controller.dispose();
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'sendAdmissionVersion': 1,
+      });
+      host.synchronizeAccess();
+      client.state = idleLive(
+        13,
+      ).merge({'sendAdmissionVersion': 1, 'executionMode': 'claude-managed'});
+      controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      await ready();
+
+      var reads = 0;
+      client.onLive = () async {
+        reads++;
+        return client.state;
+      };
+      client.onAdmission = (_, _) async => throw refusal;
+      const text = 'Keep this draft';
+      controller.updateDraft(text);
+      await expectLater(controller.send(text), throwsA(same(refusal)));
+
+      expect(reads, 0);
+      expect(client.admissionSends, hasLength(1));
+    });
+  }
+
   test(
     'unknown retry receipt leaves the composer free for a new message',
     () async {
