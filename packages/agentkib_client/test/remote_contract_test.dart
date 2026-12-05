@@ -143,11 +143,20 @@ void main() {
       if (http != null) {
         final httpSpec = jsonObject(http);
         final reasonFor = httpSpec['reasonFor'];
+        final bodySchema = httpSpec['body'];
+        expect(
+          bodySchema,
+          anyOf(isNull, 'UserTodoMutationResult'),
+          reason: name,
+        );
         expect(sample['http'], {
           'status': httpSpec['status'],
-          'body': reasonFor is String
-              ? {'error': reasonFor, 'reason': code}
-              : {'error': code},
+          'body': {
+            if (bodySchema == 'UserTodoMutationResult') 'accepted': false,
+            'error': reasonFor is String ? reasonFor : code,
+            if (reasonFor is String || bodySchema == 'UserTodoMutationResult')
+              'reason': code,
+          },
         }, reason: name);
         expect(
           sample['httpStatusOverrides'],
