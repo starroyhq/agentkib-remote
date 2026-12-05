@@ -114,7 +114,7 @@ class _QueueClient extends FakeHostClient {
     'data': queueItems,
   });
 
-  void updateLive(JsonMap patch) {
+  void updateLive(JsonMap patch, {List<String>? invalidatedDomains}) {
     state = state.merge(patch);
     final event = SessionStreamEvent.fromJson({
       'protocolVersion': 2,
@@ -124,8 +124,10 @@ class _QueueClient extends FakeHostClient {
       'epoch': 'epoch',
       'seq': state.revision,
       'cursor': '${state.revision}',
-      'type': 'state',
-      'payload': state.json,
+      'type': invalidatedDomains == null ? 'state' : 'invalidate',
+      'payload': invalidatedDomains == null
+          ? state.json
+          : {'domains': invalidatedDomains},
     });
     updates.add(
       ConversationUpdate(
@@ -629,7 +631,7 @@ void main() {
     ('visible queue, 250 ms response', true, const Duration(milliseconds: 250)),
     ('empty queue', false, Duration.zero),
   ]) {
-    testWidgets('coalesces 40 live revisions for $description', (tester) async {
+    testWidgets('ignores 40 output revisions for $description', (tester) async {
       final env = await open(
         tester,
         agent: 'claude-code',
@@ -655,28 +657,27 @@ void main() {
       }
       expect(client.queueReads - readsBefore, 0);
 
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(latency);
+      await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
+      expect(client.queueReads - readsBefore, 0);
 
-      expect(client.queueReads - readsBefore, hasVisibleItems ? 1 : 0);
-      if (hasVisibleItems) {
-        final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
-        expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
-      } else {
+      if (!hasVisibleItems) {
         expect(find.byKey(const ValueKey('queue-dock')), findsNothing);
         client.queueItems = [
           {'id': 'q1', 'text': 'New item', 'status': 'pending'},
         ];
-        client.ready();
-        await tester.pumpAndSettle();
-        expect(client.queueReads - readsBefore, 1);
-        expect(find.text('New item'), findsOneWidget);
       }
+      client.updateLive({'revision': 46, 'turnId': 'turn-2'});
+      await tester.pump();
+      await tester.pump(latency);
+      await tester.pumpAndSettle();
+      expect(client.queueReads - readsBefore, 1);
+      final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+      expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
     });
   }
 
-  testWidgets('rechecks a stale queue and coalesces newer revisions (U49)', (
+  testWidgets('coalesces queue invalidations but ignores live revision drift', (
     tester,
   ) async {
     final env = await open(
@@ -694,9 +695,7 @@ void main() {
     final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
     final dock = find.byKey(const ValueKey('queue-dock'));
 
-    client.updateLive({'revision': 6});
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    client.updateLive({'revision': 6, 'turnId': 'turn-2'});
     await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 1);
     expect(tester.widget<IconButton>(edit).onPressed, isNull);
@@ -719,9 +718,27 @@ void main() {
     expect(find.text('First read result'), findsOneWidget);
     expect(tester.widget<IconButton>(edit).onPressed, isNull);
 
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
+    expect(client.queueReads, readsBefore + 1);
+
+    final invalidatedRead = Completer<SessionQueue>();
+    client.onQueue = () => client.queueReads == readsBefore + 2
+        ? invalidatedRead.future
+        : Future.value(client.queueSnapshot());
+    client.updateLive({'revision': 9}, invalidatedDomains: ['queue']);
     await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 2);
+    client.updateLive({'revision': 10}, invalidatedDomains: ['receipts']);
+    client.updateLive({
+      'revision': 11,
+      'schedule': {'revision': 3},
+    });
+    await tester.pumpAndSettle();
+    expect(client.queueReads, readsBefore + 2);
+    invalidatedRead.complete(SessionQueue.fromJson({'data': []}));
+    await tester.pumpAndSettle();
+
+    expect(client.queueReads, readsBefore + 3);
     expect(dock, findsOneWidget);
     expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
     expect(find.text('Pending changes'), findsOneWidget);
@@ -739,13 +756,9 @@ void main() {
     final client = env.client;
     final readsBefore = client.queueReads;
     client.onQueue = () async => throw const ApiException('request_failed');
-    client.updateLive({'revision': 6});
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    client.updateLive({'revision': 6, 'turnId': 'turn-2'});
     await tester.pumpAndSettle();
     client.updateLive({'revision': 7});
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(client.queueReads, readsBefore + 1);
 
@@ -764,6 +777,67 @@ void main() {
     expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
   });
 
+  for (final failure in [
+    const ApiException('auth_required', statusCode: 401),
+    const ApiException('forbidden', statusCode: 403),
+    const ApiException('queue_too_large', statusCode: 409),
+  ]) {
+    testWidgets('does not show inline retry for ${failure.code}', (
+      tester,
+    ) async {
+      final env = await open(
+        tester,
+        items: const [
+          {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
+        ],
+      );
+      final readsBefore = env.client.queueReads;
+      env.client.onQueue = () async => throw failure;
+      env.client.updateLive({'revision': 6, 'turnId': 'turn-2'});
+      await tester.pumpAndSettle();
+      expect(env.client.queueReads, readsBefore + 1);
+      expect(find.text('Pending changes'), findsOneWidget);
+      expect(find.byKey(const ValueKey('queue-dock-retry')), findsNothing);
+    });
+  }
+
+  testWidgets('retry takes the same slot as a permitted schedule resume', (
+    tester,
+  ) async {
+    final env = await open(
+      tester,
+      agent: 'claude-code',
+      paused: true,
+      idle: true,
+      items: const [
+        {'id': 'q1', 'text': 'Pending changes', 'status': 'pending'},
+      ],
+    );
+    final resume = find.byKey(const ValueKey('queue-dock-resume'));
+    final retry = find.byKey(const ValueKey('queue-dock-retry'));
+    final pause = find.byKey(const ValueKey('queue-dock-pause'));
+    final originalPosition = tester.getCenter(resume);
+    env.client.onQueue = () async => throw const ApiException('request_failed');
+    env.client.updateLive({
+      'revision': 6,
+      'executionMode': 'claude-managed',
+      'schedule': {'paused': true, 'reason': 'manual-pause', 'revision': 3},
+    });
+    await tester.pumpAndSettle();
+
+    expect(retry, findsOneWidget);
+    expect(tester.getCenter(retry), originalPosition);
+    expect(resume, findsNothing);
+    expect(pause, findsNothing);
+    expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+    env.client.onQueue = null;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(tester.widget<IconButton>(resume).tooltip, '恢复队列');
+    expect(tester.getCenter(resume), originalPosition);
+  });
+
   testWidgets('an automatic continuation does not hide queue pause', (
     tester,
   ) async {
@@ -774,6 +848,7 @@ void main() {
         {'id': 'q1', 'text': 'Waiting message', 'status': 'pending'},
       ],
     );
+    final readsBefore = env.client.queueReads;
     env.client.updateLive({
       'revision': 6,
       'executionMode': 'claude-managed',
@@ -784,9 +859,8 @@ void main() {
             .millisecondsSinceEpoch,
       },
     });
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
+    expect(env.client.queueReads, readsBefore + 1);
 
     final pause = find.byKey(const ValueKey('queue-dock-pause'));
     expect(tester.widget<IconButton>(pause).onPressed, isNotNull);
@@ -858,7 +932,7 @@ void main() {
       expect(find.text('恢复'), findsNothing);
       final resume = find.byKey(const ValueKey('queue-dock-resume'));
       final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
-      expect(tester.widget<IconButton>(resume).tooltip, '恢复');
+      expect(tester.widget<IconButton>(resume).tooltip, '恢复队列');
       expect(tester.getCenter(resume).dy, tester.getCenter(edit).dy);
       final actionPosition = tester.getCenter(resume);
       await tester.tap(resume);

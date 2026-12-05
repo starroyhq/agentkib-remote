@@ -681,7 +681,7 @@ void main() {
         expect(find.text('恢复'), findsNothing);
         final resume = find.byKey(const ValueKey('queue-dock-resume'));
         final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
-        expect(tester.widget<IconButton>(resume).tooltip, '恢复');
+        expect(tester.widget<IconButton>(resume).tooltip, '恢复队列');
         expect(tester.getCenter(resume).dy, tester.getCenter(edit).dy);
 
         // Composer remains unlocked for manual send.

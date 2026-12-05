@@ -130,6 +130,7 @@ void main() {
     queueChanges = 0;
     when(() => controller.queueChanges).thenAnswer((_) => queueChanges);
     when(() => controller.canControl).thenReturn(true);
+    when(() => controller.connected).thenReturn(true);
     when(() => controller.valid).thenReturn(true);
     when(() => controller.acting).thenReturn(false);
     when(() => controller.reconciling).thenReturn(false);
@@ -605,10 +606,9 @@ void main() {
     await tester.tap(find.text('Open queue'));
     await tester.pumpAndSettle();
     expect(find.text('Queue · 1'), findsOneWidget);
-    // A revision change rechecks the queue even without a queue invalidation.
-    live = live.merge({'revision': 2});
+    // A turn change rechecks the queue even without a queue invalidation.
+    live = live.merge({'revision': 2, 'turnId': 'next-turn'});
     controller.changes.notifyListeners();
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.text('Queue · 1'), findsOneWidget);
     expect(controls.queueRevision, 2);

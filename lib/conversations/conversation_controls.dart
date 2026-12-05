@@ -79,9 +79,8 @@ Future<void> confirmAndHandoverTerminal(
 /// ([advancedActionAvailable]) and carries the revision it was read at.
 /// Nothing here retries an action whose outcome is unknown.
 class ConversationControls extends ChangeNotifier {
-  ConversationControls(this.c)
-    : _queueChanges = c.queueChanges,
-      _lastLiveRevision = c.live?.revision {
+  ConversationControls(this.c) {
+    _observedQueueReadKey = _queueReadKey;
     c.addListener(_changed);
   }
 
@@ -96,12 +95,14 @@ class ConversationControls extends ChangeNotifier {
   bool staleAction = false;
   bool _hadScheduleReconcile = false;
   int _epoch = 0;
-  int _queueChanges;
-  int? _lastLiveRevision;
-  Timer? _queueRevisionRefresh;
+  late (int, int?, String?) _observedQueueReadKey;
+  bool _queueReadFailed = false;
   bool _disposed = false;
 
-  static const _queueRevisionQuietPeriod = Duration(milliseconds: 400);
+  // Queue/receipt invalidation and stream baselines advance queueChanges.
+  // Live revisions also advance on output frames, which do not change the queue.
+  (int, int?, String?) get _queueReadKey =>
+      (c.queueChanges, schedule?.revision, c.live?.turnId);
 
   bool get supported =>
       AgentKibClient.controlledAgents.contains(c.session.agent);
@@ -182,6 +183,24 @@ class ConversationControls extends ChangeNotifier {
       error == null &&
       queueRevision != null &&
       queueRevision == c.live?.revision;
+
+  bool get canRetryQueueRead {
+    if (!_queueReadFailed ||
+        loading ||
+        !queueReadable ||
+        !c.connected ||
+        c.connectionRestoring ||
+        c.writerRestartRequired ||
+        c.live?.executionMode == 'claude-managed' &&
+            c.live?.status == 'outcome-unknown') {
+      return false;
+    }
+    return switch (error) {
+      ApiException(code: 'queue_too_large') => false,
+      ApiException(statusCode: 401 || 403) => false,
+      _ => error != null,
+    };
+  }
 
   /// Null means this device could not verify the queue. An own-item LAN
   /// projection cannot establish that the session's queue is empty.
@@ -312,38 +331,15 @@ class ConversationControls extends ChangeNotifier {
       queueRevision = null;
       loading = false;
     }
-    // Queue invalidation can arrive at the same live revision. Stop accepting
-    // actions on the previous snapshot while its replacement is in flight.
-    final queueChanged = c.queueChanges != _queueChanges;
-    final liveRevision = c.live?.revision;
-    final revisionChanged = liveRevision != _lastLiveRevision;
-    _lastLiveRevision = liveRevision;
-    if (queueChanged) {
-      _queueChanges = c.queueChanges;
+    final key = _queueReadKey;
+    if (key != _observedQueueReadKey) {
+      _observedQueueReadKey = key;
       queueRevision = null;
-      _queueRevisionRefresh?.cancel();
-      if (queueReadable && !loading) unawaited(load(capabilities: false));
-    } else if (revisionChanged || !queueHasVisibleItems) {
-      _scheduleQueueRevisionRead();
+      if (queueReadable && c.connected && !loading) {
+        unawaited(load(capabilities: false));
+      }
     }
     notifyListeners();
-  }
-
-  bool get _needsQueueRevisionRead =>
-      !_disposed &&
-      !loading &&
-      error == null &&
-      queueHasVisibleItems &&
-      c.live?.revision != null &&
-      queueRevision != c.live?.revision;
-
-  void _scheduleQueueRevisionRead() {
-    _queueRevisionRefresh?.cancel();
-    if (!_needsQueueRevisionRead) return;
-    // Streaming output can advance the live revision on every frame.
-    _queueRevisionRefresh = Timer(_queueRevisionQuietPeriod, () {
-      if (_needsQueueRevisionRead) unawaited(load(capabilities: false));
-    });
   }
 
   void _notify() {
@@ -357,24 +353,25 @@ class ConversationControls extends ChangeNotifier {
     if (_disposed || !c.valid || !supported || !c.client.supportsControl) {
       return;
     }
-    _queueRevisionRefresh?.cancel();
     final current = ++_epoch;
     loading = true;
     error = null;
+    _queueReadFailed = false;
     staleAction = false;
     _notify();
+    var readingQueue = false;
     try {
       if (capabilities) await c.refreshCapabilities();
       if (_disposed || current != _epoch || !c.valid) return;
       while (queueReadable) {
-        final revision = c.live?.revision, changes = c.queueChanges;
+        final revision = c.live?.revision, key = _queueReadKey;
+        readingQueue = true;
         final result = await c.client.sessionQueue(
           c.session.id,
           agent: c.session.agent,
         );
         if (_disposed || current != _epoch || !queueReadable) return;
-        // Only an explicit queue invalidation requires an immediate reread.
-        if (changes != c.queueChanges) continue;
+        if (key != _queueReadKey) continue;
         if (result.sessionId != null && result.sessionId != c.session.id) {
           queue = null;
           queueRevision = null;
@@ -385,11 +382,13 @@ class ConversationControls extends ChangeNotifier {
         break;
       }
     } catch (e) {
-      if (!_disposed && current == _epoch && c.valid) error = e;
+      if (!_disposed && current == _epoch && c.valid) {
+        error = e;
+        _queueReadFailed = readingQueue;
+      }
     } finally {
       if (!_disposed && current == _epoch) {
         loading = false;
-        _scheduleQueueRevisionRead();
         _notify();
       }
     }
@@ -659,7 +658,6 @@ class ConversationControls extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _queueRevisionRefresh?.cancel();
     ++_epoch;
     c.removeListener(_changed);
     super.dispose();

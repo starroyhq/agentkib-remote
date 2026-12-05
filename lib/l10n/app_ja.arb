@@ -1101,6 +1101,7 @@
   "sentAttachments": "送信済みの添付ファイル",
   "newSessionHint": "作業内容を入力して、選択したワークスペースでセッションを開始…",
   "pauseQueue": "キューを一時停止",
+  "resumeQueue": "キューを再開",
   "writeLockedRestartComputer": "書き込みロック中 · コンピューターを再起動",
   "restartComputerShort": "コンピューターを再起動",
   "writerLockFork": "分岐を作成",

@@ -2275,6 +2275,7 @@
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
   "pauseQueue": "Pause queue",
+  "resumeQueue": "Resume queue",
   "writeLockedRestartComputer": "Writes locked · Restart computer",
   "restartComputerShort": "Restart computer",
   "writerLockFork": "Fork session",

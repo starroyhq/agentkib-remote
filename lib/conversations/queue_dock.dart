@@ -96,47 +96,50 @@ class _QueueDockState extends State<QueueDock> {
         !widget.schedulePaused &&
         items.any(controls.pendingItem) &&
         can('queue-resume');
+    final retry = controls.canRetryQueueRead;
+    final showResume = scheduleResume != null || canResumeQueue;
     final stateActions = <Widget>[
-      if (scheduleResume != null || canResumeQueue)
+      if (!showResume &&
+          !paused &&
+          controls.queueOffers('start') &&
+          controls.c.live?.status == 'idle')
         _queueDockAction(
           context,
-          key: const ValueKey('queue-dock-resume'),
+          key: const ValueKey('queue-dock-start'),
           icon: Icons.play_arrow,
-          tooltip: s.resume,
-          onPressed: scheduleResume != null
-              ? scheduleResume.onPressed
-              : () => controls.runQueue(context, q, 'queue-resume'),
+          tooltip: s.start,
+          onPressed: can('queue-start')
+              ? () => controls.runQueue(context, q, 'queue-start')
+              : null,
         ),
-      if (controls.error != null)
+      if (retry)
         _queueDockAction(
           context,
           key: const ValueKey('queue-dock-retry'),
           icon: Icons.refresh,
           tooltip: s.retry,
-          onPressed: controls.load,
+          onPressed: () => controls.load(capabilities: false),
         )
-      else if (scheduleResume == null && !paused) ...[
-        if (controls.queueOffers('start') && controls.c.live?.status == 'idle')
-          _queueDockAction(
-            context,
-            key: const ValueKey('queue-dock-start'),
-            icon: Icons.play_arrow,
-            tooltip: s.start,
-            onPressed: can('queue-start')
-                ? () => controls.runQueue(context, q, 'queue-start')
-                : null,
-          ),
-        if (controls.queueOffers('pause'))
-          _queueDockAction(
-            context,
-            key: const ValueKey('queue-dock-pause'),
-            icon: Icons.pause,
-            tooltip: s.pauseQueue,
-            onPressed: can('queue-pause')
-                ? () => controls.runQueue(context, q, 'queue-pause')
-                : null,
-          ),
-      ],
+      else if (showResume)
+        _queueDockAction(
+          context,
+          key: const ValueKey('queue-dock-resume'),
+          icon: Icons.play_arrow,
+          tooltip: s.resumeQueue,
+          onPressed: scheduleResume != null
+              ? scheduleResume.onPressed
+              : () => controls.runQueue(context, q, 'queue-resume'),
+        )
+      else if (!paused && controls.queueOffers('pause'))
+        _queueDockAction(
+          context,
+          key: const ValueKey('queue-dock-pause'),
+          icon: Icons.pause,
+          tooltip: s.pauseQueue,
+          onPressed: can('queue-pause')
+              ? () => controls.runQueue(context, q, 'queue-pause')
+              : null,
+        ),
     ];
 
     final card = DecoratedBox(
