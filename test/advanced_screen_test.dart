@@ -130,6 +130,7 @@ void main() {
     queueChanges = 0;
     when(() => controller.queueChanges).thenAnswer((_) => queueChanges);
     when(() => controller.canControl).thenReturn(true);
+    when(() => controller.connected).thenReturn(true);
     when(() => controller.valid).thenReturn(true);
     when(() => controller.acting).thenReturn(false);
     when(() => controller.reconciling).thenReturn(false);
@@ -605,17 +606,20 @@ void main() {
     await tester.tap(find.text('Open queue'));
     await tester.pumpAndSettle();
     expect(find.text('Queue · 1'), findsOneWidget);
-    // The agent reports the removal after the action returned: the revision
-    // moves past the one this queue was read at.
-    live = live.merge({'revision': 2});
+    // A turn change rechecks the queue even without a queue invalidation.
+    live = live.merge({'revision': 2, 'turnId': 'next-turn'});
     controller.changes.notifyListeners();
-    await tester.pump();
-    expect(find.byKey(const ValueKey('queue-stale')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Queue · 1'), findsOneWidget);
+    expect(controls.queueRevision, 2);
+    expect(find.byKey(const ValueKey('queue-stale')), findsNothing);
+    // A queue invalidation still rechecks the list at the same live revision.
     items = [];
     queueChanges++;
     controller.changes.notifyListeners();
     await tester.pumpAndSettle();
     expect(find.text('Queue · 0'), findsOneWidget);
+    expect(controls.queueRevision, 2);
     expect(find.byKey(const ValueKey('queue-stale')), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

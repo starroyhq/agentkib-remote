@@ -651,7 +651,7 @@ void main() {
     );
 
     testWidgets(
-      'shows 排队已暂停 + [2 条待发] + 恢复, submits queue-resume with live.revision, keeps manual send unlocked, and avoids duplicate paused bar in QueueDock',
+      'resumes beside the first pending item with live.revision and keeps manual send unlocked',
       (tester) async {
         final env = await openSession(
           tester,
@@ -672,12 +672,17 @@ void main() {
           ],
         );
 
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsOneWidget);
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(find.text('2 条待发'), findsOneWidget);
-        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsOneWidget);
-        // QueueDock still lets user inspect items, without duplicate paused resume button.
-        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
+        expect(find.text('排队已暂停'), findsNothing);
+        expect(find.text('2 条待发'), findsNothing);
+        expect(find.text('恢复'), findsNothing);
+        final resume = find.byKey(const ValueKey('queue-dock-resume'));
+        final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+        expect(tester.widget<IconButton>(resume).tooltip, '恢复队列');
+        expect(tester.getCenter(resume).dy, tester.getCenter(edit).dy);
 
         // Composer remains unlocked for manual send.
         await tester.enterText(find.byType(TextField), 'Send right now');
@@ -692,11 +697,14 @@ void main() {
         );
 
         // Tapping 恢复 dispatches queue-resume with live.revision (12), NOT schedule.revision (4).
-        await tester.tap(find.byKey(const ValueKey('slot-b-queue-resume')));
+        await tester.tap(resume);
         await tester.pumpAndSettle();
         expect(env.client.dispatched.single.$1, 'queue-resume');
         expect(env.client.dispatched.single.$2, 12);
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -728,9 +736,9 @@ void main() {
           ],
         );
 
-        final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+        final resume = find.byKey(const ValueKey('queue-dock-resume'));
+        expect(find.text('排队已暂停'), findsNothing);
+        expect(tester.widget<IconButton>(resume).onPressed, isNotNull);
 
         await tester.tap(resume);
         await tester.pumpAndSettle();
@@ -790,7 +798,7 @@ void main() {
               {'id': 'q1', 'text': 'Follow-up', 'status': 'pending'},
             ],
           );
-          final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+          final resume = find.byKey(const ValueKey('queue-dock-resume'));
           expect(find.text('排队已暂停'), findsNothing);
           expect(resume, findsNothing);
 
@@ -801,8 +809,8 @@ void main() {
           );
           env.client.ready();
           await tester.pumpAndSettle();
-          expect(find.text('排队已暂停'), findsOneWidget);
-          expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+          expect(find.text('排队已暂停'), findsNothing);
+          expect(tester.widget<IconButton>(resume).onPressed, isNotNull);
 
           await tester.tap(resume);
           await tester.pumpAndSettle();
@@ -970,17 +978,16 @@ void main() {
             );
             expect(find.byType(InlineNotice), findsNothing);
             expect(find.textContaining('Synthetic limit detail'), findsNothing);
-            expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
-            final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+            final resume = find.byKey(const ValueKey('queue-dock-resume'));
+            expect(find.text(strings.statusSlotQueuePaused), findsNothing);
             if (armed) {
+              expect(resume, findsNothing);
               expect(
                 find.byKey(const ValueKey('session-status-slot-b')),
                 findsNothing,
               );
-              expect(find.text(strings.statusSlotQueuePaused), findsNothing);
             } else {
-              expect(find.text(strings.statusSlotQueuePaused), findsOneWidget);
-              expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+              expect(tester.widget<IconButton>(resume).onPressed, isNotNull);
             }
 
             await tester.enterText(find.byType(TextField), 'Continue now');

@@ -10,6 +10,8 @@ import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'conversation_controls.dart';
 
+const _queueResumeActionKey = ValueKey('slot-b-queue-resume');
+
 /// Semantic tone of a session status slot (NEON-D6 / NEON-31).
 enum SessionStatusTone { amber, red, blue, muted }
 
@@ -104,6 +106,14 @@ class SessionStatusSlotData {
   final String? pill;
   final bool busy;
   final List<SessionStatusAction> actions;
+
+  SessionStatusAction? get queueResumeAction {
+    for (final action in actions) {
+      if (action.key == _queueResumeActionKey) return action;
+    }
+    return null;
+  }
+
   final String? semanticLabel;
 }
 
@@ -732,7 +742,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     busy: resuming,
     actions: [
       SessionStatusAction(
-        key: const ValueKey('slot-b-queue-resume'),
+        key: _queueResumeActionKey,
         label: strings.resume,
         style: SessionStatusActionStyle.primary,
         onPressed: canResume ? onResumeSchedule : null,

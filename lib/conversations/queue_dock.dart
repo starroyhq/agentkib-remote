@@ -4,12 +4,14 @@ import 'package:flutter/scheduler.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
-import '../ui/form_fields.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 import 'queue_item_preview.dart';
+import 'session_status_slot.dart' show SessionStatusAction;
+
+const double _queueStateActionWidth = 40;
 
 /// Queued items directly above the composer, with per-item steer/move-up,
 /// edit and remove actions. Unavailable controls stay silently dimmed (U16).
@@ -18,14 +20,17 @@ class QueueDock extends StatefulWidget {
     super.key,
     required this.controls,
     required this.maxListHeight,
-    this.scheduleHandledBySlot = false,
+    this.schedulePaused = false,
+    this.scheduleResumeAction,
   });
 
   final ConversationControls controls;
   final double maxListHeight;
 
-  /// The session status slot below the dock owns the paused schedule action.
-  final bool scheduleHandledBySlot;
+  final bool schedulePaused;
+
+  /// The same schedule action the composer status slot resolves for the host.
+  final SessionStatusAction? scheduleResumeAction;
 
   @override
   State<QueueDock> createState() => _QueueDockState();
@@ -74,50 +79,67 @@ class _QueueDockState extends State<QueueDock> {
 
   @override
   Widget build(BuildContext context) {
-    final c = controls.c;
     final q = controls.queue;
-    if (!c.valid || !controls.queueReadable || q == null) {
+    if (q == null || !controls.queueHasVisibleItems) {
       return const SizedBox.shrink();
     }
     final items = q.items;
-    if (items.isEmpty) return const SizedBox.shrink();
 
     final s = context.strings, colors = AppColors.of(context);
     final fresh = controls.queueFresh;
     bool can(String action) =>
         fresh && controls.allowed(action, revision: controls.queueRevision);
-    final stale = !fresh && !controls.loading && controls.error == null;
     final paused = q.paused || q.requiresResume;
-    final showPausedInDock =
+    final scheduleResume = widget.scheduleResumeAction;
+    final canResumeQueue =
         paused &&
-        !widget.scheduleHandledBySlot &&
+        !widget.schedulePaused &&
         items.any(controls.pendingItem) &&
         can('queue-resume');
+    final retry = controls.canRetryQueueRead;
+    final showResume = scheduleResume != null || canResumeQueue;
     final stateActions = <Widget>[
-      if (showPausedInDock)
-        _DockStateButton(
-          key: const ValueKey('queue-dock-resume'),
-          label: s.resume,
-          onPressed: () => controls.runQueue(context, q, 'queue-resume'),
+      if (!showResume &&
+          !paused &&
+          controls.queueOffers('start') &&
+          controls.c.live?.status == 'idle')
+        _queueDockAction(
+          context,
+          key: const ValueKey('queue-dock-start'),
+          icon: Icons.play_arrow,
+          tooltip: s.start,
+          onPressed: can('queue-start')
+              ? () => controls.runQueue(context, q, 'queue-start')
+              : null,
         ),
-      if (!paused) ...[
-        if (controls.queueOffers('start') && c.live?.status == 'idle')
-          _DockStateButton(
-            key: const ValueKey('queue-dock-start'),
-            label: s.start,
-            onPressed: can('queue-start')
-                ? () => controls.runQueue(context, q, 'queue-start')
-                : null,
-          ),
-        if (controls.queueOffers('pause'))
-          _DockStateButton(
-            key: const ValueKey('queue-dock-pause'),
-            label: s.pause,
-            onPressed: can('queue-pause')
-                ? () => controls.runQueue(context, q, 'queue-pause')
-                : null,
-          ),
-      ],
+      if (retry)
+        _queueDockAction(
+          context,
+          key: const ValueKey('queue-dock-retry'),
+          icon: Icons.refresh,
+          tooltip: s.retry,
+          onPressed: () => controls.load(capabilities: false),
+        )
+      else if (showResume)
+        _queueDockAction(
+          context,
+          key: const ValueKey('queue-dock-resume'),
+          icon: Icons.play_arrow,
+          tooltip: s.resumeQueue,
+          onPressed: scheduleResume != null
+              ? scheduleResume.onPressed
+              : () => controls.runQueue(context, q, 'queue-resume'),
+        )
+      else if (!paused && controls.queueOffers('pause'))
+        _queueDockAction(
+          context,
+          key: const ValueKey('queue-dock-pause'),
+          icon: Icons.pause,
+          tooltip: s.pauseQueue,
+          onPressed: can('queue-pause')
+              ? () => controls.runQueue(context, q, 'queue-pause')
+              : null,
+        ),
     ];
 
     final card = DecoratedBox(
@@ -131,75 +153,55 @@ class _QueueDockState extends State<QueueDock> {
         borderRadius: BorderRadius.circular(AppRadius.lg),
         child: Material(
           type: MaterialType.transparency,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: widget.maxListHeight),
-                child: SingleChildScrollView(
-                  primary: false,
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (stale)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-                          child: InlineNotice(
-                            key: const ValueKey('queue-stale'),
-                            tone: NoticeTone.warning,
-                            text: s.staleDraft,
-                            actionLabel: s.reloadDraft,
-                            onAction: controls.loading ? null : controls.load,
-                          ),
-                        ),
-                      for (final (index, item) in items.indexed) ...[
-                        if (index > 0)
-                          Divider(
-                            height: 1,
-                            indent: 12,
-                            endIndent: 12,
-                            color: colors.separator,
-                          ),
-                        _QueueDockItem(
-                          key: ValueKey('queue-dock-item-${item.id}'),
-                          item: item,
-                          index: index,
-                          controls: controls,
-                          queue: q,
-                          can: can,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (stateActions.isNotEmpty) ...[
-                Divider(height: 1, color: colors.separator),
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      if (showPausedInDock)
-                        Expanded(
-                          child: Text(
-                            s.queueDockPaused,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppText.meta.copyWith(
-                              color: colors.textSecondary,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: widget.maxListHeight),
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (index, item) in items.indexed) ...[
+                    if (index > 0)
+                      Divider(
+                        height: 1,
+                        indent: 12,
+                        endIndent: 12,
+                        color: colors.separator,
+                      ),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _QueueDockItem(
+                              key: ValueKey('queue-dock-item-${item.id}'),
+                              item: item,
+                              index: index,
+                              controls: controls,
+                              queue: q,
+                              can: can,
                             ),
                           ),
-                        ),
-                      ...stateActions,
-                    ],
-                  ),
-                ),
-              ],
-            ],
+                          SizedBox(
+                            width: _queueStateActionWidth * stateActions.length,
+                            child: index == 0
+                                ? Row(
+                                    children: [
+                                      for (final action in stateActions)
+                                        Expanded(child: action),
+                                    ],
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -214,28 +216,26 @@ class _QueueDockState extends State<QueueDock> {
   }
 }
 
-class _DockStateButton extends StatelessWidget {
-  const _DockStateButton({super.key, required this.label, this.onPressed});
-
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        foregroundColor: colors.textPrimary,
-        disabledForegroundColor: colors.textTertiary,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        minimumSize: const Size(44, 36),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: AppText.meta.copyWith(fontWeight: FontWeight.w600),
-      ),
-      child: Text(label),
-    );
-  }
+Widget _queueDockAction(
+  BuildContext context, {
+  required Key key,
+  required IconData icon,
+  required String tooltip,
+  required VoidCallback? onPressed,
+  bool destructive = false,
+}) {
+  final colors = AppColors.of(context);
+  return IconButton(
+    key: key,
+    tooltip: tooltip,
+    onPressed: onPressed,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+    color: destructive ? colors.failed.main : colors.textSecondary,
+    disabledColor: colors.textTertiary.withValues(alpha: .55),
+    icon: Icon(icon, size: 17),
+  );
 }
 
 class _QueueDockItem extends StatelessWidget {
@@ -283,26 +283,8 @@ class _QueueDockItem extends StatelessWidget {
         ? preview
         : s.permAttachments;
 
-    Widget actionButton({
-      required Key key,
-      required IconData icon,
-      required String tooltip,
-      required VoidCallback? onPressed,
-      bool destructive = false,
-    }) => IconButton(
-      key: key,
-      tooltip: tooltip,
-      onPressed: onPressed,
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
-      color: destructive ? colors.failed.main : colors.textSecondary,
-      disabledColor: colors.textTertiary.withValues(alpha: .55),
-      icon: Icon(icon, size: 17),
-    );
-
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 6, 4),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 0, 4),
       child: Row(
         children: [
           ExcludeSemantics(
@@ -353,7 +335,8 @@ class _QueueDockItem extends StatelessWidget {
             ),
           ),
           if (offersSteer)
-            actionButton(
+            _queueDockAction(
+              context,
               key: ValueKey('queue-dock-steer-${item.id}'),
               icon: Icons.subdirectory_arrow_right,
               tooltip: s.steer,
@@ -367,7 +350,8 @@ class _QueueDockItem extends StatelessWidget {
                   : null,
             )
           else if (offersReorder && index > 0)
-            actionButton(
+            _queueDockAction(
+              context,
               key: ValueKey('queue-dock-up-${item.id}'),
               icon: Icons.arrow_upward,
               tooltip: s.moveUp,
@@ -380,7 +364,8 @@ class _QueueDockItem extends StatelessWidget {
                     )
                   : null,
             ),
-          actionButton(
+          _queueDockAction(
+            context,
             key: ValueKey('queue-dock-edit-${item.id}'),
             icon: Icons.edit_outlined,
             tooltip: s.edit,
@@ -394,7 +379,8 @@ class _QueueDockItem extends StatelessWidget {
                   )
                 : null,
           ),
-          actionButton(
+          _queueDockAction(
+            context,
             key: ValueKey('queue-dock-delete-${item.id}'),
             icon: Icons.close,
             tooltip: s.remove,
