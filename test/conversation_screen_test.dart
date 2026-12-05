@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
+import 'package:agentkib_remote/conversations/new_conversation_screen.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -412,6 +414,15 @@ void main() {
       c.dispose();
     },
   );
+  final connectionHeader = find.byType(ConversationHeader);
+  final connectionLost = find.descendant(
+    of: connectionHeader,
+    matching: find.text('Connection lost'),
+  );
+  final oldConnectionDot = find.byKey(
+    const ValueKey('conversation-connection-dot'),
+  );
+
   for (final edited in [false, true]) {
     testWidgets(
       'reconnection verifies only the submitted draft (edited=$edited)',
@@ -442,16 +453,12 @@ void main() {
         client.disconnect();
         await tester.pumpAndSettle();
         // Under 2s: silent (desktop #378).
-        expect(
-          find.byKey(const ValueKey('conversation-connection-dot')),
-          findsNothing,
-        );
+        expect(connectionLost, findsNothing);
+        expect(oldConnectionDot, findsNothing);
         await tester.pump(ConversationStatusStrip.settleDelay);
         await settle(tester);
-        expect(
-          find.byKey(const ValueKey('conversation-connection-dot')),
-          findsOneWidget,
-        );
+        expect(connectionLost, findsOneWidget);
+        expect(oldConnectionDot, findsNothing);
         expect(find.text('Connection lost, restoring…'), findsNothing);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
@@ -470,10 +477,8 @@ void main() {
         );
         expect(client.sends, 1);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-        expect(
-          find.byKey(const ValueKey('conversation-connection-dot')),
-          findsNothing,
-        );
+        expect(connectionLost, findsNothing);
+        expect(oldConnectionDot, findsNothing);
       },
     );
   }
@@ -503,21 +508,25 @@ void main() {
     await chat(tester, streamReady: false);
     final slot = find.byKey(const ValueKey('session-status-slot-a'));
     final retry = find.byKey(const ValueKey('slot-a-retry-connection'));
+    final connecting = find.text('Connecting to Synthetic computer');
     expect(slot, findsNothing);
+    expect(connecting, findsNothing);
 
     await tester.pump(ConversationStatusStrip.settleDelay);
     expect(find.text('Synthetic computer offline'), findsNothing);
     expect(
-      find.descendant(of: slot, matching: find.text('Connecting')),
+      find.descendant(of: connectionHeader, matching: connecting),
       findsOneWidget,
     );
-    expect(find.text('Connecting'), findsOneWidget);
-    expect(retry.hitTestable(), findsOneWidget);
+    expect(connecting, findsOneWidget);
+    expect(retry, findsNothing);
+    expect(slot, findsNothing);
+    expect(oldConnectionDot, findsNothing);
 
     client.ready();
     await tester.pumpAndSettle();
     expect(slot, findsNothing);
-    expect(find.text('Connecting'), findsNothing);
+    expect(connecting, findsNothing);
     expect(find.text('Hello'), findsOneWidget);
   });
 
@@ -530,9 +539,9 @@ void main() {
       of: slot,
       matching: find.text('synthetic.example.test offline'),
     );
-    final lost = find.descendant(
+    final retry = find.descendant(
       of: slot,
-      matching: find.text('Connection lost'),
+      matching: find.byKey(const ValueKey('slot-a-retry-connection')),
     );
     const recoveryFailure = ConnectionRouteFailure(
       route: ConnectionRouteState.public,
@@ -545,14 +554,25 @@ void main() {
     client.failures.add(recoveryFailure);
     await tester.pump();
     await tester.pump(ConversationStatusStrip.settleDelay);
-    expect(lost, findsOneWidget);
+    expect(connectionLost, findsOneWidget);
     expect(offline, findsNothing);
+    expect(retry, findsNothing);
 
     client.failures.add(recoveryFailure);
     await settle(tester);
-    expect(lost, findsNothing);
     expect(offline, findsOneWidget);
+    expect(find.text('synthetic.example.test offline'), findsOneWidget);
     expect(find.text('Connection lost'), findsNothing);
+    expect(oldConnectionDot, findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('conversation-floating-footer')),
+        matching: offline,
+      ),
+      findsOneWidget,
+    );
+    expect(retry.hitTestable(), findsOneWidget);
+    expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
 
     client.changeRoute(ConnectionRouteState.public);
     client.ready();
@@ -561,30 +581,45 @@ void main() {
     expect(find.text('Hello'), findsOneWidget);
   });
 
-  testWidgets('an offline foreground resume reports connection lost at 2s', (
-    tester,
-  ) async {
-    await chat(tester);
-    final access = client.foregroundAccess = Completer<Access>();
-    addTearDown(() => access.complete(client.identity!));
-    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
-    final lost = find.text('Connection lost');
+  testWidgets(
+    'foreground resume discards a stale offline status and settles at 2s',
+    (tester) async {
+      await chat(tester);
+      final offline = find.text('synthetic.example.test offline');
+      const recoveryFailure = ConnectionRouteFailure(
+        route: ConnectionRouteState.public,
+        stage: ConnectionRouteFailureStage.recovery,
+        category: ConnectionRouteFailureCategory.timeout,
+      );
+      client.disconnect();
+      client.changeRoute(ConnectionRouteState.recovering);
+      client.failures.add(recoveryFailure);
+      client.failures.add(recoveryFailure);
+      await tester.pump();
+      await tester.pump(ConversationStatusStrip.settleDelay);
+      expect(offline, findsOneWidget);
+      final access = client.foregroundAccess = Completer<Access>();
+      addTearDown(() => access.complete(client.identity!));
 
-    await pauseAndReturnInactive(tester);
-    expect(dot, findsNothing);
-    expect(lost, findsNothing);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    const lastTick = Duration(milliseconds: 1);
-    await tester.pump(const Duration(milliseconds: 1999));
-    expect(dot, findsNothing);
-    expect(lost, findsNothing);
+      await pauseAndReturnInactive(tester);
+      expect(oldConnectionDot, findsNothing);
+      expect(connectionLost, findsNothing);
+      expect(offline, findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const lastTick = Duration(milliseconds: 1);
+      await tester.pump(const Duration(milliseconds: 1999));
+      expect(oldConnectionDot, findsNothing);
+      expect(connectionLost, findsNothing);
+      expect(offline, findsNothing);
 
-    await tester.pump(lastTick);
-    expect(dot, findsOneWidget);
-    expect(lost, findsOneWidget);
-    expect(find.text('Connecting'), findsNothing);
-    expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsOneWidget);
-  });
+      await tester.pump(lastTick);
+      expect(oldConnectionDot, findsNothing);
+      expect(connectionLost, findsOneWidget);
+      expect(offline, findsNothing);
+      expect(find.text('Connecting to synthetic.example.test'), findsNothing);
+      expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsNothing);
+    },
+  );
 
   testWidgets('reopening a cached conversation shows Connecting at 2s', (
     tester,
@@ -628,29 +663,28 @@ void main() {
       tester.widget<ConversationStatusStrip>(strip).controller,
       same(controller),
     );
-    final connecting = find.text('Connecting');
-    final lost = find.text('Connection lost');
+    final connecting = find.text('Connecting to synthetic.example.test');
     await tester.pump(const Duration(milliseconds: 1999));
     expect(connecting, findsNothing);
-    expect(lost, findsNothing);
+    expect(connectionLost, findsNothing);
 
     await tester.pump(const Duration(milliseconds: 1));
-    expect(lost, findsNothing);
+    expect(connectionLost, findsNothing);
     expect(connecting, findsOneWidget);
     expect(
-      find.byKey(const ValueKey('slot-a-retry-connection')),
+      find.descendant(of: connectionHeader, matching: connecting),
       findsOneWidget,
     );
+    expect(oldConnectionDot, findsNothing);
+    expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsNothing);
   });
 
   testWidgets('foreground resubscription keeps each message once', (tester) async {
     await chat(tester);
-    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
-    final lost = find.text('Connection lost');
 
     await pauseAndReturnInactive(tester);
-    expect(dot, findsNothing);
-    expect(lost, findsNothing);
+    expect(oldConnectionDot, findsNothing);
+    expect(connectionLost, findsNothing);
 
     client.page = ConversationEventPage.fromJson({
       'events': [
@@ -669,8 +703,8 @@ void main() {
     });
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(dot, findsNothing);
-    expect(lost, findsNothing);
+    expect(oldConnectionDot, findsNothing);
+    expect(connectionLost, findsNothing);
     expect(find.text('Hello'), findsOneWidget);
     expect(
       find.text('Message written in the background'),
@@ -718,8 +752,8 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(dot, findsNothing);
-    expect(lost, findsNothing);
+    expect(oldConnectionDot, findsNothing);
+    expect(connectionLost, findsNothing);
     expect(find.text('Hello'), findsOneWidget);
     expect(find.text('Message written in the background'), findsOneWidget);
     expect(find.text('Message received on the new stream'), findsOneWidget);
@@ -750,10 +784,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(ConversationStatusStrip.settleDelay);
     await settle(tester);
-    expect(
-      find.byKey(const ValueKey('conversation-connection-dot')),
-      findsOneWidget,
-    );
+    expect(connectionLost, findsOneWidget);
+    expect(oldConnectionDot, findsNothing);
     expect(find.text('Connection lost, restoring…'), findsNothing);
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
@@ -766,10 +798,8 @@ void main() {
       'Keep this message',
     );
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('conversation-connection-dot')),
-      findsNothing,
-    );
+    expect(connectionLost, findsNothing);
+    expect(oldConnectionDot, findsNothing);
     expect(
       tester
           .widget<ComposerCircleButton>(
@@ -1084,6 +1114,7 @@ void main() {
     'adjacent actions share one glass capsule and retain real navigation and attachment actions',
     (tester) async {
       client.composerFeatures = true;
+      client.menuFeatures = true;
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'advancedControl': true},
@@ -1096,14 +1127,20 @@ void main() {
             .widget<LiquidGlassButtonGroup>(header)
             .actions
             .map((action) => action.id),
-        ['conversation-files'],
+        ['conversation-create', 'conversation-controls'],
       );
-      final title = tester.widget<Semantics>(
-        find.byKey(const ValueKey('conversation-controls')),
+      expect(find.byKey(const ValueKey('conversation-files')), findsNothing);
+      expect(find.text('Synthetic conversation'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('conversation-create')));
+      await tester.pumpAndSettle();
+      final newSession = tester.widget<NewConversationScreen>(
+        find.byType(NewConversationScreen),
       );
-      expect(title.properties.button, isTrue);
-      expect(title.properties.label, isNotEmpty);
-      expect(title.properties.value, contains('Synthetic conversation'));
+      expect(newSession.initialAgent, 'codex');
+      expect(newSession.initialWorkspace, 'workspace-test');
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pumpAndSettle();
       expect(
         find.descendant(of: header, matching: find.byType(LiquidGlassSurface)),
         findsOneWidget,
@@ -1169,6 +1206,45 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('More pins via the host and copies the AgentKib session ID', (
+    tester,
+  ) async {
+    client.menuPinning = true;
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'device': {...client.identity!.device!.json, 'organize': true},
+    });
+    host.synchronizeAccess();
+    await tester.runAsync(host.refresh);
+    await chat(tester);
+
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    Future<void> showMore() async {
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+    }
+
+    await showMore();
+    await tester.tap(find.byKey(const ValueKey('menu-pin')));
+    await tester.pumpAndSettle();
+    expect(client.pinWrites, [('session-test', true)]);
+
+    await showMore();
+    await tester.tap(find.byKey(const ValueKey('menu-copy-session-id')));
+    await tester.pumpAndSettle();
+    expect(clipboard, ['session-test']);
+    expect(client.pinWrites, hasLength(1));
+  });
+
   testWidgets(
     'shared header actions remain disabled after authorization ends',
     (tester) async {
@@ -1786,7 +1862,7 @@ void main() {
       );
       // A fixed-height header used to overflow by 19 pixels here.
       expect(tester.takeException(), isNull);
-      for (final id in ['conversation-files']) {
+      for (final id in ['conversation-create', 'conversation-controls']) {
         expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
       }
       expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
@@ -1843,7 +1919,34 @@ class ScreenClient extends FakeHostClient {
     );
   }
 
-  bool composerFeatures = false;
+  bool menuPinning = false;
+  bool _pinned = false;
+  final pinWrites = <(String, bool)>[];
+
+  @override
+  Future<ConversationCatalog> catalog() async {
+    final data = await super.catalog();
+    if (!menuPinning) return data;
+    return ConversationCatalog.fromJson({
+      ...data.json,
+      'sessions': [
+        for (final session in data.sessions)
+          {
+            ...session.json,
+            'pinningAvailable': true,
+            'pinned': _pinned,
+          },
+      ],
+    });
+  }
+
+  @override
+  Future<bool> setSessionPinned(String sessionId, bool pinned) async {
+    pinWrites.add((sessionId, pinned));
+    return _pinned = pinned;
+  }
+
+  bool composerFeatures = false, menuFeatures = false;
   int resourceReads = 0, queueReads = 0;
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -1854,6 +1957,9 @@ class ScreenClient extends FakeHostClient {
     'features': {
       if (composerFeatures) 'attachments': {'available': true},
       if (composerFeatures) 'resources': {'available': true},
+      if (menuFeatures)
+        for (final name in ['rename', 'archive', 'fork'])
+          name: {'available': true},
     },
   });
   @override

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/config.dart';
@@ -179,6 +180,9 @@ void _expectNoConversationReads(_GateClient client) {
 }
 
 void main() {
+  final header = find.byType(ConversationHeader);
+  final connecting = find.text('Connecting to Synthetic computer');
+
   testWidgets(
     'an explicit online launch survives delayed catalog propagation and child navigation',
     (tester) async {
@@ -247,12 +251,9 @@ void main() {
           // Cached row enters the conversation view immediately instead of
           // showing a full-page computer connecting gate.
           expect(find.text('Cached title'), findsOneWidget);
-          expect(find.text('Connecting to Synthetic computer'), findsNothing);
+          expect(connecting, findsOneWidget);
           expect(
-            find.descendant(
-              of: find.byKey(const ValueKey('conversation-status')),
-              matching: find.text('Connecting'),
-            ),
+            find.descendant(of: header, matching: connecting),
             findsOneWidget,
           );
           expect(
@@ -280,10 +281,7 @@ void main() {
         expect(find.text('Cached title'), findsOneWidget);
         expect(find.text('Loading conversation…'), findsNothing);
         expect(
-          find.descendant(
-            of: find.byKey(const ValueKey('conversation-status')),
-            matching: find.text('Connecting'),
-          ),
+          find.descendant(of: header, matching: connecting),
           findsOneWidget,
         );
         expect(find.byType(ConversationScreen), findsNothing);
@@ -329,8 +327,8 @@ void main() {
       expect(find.text('Synthetic computer is offline'), findsNothing);
       expect(
         find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Offline'),
+          of: find.byKey(const ValueKey('session-status-slot-a')),
+          matching: find.text('Synthetic computer offline'),
         ),
         findsOneWidget,
       );
@@ -341,14 +339,15 @@ void main() {
         findsNothing,
       );
       // Draft typed while offline in the conversation view survives promotion.
-      await tester.enterText(find.byType(TextField), 'Keep draft across connect');
+      await tester.enterText(
+        find.byType(TextField),
+        'Keep draft across connect',
+      );
       await tester.pump();
 
       client.offline = false;
       client.listing = _catalog(_session(title: 'Fresh retry title'));
-      await tester.tap(
-        find.byKey(const ValueKey('conversation-retry-connection')),
-      );
+      await tester.tap(find.byKey(const ValueKey('slot-a-retry-connection')));
       await _pump(tester);
       final screen = tester.widget<ConversationScreen>(
         find.byType(ConversationScreen),
@@ -404,9 +403,8 @@ void main() {
       late _GateClient client;
       final host = HostRepository(
         secrets,
-        clientFactory: (connection, _, _) =>
-            client = _GateClient(connection)
-              ..authorization = () => authorization.future,
+        clientFactory: (connection, _, _) => client = _GateClient(connection)
+          ..authorization = () => authorization.future,
       );
       await host.initialize();
       final router = await _mount(tester, host);
@@ -442,9 +440,8 @@ void main() {
       late _GateClient client;
       final host = HostRepository(
         secrets,
-        clientFactory: (connection, _, _) =>
-            client = _GateClient(connection)
-              ..authorization = () => authorization.future,
+        clientFactory: (connection, _, _) => client = _GateClient(connection)
+          ..authorization = () => authorization.future,
       );
       await host.initialize();
       final router = await _mount(tester, host);
@@ -471,9 +468,8 @@ void main() {
       late _GateClient client;
       final host = HostRepository(
         secrets,
-        clientFactory: (connection, _, _) =>
-            client = _GateClient(connection)
-              ..authorization = () => authorization.future,
+        clientFactory: (connection, _, _) => client = _GateClient(connection)
+          ..authorization = () => authorization.future,
       );
       await host.initialize();
       final router = await _mount(tester, host);
@@ -663,9 +659,8 @@ void main() {
       late _GateClient client;
       final host = HostRepository(
         secrets,
-        clientFactory: (connection, _, _) =>
-            client = _GateClient(connection)
-              ..authorization = () => authorization.future,
+        clientFactory: (connection, _, _) => client = _GateClient(connection)
+          ..authorization = () => authorization.future,
       );
       await host.initialize();
       final router = await _mount(tester, host, account: account);
@@ -749,8 +744,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Keep my unsent draft');
       await tester.pump();
 
-      // Network drops: keep the conversation visible with the inline connection loss
-      // status.
+      // Network drops: keep the conversation visible with a subtitle status.
       client.offline = true;
       client.updates.add(
         ConversationUpdate(
@@ -780,10 +774,7 @@ void main() {
         'Keep my unsent draft',
       );
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('session-status-slot-a')),
-          matching: find.text('Connection lost'),
-        ),
+        find.descendant(of: header, matching: find.text('Connection lost')),
         findsOneWidget,
       );
       expect(
@@ -904,14 +895,8 @@ void main() {
       await tester.pump();
       expect(find.byType(InboxScreen), findsNothing);
       expect(find.text('Cached title'), findsOneWidget);
-      expect(find.text('Connecting to Synthetic computer'), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.text('Connecting'),
-        ),
-        findsOneWidget,
-      );
+      expect(connecting, findsOneWidget);
+      expect(find.descendant(of: header, matching: connecting), findsOneWidget);
 
       authorization.complete(approvedAccess());
       await _pump(tester);

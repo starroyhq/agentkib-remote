@@ -602,11 +602,13 @@ class ConversationControls extends ChangeNotifier {
   Future<void> openSettings(
     BuildContext context, {
     bool preserveEditorFocus = false,
+    SessionSettingsPanel? panel,
   }) async {
     await showSessionSettings(
       context,
       c,
       preserveEditorFocus: preserveEditorFocus,
+      panel: panel,
     );
     if (context.mounted) await load();
   }

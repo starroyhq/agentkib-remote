@@ -548,6 +548,87 @@ void main() {
   );
 
   testWidgets(
+    'live terminal activities are visible even without child history access',
+    (tester) async {
+      parent.dispose();
+      parent = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+        loadHistory: false,
+        watch: false,
+      );
+      client.state = idleLive().merge({
+        'executionMode': 'claude-follower',
+        'activities': [
+          {
+            'id': 'terminal-only',
+            'kind': 'subagent',
+            'title': 'Read project files',
+            'status': 'running',
+          },
+        ],
+      });
+      client.readChildren = () async =>
+          throw const ApiException('not_found', statusCode: 404);
+      await parent.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(body: SubagentPanel(parent: parent)),
+        ),
+      );
+      await settle(tester);
+      final capsule = find.byKey(const ValueKey('subagents-capsule'));
+      expect(find.text('1 subagent'), findsOneWidget);
+
+      await tester.tap(capsule);
+      await settle(tester);
+      expect(find.text('In progress'), findsOneWidget);
+      final row = find.byKey(const ValueKey('subagent:terminal-only'));
+      expect(row, findsOneWidget);
+      expect(find.text('Read project files'), findsOneWidget);
+      expect(tester.widget<ListTile>(row).onTap, isNull);
+      expect(client.historyReads, 0);
+
+      client.state = client.state.merge({'activities': []});
+      await parent.refreshLive();
+      await settle(tester);
+      expect(row, findsNothing);
+      expect(capsule, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'live activity overlays a readable child without duplicating it',
+    (tester) async {
+      client.state = idleLive().merge({
+        'activities': [
+          {
+            'id': 'live-one',
+            'kind': 'subagent',
+            'title': 'Review one',
+            'status': 'waiting-input',
+            'childId': 'one',
+          },
+        ],
+      });
+      await parent.refreshLive();
+      final watch = await observe(tester);
+      await tester.pump();
+
+      expect(watch.displayAgents, hasLength(1));
+      expect(watch.displayAgents.single.readable, isTrue);
+      expect(watch.waitingCount, 1);
+      watch.openSheet();
+      watch.select('one');
+      await tester.pump();
+      expect(client.historyReads, 1);
+      expect(watch.history('one').items.single.content, 'Child report one');
+    },
+  );
+
+  testWidgets(
     'capsule opens list then read-only child sheet and preserves draft',
     (tester) async {
       final draft = TextEditingController(text: 'Unsent parent message');
@@ -567,7 +648,7 @@ void main() {
         ),
       );
       await settle(tester);
-      expect(find.text('Subagents'), findsOneWidget);
+      expect(find.text('1 subagent'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('subagents-capsule')));
       await settle(tester);
       expect(find.byKey(const ValueKey('subagent:one')), findsOneWidget);
@@ -602,11 +683,11 @@ void main() {
         ),
       );
       await settle(tester);
-      expect(find.text('Subagents'), findsOneWidget);
+      expect(find.text('2 subagents'), findsOneWidget);
       expect(find.textContaining('active subagents'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('subagents-capsule')));
       await settle(tester);
-      expect(find.text('Status unknown · Codex'), findsOneWidget);
+      expect(find.text('Status unknown'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('subagent:unknown')));
       await settle(tester);
       expect(
@@ -670,7 +751,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('subagents-capsule')));
     await settle(tester);
-    expect(find.text('Completed · Claude Code'), findsOneWidget);
+    expect(find.text('Completed'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('subagent:one')));
     await settle(tester);
     expect(find.text('Child report one'), findsOneWidget);

@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
@@ -403,27 +404,24 @@ void main() {
       expect(_controller(tester).hasUploadingDrafts, isFalse);
       client.publish(connected: false);
       await tester.pumpAndSettle();
-      // Silent under 2s; quiet header status dot after settleDelay (desktop #378).
-      expect(
-        find.byKey(const ValueKey('conversation-connection-dot')),
-        findsNothing,
+      // Silent under 2s, then a single connection status in the heading.
+      final connection = find.byKey(
+        const ValueKey('conversation-header-connection'),
       );
+      expect(connection, findsNothing);
       expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       await tester.pump(ConversationStatusStrip.settleDelay);
       await tester.pumpAndSettle();
+      final lost = find.text('Connection lost');
+      expect(find.descendant(of: connection, matching: lost), findsOneWidget);
+      expect(lost, findsOneWidget);
       expect(
-        find.byKey(const ValueKey('conversation-connection-dot')),
-        findsOneWidget,
+        tester.widget<Semantics>(connection).properties.label,
+        'Connection lost',
       );
+      expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
       expect(find.text('Connection lost, restoring…'), findsNothing);
       expect(find.text('Draft kept'), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('session-status-slot-a')),
-          matching: find.text('Connection lost'),
-        ),
-        findsOneWidget,
-      );
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'send': false},
@@ -432,8 +430,15 @@ void main() {
       host.synchronizeAccess();
       client.publish();
       await tester.pumpAndSettle();
-      // A read-only composer is disabled and the status keeps the turn state.
-      expect(find.byKey(const ValueKey('composer-read-only')), findsOneWidget);
+      // The read-only lock replaces the editor and keeps the turn state.
+      final lock = find.byKey(const ValueKey('composer-read-only'));
+      expect(
+        find.descendant(of: lock, matching: find.text('View only')),
+        findsOneWidget,
+      );
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(connection, findsNothing);
       expect(
         find.text('Read only — this device has no sending permission'),
         findsNothing,
@@ -445,7 +450,6 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(_composer(tester).enabled, isFalse);
       expect(_controller(tester).draftText, 'Keep this draft');
       // The draft comes back with the composer.
       client.identity = Access.fromJson({
@@ -522,7 +526,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.drag(find.byType(ListView), const Offset(0, 550));
       await tester.pumpAndSettle();
-      final viewport = tester.getRect(find.byType(ListView));
+      final listBounds = tester.getRect(find.byType(ListView));
+      final header = find.byType(ConversationHeader);
+      final footer = find.byKey(const ValueKey('conversation-floating-footer'));
+      final viewport = Rect.fromLTRB(
+        listBounds.left,
+        tester.getBottomLeft(header).dy,
+        listBounds.right,
+        tester.getTopLeft(footer).dy,
+      );
       final visible = find
           .byType(MessageCard)
           .evaluate()
@@ -536,8 +548,11 @@ void main() {
       final anchor = find.byWidgetPredicate(
         (widget) => widget is MessageCard && widget.item.id == id,
       );
-      final before = tester.getTopLeft(anchor).dy;
+      double offset() =>
+          tester.getTopLeft(anchor).dy - tester.getBottomLeft(header).dy;
+      final before = offset();
       final readingBefore = _controller(tester).readingPosition;
+      expect(readingBefore.itemId, id);
       final savedBefore =
           '${readingBefore.itemId}/${readingBefore.scrollOffset}/${readingBefore.viewportOffset}';
       expect(_position(tester).extentAfter, greaterThan(200));
@@ -549,7 +564,7 @@ void main() {
         reason:
             'Expected $id at $before; before capture=$savedBefore; restored follow=${_controller(tester).readingPosition.followLatest}, item=${_controller(tester).readingPosition.itemId}, offset=${_controller(tester).readingPosition.scrollOffset}, actualOffset=${_position(tester).pixels}, error=${_controller(tester).error}',
       );
-      expect(tester.getTopLeft(anchor).dy, closeTo(before, 2));
+      expect(offset(), closeTo(before, 2));
       expect(_position(tester).extentAfter, greaterThan(200));
       client.running();
       client.publish(
@@ -557,7 +572,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byTooltip('Latest message'), findsOneWidget);
-      expect(tester.getTopLeft(anchor).dy, closeTo(before, 2));
+      expect(offset(), closeTo(before, 2));
       await tester.tap(find.byTooltip('Latest message'));
       await tester.pumpAndSettle();
       expect(_position(tester).extentAfter, lessThan(2));
@@ -580,11 +595,17 @@ void main() {
       expect(find.byType(ErrorNotice), findsNothing);
       expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
       await tester.pump(ConversationStatusStrip.settleDelay);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      final connection = find.byKey(
+        const ValueKey('conversation-header-connection'),
+      );
+      final connecting = find.textContaining(RegExp(r'^Connecting( to .+)?$'));
       expect(
-        find.byKey(const ValueKey('conversation-connection-dot')),
+        find.descendant(of: connection, matching: connecting),
         findsOneWidget,
       );
+      expect(connecting, findsOneWidget);
+      expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
       expect(find.text('Connection lost, restoring…'), findsNothing);
       final failedReads = client.accessReads;
       client.offline = false;
@@ -600,11 +621,9 @@ void main() {
         reason:
             'Resume failure: ${_controller(tester).error}; suspended=${_controller(tester).suspended}, connected=${_controller(tester).connected}, eventReads=${client.eventReads}',
       );
-      // Idle again: no header disconnect dot or status band.
-      expect(
-        find.byKey(const ValueKey('conversation-connection-dot')),
-        findsNothing,
-      );
+      // Once ready, both the connection subtitle and the status band are gone.
+      expect(connection, findsNothing);
+      expect(connecting, findsNothing);
       expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       expect(_composer(tester).controller!.text, 'Offline draft');
       expect(client.sends, 0);
@@ -613,7 +632,7 @@ void main() {
   );
 
   testWidgets(
-    'composer model entry preserves effective versus pending settings and shares the advanced dialog',
+    'composer model panel keeps the editor focused and is separate from full settings',
     (tester) async {
       client.features['settings'] = {'available': true};
       await _mount(tester, host);
@@ -641,9 +660,10 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('composer-surface'))),
         composerBounds,
       );
-      final firstDialogTitle = tester
-          .widget<AppSheetPage>(find.byType(AppSheetPage))
-          .title;
+      expect(
+        tester.widget<AppSheetPage>(find.byType(AppSheetPage)).title,
+        'Advanced',
+      );
       expect(
         find.text('The computer has accepted the settings; application is pending'),
         findsNothing,
@@ -657,7 +677,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(editor.widget.focusNode.hasFocus, isTrue);
       expect(tester.testTextInput.isVisible, isTrue);
-      // The sheet has no close action; the barrier dismisses it.
+      // Close the shortcut without applying the draft settings.
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
       expect(tester.state(editable), same(editor));
@@ -670,7 +690,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.widget<AppSheetPage>(find.byType(AppSheetPage)).title,
-        firstDialogTitle,
+        'Conversation settings',
       );
       expect(
         find.text('The computer has accepted the settings; application is pending'),

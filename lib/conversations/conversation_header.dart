@@ -1,0 +1,216 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+
+import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
+import '../ui/agent_identity.dart';
+import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
+import 'session_status_slot.dart';
+
+/// Compact conversation heading shared by the connected page and its preview.
+class ConversationHeader extends StatelessWidget {
+  const ConversationHeader({
+    super.key,
+    required this.title,
+    required this.session,
+    required this.workspace,
+    required this.computer,
+    required this.actions,
+    this.shortStatus,
+    this.connectionStatus,
+    this.reconnecting = false,
+    this.terminalClaude = false,
+  });
+
+  final String title, workspace, computer;
+  final SessionSummary session;
+  final String? shortStatus;
+  final SessionConnectionStatus? connectionStatus;
+  final bool reconnecting, terminalClaude;
+  final List<LiquidGlassAction> Function(BuildContext) actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final role = session.orchestration;
+    final connection = reconnecting
+        ? s.statusSlotReconnecting
+        : switch (connectionStatus) {
+            SessionConnectionStatus.connecting =>
+              computer.isEmpty
+                  ? s.conversationConnecting
+                  : s.connectingComputer(computer),
+            SessionConnectionStatus.interrupted => s.connectionLost,
+            _ => null,
+          };
+    final colors = AppColors.of(context);
+    String first = workspace;
+    String last = computer;
+    if (role?.isWorker == true) {
+      first = role?.name ?? '';
+      last = workspace;
+    } else if (role?.isLead == true) {
+      first = s.projectAgent;
+      last = workspace;
+    } else if (terminalClaude) {
+      first = s.terminalBadge;
+      last = [workspace, computer].where((part) => part.isNotEmpty).join(' · ');
+    }
+    if (shortStatus != null && connection == null) {
+      last = first;
+      first = shortStatus!;
+    }
+    if (first.isEmpty) {
+      first = last;
+      last = '';
+    }
+    final style = Theme.of(
+      context,
+    ).textTheme.labelSmall?.copyWith(color: colors.textSecondary);
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.35,
+      child: AppPageHeader(
+        title: title,
+        alignTitleStart: true,
+        actionsKey: const ValueKey('conversation-actions'),
+        actions: actions,
+        detailContent: connection != null
+            ? Semantics(
+                key: const ValueKey('conversation-header-connection'),
+                liveRegion: true,
+                label: connection,
+                excludeSemantics: true,
+                child: Row(
+                  children: [
+                    if (connectionStatus !=
+                            SessionConnectionStatus.interrupted ||
+                        reconnecting) ...[
+                      AppActivityIndicator(
+                        size: 11,
+                        color: colors.running.main,
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Flexible(
+                      child: Text(
+                        connection,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style?.copyWith(color: colors.running.text),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Row(
+                children: [
+                  if (terminalClaude)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: colors.completed.main),
+                      ),
+                      child: const SizedBox.square(dimension: 7),
+                    )
+                  else
+                    AgentMark(agent: session.agent, size: 13),
+                  if (first.isNotEmpty) ...[
+                    const SizedBox(width: 5),
+                    Flexible(
+                      flex: 3,
+                      child: Text(
+                        first,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                    ),
+                  ],
+                  if (last.isNotEmpty)
+                    Flexible(
+                      flex: 2,
+                      child: Text(
+                        ' · $last',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+String conversationWorkspaceName(ConversationCatalog? catalog, String id) =>
+    catalog?.workspaces
+        ?.where((workspace) => workspace.id == id)
+        .firstOrNull
+        ?.name ??
+    '';
+
+/// Only states with an action (or that action in progress) occupy this row.
+class ConversationActionCapsule extends StatelessWidget {
+  const ConversationActionCapsule({super.key, required this.data});
+
+  final SessionStatusSlotData data;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final amber = data.tone == SessionStatusTone.amber;
+    final ink = amber ? colors.waiting.text : colors.textSecondary;
+    final action = data.actions.single;
+    final status = data.busy ? data.busyTitle ?? data.title : data.title;
+    return Center(
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.35,
+        child: LiquidGlassSurface(
+          style: LiquidGlassSurfaceStyle.control,
+          radius: 24,
+          padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+          child: Row(
+            key: data.slotKey,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (data.busy)
+                AppActivityIndicator(size: 14, color: ink)
+              else
+                Icon(data.icon, size: 15, color: ink),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    [status, if (data.pill != null) data.pill!].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: ink, fontSize: 13),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                key: action.key,
+                style: TextButton.styleFrom(
+                  backgroundColor: amber
+                      ? colors.waiting.text
+                      : colors.prominent,
+                  foregroundColor: amber ? colors.surface : colors.onProminent,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(44, 32),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                onPressed: action.onPressed,
+                child: Text(action.label, maxLines: 1),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

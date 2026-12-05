@@ -285,8 +285,9 @@ void main() {
     await open(tester, readOnly: true);
     final notice = find.byKey(const ValueKey('composer-read-only'));
     expect(notice, findsOneWidget);
-    expect(surface, findsOneWidget);
-    expect(tester.widget<TextField>(field).enabled, isFalse);
+    expect(surface, findsNothing);
+    expect(field, findsNothing);
+    expect(find.text('View only'), findsOneWidget);
     expect(tester.getRect(notice).bottom, lessThanOrEqualTo(windowHeight - 34));
     expect(find.text('One synthetic reply remains readable.'), findsOneWidget);
     expect(tester.takeException(), isNull);

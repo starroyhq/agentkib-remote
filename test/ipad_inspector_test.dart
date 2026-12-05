@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/preferences.dart';
@@ -42,7 +43,21 @@ class _InspectorClient extends FakeHostClient {
     });
   }
 
-  int diffReads = 0;
+  int diffReads = 0, directoryReads = 0;
+
+  @override
+  Future<ArtifactListing> listFiles(
+    String workspaceId, {
+    String? directoryId,
+  }) async {
+    directoryReads++;
+    return ArtifactListing.fromJson({
+      'directoryId': 'root',
+      'entries': [
+        {'id': 'fixture-file', 'name': 'report.txt', 'kind': 'file'},
+      ],
+    });
+  }
 
   @override
   Future<GitDiff?> diff(
@@ -128,13 +143,21 @@ VoidCallback? _headerAction(WidgetTester tester, String id) {
   return matches.isEmpty ? null : matches.single.onPressed;
 }
 
+Future<void> _choose(WidgetTester tester, String id) async {
+  _headerAction(tester, 'conversation-controls')!();
+  await tester.pumpAndSettle();
+  final item = find.byKey(ValueKey(id));
+  await tester.ensureVisible(item);
+  await tester.tap(item);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets(
     'the inspector toolbar owns file actions and returns from a diff',
     (tester) async {
       final client = await _openConversation(tester);
-      _headerAction(tester, 'conversation-files')!();
-      await tester.pumpAndSettle();
+      await _choose(tester, 'menu-files');
 
       final pane = find.byKey(_paneKey);
       Finder inPane(Finder matching) =>
@@ -155,6 +178,12 @@ void main() {
       expect(inPane(find.byType(AppPageHeader)), findsNothing);
       expect(tester.getCenter(actions).dy, tester.getCenter(selector).dy);
       expect(tester.getCenter(close).dy, tester.getCenter(selector).dy);
+      expect(inPane(find.text('report.txt')), findsOneWidget);
+      expect(client.directoryReads, 1);
+      expect(client.diffReads, 0);
+
+      await tester.tap(inPane(find.text('Changes')));
+      await tester.pumpAndSettle();
       expect(
         inPane(find.byKey(const ValueKey('diff-read-only'))),
         findsOneWidget,
@@ -205,23 +234,24 @@ void main() {
       final pane = find.byKey(_paneKey);
       final barrier = find.byKey(_barrierKey);
 
-      _headerAction(tester, 'conversation-files')!();
-      await tester.pumpAndSettle();
+      await _choose(tester, 'menu-files');
       expect(pane, findsOneWidget);
       expect(barrier, findsNothing);
       expect(
-        find.descendant(of: pane, matching: find.text('private.txt')),
+        find.descendant(of: pane, matching: find.text('report.txt')),
         findsOneWidget,
       );
       final files = find.byType(FilesScreen);
       final fileElement = tester.element(files);
-      expect(client.diffReads, 1);
+      expect(client.directoryReads, 1);
+      expect(client.diffReads, 0);
 
       tester.view.physicalSize = const Size(834, 1210);
       await tester.pumpAndSettle();
       expect(barrier, findsOneWidget);
       expect(tester.element(files), same(fileElement));
-      expect(client.diffReads, 1);
+      expect(client.directoryReads, 1);
+      expect(client.diffReads, 0);
       expect(tester.state(conversation), same(state));
       expect(
         tester.widget<TextField>(draft).controller!.text,
@@ -239,8 +269,7 @@ void main() {
       expect(client.eventReads, reading);
       expect(client.sends, 0);
 
-      _headerAction(tester, 'conversation-files')!();
-      await tester.pumpAndSettle();
+      await _choose(tester, 'menu-files');
       expect(pane, findsNothing);
       expect(files, findsOneWidget);
       expect(
@@ -253,13 +282,49 @@ void main() {
   );
 
   testWidgets(
+    'the wide header keeps only create and more and details reuse the pane',
+    (tester) async {
+      final client = await _openConversation(tester);
+      final actions = tester.widget<LiquidGlassButtonGroup>(
+        find.byKey(const ValueKey('conversation-actions')),
+      );
+      expect(actions.actions.map((action) => action.id), [
+        'conversation-create',
+        'conversation-controls',
+      ]);
+      final conversation = find.byType(ConversationScreen);
+      final state = tester.state(conversation);
+      final pane = find.byKey(_paneKey);
+
+      await _choose(tester, 'menu-files');
+      expect(
+        find.descendant(of: pane, matching: find.byType(FilesScreen)),
+        findsOneWidget,
+      );
+      expect(client.directoryReads, 1);
+
+      await _choose(tester, 'menu-controls');
+      expect(
+        find.descendant(of: pane, matching: find.byType(AdvancedScreen)),
+        findsOneWidget,
+      );
+      expect(find.byType(FilesScreen), findsNothing);
+      expect(find.byType(AdvancedScreen), findsOneWidget);
+      expect(tester.state(conversation), same(state));
+      expect(client.directoryReads, 1);
+      expect(client.diffReads, 0);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'permission loss removes the file view and keeps tool output',
     (tester) async {
       final client = await _openConversation(tester);
       final pane = find.byKey(_paneKey);
-      _headerAction(tester, 'conversation-files')!();
-      await tester.pumpAndSettle();
-      expect(find.text('private.txt'), findsOneWidget);
+      await _choose(tester, 'menu-files');
+      expect(find.text('report.txt'), findsOneWidget);
 
       final access = approvedAccess();
       client.identity = Access.fromJson({
@@ -270,7 +335,7 @@ void main() {
       scope.read(hostProvider).synchronizeAccess();
       await tester.pumpAndSettle();
       expect(find.byType(FilesScreen), findsNothing);
-      expect(find.text('private.txt'), findsNothing);
+      expect(find.text('report.txt'), findsNothing);
       expect(
         find.descendant(of: pane, matching: find.byType(ExpansionTile)),
         findsOneWidget,
@@ -284,7 +349,8 @@ void main() {
         find.descendant(of: pane, matching: find.text('Synthetic tool output')),
         findsWidgets,
       );
-      expect(client.diffReads, 1);
+      expect(client.directoryReads, 1);
+      expect(client.diffReads, 0);
     },
     variant: TargetPlatformVariant({TargetPlatform.iOS}),
   );
