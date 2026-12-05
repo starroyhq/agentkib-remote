@@ -332,7 +332,7 @@
   "fullRequest": "完整請求",
   "filesCount": "{n} 個檔案",
   "diagnostics": "診斷資訊",
-  "diagnosticHint": "最近 200 筆事件儲存在此裝置，點選匯出後才會分享。不含訊息、檔案內容、位址和憑證。登出或撤銷配對時清空記錄",
+  "diagnosticHint": "最近 200 筆 · 傳送失敗最多 24 小時 / 128 KiB",
   "exportDiagnostics": "匯出診斷",
   "previewDiagnostics": "預覽 JSON",
   "clearDiagnostics": "清空記錄",

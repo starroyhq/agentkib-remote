@@ -29,6 +29,7 @@ List<Map<String, dynamic>> events(AppDiagnostics log) =>
     (log.snapshot()['events'] as List).cast<Map<String, dynamic>>();
 
 const _persistedEvents = 'diagnostics.events.v1';
+const _persistedSendFailures = 'diagnostics.sendFailures.v1';
 
 Future<void> pumpDiagnostics(
   WidgetTester tester,
@@ -72,6 +73,43 @@ Future<void> pumpDiagnostics(
 );
 
 void main() {
+  testWidgets('preview and clear work with only retained send failures', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 12, 5);
+    SharedPreferences.setMockInitialValues({
+      _persistedSendFailures: jsonEncode([
+        {
+          'at': now.toIso8601String(),
+          'kind': 'receipt',
+          'operation': 'send',
+          'outcome': 'unknown',
+        },
+      ]),
+    });
+    final store = await SharedPreferences.getInstance();
+    final log = AppDiagnostics(loadStore: () async => store, now: () => now);
+    addTearDown(log.dispose);
+    await log.initialize();
+    expect(log.length, 0);
+    await pumpDiagnostics(tester, log);
+    await tester.tap(find.byKey(const Key('diagnostics-preview')));
+    await tester.pumpAndSettle();
+    final document = tester
+        .widget<SelectableText>(find.byKey(const Key('diagnostics-json')))
+        .data!;
+    expect((jsonDecode(document) as Map)['sendFailureEvents'], hasLength(1));
+    expect(find.textContaining('24 h / 128 KiB'), findsOneWidget);
+    Navigator.of(
+      tester.element(find.byKey(const Key('diagnostics-json'))),
+    ).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('diagnostics-clear')));
+    await tester.pumpAndSettle();
+    expect(store.containsKey(_persistedSendFailures), isFalse);
+    expect(log.hasEvents, isFalse);
+  });
+
   test(
     'request diagnostics persist registered codes and fixed categories only',
     () async {

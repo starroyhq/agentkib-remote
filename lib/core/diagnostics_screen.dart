@@ -209,7 +209,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   label: s.clearDiagnostics,
                   icon: Icons.delete_sweep_outlined,
                   sfSymbol: 'eraser',
-                  onPressed: _exporting || log.length == 0
+                  onPressed: _exporting || !log.hasEvents
                       ? null
                       : () {
                           if (_exportFailed) {
@@ -590,6 +590,7 @@ class _DiagnosticsJson extends StatelessWidget {
       appBar: appNavigationBar(
         context,
         title: context.strings.previewDiagnostics,
+        subtitle: context.strings.diagnosticHint,
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(

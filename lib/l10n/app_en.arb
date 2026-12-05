@@ -633,7 +633,7 @@
     }
   },
   "diagnostics": "Diagnostics",
-  "diagnosticHint": "Up to 200 local events are shared only on export. Messages, file contents, addresses and credentials are excluded. Sign-out or unpairing clears the log",
+  "diagnosticHint": "Latest 200 events · Send failures up to 24 h / 128 KiB",
   "exportDiagnostics": "Export diagnostics",
   "previewDiagnostics": "Preview JSON",
   "clearDiagnostics": "Clear events",
