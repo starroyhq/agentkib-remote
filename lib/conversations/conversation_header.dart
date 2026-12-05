@@ -203,3 +203,56 @@ class ConversationActionCapsule extends StatelessWidget {
     );
   }
 }
+
+/// Keep the heading legible as messages pass beneath it, then soften its edge.
+class ConversationHeaderBackdrop extends StatelessWidget {
+  const ConversationHeaderBackdrop({
+    super.key,
+    required this.scroll,
+    required this.headerBottom,
+  });
+
+  final ScrollController scroll;
+  final double headerBottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        child: ListenableBuilder(
+          listenable: scroll,
+          builder: (context, child) =>
+              scroll.hasClients &&
+                  scroll.position.haveDimensions &&
+                  scroll.position.pixels > scroll.position.minScrollExtent + .5
+              ? child!
+              : const SizedBox.shrink(),
+          child: Column(
+            key: const ValueKey('conversation-header-backdrop'),
+            children: [
+              ColoredBox(
+                key: const ValueKey('conversation-header-opaque-band'),
+                color: background,
+                child: SizedBox(height: headerBottom, width: double.infinity),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [background, background.withValues(alpha: 0)],
+                  ),
+                ),
+                child: const SizedBox(height: 16, width: double.infinity),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

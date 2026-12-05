@@ -19,6 +19,7 @@ import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
 import 'advanced_settings_draft.dart';
+import 'composer_model_display.dart';
 import 'advanced_strings.dart';
 import 'approval_panel.dart';
 import 'policy_labels.dart';
@@ -27,6 +28,7 @@ import 'conversation_status.dart';
 import 'conversation_controls.dart';
 
 export 'advanced_settings_draft.dart' show AdvancedSettingsDraft;
+export 'composer_model_display.dart' show composerModelDisplay;
 
 /// The two shortcuts in the expanded composer. The menu opens the full sheet.
 enum SessionSettingsPanel { approval, model }
@@ -787,6 +789,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     List<NamedOption> options,
     ValueChanged<String> change, {
     bool allowDefault = false,
+    String? defaultLabel,
     String Function(String id)? name,
     Set<String> disabledChoices = const {},
     Set<String> riskyChoices = const {},
@@ -799,7 +802,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       options,
       value,
       allowDefault: allowDefault,
-      defaultLabel: field == 'effort' ? context.strings.effortDefault : null,
+      defaultLabel:
+          defaultLabel ??
+          (field == 'effort' ? context.strings.effortDefault : null),
       name: name,
     ),
     disabledChoices: {
@@ -837,7 +842,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   /// The reasoning effort: a segmented control for a few levels, otherwise
   /// a menu like the other fields.
-  Widget _effort() {
+  Widget _effort({required bool quick}) {
     final s = context.strings;
     final efforts = [
       for (final v in draft.modelOption?.efforts ?? <String>[])
@@ -851,21 +856,44 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       _stageModelFields('effort');
     }
 
+    final projected =
+        quick &&
+            !draft.edited.contains('model') &&
+            !draft.edited.contains('effort')
+        ? composerModelDisplay(
+            draft.settings,
+            terminalClaude: isTerminalClaudeSession(c),
+          )
+        : null;
+    // Claude can explicitly inherit, so retain the empty selection as a
+    // distinct choice even when we can show the concrete inherited level.
+    final inherited = draft.claude && !isTerminalClaudeSession(c)
+        ? advertisedModelEffort(draft.modelOption)
+        : null;
+    final defaultLabel = quick && inherited != null
+        ? '${s.effortDefault} · ${s.effortLabel(inherited)}'
+        : s.effortDefault;
+    final value = projected == null
+        ? draft.effort
+        : projected.effort ??
+              (draft.claude ? null : projected.defaultEffort) ??
+              '';
     final choices = _choices(
       efforts,
-      draft.effort,
+      value,
       allowDefault: draft.claude,
-      defaultLabel: s.effortDefault,
+      defaultLabel: defaultLabel,
       name: s.effortLabel,
     );
     final enabled = _editableField('effort') && draft.writable('effort');
     Widget menu() => _select(
       'effort',
       s.effort,
-      draft.effort,
+      value,
       efforts,
       (v) => draft.effort = v,
       allowDefault: draft.claude,
+      defaultLabel: defaultLabel,
       name: s.effortLabel,
     );
     if (choices.length > 4 || choices.length < 2) return menu();
@@ -909,7 +937,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   for (final entry in choices.entries)
                     LiquidGlassSegment(value: entry.key, label: entry.value),
                 ],
-                selected: draft.effort,
+                selected: value,
                 onChanged: enabled ? change : null,
               ),
             ],
@@ -997,6 +1025,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       }
 
       final quick = widget.panel == SessionSettingsPanel.model;
+      final terminalEffortKnown =
+          !isTerminalClaudeSession(c) ||
+          composerModelDisplay(draft.settings, terminalClaude: true).effort !=
+              null;
       final speedOptions = _speedOptions();
       final speedSelection =
           draft.tier.isNotEmpty ||
@@ -1060,9 +1092,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 allowDefault: !quick,
               ),
               // A model that offers no reasoning effort has nothing to choose.
-              if ((!quick || !draft.devin) &&
+              if ((!quick || !draft.devin && terminalEffortKnown) &&
                   (draft.modelOption?.efforts.isNotEmpty ?? !quick))
-                _effort(),
+                _effort(quick: quick),
               if (quick && speedOptions.isNotEmpty)
                 _select(
                   'serviceTier',

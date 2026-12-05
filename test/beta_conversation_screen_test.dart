@@ -635,6 +635,19 @@ void main() {
     'composer model panel keeps the editor focused and is separate from full settings',
     (tester) async {
       client.features['settings'] = {'available': true};
+      client.settings = SessionSettings.fromJson({
+        ...client.settings.json,
+        'selected': {'modelId': 'next-model'},
+        'options': {
+          'models': [
+            client.settings.options.models.first.json,
+            {
+              ...client.settings.options.models.last.json,
+              'defaultEffort': 'high',
+            },
+          ],
+        },
+      });
       await _mount(tester, host);
       await _open(tester, client);
       // The resting composer is one line; editing reveals its model row.
@@ -649,7 +662,9 @@ void main() {
       final composerBounds = tester.getRect(
         find.byKey(const ValueKey('composer-surface')),
       );
-      expect(find.text('Next model · High'), findsOneWidget);
+      expect(find.text('Next model'), findsOneWidget);
+      expect(find.text(' · High'), findsOneWidget);
+      expect(find.text(' · Medium'), findsNothing);
       expect(find.textContaining('Pending application'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await tester.pumpAndSettle();
@@ -669,6 +684,11 @@ void main() {
         findsNothing,
       );
       expect(find.text('Next model').hitTestable(), findsOneWidget);
+      final effortPicker = find.byType(LiquidGlassSegmentedControl<String>);
+      expect(
+        tester.widget<LiquidGlassSegmentedControl<String>>(effortPicker).selected,
+        'high',
+      );
       await tester.tap(find.byType(AppPickerRow<String>).first);
       await tester.pumpAndSettle();
       expect(editor.widget.focusNode.hasFocus, isTrue);

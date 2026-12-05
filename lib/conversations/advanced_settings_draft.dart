@@ -1,5 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 
+import 'composer_model_display.dart';
+
 import 'approval_panel.dart';
 
 /// A draft sends only writable fields the user actually changed. Claude's
@@ -14,12 +16,7 @@ class AdvancedSettingsDraft {
     final selected = settings.selected;
     final current = settings.current;
     model = selected?.modelId ?? current.modelId ?? '';
-    model =
-        settings.options.models
-            .where((v) => v.id == model || v.resolvedModel == model)
-            .firstOrNull
-            ?.id ??
-        model;
+    model = settingsModelOption(settings, model)?.id ?? model;
     effort = claude && selected?.json.containsKey('effort') == true
         ? selected?.effort ?? ''
         : selected?.effort ?? current.effort ?? '';

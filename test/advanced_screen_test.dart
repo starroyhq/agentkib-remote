@@ -80,6 +80,73 @@ SessionSettings settings() => SessionSettings.fromJson({
 });
 
 void main() {
+  test('effort labels match the desktop vocabulary in all four locales', () {
+    const labels = {
+      'en': ('Extra high', 'Max'),
+      'ja': ('最高', '最大'),
+      'zh': ('极高', '最高'),
+      'zh-Hant': ('極高', '最高'),
+    };
+    for (final locale in AppLocalizations.supportedLocales) {
+      final strings = lookupAppLocalizations(locale);
+      expect((
+        strings.effortXhigh,
+        strings.effortMax,
+      ), labels[locale.toLanguageTag()]);
+    }
+  });
+
+  test(
+    'effort uses observations and advertised defaults for the same model',
+    () {
+      SessionSettings from({
+        Map<String, Object?> current = const {'modelId': 'm2'},
+        Map<String, Object?>? selected,
+        List<String> efforts = const ['low'],
+      }) => SessionSettings.fromJson({
+        ...settings().json,
+        'current': current,
+        'selected': ?selected,
+        'options': {
+          'models': [
+            settings().options.models.first.json,
+            {...settings().options.models.last.json, 'efforts': efforts},
+          ],
+        },
+      });
+      expect(composerModelDisplay(from(), terminalClaude: false), (
+        model: 'Model Two',
+        effort: null,
+        defaultEffort: 'low',
+      ));
+      expect(composerModelDisplay(from(), terminalClaude: true), (
+        model: 'Model Two',
+        effort: null,
+        defaultEffort: null,
+      ));
+      expect(composerModelDisplay(from(efforts: []), terminalClaude: false), (
+        model: 'Model Two',
+        effort: null,
+        defaultEffort: null,
+      ));
+      const current = {'modelId': 'm2', 'effort': 'high'};
+      expect(
+        composerModelDisplay(
+          from(current: current, selected: {'modelId': 'm2'}),
+          terminalClaude: false,
+        ).effort,
+        'high',
+      );
+      expect(
+        composerModelDisplay(
+          from(current: current, selected: {'modelId': 'm2', 'effort': null}),
+          terminalClaude: false,
+        ),
+        (model: 'Model Two', effort: null, defaultEffort: 'low'),
+      );
+    },
+  );
+
   late _Host host;
   late _Client client;
   late _Controller controller;

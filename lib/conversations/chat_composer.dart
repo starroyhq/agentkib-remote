@@ -85,6 +85,7 @@ class ChatComposer extends StatefulWidget {
     this.onAdd,
     this.showAdd = false,
     this.model,
+    this.modelEffort,
     this.modelDimmed = false,
     this.onModel,
     this.onModelAnchor,
@@ -119,6 +120,7 @@ class ChatComposer extends StatefulWidget {
 
   /// The model and effort of the conversation, null when it has none.
   final String? model;
+  final String? modelEffort;
   final bool showAdd;
   final bool modelDimmed;
   final VoidCallback? onModel;
@@ -402,6 +404,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                   : Builder(
                                       builder: (anchor) => _ModelCapsule(
                                         label: model,
+                                        effort: composer.modelEffort,
                                         controlKey: const ValueKey(
                                           'composer-model',
                                         ),
@@ -684,6 +687,7 @@ class _ModelCapsule extends StatelessWidget {
   const _ModelCapsule({
     required this.label,
     required this.controlKey,
+    this.effort,
     this.icon,
     this.risky = false,
     this.dimmed = false,
@@ -691,6 +695,7 @@ class _ModelCapsule extends StatelessWidget {
   });
   final String label;
   final Key controlKey;
+  final String? effort;
   final IconData? icon;
   final bool risky;
   final bool dimmed;
@@ -724,14 +729,7 @@ class _ModelCapsule extends StatelessWidget {
                   Icon(icon, size: 15, color: color),
                   const SizedBox(width: 4),
                 ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.rowSubtitle.copyWith(color: color),
-                  ),
-                ),
+                Flexible(child: _label(context, color)),
                 if (icon == null) ...[
                   const SizedBox(width: 3),
                   Icon(Icons.expand_more, size: 15, color: color),
@@ -741,6 +739,48 @@ class _ModelCapsule extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _label(BuildContext context, Color color) {
+    final style = AppText.rowSubtitle.copyWith(color: color);
+    final effort = this.effort;
+    final model = Text(
+      label,
+      semanticsLabel: effort == null ? null : '$label · $effort',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (effort == null) return model;
+    final effortStyle = style.copyWith(
+      color: dimmed || onPressed == null
+          ? color
+          : AppColors.of(context).textSecondary,
+    );
+    final suffix = ' · $effort';
+    final scaler = MediaQuery.textScalerOf(context);
+    final painter = TextPainter(
+      text: TextSpan(text: suffix, style: effortStyle),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    // Reserve room for the model's leading word and ellipsis on very narrow
+    // layouts. Otherwise keep the whole effort label and ellipsize the model.
+    final minWidth = painter.width + scaler.scale(40);
+    painter.dispose();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < minWidth) return model;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: model),
+            ExcludeSemantics(child: Text(suffix, style: effortStyle)),
+          ],
+        );
+      },
     );
   }
 }

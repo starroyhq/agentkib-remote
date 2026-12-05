@@ -328,6 +328,30 @@ void main() {
     },
   );
 
+  testWidgets(
+    'scrolled messages are masked through the full large-text header',
+    (tester) async {
+      await open(tester, messages: 15, width: 375, textScale: 3.1);
+      final header = find.byType(AppPageHeader);
+      final opaque = find.byKey(
+        const ValueKey('conversation-header-opaque-band'),
+      );
+      final band = tester.widget<ColoredBox>(opaque);
+      expect(band.color.a, 1);
+      expect(
+        tester.getBottomLeft(opaque).dy,
+        closeTo(tester.getBottomLeft(header).dy, .5),
+      );
+      tester
+          .widget<ListView>(find.byType(ListView).first)
+          .controller!
+          .jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(opaque, findsNothing);
+      expectBodyScrollsBehindHeader(tester);
+    },
+  );
+
   for (final (locale, label) in [
     (const Locale('en'), 'Working…'),
     (const Locale('zh'), '正在工作…'),

@@ -32,7 +32,7 @@ import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
 import '../ui/turn_cards.dart';
-import 'advanced_screen.dart' show SessionSettingsPanel;
+import 'advanced_screen.dart' show SessionSettingsPanel, composerModelDisplay;
 import 'conversation_controller.dart';
 import 'outcome_status_slot.dart';
 import 'chat_composer.dart';
@@ -1753,7 +1753,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           fit: StackFit.expand,
           children: [
             LiquidGlassScrollEdgeEffect(
-              top: topInset + 8,
               bottom: _footerHeight + 12,
               child: _messages(
                 context,
@@ -1761,6 +1760,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 messagePaneWidth: messagePaneWidth,
                 topInset: topInset,
               ),
+            ),
+            ConversationHeaderBackdrop(
+              scroll: scroll,
+              headerBottom: topInset - 8,
             ),
             Positioned(
               left: footerInset,
@@ -2388,6 +2391,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (stopBusy ||
             !sendable && (controller.canStop || running && !_hasDraftContent));
     final plan = _plan;
+    final model = composerModelDisplay(
+      controller.effectiveSettings,
+      terminalClaude: isTerminalClaudeSession(controller),
+    );
+    final effort = model.effort ?? model.defaultEffort;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
@@ -2484,8 +2492,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             )
           : null,
       model: controller.capabilities?.features.containsKey('settings') == true
-          ? _modelLabel(context)
+          ? model.model ?? s.model
           : null,
+      modelEffort: effort == null ? null : s.effortLabel(effort),
       onModel: controller.valid && !controller.loading
           ? () => controls.openSettings(
               context,
@@ -3073,39 +3082,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 ?.name ??
             mode,
     };
-  }
-
-  String _modelLabel(BuildContext context) {
-    final s = context.strings;
-    final settings = controller.effectiveSettings;
-    final selected = settings?.selected;
-    final current = settings?.current;
-    final modelId =
-        (selected?.modelId != null && selected!.modelId!.isNotEmpty)
-        ? selected.modelId
-        : (current?.modelId != null && current!.modelId!.isNotEmpty)
-        ? current.modelId
-        : null;
-    final modelName = modelId == null
-        ? s.model
-        : settings?.options.models
-                  .where((item) => item.id == modelId)
-                  .firstOrNull
-                  ?.name ??
-              modelId;
-    final followsComputerEffort =
-        controller.session.agent == 'claude-code' &&
-        selected?.json.containsKey('effort') == true &&
-        selected?.effort == null;
-    final effort = followsComputerEffort
-        ? null
-        : (selected?.effort != null && selected!.effort!.isNotEmpty)
-        ? selected.effort
-        : current?.effort;
-    return [
-      modelName,
-      if (effort != null && effort.isNotEmpty) s.effortLabel(effort),
-    ].join(' · ');
   }
 }
 

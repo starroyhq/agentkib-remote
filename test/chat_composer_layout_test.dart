@@ -50,6 +50,8 @@ void main() {
     double textScale = 1,
     Locale locale = const Locale('en'),
     String initialText = '',
+    String modelName = 'GPT synthetic model · Ultra',
+    String? modelEffort,
     bool attached = false,
     bool disableAnimations = false,
     bool reduceMotion = false,
@@ -136,7 +138,8 @@ void main() {
                       onChanged: config.changes.add,
                       onExpandedChanged: config.expandedListener,
                       onAdd: (_) => config.adds++,
-                      model: 'GPT synthetic model · Ultra',
+                      model: modelName,
+                      modelEffort: modelEffort,
                       onModel: () => config.models++,
                       showStop: config.showStop,
                       onStop: () => config.stops++,
@@ -606,4 +609,31 @@ void main() {
       },
     );
   }
+
+  testWidgets('a narrow model button truncates the model before the effort', (
+    tester,
+  ) async {
+    const name = 'GPT synthetic model with a very long suffix';
+    final semantics = tester.ensureSemantics();
+    await mount(
+      tester,
+      size: const Size(320, 700),
+      textScale: 1.2,
+      modelName: name,
+      modelEffort: '高',
+    );
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(find.text(' · 高'), findsOneWidget);
+    expect(find.bySemanticsLabel('$name · 高'), findsOneWidget);
+    expect(
+      tester.getSize(find.text(name)).width,
+      lessThan(
+        tester.getSize(model).width -
+            tester.getSize(find.text(' · 高')).width,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
 }
