@@ -269,6 +269,7 @@ class _ChatComposerState extends State<ChatComposer> {
   Widget build(BuildContext context) {
     final s = context.strings;
     final composer = widget;
+    final showAdd = composer.showAdd || composer.onAdd != null;
     final content = KeyedSubtree(
       key: _contentKey,
       child: Column(
@@ -290,7 +291,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   padding: _expanded
                       ? const EdgeInsets.fromLTRB(12, 0, 12, 52)
                       : EdgeInsetsDirectional.only(
-                          start: composer.onAdd == null ? 12 : 56,
+                          start: showAdd ? 56 : 12,
                           end: 56,
                         ),
                   child: TextField(
@@ -332,7 +333,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 bottom: 0,
                 child: Row(
                   children: [
-                    if (composer.showAdd || composer.onAdd != null)
+                    if (showAdd)
                       Builder(
                         builder: (anchor) => KeyedSubtree(
                           key: const ValueKey('composer-actions'),

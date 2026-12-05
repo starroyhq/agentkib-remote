@@ -587,10 +587,17 @@ void main() {
     expect(composer.onAdd, isNull);
     expect(composer.onSend, isNull);
     expect(composer.enabled, isFalse);
-    expect(find.byKey(const ValueKey('composer-attach')), findsOneWidget);
+    final addButton = find.byKey(const ValueKey('composer-attach'));
+    expect(addButton, findsOneWidget);
     expect(
       tester.widget<TextField>(field).controller!.text,
       'Draft remains offline',
+    );
+    tester.widget<TextField>(field).controller!.clear();
+    await settle(tester);
+    expect(
+      tester.getRect(field).left,
+      greaterThanOrEqualTo(tester.getRect(addButton).right),
     );
     expect(retry.hitTestable(), findsOneWidget);
     expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
