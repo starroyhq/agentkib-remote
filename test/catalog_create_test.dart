@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/photo_picking.dart' show photoPickLimit;
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
@@ -1168,6 +1169,87 @@ void main() {
       expect(File('$copies/second.png').existsSync(), isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(await gone('second.png'), isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos picked beyond the limit lose their copies at once',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('create-copies');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final names = [
+        for (var i = 1; i <= photoPickLimit + 1; i++)
+          'p${i.toString().padLeft(2, '0')}.png',
+      ];
+      final paths = [
+        for (final name in names)
+          (File('${folder.path}/$name')..writeAsBytesSync(png(8, 6))).path,
+      ];
+      for (final (channel, handler) in [
+        (
+          const MethodChannel('plugins.flutter.io/image_picker'),
+          (MethodCall call) async =>
+              call.method == 'pickMultiImage' ? paths : null,
+        ),
+        (
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async =>
+              call.method == 'getTemporaryDirectory' ? folder.path : null,
+        ),
+      ]) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          handler,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      final copies = '${folder.resolveSymbolicLinksSync()}/agentkib-photo-copies';
+      Future<bool> gone(String name) async =>
+          await tester.runAsync(() async {
+            final file = File('$copies/$name');
+            for (var i = 0; i < 100 && file.existsSync(); i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            return !file.existsSync();
+          }) ??
+          false;
+      await _openNewSession(
+        tester,
+        setup: (client, _) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'attachments': true,
+              },
+            },
+          };
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-photo')));
+      await settleRealIo(
+        tester,
+        () => find
+            .byKey(ValueKey('create-remove-${names.first}'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      for (final name in names.take(photoPickLimit)) {
+        expect(File('$copies/$name').existsSync(), isTrue, reason: name);
+      }
+      expect(await gone(names.last), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      for (final name in names) {
+        expect(await gone(name), isTrue, reason: name);
+      }
     },
   );
 }
