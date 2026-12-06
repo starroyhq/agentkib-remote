@@ -116,7 +116,8 @@ class _QueueSheetState extends State<_QueueSheet> {
           : s.permAttachments,
       status: switch (item.status) {
         'claimed' => s.running,
-        'dispatched' || 'unknown' => s.statusVerify,
+        'dispatched' => null,
+        'unknown' => s.statusVerify,
         _ => s.advancedStatus(item.status),
       },
       attachmentNote: item.containsAttachments ? s.queueAttachments : null,

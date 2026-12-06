@@ -332,6 +332,28 @@ void main() {
     expect(find.text('核对中'), findsNothing);
   });
 
+  testWidgets('distinguishes dispatched items from unknown outcomes', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      items: const [
+        {'id': 'q1', 'text': 'Already dispatched', 'status': 'dispatched'},
+        {'id': 'q2', 'text': 'Still queued', 'status': 'pending'},
+        {'id': 'q3', 'text': 'Unknown outcome', 'status': 'unknown'},
+      ],
+    );
+
+    Finder statusOf(String id) => find.descendant(
+      of: find.byKey(ValueKey('queue-dock-item-$id')),
+      matching: find.text('结果未确认'),
+    );
+    expect(find.text('Already dispatched'), findsOneWidget);
+    expect(find.text('Still queued'), findsOneWidget);
+    expect(statusOf('q1'), findsNothing);
+    expect(statusOf('q3'), findsOneWidget);
+  });
+
   for (final (locale, title) in [
     (const Locale('zh'), '排队中 · 1'),
     (

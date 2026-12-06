@@ -275,7 +275,8 @@ class _QueueDockItem extends StatelessWidget {
         ? null
         : switch (item.status) {
             'claimed' => s.running,
-            'dispatched' || 'unknown' => s.statusVerify,
+            'dispatched' => null,
+            'unknown' => s.statusVerify,
             _ => s.advancedStatus(item.status),
           };
     final preview = queueItemPreview(item.text);
