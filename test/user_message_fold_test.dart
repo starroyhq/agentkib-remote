@@ -10,9 +10,12 @@ void main() {
     String content, {
     String kind = 'user-message',
     double width = 360,
+    Locale locale = const Locale('en'),
   }) async {
     await tester.pumpWidget(
       MaterialApp(
+        locale: locale,
+        supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: SingleChildScrollView(
@@ -60,7 +63,7 @@ void main() {
     await tester.tap(more);
     await tester.pumpAndSettle();
     expect(lastLine.hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Show less'));
+    await tester.tap(find.text('Collapse'));
     await tester.pumpAndSettle();
     expect(lastLine.hitTestable(), findsNothing);
   });
@@ -77,4 +80,25 @@ void main() {
     await show(tester, oneSourceLine, kind: 'agent-message', width: 220);
     expect(more, findsNothing);
   });
+
+  for (final (locale, moreLabel, collapseLabel) in [
+    (const Locale('en'), 'Show more', 'Collapse'),
+    (const Locale('zh'), '显示更多', '收起'),
+    (
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      '顯示更多',
+      '收合',
+    ),
+    (const Locale('ja'), 'もっと見る', '折りたたむ'),
+  ]) {
+    testWidgets('user message fold uses desktop labels for $locale', (
+      tester,
+    ) async {
+      final longMessage = List.filled(12, 'Line').join('\n\n');
+      await show(tester, longMessage, locale: locale);
+      await tester.tap(find.text(moreLabel));
+      await tester.pumpAndSettle();
+      expect(find.text(collapseLabel), findsOneWidget);
+    });
+  }
 }

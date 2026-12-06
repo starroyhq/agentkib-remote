@@ -692,6 +692,7 @@
   "fileChangeFailed": "ファイルの変更に失敗しました",
   "toolFailed": "ツールの呼び出しに失敗しました",
   "messageShowMore": "もっと見る",
+  "messageCollapse": "折りたたむ",
   "processInterrupted": "中断",
   "processFailed": "実行失敗",
   "turnProcess": "処理過程",

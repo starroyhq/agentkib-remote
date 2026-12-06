@@ -47,9 +47,7 @@ class _UserMessageFoldState extends State<UserMessageFold>
                 setState(() => _expanded = !_expanded);
                 updateKeepAlive();
               },
-              child: Text(
-                _expanded ? s.workerReportCollapseReply : s.messageShowMore,
-              ),
+              child: Text(_expanded ? s.messageCollapse : s.messageShowMore),
             ),
           ),
         ),

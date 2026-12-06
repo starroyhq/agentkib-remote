@@ -232,6 +232,8 @@ void main() {
       String firstStatus = 'completed',
       bool latest = true,
       String? outcome,
+      bool reply = false,
+      bool commentary = false,
     }) async {
       final tools = [
         ConversationItem.fromJson(
@@ -249,7 +251,22 @@ void main() {
           home: Scaffold(
             body: ToolActivityGroup(
               items: tools,
-              turn: ProcessTurn(tools, latest: latest),
+              turn: ProcessTurn([
+                ...tools,
+                if (commentary)
+                  ConversationItem.fromJson({
+                    'id': 'note',
+                    'kind': 'agent-message',
+                    'message_phase': 'commentary',
+                    'content': 'One more check',
+                  }),
+                if (reply)
+                  ConversationItem.fromJson({
+                    'id': 'reply',
+                    'kind': 'agent-message',
+                    'content': 'Done',
+                  }),
+              ], latest: latest),
               live: idleLive(1).merge({'status': 'running'}),
               expanded: false,
               onExpandedChanged: (_) {},
@@ -260,9 +277,17 @@ void main() {
       );
     }
 
-    await render(firstStatus: 'running');
-    expect(find.text('flutter test'), findsOneWidget);
-    expect(find.text('git diff --check'), findsNothing);
+    for (final status in [
+      'running',
+      ' In-Progress ',
+      'inProgress',
+      'pending',
+      'queued',
+    ]) {
+      await render(firstStatus: status);
+      expect(find.text('flutter test'), findsOneWidget, reason: status);
+      expect(find.text('git diff --check'), findsNothing, reason: status);
+    }
 
     await render();
     expect(find.text('flutter test'), findsNothing);
@@ -279,6 +304,25 @@ void main() {
     await render(firstStatus: 'running', outcome: 'failed');
     expect(find.text('Failed · 5s'), findsOneWidget);
     expect(find.textContaining('commands'), findsNothing);
+
+    await render(firstStatus: 'failed', outcome: 'failed', reply: true);
+    expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
+
+    await render(firstStatus: 'failed', outcome: 'completed', commentary: true);
+    expect(find.text('Completed · 5s'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
+
+    await render(firstStatus: 'failed', outcome: 'completed', reply: true);
+    expect(find.text('Worked 5s'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
+
+    await render(firstStatus: 'failed', latest: false, reply: true);
+    expect(find.text('Process'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
+
+    await render(firstStatus: 'failed');
+    expect(find.text('git diff --check'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
   });
 
   testWidgets(

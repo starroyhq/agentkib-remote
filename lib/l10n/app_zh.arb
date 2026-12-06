@@ -692,6 +692,7 @@
   "fileChangeFailed": "修改文件失败",
   "toolFailed": "工具调用失败",
   "messageShowMore": "显示更多",
+  "messageCollapse": "收起",
   "processInterrupted": "已中断",
   "processFailed": "执行失败",
   "turnProcess": "过程",

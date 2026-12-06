@@ -178,11 +178,18 @@ class ProcessTurn {
           .map((item) => item.turnMeta?.outcome)
           .nonNulls
           .firstOrNull,
-      durationMs = turnDurationOf(items);
+      durationMs = turnDurationOf(items),
+      hasReply = items.any(
+        (item) =>
+            item.kind == 'agent-message' &&
+            item.questionnaire == null &&
+            !isCommentaryItem(item) &&
+            !isHiddenBlankMessage(item),
+      );
 
   final String? id, outcome;
   final int? durationMs;
-  final bool latest;
+  final bool latest, hasReply;
 
   bool isRunning(LiveState? live, bool hasActiveTool) {
     if (outcome != null || id != null && id == live?.completedTurnId) {
@@ -228,6 +235,7 @@ class ToolActivityGroup extends StatelessWidget {
         ? null
         : formatToolDuration(s, durationMs);
     final outcome = switch (turn.outcome) {
+      'completed' when !turn.hasReply => s.completed,
       'aborted' => s.processInterrupted,
       'failed' => s.processFailed,
       _ => null,
@@ -249,6 +257,13 @@ class ToolActivityGroup extends StatelessWidget {
       (_, _, null, final elapsed?) => s.worked(elapsed),
       _ => s.turnProcess,
     };
+    final failedCount =
+        !running &&
+            (turn.outcome == 'failed' || turn.outcome == null && !turn.hasReply)
+        ? items
+              .where((item) => isToolItem(item) && isFailed(item.toolStatus))
+              .length
+        : 0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: DecoratedBox(
@@ -274,8 +289,22 @@ class ToolActivityGroup extends StatelessWidget {
                       child: Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              summary,
+                            child: Text.rich(
+                              TextSpan(
+                                text: summary,
+                                children: [
+                                  if (failedCount > 0) ...[
+                                    const TextSpan(text: ' · '),
+                                    TextSpan(
+                                      text: s.toolFailedCount(failedCount),
+                                      style: TextStyle(
+                                        color: colors.failed.text,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppText.rowSubtitle.copyWith(
@@ -314,8 +343,13 @@ class ToolActivityGroup extends StatelessWidget {
   }
 }
 
-bool _running(String? status) =>
-    {'running', 'in_progress', 'inprogress'}.contains(status?.toLowerCase());
+bool _running(String? status) => const {
+  'running',
+  'in-progress',
+  'inprogress',
+  'pending',
+  'queued',
+}.contains(status?.trim().toLowerCase());
 
 /// One tool call inside a folded tool group: delegates to [ToolDetailRow] so
 /// both structured and plain-text tool items expand inline in place.

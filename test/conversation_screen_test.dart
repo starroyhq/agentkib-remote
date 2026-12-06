@@ -2083,7 +2083,7 @@ void main() {
     expect(find.text('+y'), findsOneWidget);
   });
 
-  testWidgets('a folded tool group shows the turn duration', (tester) async {
+  testWidgets('a replyless turn shows completion and duration', (tester) async {
     transcript([
       {'id': 'u', 'kind': 'user-message', 'content': 'go', 'turn_id': 't'},
       {
@@ -2111,7 +2111,7 @@ void main() {
     ]);
     await chat(tester, size: const Size(800, 1600));
     expect(find.byType(ToolActivityGroup), findsOneWidget);
-    expect(find.text('Worked 5s'), findsOneWidget);
+    expect(find.text('Completed · 5s'), findsOneWidget);
     expect(find.textContaining('commands'), findsNothing);
   });
 
