@@ -926,6 +926,28 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('the queue sheet flags only the unknown outcome', (tester) async {
+    when(() => client.sessionQueue('s', agent: 'codex')).thenAnswer(
+      (_) async => SessionQueue.fromJson({
+        'data': [
+          {'id': 'q1', 'text': 'Already dispatched', 'status': 'dispatched'},
+          {'id': 'q2', 'text': 'Still queued'},
+          {'id': 'q3', 'text': 'Unknown outcome', 'status': 'unknown'},
+        ],
+      }),
+    );
+    await openQueue(tester);
+
+    Finder statusOf(String id) => find.descendant(
+      of: find.byKey(ValueKey('queue-item-$id')),
+      matching: find.text('Outcome unconfirmed'),
+    );
+    expect(find.text('Already dispatched'), findsOneWidget);
+    expect(find.text('Still queued'), findsOneWidget);
+    expect(statusOf('q1'), findsNothing);
+    expect(statusOf('q3'), findsOneWidget);
+  });
+
   test(
     'a declared queue needs live read authority and the current session',
     () async {
