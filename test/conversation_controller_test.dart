@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/photo_copies.dart';
+import 'package:agentkib_remote/conversations/photo_uploads.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1642,6 +1643,90 @@ void main() {
       await PhotoCopies.release(file.path);
     }
 
+    // A photo as the photo menu hands it on: the picker's hold is still on it.
+    XFile picked(File file, [String mime = 'image/jpeg']) =>
+        XFile(file.path, mimeType: mime);
+
+    test(
+      'a photo picked in a conversation is deleted once its send is accepted',
+      () async {
+        await ready();
+        final file = await copy();
+        expect(
+          await uploadPickedPhotos(controller, [
+            picked(file),
+          ], proceed: () => true),
+          isTrue,
+        );
+        await settle();
+        expect(file.existsSync(), isTrue);
+        expect((await controller.send('With a photo')).accepted, isTrue);
+        expect(await gone(file), isTrue);
+      },
+    );
+    test(
+      'a rejected photo and the ones after it lose their copies at once',
+      () async {
+        client.attachmentKinds = {'image': true};
+        await ready();
+        final first = await copy('first.jpg');
+        final rejected = await copy('rejected.heic');
+        final later = await copy('later.jpg');
+        expect(
+          await uploadPickedPhotos(controller, [
+            picked(first),
+            picked(rejected, 'image/heic'),
+            picked(later),
+          ], proceed: () => true),
+          isFalse,
+        );
+        expect(await gone(rejected), isTrue);
+        expect(await gone(later), isTrue);
+        expect(first.existsSync(), isTrue);
+        expect(controller.attachments, hasLength(1));
+        await controller.removeAttachment(controller.attachments.single);
+        expect(await gone(first), isTrue);
+      },
+    );
+    test(
+      'photos handed off by the new session form keep only their upload hold',
+      () async {
+        await ready();
+        final file = await copy();
+        PhotoCopies.handOff(file.path);
+        expect(
+          await uploadHandedOffPhotos(
+            controller,
+            [picked(file)],
+            ready: () async => true,
+            proceed: () => true,
+          ),
+          isTrue,
+        );
+        await settle();
+        expect(file.existsSync(), isTrue);
+        expect((await controller.send('With a photo')).accepted, isTrue);
+        expect(await gone(file), isTrue);
+      },
+    );
+    test(
+      'photos handed off to a conversation that never takes files are let go',
+      () async {
+        await ready();
+        final file = await copy();
+        PhotoCopies.handOff(file.path);
+        expect(
+          await uploadHandedOffPhotos(
+            controller,
+            [picked(file)],
+            ready: () async => false,
+            proceed: () => true,
+          ),
+          isFalse,
+        );
+        expect(await gone(file), isTrue);
+      },
+    );
     test('deletes the copy once the send is accepted', () async {
       await ready();
       final file = await copy();
@@ -1963,6 +2048,7 @@ class _IndependentlyWritableConversation extends ConversationController {
 
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
+  Map<String, bool>? attachmentKinds;
   final admissionSends = <ControlContext>[];
   Future<ControlResult> Function(ControlContext, void Function(String))?
   onAdmission;
@@ -2178,7 +2264,7 @@ class ReviewClient extends FakeHostClient {
       if (queueAppend) 'queueActions': ['add'],
       'features': {
         if (queueAppend) 'queue-add': {'available': true},
-        'attachments': {'available': true},
+        'attachments': {'available': true, 'attachmentKinds': ?attachmentKinds},
         'resources': {'available': true},
       },
     });
