@@ -2356,11 +2356,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _composer(BuildContext context) {
     final s = context.strings;
-    final waitingForConnection = _connectionStatus != null || _reconnecting;
+    // An HTTP snapshot can still send during the initial stream grace period.
+    // A recovering route or a visible connection status disables host actions.
+    final waitingForConnection =
+        _connectionStatus != null ||
+        _reconnecting ||
+        controller.client.routeState == ConnectionRouteState.recovering;
     final enabled =
-        !waitingForConnection &&
         controller.valid &&
-        (!controller.acting || controller.sendingDraft);
+        (waitingForConnection || !controller.acting || controller.sendingDraft);
     final alternatives = [
       for (final op in ['steer', 'queue-add'])
         if (controller.capabilities?.features.containsKey(op) == true) op,
@@ -2389,18 +2393,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final showStop =
         !sendBusy &&
         (stopBusy ||
-            !sendable && (controller.canStop || running && !_hasDraftContent));
+            !sendable &&
+                (!waitingForConnection && controller.canStop ||
+                    running && !_hasDraftContent));
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
       terminalClaude: isTerminalClaudeSession(controller),
     );
     final effort = model.effort ?? model.defaultEffort;
+    final settingsOptions = controller.effectiveSettings?.options;
+    final hasPermissionOptions =
+        settingsOptions?.policies.isNotEmpty == true ||
+        settingsOptions?.permissionModes.isNotEmpty == true;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
-      onPlanOff: plan.available
+      onPlanOff: !waitingForConnection && plan.available
           ? () => unawaited(_setPlan(false))
           : null,
       text: composer,
@@ -2472,18 +2482,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? _add
           : null,
       compactPermission: true,
-      permission: _permissionLabel(context) ??
-          (controller.effectiveSettings?.options.policies.isNotEmpty == true ||
-                  controller.effectiveSettings?.options.permissionModes.isNotEmpty == true
-              ? s.permission
-              : null),
+      permission:
+          _permissionLabel(context) ??
+          (hasPermissionOptions ? s.permission : null),
       permissionRisky: _permissionRisky(),
       permissionDimmed:
+          waitingForConnection ||
           running ||
           (!(isTerminalClaudeSession(controller) && !running) &&
               (!controls.allowed('settings'))),
       onPermission:
-                !isTerminalClaudeSession(controller) &&
+          !waitingForConnection &&
+              !isTerminalClaudeSession(controller) &&
               controls.allowed('settings')
           ? () => controls.openSettings(
               context,
@@ -2495,7 +2505,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? model.model ?? s.model
           : null,
       modelEffort: effort == null ? null : s.effortLabel(effort),
-      onModel: controller.valid && !controller.loading
+      onModel: !waitingForConnection && controller.valid && !controller.loading
           ? () => controls.openSettings(
               context,
               preserveEditorFocus: true,
@@ -2517,7 +2527,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final commands = controller.capabilities?.commands;
     // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。
     final dsh = agent == 'deepseek-harness' && (commands?.isNotEmpty ?? false);
-    final query = (agent == 'codex' || agent == 'claude-code' || dsh) && enabled
+    final query =
+        (agent == 'codex' || agent == 'claude-code' || dsh) &&
+            enabled &&
+            !waitingForConnection
         ? slashCommandQuery(draft)
         : null;
     final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
@@ -2532,7 +2545,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // Plan mode, where this conversation can switch it: first in the list
     // when the agent's own commands have none, and for `/plan` typed after a
     // space anywhere in the draft.
-    final planOption = enabled && plan.available
+    final planOption = enabled && !waitingForConnection && plan.available
         ? SlashCommandOption(name: 'plan', description: s.slashPlanMode)
         : null;
     final planQuery = planOption != null && query == null
