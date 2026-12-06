@@ -3181,17 +3181,33 @@ class SafeMarkdown extends StatelessWidget {
           );
         }
       },
-      imageBuilder: (uri, title, alt) =>
-          uri.scheme == 'https' && uri.userInfo.isEmpty
-          ? ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child: Image.network(
-                uri.toString(),
-                semanticLabel: alt,
-                errorBuilder: (_, _, _) => Text(alt ?? context.strings.photo),
-              ),
-            )
-          : Text(alt ?? context.strings.photo),
+      imageBuilder: (uri, _, alt) {
+        final label = alt?.trim().isNotEmpty == true
+            ? alt!
+            : context.strings.photo;
+        if (uri.scheme == 'https' && uri.userInfo.isEmpty) {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: Image.network(
+              uri.toString(),
+              semanticLabel: alt,
+              errorBuilder: (_, _, _) => Text(label),
+            ),
+          );
+        }
+        final local =
+            !uri.hasAuthority || uri.scheme == 'file' && uri.host.isEmpty;
+        final reference = local ? fileReference(uri.toString()) : null;
+        final openFile = onOpenFile;
+        if (reference == null || openFile == null) return Text(label);
+        return Semantics(
+          link: true,
+          child: InkWell(
+            onTap: () => openFile(reference),
+            child: Text(label, style: appMarkdownStyle(context).a),
+          ),
+        );
+      },
       styleSheet: appMarkdownStyle(context),
   ),
   );
