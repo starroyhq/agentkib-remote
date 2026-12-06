@@ -305,8 +305,12 @@ void main() {
     expect(find.text('Failed · 5s'), findsOneWidget);
     expect(find.textContaining('commands'), findsNothing);
 
-    await render(firstStatus: 'failed', outcome: 'failed', reply: true);
+    await render(firstStatus: 'failed', outcome: 'failed');
     expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
+
+    await render(firstStatus: 'failed', outcome: 'failed', reply: true);
+    expect(find.text('Failed · 5s'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
 
     await render(firstStatus: 'failed', outcome: 'completed', commentary: true);
     expect(find.text('Completed · 5s'), findsOneWidget);

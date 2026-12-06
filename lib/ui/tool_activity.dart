@@ -259,7 +259,8 @@ class ToolActivityGroup extends StatelessWidget {
     };
     final failedCount =
         !running &&
-            (turn.outcome == 'failed' || turn.outcome == null && !turn.hasReply)
+            !turn.hasReply &&
+            (turn.outcome == 'failed' || turn.outcome == null)
         ? items
               .where((item) => isToolItem(item) && isFailed(item.toolStatus))
               .length
