@@ -82,6 +82,96 @@ Future<HostRepositoryAndClient> _mount(
 typedef HostRepositoryAndClient = ({ContentClient client, dynamic host});
 
 void main() {
+  testWidgets(
+    'conversation changes read on demand, hide partial totals, and open file details',
+    (tester) async {
+      final requested = <String>[];
+      final client = ContentClient()
+        ..readDiff = (kind, _) async {
+          requested.add(kind);
+          return GitDiff.fromJson({'patch': _twoFiles, 'truncated': true});
+        };
+      final host = contentHost(client);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        host.dispose();
+      });
+      await tester.pumpWidget(
+        shell(
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showConversationChanges(
+                  context,
+                  host: host,
+                  workspaceId: 'workspace-a',
+                  sessionId: 'session-a',
+                ),
+                child: const Text('Open changes'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(requested, isEmpty);
+
+      await tester.tap(find.text('Open changes'));
+      await tester.pumpAndSettle();
+      final sheet = find.byKey(const ValueKey('conversation-changes-sheet'));
+      expect(sheet, findsOneWidget);
+      expect(requested, ['worktree']);
+      expect(find.text('Modified'), findsOneWidget);
+      expect(find.text('Unstaged'), findsOneWidget);
+      expect(find.byKey(const ValueKey('diff-summary')), findsNothing);
+      expect(find.text("import 'c.dart';"), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('diff-file:0')));
+      await tester.pumpAndSettle();
+      expect(find.text('chrome.dart'), findsOneWidget);
+      expect(find.text("import 'c.dart';"), findsWidgets);
+      Navigator.of(tester.element(find.text('chrome.dart'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('All files'));
+      await tester.pumpAndSettle();
+      expect(find.text('report.txt'), findsOneWidget);
+      expect(requested, ['worktree']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('the file entry opens the directory with no initial diff', (
+    tester,
+  ) async {
+    final requested = <String>[];
+    final client = ContentClient()
+      ..readDiff = (kind, _) async {
+        requested.add(kind);
+        return GitDiff.fromJson({'patch': _twoFiles});
+      };
+    final host = contentHost(client);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      host.dispose();
+    });
+    await tester.pumpWidget(
+      shell(
+        FilesScreen(
+          host: host,
+          workspaceId: 'workspace-a',
+          sessionId: 'session-a',
+          openDirectory: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('report.txt'), findsOneWidget);
+    expect(find.text('Artifacts'), findsOneWidget);
+    expect(requested, isEmpty);
+  });
+
   testWidgets('changes come first with counts per file and in total', (
     tester,
   ) async {

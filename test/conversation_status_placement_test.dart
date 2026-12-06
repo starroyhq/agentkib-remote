@@ -113,10 +113,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  void expectBodyImmediatelyBelowHeader(WidgetTester tester) {
+  void expectBodyScrollsBehindHeader(WidgetTester tester) {
+    final list = find.byType(ListView).first;
+    final header = find.byType(AppPageHeader);
+    final listTop = tester.getTopLeft(list).dy;
+    final headerBottom = tester.getBottomLeft(header).dy;
+    final listPadding = tester.widget<ListView>(list).padding!;
+    expect(listTop, lessThan(headerBottom));
     expect(
-      tester.getTopLeft(find.byType(ListView).first).dy,
-      closeTo(tester.getBottomLeft(find.byType(AppPageHeader)).dy, .5),
+      listTop + listPadding.resolve(TextDirection.ltr).top,
+      closeTo(headerBottom + 8, .5),
     );
     expect(find.byType(StatusStrip), findsNothing);
   }
@@ -157,7 +163,7 @@ void main() {
     tester,
   ) async {
     await open(tester, live: _running());
-    expectBodyImmediatelyBelowHeader(tester);
+    expectBodyScrollsBehindHeader(tester);
     expect(status, findsOneWidget);
     expect(find.text('Working…'), findsOneWidget);
     expect(
@@ -180,7 +186,7 @@ void main() {
         tester,
         live: _running(extra: {'executionLocation': 'external'}),
       );
-      expectBodyImmediatelyBelowHeader(tester);
+      expectBodyScrollsBehindHeader(tester);
       expect(find.text('Working…'), findsOneWidget);
       expect(find.textContaining('In use in'), findsNothing);
       expect(find.textContaining('Quit Codex'), findsNothing);
@@ -198,7 +204,7 @@ void main() {
     expect(status, findsNothing);
     expect(find.text('Working…'), findsNothing);
     expect(find.text('Last visible reply'), findsOneWidget);
-    expectBodyImmediatelyBelowHeader(tester);
+    expectBodyScrollsBehindHeader(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -214,7 +220,7 @@ void main() {
         'ownershipReason': 'codex-owner-busy',
       }),
     );
-    expectBodyImmediatelyBelowHeader(tester);
+    expectBodyScrollsBehindHeader(tester);
     expect(status, findsNothing);
     expect(find.textContaining('In use in'), findsNothing);
     expect(tester.getSize(find.byType(ConversationStatusStrip)).height, 0);
@@ -224,7 +230,7 @@ void main() {
     tester,
   ) async {
     await open(tester, live: _running(extra: {'activity': 'compacting'}));
-    expectBodyImmediatelyBelowHeader(tester);
+    expectBodyScrollsBehindHeader(tester);
     expect(find.text('Organizing context…'), findsOneWidget);
     expect(find.text('Working…'), findsNothing);
     expect(
@@ -235,36 +241,35 @@ void main() {
     );
   });
 
-  testWidgets('connection loss appears as a quiet header dot after settle delay', (
-    tester,
-  ) async {
-    await open(tester, live: _running());
-    client.publish(connected: false);
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('conversation-connection-dot')),
-      findsNothing,
-    );
-    await tester.pump(ConversationStatusStrip.settleDelay);
-    await tester.pumpAndSettle();
-    expectBodyImmediatelyBelowHeader(tester);
-    final dot = find.byKey(const ValueKey('conversation-connection-dot'));
-    expect(dot, findsOneWidget);
-    expect(
-      find.ancestor(of: dot, matching: find.byType(AppPageHeader)),
-      findsOneWidget,
-    );
-    expect(find.bySemanticsLabel('Connection lost, restoring…'), findsOneWidget);
-    expect(find.text('Connection lost, restoring…'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('session-status-slot-a')),
-        matching: find.text('Connection lost'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Working…'), findsNothing);
-  });
+  testWidgets(
+    'connection loss appears once in the header subtitle after settle delay',
+    (tester) async {
+      await open(tester, live: _running());
+      final lost = find.text('Connection lost');
+      final dot = find.byKey(const ValueKey('conversation-connection-dot'));
+      client.publish(connected: false);
+      await tester.pumpAndSettle();
+      expect(lost, findsNothing);
+      expect(dot, findsNothing);
+
+      await tester.pump(ConversationStatusStrip.settleDelay);
+      await tester.pumpAndSettle();
+      expectBodyScrollsBehindHeader(tester);
+      expect(find.bySemanticsLabel('Connection lost'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppPageHeader), matching: lost),
+        findsOneWidget,
+      );
+      expect(lost, findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Connection lost, restoring…'),
+        findsNothing,
+      );
+      expect(dot, findsNothing);
+      expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
+      expect(find.text('Working…'), findsNothing);
+    },
+  );
 
   testWidgets('the inline approval status still opens pending interactions', (
     tester,
@@ -288,7 +293,7 @@ void main() {
         },
       ),
     );
-    expectBodyImmediatelyBelowHeader(tester);
+    expectBodyScrollsBehindHeader(tester);
     expect(
       find.descendant(of: status, matching: find.text('Waiting for approval')),
       findsOneWidget,
@@ -309,14 +314,41 @@ void main() {
           .position;
       expect(reader.extentAfter, lessThan(1));
       expect(status.hitTestable(), findsOneWidget);
+      final header = find.byType(AppPageHeader);
+      final originalHeader = tester.getRect(header);
       reader.jumpTo(0);
       await tester.pumpAndSettle();
       expect(status.hitTestable(), findsNothing);
-      expectBodyImmediatelyBelowHeader(tester);
+      expect(tester.getRect(header), originalHeader);
+      expectBodyScrollsBehindHeader(tester);
       expect(
         find.byKey(const ValueKey('conversation-jump-latest')),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'scrolled messages are masked through the full large-text header',
+    (tester) async {
+      await open(tester, messages: 15, width: 375, textScale: 3.1);
+      final header = find.byType(AppPageHeader);
+      final opaque = find.byKey(
+        const ValueKey('conversation-header-opaque-band'),
+      );
+      final band = tester.widget<ColoredBox>(opaque);
+      expect(band.color.a, 1);
+      expect(
+        tester.getBottomLeft(opaque).dy,
+        closeTo(tester.getBottomLeft(header).dy, .5),
+      );
+      tester
+          .widget<ListView>(find.byType(ListView).first)
+          .controller!
+          .jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(opaque, findsNothing);
+      expectBodyScrollsBehindHeader(tester);
     },
   );
 
@@ -336,7 +368,7 @@ void main() {
           width: 320,
           textScale: 1.8,
         );
-        expectBodyImmediatelyBelowHeader(tester);
+        expectBodyScrollsBehindHeader(tester);
         expect(find.text(label), findsOneWidget);
         final rect = tester.getRect(status);
         expect(rect.left, greaterThanOrEqualTo(0));

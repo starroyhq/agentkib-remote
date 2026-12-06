@@ -80,6 +80,73 @@ SessionSettings settings() => SessionSettings.fromJson({
 });
 
 void main() {
+  test('effort labels match the desktop vocabulary in all four locales', () {
+    const labels = {
+      'en': ('Extra high', 'Max'),
+      'ja': ('最高', '最大'),
+      'zh': ('极高', '最高'),
+      'zh-Hant': ('極高', '最高'),
+    };
+    for (final locale in AppLocalizations.supportedLocales) {
+      final strings = lookupAppLocalizations(locale);
+      expect((
+        strings.effortXhigh,
+        strings.effortMax,
+      ), labels[locale.toLanguageTag()]);
+    }
+  });
+
+  test(
+    'effort uses observations and advertised defaults for the same model',
+    () {
+      SessionSettings from({
+        Map<String, Object?> current = const {'modelId': 'm2'},
+        Map<String, Object?>? selected,
+        List<String> efforts = const ['low'],
+      }) => SessionSettings.fromJson({
+        ...settings().json,
+        'current': current,
+        'selected': ?selected,
+        'options': {
+          'models': [
+            settings().options.models.first.json,
+            {...settings().options.models.last.json, 'efforts': efforts},
+          ],
+        },
+      });
+      expect(composerModelDisplay(from(), terminalClaude: false), (
+        model: 'Model Two',
+        effort: null,
+        defaultEffort: 'low',
+      ));
+      expect(composerModelDisplay(from(), terminalClaude: true), (
+        model: 'Model Two',
+        effort: null,
+        defaultEffort: null,
+      ));
+      expect(composerModelDisplay(from(efforts: []), terminalClaude: false), (
+        model: 'Model Two',
+        effort: null,
+        defaultEffort: null,
+      ));
+      const current = {'modelId': 'm2', 'effort': 'high'};
+      expect(
+        composerModelDisplay(
+          from(current: current, selected: {'modelId': 'm2'}),
+          terminalClaude: false,
+        ).effort,
+        'high',
+      );
+      expect(
+        composerModelDisplay(
+          from(current: current, selected: {'modelId': 'm2', 'effort': null}),
+          terminalClaude: false,
+        ),
+        (model: 'Model Two', effort: null, defaultEffort: 'low'),
+      );
+    },
+  );
+
   late _Host host;
   late _Client client;
   late _Controller controller;
@@ -166,6 +233,220 @@ void main() {
       () => client.sessionSettings('s', agent: 'codex'),
     ).thenAnswer((_) async => settings());
   });
+
+  Future<void> openComposerSheet(
+    WidgetTester tester,
+    SessionSettingsPanel panel,
+  ) async {
+    const size = Size(320, 640);
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showSessionSettings(context, controller, panel: panel),
+              child: const Text('Open composer settings'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open composer settings'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'composer approval shows only host presets and saves one policy',
+    (tester) async {
+      const policy = 'full-access-on-request';
+      final projected = SessionSettings.fromJson({
+        ...settings().json,
+        'current': {
+          ...settings().current.json,
+          'policyId': 'workspace-write-on-request',
+        },
+        'options': {
+          ...settings().options.json,
+          'policies': [
+            {'id': 'workspace-write-on-request'},
+            {'id': policy},
+            {'id': 'workspace-write-auto-review', 'available': false},
+          ],
+        },
+      });
+      when(
+        () => client.sessionSettings('s', agent: 'codex'),
+      ).thenAnswer((_) async => projected);
+      when(() => controller.refreshSettings()).thenAnswer((_) async {});
+      when(() => controller.run(any())).thenAnswer(
+        (invocation) =>
+            (invocation.positionalArguments.single
+                as Future<ControlResult> Function(ControlContext))(_ctx),
+      );
+      when(
+        () => client.sessionAction(
+          'settings',
+          _ctx,
+          parameters: {'policyId': policy},
+        ),
+      ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
+
+      await openComposerSheet(tester, SessionSettingsPanel.approval);
+      final sheet = find.byKey(const ValueKey('composer-approval-sheet'));
+      expect(find.text('Approval mode'), findsOneWidget);
+      expect(tester.getSize(sheet).height, lessThanOrEqualTo(320));
+      expect(find.text('Ask for approval'), findsOneWidget);
+      expect(find.text('Approve for me'), findsOneWidget);
+      expect(find.text('Custom (config.toml)'), findsNothing);
+      expect(find.text('Model'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Approve for me')).dy,
+        lessThan(tester.getTopLeft(find.text('Full access')).dy),
+      );
+
+      await tester.tap(find.text('Approve for me'));
+      await tester.pumpAndSettle();
+      verifyNever(() => controller.run(any()));
+      expect(sheet, findsOneWidget);
+      await tester.tap(find.text('Full access'));
+      await tester.pumpAndSettle();
+      verify(
+        () => client.sessionAction(
+          'settings',
+          _ctx,
+          parameters: {'policyId': policy},
+        ),
+      ).called(1);
+      expect(sheet, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final agent in ['codex', 'claude-code', 'devin']) {
+    testWidgets(
+      'composer model panel offers stand-alone speed only on Codex ($agent)',
+      (tester) async {
+        when(() => controller.session).thenReturn(
+          SessionSummary.fromJson({
+            'id': 's',
+            'agent': agent,
+            'title': 'Fixture',
+          }),
+        );
+        when(() => controller.refreshSettings()).thenAnswer((_) async {});
+        when(() => client.sessionSettings('s', agent: agent)).thenAnswer(
+          (_) async => SessionSettings.fromJson({
+            ...settings().json,
+            'current': {
+              ...settings().current.json,
+              'serviceTierId': 'standard',
+            },
+            'options': {
+              ...settings().options.json,
+              'models': [
+                {
+                  ...settings().options.models.first.json,
+                  'serviceTierIds': ['standard', 'priority'],
+                },
+                settings().options.models.last.json,
+              ],
+              'serviceTiers': [
+                {'id': 'standard'},
+                {'id': 'priority'},
+                {'id': 'ultrafast'},
+              ],
+            },
+          }),
+        );
+        await openComposerSheet(tester, SessionSettingsPanel.model);
+        final sheet = find.byKey(const ValueKey('composer-model-sheet'));
+        expect(find.text('Advanced'), findsOneWidget);
+        expect(find.text('Model'), findsOneWidget);
+        expect(
+          find.text('Reasoning effort'),
+          agent == 'devin' ? findsNothing : findsOneWidget,
+        );
+        expect(find.text('Approval mode'), findsNothing);
+        expect(tester.getSize(sheet).height, lessThanOrEqualTo(320));
+        if (agent == 'codex') {
+          expect(find.text('Speed'), findsOneWidget);
+          await tester.ensureVisible(find.text('Standard'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Standard'));
+          await tester.pumpAndSettle();
+          expect(find.text('Fast'), findsOneWidget);
+          expect(find.text('Ultrafast'), findsNothing);
+        } else {
+          expect(find.text('Speed'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'composer model sheet turns off Codex fast speed without resetting the model',
+    (tester) async {
+      live = live.merge({'executionMode': 'codex-managed'});
+      final projected = SessionSettings.fromJson({
+        ...settings().json,
+        'current': {...settings().current.json, 'serviceTierId': 'priority'},
+        'options': {
+          ...settings().options.json,
+          'models': [
+            {
+              ...settings().options.models.first.json,
+              'serviceTierIds': ['priority'],
+            },
+            settings().options.models.last.json,
+          ],
+          'serviceTiers': [
+            {'id': 'priority'},
+          ],
+        },
+      });
+      when(
+        () => client.sessionSettings('s', agent: 'codex'),
+      ).thenAnswer((_) async => projected);
+      when(() => controller.refreshSettings()).thenAnswer((_) async {});
+      when(() => controller.run(any())).thenAnswer(
+        (invocation) =>
+            (invocation.positionalArguments.single
+                as Future<ControlResult> Function(ControlContext))(_ctx),
+      );
+      when(
+        () => client.sessionAction(
+          'settings',
+          _ctx,
+          parameters: {'serviceTierId': null},
+        ),
+      ).thenAnswer((_) async => ControlResult.fromJson({'accepted': true}));
+
+      await openComposerSheet(tester, SessionSettingsPanel.model);
+      await tester.ensureVisible(find.text('Fast'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fast').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Standard').hitTestable());
+      await tester.pumpAndSettle();
+      await tapSheetAction(tester, 'settings-save');
+      await tester.pumpAndSettle();
+      verify(
+        () => client.sessionAction(
+          'settings',
+          _ctx,
+          parameters: {'serviceTierId': null},
+        ),
+      ).called(1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   test('live revision, capability and permission changes close controls', () {
     expect(

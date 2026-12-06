@@ -1137,5 +1137,16 @@
   "projectAgentNoticeHoursMinutes": "残り {hours}時間{minutes}分",
   "projectAgentNoticeHours": "残り {hours}時間",
   "projectAgentNoticeMinutes": "残り {minutes}分",
-  "projectAgentNoticeEndingSoon": "まもなく終了"
+  "projectAgentNoticeEndingSoon": "まもなく終了",
+  "menuCopySessionId": "会話 ID をコピー",
+  "menuChanges": "変更",
+  "menuOpenLead": "リーダー会話を開く",
+  "capsuleSubagentsCount": "サブエージェント {count} 件",
+  "changesTabModified": "変更済み",
+  "changesTabAllFiles": "すべてのファイル",
+  "changesUnstaged": "未ステージ",
+  "offlineRetryShort": "再接続",
+  "approvalSheetTitle": "承認方法",
+  "advancedEffortTitle": "詳細",
+  "composerSpeed": "速度"
 }

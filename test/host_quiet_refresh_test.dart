@@ -322,6 +322,33 @@ void main() {
     expect(host.busy, isFalse);
   });
 
+  test('foreground resume starts a new computer-level failure count', () {
+    client.setRoute(ConnectionRouteState.recovering);
+    void failRecovery() =>
+        client.failRoute(ConnectionRouteFailureStage.recovery);
+
+    failRecovery();
+    failRecovery();
+    expect(host.hasRepeatedConnectionFailures, isTrue);
+    host.setForeground(true);
+    expect(host.hasRepeatedConnectionFailures, isTrue);
+
+    host.setForeground(false);
+    final reported = <bool>[];
+    host.addListener(() => reported.add(host.hasRepeatedConnectionFailures));
+    host.setForeground(true);
+    expect(host.hasRepeatedConnectionFailures, isFalse);
+    expect(reported, [false]);
+    expect(host.routeState, ConnectionRouteState.recovering);
+    expect(host.canDisplayConnectedContent, isTrue);
+
+    failRecovery();
+    host.setForeground(true);
+    expect(host.hasRepeatedConnectionFailures, isFalse);
+    failRecovery();
+    expect(host.hasRepeatedConnectionFailures, isTrue);
+  });
+
   test('terminal route recovery failures count once per failed round', () async {
     client.setRoute(ConnectionRouteState.recovering);
     client.failRoute(ConnectionRouteFailureStage.candidateProbe);

@@ -518,64 +518,46 @@ class _SlotActionButton extends StatelessWidget {
 
 enum SessionConnectionStatus { connecting, interrupted, computerOffline }
 
-/// Resolves Slot A (top environment bar) with strict single-row priority:
-/// 1. Connection status + retry
-/// 2. Project Agent delegation paused (`委派已暂停` + `[N 条汇报]` + `恢复`)
-SessionStatusSlotData? resolveTopStatusSlot({
+/// Actionable connection and delegation states share the composer capsule.
+SessionStatusSlotData? resolveConversationActionStatus({
   required AppLocalizations strings,
-  required bool valid,
-  required SessionConnectionStatus? connectionStatus,
-  required bool reconnecting,
+  required bool offline,
   String? computerName,
   VoidCallback? onRetryConnection,
   SessionOrchestration? orchestration,
-  required bool canResumeDelegation,
-  required bool resumingDelegation,
+  bool canResumeDelegation = false,
+  bool resumingDelegation = false,
   VoidCallback? onResumeDelegation,
 }) {
-  if (!valid) return null;
-  if (connectionStatus != null || reconnecting) {
-    final trimmedName = computerName?.trim();
-    final title = switch (connectionStatus) {
-      SessionConnectionStatus.computerOffline =>
-        trimmedName != null && trimmedName.isNotEmpty
-            ? strings.statusSlotComputerOfflineNamed(trimmedName)
-            : strings.statusSlotComputerOffline,
-      SessionConnectionStatus.interrupted => strings.connectionLost,
-      SessionConnectionStatus.connecting || null =>
-        strings.conversationConnecting,
-    };
+  if (offline) {
+    final name = computerName?.trim();
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-a'),
-      placement: SessionStatusPlacement.topBar,
-      tone: reconnecting ? SessionStatusTone.blue : SessionStatusTone.muted,
-      icon: connectionStatus == SessionConnectionStatus.connecting
-          ? Icons.sync
-          : Icons.cloud_off_outlined,
-      title: title,
-      busyTitle: strings.statusSlotReconnecting,
-      busy: reconnecting,
-      actions: reconnecting
-          ? const []
-          : [
-              SessionStatusAction(
-                key: const ValueKey('slot-a-retry-connection'),
-                label: strings.retryConnection,
-                style: SessionStatusActionStyle.secondary,
-                onPressed: onRetryConnection,
-              ),
-            ],
+      placement: SessionStatusPlacement.composerDock,
+      tone: SessionStatusTone.muted,
+      icon: Icons.cloud_off_outlined,
+      title: name != null && name.isNotEmpty
+          ? strings.statusSlotComputerOfflineNamed(name)
+          : strings.statusSlotComputerOffline,
+      actions: [
+        SessionStatusAction(
+          key: const ValueKey('slot-a-retry-connection'),
+          label: strings.offlineRetryShort,
+          onPressed: onRetryConnection,
+        ),
+      ],
     );
   }
 
   if (orchestration != null &&
       orchestration.isLead &&
       orchestration.paused &&
-      !orchestration.recovering) {
+      !orchestration.recovering &&
+      (canResumeDelegation || resumingDelegation)) {
     final reports = orchestration.reports;
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-a'),
-      placement: SessionStatusPlacement.topBar,
+      placement: SessionStatusPlacement.composerDock,
       tone: resumingDelegation
           ? SessionStatusTone.blue
           : SessionStatusTone.amber,

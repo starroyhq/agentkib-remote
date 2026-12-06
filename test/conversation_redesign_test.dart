@@ -477,6 +477,7 @@ void main() {
       tester,
       agent: 'claude-code',
       device: {'advancedControl': true},
+      features: {'settings-state': {'available': true}},
       live: idleLive(3).merge({
         'executionMode': 'claude-follower',
         'terminalHandover': {'remoteAvailable': true},

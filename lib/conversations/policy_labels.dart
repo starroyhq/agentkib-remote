@@ -253,3 +253,15 @@ List<NamedOption> localizedPolicies(List<NamedOption> options, Locale locale) =>
         else
           option,
     ];
+
+bool isRiskyPermission(String agent, String? id) {
+  if (id == null || id.isEmpty) return false;
+  if (id == 'full-access-on-request' ||
+      id == 'danger-full-access' ||
+      id == 'dangerous') {
+    return true;
+  }
+  if (agent == 'claude-code') return isClaudeRiskyPermissionMode(id);
+  if (agent == 'antigravity' && id == 'auto') return true;
+  return false;
+}

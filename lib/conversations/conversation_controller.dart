@@ -604,7 +604,7 @@ class ConversationController extends ChangeNotifier {
       if (selected != null)
         'selected': {
           'modelId': selected.modelId,
-          'effort': selected.effort,
+          if (selected.json.containsKey('effort')) 'effort': selected.effort,
           if (selected.policyId != null) 'policyId': selected.policyId,
           if (selected.permissionMode != null)
             'permissionMode': selected.permissionMode,
@@ -615,7 +615,9 @@ class ConversationController extends ChangeNotifier {
             {
               'id': model.id,
               'name': model.name,
-              if (model.efforts.isNotEmpty) 'efforts': model.efforts,
+              if (model.json.containsKey('efforts')) 'efforts': model.efforts,
+              'resolvedModel': ?model.resolvedModel,
+              'defaultEffort': ?model.defaultEffort,
             },
         ],
         'policies': [

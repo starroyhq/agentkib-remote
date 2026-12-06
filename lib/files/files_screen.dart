@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -14,6 +16,7 @@ import '../ui/group.dart';
 import '../ui/inspector_header.dart';
 import '../ui/session_row.dart';
 import '../ui/settings_row.dart';
+import '../ui/sheets.dart';
 import 'artifact_preview_screen.dart';
 import 'content_strings.dart';
 import 'diff_view.dart';
@@ -42,10 +45,12 @@ class FilesScreen extends StatelessWidget {
     required this.host,
     this.workspaceId,
     this.sessionId,
+    this.openDirectory = false,
   });
   final HostRepository host;
   final String? workspaceId;
   final String? sessionId;
+  final bool openDirectory;
   @override
   Widget build(BuildContext context) => workspaceId == null
       ? _FileWorkspacesScreen(host: host)
@@ -54,7 +59,33 @@ class FilesScreen extends StatelessWidget {
           host: host,
           workspaceId: workspaceId!,
           sessionId: sessionId,
+          openDirectory: openDirectory,
         );
+}
+
+/// Opens the existing workspace diff projection on demand, inside the
+/// conversation. The file and artifact browser remains available separately.
+Future<void> showConversationChanges(
+  BuildContext context, {
+  required HostRepository host,
+  required String workspaceId,
+  required String sessionId,
+}) async {
+  if (workspaceId.isEmpty || host.access?.device?.files != true) return;
+  var selectedId = workspaceId;
+  await showAppSheet<void>(
+    context,
+    title: context.strings.changes,
+    builder: (_) => StatefulBuilder(
+      builder: (context, setState) => _WorkspaceFilesBrowser(
+        key: ValueKey(selectedId),
+        host: host,
+        workspaceId: selectedId,
+        sessionId: selectedId == workspaceId ? sessionId : null,
+        onChooseWorkspace: (id) => setState(() => selectedId = id),
+      ),
+    ),
+  );
 }
 
 class _FileWorkspacesScreen extends StatefulWidget {
@@ -174,17 +205,22 @@ class _WorkspaceFilesBrowser extends StatefulWidget {
     required this.host,
     required this.workspaceId,
     this.sessionId,
+    this.openDirectory = false,
+    this.onChooseWorkspace,
   });
   final HostRepository host;
   final String workspaceId;
   final String? sessionId;
+  final bool openDirectory;
+  final ValueChanged<String>? onChooseWorkspace;
   @override
   State<_WorkspaceFilesBrowser> createState() => _WorkspaceFilesBrowserState();
 }
 
 class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   late final FilesController model;
-  String tab = 'changes';
+  late String tab = widget.openDirectory ? 'directory' : 'changes';
+  bool get _inChangesSheet => widget.onChooseWorkspace != null;
   _Source source = _Source.worktree;
   String? oid;
 
@@ -249,7 +285,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
   );
 
   String _sourceLabel(AppLocalizations s) => switch (source) {
-    _Source.worktree => s.worktree,
+    _Source.worktree => _inChangesSheet ? s.changesUnstaged : s.worktree,
     _Source.staged => s.staged,
     _Source.commit => s.commitLabel(
       (oid ?? '').length > 7 ? oid!.substring(0, 7) : oid ?? '',
@@ -266,7 +302,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
       items: [
         LiquidGlassMenuItem(
           value: 'source-worktree',
-          label: s.worktree,
+          label: _inChangesSheet ? s.changesUnstaged : s.worktree,
           icon: Icons.folder_open_outlined,
           sfSymbol: 'folder',
           selected: source == _Source.worktree,
@@ -327,11 +363,135 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
       )
       .firstOrNull;
 
+  Future<void> _chooseChangesWorkspace(BuildContext anchor) async {
+    final workspaces = widget.host.catalog?.workspaces ?? const [];
+    final selected = await showLiquidGlassMenu<String>(
+      context: context,
+      anchorContext: anchor,
+      semanticLabel: context.strings.switchWorkspace,
+      fitContent: true,
+      items: [
+        for (final workspace in workspaces)
+          LiquidGlassMenuItem(
+            value: workspace.id,
+            label: workspace.name,
+            selected: workspace.id == widget.workspaceId,
+          ),
+      ],
+    );
+    if (mounted && model.current && selected != null) {
+      widget.onChooseWorkspace?.call(selected);
+    }
+  }
+
+  Widget _tabs(BuildContext context) {
+    final s = context.strings;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.gutter,
+        4,
+        AppSpace.gutter,
+        8,
+      ),
+      child: LiquidGlassSegmentedControl<String>(
+        key: const ValueKey('files-tabs'),
+        segments: [
+          LiquidGlassSegment(
+            value: 'changes',
+            label: _inChangesSheet ? s.changesTabModified : s.changes,
+          ),
+          if (!_inChangesSheet && widget.sessionId != null)
+            LiquidGlassSegment(value: 'artifacts', label: s.artifacts),
+          LiquidGlassSegment(
+            value: 'directory',
+            label: _inChangesSheet ? s.changesTabAllFiles : s.directory,
+          ),
+        ],
+        selected: tab,
+        onChanged: (value) {
+          if (tab == value) return;
+          setState(() => tab = value);
+          _load();
+        },
+      ),
+    );
+  }
+
+  Widget _changesSheet(BuildContext context) {
+    final s = context.strings;
+    final canChoose =
+        model.current && (widget.host.catalog?.workspaces?.length ?? 0) > 1;
+    return LayoutBuilder(
+      builder: (context, constraints) => SizedBox(
+        height: math.min(
+          constraints.maxHeight,
+          MediaQuery.sizeOf(context).height * .79,
+        ),
+        child: Column(
+          key: const ValueKey('conversation-changes-sheet'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  const SizedBox(width: 44),
+                  Expanded(
+                    child: Center(
+                      child: Builder(
+                        builder: (anchor) => canChoose
+                            ? LiquidGlassButton(
+                                label: _workspaceName(s),
+                                semanticLabel: s.switchWorkspace,
+                                menuIndicator: true,
+                                onPressed: () =>
+                                    _chooseChangesWorkspace(anchor),
+                              )
+                            : Text(
+                                model.current ? _workspaceName(s) : s.changes,
+                                style: AppText.sectionTitle,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                      ),
+                    ),
+                  ),
+                  LiquidGlassButton.icon(
+                    semanticLabel: s.close,
+                    sfSymbol: 'xmark',
+                    icon: Icons.close,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            if (model.current && tab == 'changes')
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpace.gutter,
+                ),
+                child: _diffControls(context),
+              ),
+            if (model.current) _tabs(context),
+            Expanded(
+              child: !model.current
+                  ? fileAccessState(context, model)
+                  : tab == 'changes'
+                  ? _changes(context)
+                  : _entries(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: model,
     builder: (context, _) {
       final s = context.strings;
+      if (_inChangesSheet) return _changesSheet(context);
       final canPop = Navigator.canPop(context);
       final detail = model.current ? _detail() : null;
       final actions = [
@@ -368,34 +528,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
               if (!model.current)
                 Expanded(child: fileAccessState(context, model))
               else ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpace.gutter,
-                    4,
-                    AppSpace.gutter,
-                    8,
-                  ),
-                  child: LiquidGlassSegmentedControl<String>(
-                    key: const ValueKey('files-tabs'),
-                    segments: [
-                      LiquidGlassSegment(value: 'changes', label: s.changes),
-                      if (widget.sessionId != null)
-                        LiquidGlassSegment(
-                          value: 'artifacts',
-                          label: s.artifacts,
-                        ),
-                      LiquidGlassSegment(
-                        value: 'directory',
-                        label: s.directory,
-                      ),
-                    ],
-                    selected: tab,
-                    onChanged: (value) {
-                      setState(() => tab = value);
-                      _load();
-                    },
-                  ),
-                ),
+                _tabs(context),
                 Expanded(
                   child: tab == 'changes'
                       ? _changes(context)
@@ -409,11 +542,65 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
     },
   );
 
+  Widget _diffControls(BuildContext context) {
+    final s = context.strings;
+    final patch = model.patch, files = model.diffFiles;
+    final complete =
+        patch != null &&
+        !patch.truncated &&
+        !patch.binary &&
+        !patch.submodule &&
+        !patch.encodingLossy;
+    final showCounts =
+        patch != null && files.isNotEmpty && (!_inChangesSheet || complete);
+    return Wrap(
+      alignment: _inChangesSheet
+          ? WrapAlignment.center
+          : WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 8,
+      children: [
+        Builder(
+          builder: (anchor) => LiquidGlassButton(
+            key: const ValueKey('diff-source'),
+            id: 'diff-source',
+            label: _sourceLabel(s),
+            semanticLabel: '${s.changeSource}, ${_sourceLabel(s)}',
+            icon: _inChangesSheet ? null : Icons.compare_arrows,
+            sfSymbol: _inChangesSheet ? null : 'arrow.triangle.branch',
+            menuIndicator: true,
+            onPressed: model.busy ? null : () => _chooseSource(anchor),
+          ),
+        ),
+        if (showCounts)
+          Wrap(
+            key: const ValueKey('diff-summary'),
+            spacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!_inChangesSheet)
+                Text(
+                  s.filesCount(files.length),
+                  style: AppText.rowSubtitle.copyWith(
+                    color: AppColors.of(context).textSecondary,
+                    fontSize: 15,
+                  ),
+                ),
+              DiffCounts(
+                additions: files.fold(0, (sum, file) => sum + file.additions),
+                deletions: files.fold(0, (sum, file) => sum + file.deletions),
+                fontSize: 15,
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
   Widget _changes(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
     final patch = model.patch, files = model.diffFiles, loaded = model.diffAt;
-    final additions = files.fold(0, (sum, v) => sum + v.additions);
-    final deletions = files.fold(0, (sum, v) => sum + v.deletions);
     final note = AppText.rowSubtitle.copyWith(color: colors.textSecondary);
     return PageRefresh(
       onRefresh: _load,
@@ -428,44 +615,10 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
         ),
         children: [
           loading,
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              Builder(
-                builder: (anchor) => LiquidGlassButton(
-                  key: const ValueKey('diff-source'),
-                  id: 'diff-source',
-                  label: _sourceLabel(s),
-                  semanticLabel: '${s.changeSource}, ${_sourceLabel(s)}',
-                  icon: Icons.compare_arrows,
-                  sfSymbol: 'arrow.triangle.branch',
-                  menuIndicator: true,
-                  onPressed: model.busy ? null : () => _chooseSource(anchor),
-                ),
-              ),
-              if (patch != null && files.isNotEmpty)
-                Wrap(
-                  key: const ValueKey('diff-summary'),
-                  spacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      s.filesCount(files.length),
-                      style: note.copyWith(fontSize: 15),
-                    ),
-                    DiffCounts(
-                      additions: additions,
-                      deletions: deletions,
-                      fontSize: 15,
-                    ),
-                  ],
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
+          if (!_inChangesSheet) ...[
+            _diffControls(context),
+            const SizedBox(height: 12),
+          ],
           if (model.error case final error?)
             _fileReadError(context, error, model.busy ? null : _load),
           if (patch != null)
@@ -521,7 +674,7 @@ class _WorkspaceFilesBrowserState extends State<_WorkspaceFilesBrowser> {
                   ),
               ],
             ),
-          if (loaded != null && patch != null) ...[
+          if (loaded != null && patch != null && !_inChangesSheet) ...[
             const SizedBox(height: 16),
             _readOnlyNote(context, loaded),
             if (_currentSession case final session? when files.isNotEmpty) ...[

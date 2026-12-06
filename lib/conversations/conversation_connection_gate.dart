@@ -13,19 +13,15 @@ import '../core/providers.dart';
 import '../core/strings.dart';
 import '../hosts/computers_screen.dart';
 import '../hosts/host_repository.dart';
-import '../ui/agent_identity.dart';
-import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
-import '../ui/status_tag.dart';
-import '../ui/tokens.dart';
 import 'chat_composer.dart';
 import 'conversation_inspector.dart';
 import 'conversation_screen.dart';
-import 'delegation.dart';
+import 'conversation_header.dart';
+import 'session_status_slot.dart';
 
 const _maxConversationReadingWidth = 720.0;
-const _transcriptGutter = 16.0;
 const _floatingControlGutter = 12.0;
 
 /// Keeps the person inside the conversation view whenever a session row is
@@ -408,137 +404,84 @@ class _ConnectingConversationView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
-    final colors = AppColors.of(context);
     final title = session.title.isEmpty ? s.sessions : session.title;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final composerBottom = math.max(4.0, bottomInset - 12);
-    final statusLabel = connecting ? s.connecting : s.offline;
+    final action = onRetry == null
+        ? null
+        : resolveConversationActionStatus(
+            strings: s,
+            offline: !connecting,
+            computerName: computerName,
+            onRetryConnection: onRetry,
+          );
     return Scaffold(
       body: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            AppPageHeader(
+            ConversationHeader(
               title: title,
-              actionsKey: const ValueKey('conversation-actions'),
-              detail: [
-                ?delegationMark(
-                  session.orchestration,
-                  s,
-                  catalog: host.catalog,
-                )?.label,
-                agentName(session.agent),
-                if (computerName.isNotEmpty) computerName,
-              ].join(' · '),
+              session: session,
+              workspace: conversationWorkspaceName(
+                host.catalog,
+                session.workspaceId,
+              ),
+              computer: computerName,
+              connectionStatus: connecting
+                  ? SessionConnectionStatus.connecting
+                  : SessionConnectionStatus.computerOffline,
               actions: (_) => [
                 LiquidGlassAction(
-                  id: 'conversation-files',
-                  label: s.files,
-                  sfSymbol: 'folder',
-                  icon: Icons.folder_open_outlined,
-                  onPressed: null,
+                  id: 'conversation-create',
+                  label: s.newSession,
+                  sfSymbol: 'square.and.pencil',
+                  icon: Icons.edit_square,
+                ),
+                LiquidGlassAction(
+                  id: 'conversation-controls',
+                  label: s.sessionMenu,
+                  sfSymbol: 'ellipsis',
+                  icon: Icons.more_horiz,
                 ),
               ],
             ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final readingInset =
-                      (constraints.maxWidth - _maxConversationReadingWidth) / 2;
-                  final transcriptInset = math.max(
-                    _transcriptGutter,
-                    readingInset,
-                  );
-                  final footerInset = math.max(
-                    0.0,
-                    readingInset - _floatingControlGutter,
-                  );
-                  return Stack(
-                    fit: StackFit.expand,
+            const Spacer(),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final readingInset =
+                    (constraints.maxWidth - _maxConversationReadingWidth) / 2;
+                final footerInset = math.max(
+                  _floatingControlGutter,
+                  readingInset,
+                );
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    footerInset + _floatingControlGutter,
+                    4,
+                    footerInset + _floatingControlGutter,
+                    composerBottom,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      ListView(
-                        padding: EdgeInsets.fromLTRB(
-                          transcriptInset,
-                          8,
-                          transcriptInset,
-                          96 + composerBottom,
-                        ),
-                        children: [
-                          Semantics(
-                            key: const ValueKey('conversation-status'),
-                            liveRegion: true,
-                            button: onRetry != null,
-                            label: statusLabel,
-                            excludeSemantics: true,
-                            onTap: onRetry,
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                key: onRetry != null
-                                    ? const ValueKey(
-                                        'conversation-retry-connection',
-                                      )
-                                    : null,
-                                onTap: onRetry,
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.sm,
-                                ),
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    vertical: onRetry == null ? 8 : 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      StatusMark(
-                                        StatusTone.neutral,
-                                        size: 6,
-                                        spinning: connecting,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          statusLabel,
-                                          style: AppText.rowSubtitle.copyWith(
-                                            color: colors.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Positioned(
-                        left: footerInset,
-                        right: footerInset,
-                        bottom: 0,
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            _floatingControlGutter,
-                            4,
-                            _floatingControlGutter,
-                            composerBottom,
-                          ),
-                          child: ChatComposer(
-                            key: const ValueKey('conversation-composer-body'),
-                            text: draft,
-                            hint: s.composerHint,
-                            enabled: true,
-                            attachments: const [],
-                            onChanged: (_) {},
-                            onSend: null,
-                            onStop: null,
-                            onAdd: null,
-                          ),
-                        ),
+                      if (action != null)
+                        ConversationActionCapsule(data: action),
+                      ChatComposer(
+                        key: const ValueKey('conversation-composer-body'),
+                        text: draft,
+                        hint: s.composerHint,
+                        enabled: true,
+                        attachments: const [],
+                        onChanged: (_) {},
+                        onSend: null,
+                        onStop: null,
+                        onAdd: null,
                       ),
                     ],
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
           ],
         ),

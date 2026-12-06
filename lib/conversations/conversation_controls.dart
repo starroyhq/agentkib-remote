@@ -10,6 +10,9 @@ import '../ui/common.dart';
 import '../ui/duo_layout.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
+import 'new_conversation_screen.dart';
+import 'conversation_menu.dart';
+import 'conversation_status.dart';
 
 /// Whether [c] is currently owned by a terminal Claude Code session.
 bool isTerminalClaudeSession(ConversationController c) =>
@@ -117,6 +120,60 @@ class ConversationControls extends ChangeNotifier {
       (!action.startsWith('queue-') ||
           queueReadable && queueOffers(action.substring('queue-'.length))) &&
       advancedActionAvailable(c, action, readRevision: revision);
+
+  bool _creatingConversation = false;
+
+  bool get canCreateInWorkspace {
+    final host = c.host;
+    final session = c.session;
+    return c.valid &&
+        !_creatingConversation &&
+        canCreateConversation(host) &&
+        newSessionAgents.contains(session.agent) &&
+        host.access?.disabledProviderIds.contains(session.agent) != true &&
+        host.catalog?.workspaces?.any(
+              (workspace) => workspace.id == session.workspaceId,
+            ) ==
+            true;
+  }
+
+  Future<void> createInWorkspace(BuildContext context) async {
+    if (_disposed || !canCreateInWorkspace) return;
+    _creatingConversation = true;
+    notifyListeners();
+    try {
+      await createConversation(
+        context,
+        c.host,
+        agent: c.session.agent,
+        workspaceId: c.session.workspaceId,
+      );
+    } finally {
+      _creatingConversation = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  bool _headerMenuOpen = false;
+
+  Future<void> openHeaderMenu(
+    BuildContext context,
+    BuildContext anchor, {
+    required ContextUsageWatch usage,
+  }) async {
+    if (_headerMenuOpen || !c.valid) return;
+    _headerMenuOpen = true;
+    try {
+      await showConversationMenu(
+        context,
+        anchorContext: anchor,
+        controls: this,
+        usage: usage,
+      );
+    } finally {
+      _headerMenuOpen = false;
+    }
+  }
 
   /// The catalog's current entry, which reflects a rename or an archive.
   SessionSummary get session =>
@@ -602,11 +659,13 @@ class ConversationControls extends ChangeNotifier {
   Future<void> openSettings(
     BuildContext context, {
     bool preserveEditorFocus = false,
+    SessionSettingsPanel? panel,
   }) async {
     await showSessionSettings(
       context,
       c,
       preserveEditorFocus: preserveEditorFocus,
+      panel: panel,
     );
     if (context.mounted) await load();
   }

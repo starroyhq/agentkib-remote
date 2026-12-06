@@ -1,133 +1,347 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'dart:async';
 
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
+
+import '../account/computer_names.dart';
 import '../core/strings.dart';
+import '../files/files_screen.dart';
+import '../ui/agent_identity.dart';
+import '../ui/app_theme.dart';
+import '../ui/common.dart';
+import '../ui/duo_layout.dart';
+import '../ui/toast.dart';
 import 'advanced_screen.dart';
 import 'conversation_controls.dart';
+import 'conversation_header.dart';
+import 'conversation_inspector.dart';
 import 'conversation_status.dart';
+import 'delegation.dart';
 import 'project_agent_screen.dart';
+import 'session_row_menu.dart';
 
-/// The conversation's More menu. Rows without permission stay disabled.
-/// Details holds execution status, verification, and the host's capabilities.
 Future<void> showConversationMenu(
   BuildContext context, {
   required BuildContext anchorContext,
   required ConversationControls controls,
   ContextUsageWatch? usage,
 }) async {
-  final s = context.strings, c = controls.c;
-  final readOnly = !controls.supported || !c.client.supportsControl;
-  bool ready(String action) => !readOnly && controls.allowed(action);
-  final archived = controls.session.archived;
-  final archive = archived ? 'unarchive' : 'archive';
-  final open = c.valid && !c.loading && !readOnly;
-  final choice = await showLiquidGlassMenu<String>(
+  final s = context.strings, c = controls.c, host = c.host;
+  final session = controls.session;
+  final capability = c.capabilities;
+  final device = host.access?.device;
+  final pinned = session.pinned == true;
+  final bootId = host.access?.bootId;
+  final archive = session.archived ? 'unarchive' : 'archive';
+
+  bool current() =>
+      context.mounted &&
+      c.valid &&
+      host.access?.bootId == bootId &&
+      host.access?.device?.id == device?.id;
+  bool offered(String action) =>
+      capability?.sessionId == session.id &&
+      capability!.features.containsKey(action);
+  bool canAccessFiles() => current() && host.access?.device?.files == true;
+  final lead = host.catalog?.sessions
+      .where(
+        (candidate) =>
+            candidate.id == session.orchestration?.leadId &&
+            isSessionVisible(candidate),
+      )
+      .firstOrNull;
+  final workspace = conversationWorkspaceName(
+    host.catalog,
+    session.workspaceId,
+  );
+  final computer = host.current == null
+      ? ''
+      : context.computerName(host.current!);
+  final role = delegationMark(session.orchestration, s, catalog: host.catalog);
+  final identity = [
+    ?role?.label,
+    agentName(session.agent),
+    workspace,
+    computer,
+  ].where((part) => part.isNotEmpty).join(' · ');
+
+  final choice = await showPaneAwarePopover<String>(
     context: context,
     anchorContext: anchorContext,
-    semanticLabel: s.controls,
+    width: 294,
+    maxHeight: 560,
     fitContent: true,
-    items: [
-      LiquidGlassMenuItem(
-        value: 'menu-settings',
-        label: s.sessionSettings,
-        icon: Icons.tune,
-        sfSymbol: 'slider.horizontal.3',
-        enabled: open && controls.settingsReadable,
-      ),
-      LiquidGlassMenuItem(
-        value: 'section:edit',
-        label: '',
-        displayInline: true,
-        children: [
-          LiquidGlassMenuItem(
-            value: 'menu-rename',
-            label: s.rename,
-            icon: Icons.edit_outlined,
-            sfSymbol: 'pencil',
-            enabled: ready('rename'),
-          ),
-          LiquidGlassMenuItem(
-            value: 'menu-archive',
-            label: archived ? s.unarchive : s.archive,
-            icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
-            sfSymbol: archived ? 'tray.and.arrow.up' : 'archivebox',
-            enabled: ready(archive),
-          ),
-        ],
-      ),
-      LiquidGlassMenuItem(
-        value: 'section:branch',
-        label: '',
-        displayInline: true,
-        children: [
-          LiquidGlassMenuItem(
-            value: 'menu-fork',
-            label: s.fork,
-            icon: Icons.call_split,
-            sfSymbol: 'arrow.triangle.branch',
-            enabled: ready('fork'),
-          ),
-          if (controls.terminalHandoverReady)
-            LiquidGlassMenuItem(
-              value: 'menu-terminal-handover',
-              label: s.terminalHandover,
-              icon: Icons.swap_horiz,
-              sfSymbol: 'arrow.left.arrow.right',
-            ),
-        ],
-      ),
-      // `projectAgent.lead` is the host's provider capability declaration
-      // (sessions of this kind can become a Project Agent), distinct from
-      // `orchestration.role` (whether this session is currently a Project Agent).
-      if (controls.session.projectAgent?.lead == true)
-        LiquidGlassMenuItem(
-          value: 'section:project-agent',
-          label: '',
-          displayInline: true,
+    semanticLabel: s.sessionMenu,
+    builder: (menuContext) {
+      Widget item(
+        String id,
+        String label,
+        IconData icon, {
+        bool enabled = true,
+        bool destructive = false,
+      }) {
+        final color = destructive && enabled
+            ? AppColors.of(menuContext).failed.text
+            : null;
+        return ListTile(
+          key: ValueKey(id),
+          dense: true,
+          minTileHeight: 44,
+          minLeadingWidth: 20,
+          horizontalTitleGap: 10,
+          enabled: enabled,
+          leading: Icon(icon, size: 19, color: color),
+          title: Text(label, style: TextStyle(color: color)),
+          onTap: enabled ? () => Navigator.pop(menuContext, id) : null,
+        );
+      }
+
+      return SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            LiquidGlassMenuItem(
-              value: 'menu-project-agent',
-              label: s.projectAgentMenu,
-              icon: Icons.hub_outlined,
-              sfSymbol: 'person.2',
-              enabled: c.valid && !readOnly,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    displaySessionTitle(session.title, s.untitledSession),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(menuContext).textTheme.titleSmall,
+                  ),
+                  if (identity.isNotEmpty)
+                    Text(
+                      identity,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(menuContext).textTheme.labelSmall,
+                    ),
+                ],
+              ),
             ),
+            const Divider(height: 1),
+            if (session.pinningAvailable != null)
+              item(
+                'menu-pin',
+                pinned ? s.unpinSession : s.pinSession,
+                pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                enabled: canChangeConversationPin(host, session),
+              ),
+            if (offered('rename'))
+              item(
+                'menu-rename',
+                s.rename,
+                Icons.edit_outlined,
+                enabled: controls.allowed('rename'),
+              ),
+            item(
+              'menu-copy-session-id',
+              s.menuCopySessionId,
+              Icons.copy_outlined,
+            ),
+            if (offered('fork'))
+              item(
+                'menu-fork',
+                s.fork,
+                Icons.call_split,
+                enabled: controls.allowed('fork'),
+              ),
+            if (c.live?.remoteTerminalHandoverAvailable == true)
+              item(
+                'menu-terminal-handover',
+                s.terminalHandover,
+                Icons.swap_horiz,
+                enabled: controls.terminalHandoverReady,
+              ),
+            if (offered('archive') || offered('unarchive'))
+              item(
+                'menu-archive',
+                session.archived ? s.unarchive : s.archive,
+                Icons.archive_outlined,
+                enabled: controls.allowed(archive),
+                destructive: !session.archived,
+              ),
+            if (offered('delete'))
+              item(
+                'menu-delete',
+                s.deleteSession,
+                Icons.delete_outline,
+                enabled:
+                    controls.allowed('delete') &&
+                    canDeleteConversation(host, session),
+                destructive: true,
+              ),
+            const Divider(height: 1),
+            item(
+              'menu-changes',
+              s.menuChanges,
+              Icons.difference_outlined,
+              enabled: canAccessFiles(),
+            ),
+            item(
+              'menu-files',
+              s.filesShort,
+              Icons.folder_open_outlined,
+              enabled: canAccessFiles(),
+            ),
+            if (lead != null)
+              item(
+                'menu-open-lead',
+                s.menuOpenLead,
+                Icons.account_tree_outlined,
+              ),
+            const Divider(height: 1),
+            if (session.projectAgent?.lead == true)
+              item(
+                'menu-project-agent',
+                s.projectAgentMenu,
+                Icons.hub_outlined,
+                enabled: controls.supported && c.client.supportsControl,
+              ),
+            if (controls.settingsReadable)
+              item(
+                'menu-settings',
+                s.sessionSettings,
+                Icons.tune,
+                enabled:
+                    !c.loading &&
+                    controls.supported &&
+                    c.client.supportsControl,
+              ),
+            item('menu-controls', s.details, Icons.info_outline),
           ],
         ),
-      LiquidGlassMenuItem(
-        value: 'section:details',
-        label: '',
-        displayInline: true,
-        children: [
-          LiquidGlassMenuItem(
-            value: 'menu-controls',
-            label: s.details,
-            icon: Icons.info_outline,
-            sfSymbol: 'info.circle',
-            enabled: c.valid,
-          ),
-        ],
-      ),
-    ],
+      );
+    },
   );
-  if (choice == null || !context.mounted || !c.valid) return;
+  if (choice == null || !context.mounted || !current()) return;
+  // The menu is a snapshot. Recheck the actual grant and session state when
+  // selecting a row, after a confirmation, and before applying a result.
   switch (choice) {
-    case 'menu-settings':
-      await controls.openSettings(context);
+    case 'menu-pin':
+      if (!canChangeConversationPin(host, controls.session) ||
+          pinned != (controls.session.pinned == true)) {
+        return;
+      }
+      try {
+        await perform(
+          context,
+          () => c.client.setSessionPinned(session.id, !pinned),
+          errorMessage: (error) => error is ApiException && error.outcomeUnknown
+              ? s.uncertain
+              : s.errorText(error),
+        );
+      } finally {
+        if (current()) unawaited(host.refresh().catchError((Object _) {}));
+      }
+    case 'menu-copy-session-id':
+      await Clipboard.setData(ClipboardData(text: session.id));
+      if (context.mounted && current()) {
+        showAppToast(context, s.copied, success: true);
+      }
     case 'menu-rename':
-      await controls.rename(context);
+      if (controls.allowed('rename')) await controls.rename(context);
     case 'menu-archive':
-      await controls.toggleArchive(context);
+      if (controls.allowed(archive)) await controls.toggleArchive(context);
     case 'menu-fork':
-      await controls.run(context, 'fork');
+      if (controls.allowed('fork')) await controls.run(context, 'fork');
     case 'menu-terminal-handover':
-      await controls.handoverTerminal(context);
+      if (controls.terminalHandoverReady) {
+        await controls.handoverTerminal(context);
+      }
+    case 'menu-delete':
+      bool canDelete() =>
+          current() &&
+          controls.allowed('delete') &&
+          canDeleteConversation(host, controls.session);
+      if (!canDelete() ||
+          !await confirmConversationDeletion(context, controls.session) ||
+          !context.mounted ||
+          !canDelete()) {
+        return;
+      }
+      final deleted = await perform(
+        context,
+        () async {
+          await c.client.runSessionManagement(
+            session.id,
+            agent: session.agent,
+            action: 'delete',
+          );
+          return true;
+        },
+        errorMessage: (error) => error is ApiException && error.outcomeUnknown
+            ? s.uncertain
+            : s.errorText(error),
+      );
+      if (deleted == true && context.mounted && current()) {
+        host.dropDeletedSession(session.id);
+        Navigator.maybePop(context);
+        unawaited(host.refresh().catchError((Object _) {}));
+      }
+    case 'menu-open-lead':
+      if (lead != null && controls.session.orchestration?.leadId == lead.id) {
+        final currentLead = host.catalog?.sessions
+            .where(
+              (candidate) =>
+                  candidate.id == lead.id && isSessionVisible(candidate),
+            )
+            .firstOrNull;
+        if (currentLead != null) {
+          GoRouter.maybeOf(context)?.push(
+            '/conversation/${Uri.encodeComponent(currentLead.id)}',
+            extra: currentLead,
+          );
+        }
+      }
+    case 'menu-changes':
+      if (canAccessFiles()) {
+        await showConversationChanges(
+          context,
+          host: host,
+          workspaceId: session.workspaceId,
+          sessionId: session.id,
+        );
+      }
+    case 'menu-files':
+      if (canAccessFiles()) {
+        if (ConversationInspectorNavigation.maybeOf(context)?.openFiles() ==
+            true) {
+          return;
+        }
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => FilesScreen(
+              host: host,
+              workspaceId: session.workspaceId,
+              sessionId: session.id,
+              openDirectory: true,
+            ),
+          ),
+        );
+      }
+    case 'menu-settings':
+      if (controls.settingsReadable) await controls.openSettings(context);
     case 'menu-project-agent':
+      if (controls.session.projectAgent?.lead != true ||
+          !controls.supported ||
+          !c.client.supportsControl) {
+        return;
+      }
       await Navigator.push<void>(
         context,
         MaterialPageRoute(builder: (_) => ProjectAgentScreen(controller: c)),
       );
     case 'menu-controls':
+      if (ConversationInspectorNavigation.maybeOf(context)?.openDetails() ==
+          true) {
+        return;
+      }
       await Navigator.push<void>(
         context,
         MaterialPageRoute(

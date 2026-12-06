@@ -387,8 +387,8 @@ void main() {
       expect(find.text('仅可查看'), findsOneWidget);
       expect(find.byType(AppPageHeader), findsOneWidget);
       expect(
-        tester.widget<AppPageHeader>(find.byType(AppPageHeader)).detail,
-        startsWith('需重启电脑'),
+        find.descendant(of: find.byType(AppPageHeader), matching: find.text('需重启电脑')),
+        findsOneWidget,
       );
       expect(find.text('写入锁定 · 需重启电脑'), findsNothing);
       expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
@@ -1088,8 +1088,7 @@ void main() {
         );
 
         expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
-        expect(find.text('委派已暂停'), findsOneWidget);
-        expect(find.text('2 条汇报'), findsOneWidget);
+        expect(find.text('委派已暂停 · 2 条汇报'), findsOneWidget);
         final resumeBtn = find.byKey(
           const ValueKey('slot-a-delegation-resume'),
         );
@@ -1115,7 +1114,7 @@ void main() {
     );
 
     testWidgets(
-      'dims 委派已暂停 恢复 silently (U16) when device lacks manage permission',
+      'does not reserve a delegation capsule when this device cannot resume',
       (tester) async {
         await openSession(
           tester,
@@ -1128,20 +1127,13 @@ void main() {
           deviceOverrides: {'manage': false},
         );
 
-        expect(find.text('委派已暂停'), findsOneWidget);
-        expect(
-          tester
-              .widget<InkWell>(
-                find.byKey(const ValueKey('slot-a-delegation-resume')),
-              )
-              .onTap,
-          isNull,
-        );
+        expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
+        expect(find.byKey(const ValueKey('slot-a-delegation-resume')), findsNothing);
       },
     );
 
     testWidgets(
-      '连接中断 + 重试连接 supersedes 委派已暂停 in Slot A while preserving transcript and draft',
+      'connection loss replaces the delegation capsule and keeps transcript and draft',
       (tester) async {
         final env = await openSession(
           tester,
@@ -1155,7 +1147,7 @@ void main() {
 
         await tester.enterText(find.byType(TextField), 'Unsent important draft');
         await tester.pump();
-        expect(find.text('委派已暂停'), findsOneWidget);
+        expect(find.text('委派已暂停 · 3 条汇报'), findsOneWidget);
 
         env.client.updates.add(
           ConversationUpdate(
@@ -1171,12 +1163,11 @@ void main() {
         await tester.pump(ConversationStatusStrip.settleDelay);
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
+        expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
         expect(find.text('连接中断'), findsOneWidget);
         expect(find.text('MacBook Pro 离线'), findsNothing);
-        expect(find.text('重试连接'), findsOneWidget);
-        // Only one row in Slot A: connection status takes priority.
-        expect(find.text('委派已暂停'), findsNothing);
+        expect(find.text('重试连接'), findsNothing);
+        expect(find.text('委派已暂停 · 3 条汇报'), findsNothing);
         // Cached transcript & draft remain intact.
         expect(find.text('Ready to continue.'), findsOneWidget);
         expect(

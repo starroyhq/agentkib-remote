@@ -13,7 +13,6 @@ import '../ui/compaction_boundary.dart';
 import '../ui/duo_layout.dart';
 import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
-import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'conversation_scroll.dart';
@@ -72,15 +71,44 @@ class SubagentWatch extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _timer;
   int _generation = 0;
   JsonMap? _lastEmbedded;
+  Object? _lastActivities;
+  Map<String, SubagentSummary> _observations = const {};
   _CatalogFlight? _catalogFlight;
   Object? _historyFlight;
 
   bool get valid => !_disposed && parent.valid;
   bool get _canRead =>
       valid && _foreground && parent.connected && !parent.suspended;
-  int get activeCount => stale ? 0 : agents.where((v) => v.active).length;
-  int get waitingCount =>
-      stale ? 0 : agents.where((v) => v.status.startsWith('waiting-')).length;
+
+  /// The catalog owns history and hierarchy. Live observations supplement it
+  /// with current status or activity-only rows that never open child history.
+  List<SubagentSummary> get displayAgents {
+    final observed = {..._observations};
+    return [
+      for (final child in agents)
+        if (observed.remove(child.id) case final observation?
+            when observation.status != child.status)
+          SubagentSummary.fromJson({
+            ...child.json,
+            'status': observation.status,
+          })
+        else
+          child,
+      ...observed.values.where((value) => value.active),
+    ];
+  }
+
+  bool isStatusStale(SubagentSummary value) =>
+      !_canRead || stale && !_observations.containsKey(value.id);
+
+  int get activeCount => displayAgents
+      .where((value) => value.active && !isStatusStale(value))
+      .length;
+  int get waitingCount => displayAgents
+      .where(
+        (value) => value.status.startsWith('waiting-') && !isStatusStale(value),
+      )
+      .length;
   SubagentSummary? get selected {
     for (final agent in agents) {
       if (agent.id == selectedId) return agent;
@@ -91,16 +119,61 @@ class SubagentWatch extends ChangeNotifier with WidgetsBindingObserver {
   SubagentHistory history(String id) =>
       _histories.putIfAbsent(id, SubagentHistory.new);
 
+  void _updateActivities() {
+    final raw = parent.live?.json['activities'];
+    if (identical(raw, _lastActivities)) return;
+    _lastActivities = raw;
+    final previous = _observations;
+    final next = <String, SubagentSummary>{};
+    if (raw is List) {
+      for (final row in raw.take(256)) {
+        if (row is! Map ||
+            row['id'] is! String ||
+            row['title'] is! String ||
+            row['kind'] != 'subagent') {
+          continue;
+        }
+        final id = switch (row['childId']) {
+          final String child when child.isNotEmpty => child,
+          _ => row['id'] as String,
+        };
+        final title = (row['title'] as String).trim();
+        if (title.isEmpty) continue;
+        try {
+          next[id] = SubagentSummary.fromJson({
+            'id': id,
+            'name': title,
+            'agent': parent.session.agent,
+            'status': row['status'],
+            'readable': false,
+          });
+        } on FormatException {
+          // An unrecognized optional row does not hide other child activity.
+        }
+      }
+    }
+    _observations = next;
+    if (!sameJson(
+      {'agents': previous.values.map((value) => value.json).toList()},
+      {'agents': next.values.map((value) => value.json).toList()},
+    )) {
+      notifyListeners();
+    }
+  }
+
   void _parentChanged() {
     if (_disposed) return;
     if (!parent.valid) {
       _cancel();
       agents = const [];
+      _observations = const {};
+      _lastActivities = null;
       _histories.clear();
       selectedId = null;
       notifyListeners();
       return;
     }
+    if (_canRead) _updateActivities();
     final embedded = parent.live?.json['subagents'];
     if (_canRead && embedded is Map) {
       try {
@@ -119,7 +192,7 @@ class SubagentWatch extends ChangeNotifier with WidgetsBindingObserver {
     _enabled = _canRead;
     if (!_enabled) {
       _cancel();
-      if (agents.isNotEmpty) {
+      if (agents.isNotEmpty || _observations.isNotEmpty) {
         stale = true;
         notifyListeners();
       }
@@ -424,7 +497,9 @@ class _SubagentPanelState extends State<SubagentPanel> {
       anchorContext: anchor,
       width: MediaQuery.sizeOf(context).width.clamp(200.0, 360.0) - 32,
       fitContent: false,
-      semanticLabel: context.strings.subagents,
+      semanticLabel: watch.activeCount > 0
+          ? context.strings.inProgress
+          : context.strings.subagents,
       builder: (popover) => ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(popover).height * .32,
@@ -463,10 +538,12 @@ class _SubagentPanelState extends State<SubagentPanel> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: watch,
     builder: (context, _) {
-      if (!watch.valid || watch.agents.isEmpty && widget.companions.isEmpty) {
+      final count = watch.displayAgents.length;
+      if (!watch.valid || count == 0 && widget.companions.isEmpty) {
         return const SizedBox.shrink();
       }
       final s = context.strings;
+      final label = s.capsuleSubagentsCount(count);
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         child: Center(
@@ -476,11 +553,11 @@ class _SubagentPanelState extends State<SubagentPanel> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (watch.agents.isNotEmpty)
+              if (count > 0)
                 Builder(
                   builder: (anchor) => Semantics(
                     button: true,
-                    label: s.subagents,
+                    label: label,
                     excludeSemantics: true,
                     onTap: () => _open(anchor),
                     child: Material(
@@ -501,14 +578,23 @@ class _SubagentPanelState extends State<SubagentPanel> {
                               horizontal: 12,
                               vertical: 6,
                             ),
-                            child: Text(
-                              s.subagents,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                height: 20 / 14,
-                                fontWeight: FontWeight.w500,
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.smart_toy_outlined, size: 16),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    label,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      height: 20 / 14,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -810,14 +896,20 @@ class _SubagentList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
-    final ids = {for (final value in watch.agents) value.id};
+    final agents = watch.displayAgents;
+    final byId = {for (final value in agents) value.id: value};
+    final catalogIds = {for (final value in watch.agents) value.id};
+    bool isActive(SubagentSummary value) =>
+        value.active && !watch.isStatusStale(value);
     int depth(SubagentSummary value) {
       var result = 0;
       var parentId = value.parentId;
       final seen = {value.id};
-      while (parentId != null && ids.contains(parentId) && seen.add(parentId)) {
+      while (parentId != null &&
+          byId.containsKey(parentId) &&
+          seen.add(parentId)) {
         result++;
-        parentId = watch.agents.firstWhere((v) => v.id == parentId).parentId;
+        parentId = byId[parentId]?.parentId;
       }
       return result.clamp(0, 3);
     }
@@ -836,9 +928,7 @@ class _SubagentList extends StatelessWidget {
           (true, s.inProgress),
           (false, s.subagents),
         ])
-          if (watch.agents.any(
-            (value) => (!watch.stale && value.active) == active,
-          )) ...[
+          if (agents.any((value) => isActive(value) == active)) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Text(
@@ -848,8 +938,8 @@ class _SubagentList extends StatelessWidget {
                 ),
               ),
             ),
-            for (final value in watch.agents.where(
-              (value) => (!watch.stale && value.active) == active,
+            for (final value in agents.where(
+              (value) => isActive(value) == active,
             ))
               ListTile(
                 key: ValueKey('subagent:${value.id}'),
@@ -864,7 +954,11 @@ class _SubagentList extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: _identityColor(context, value.id),
+                          color: _subagentColor(
+                            context,
+                            value,
+                            watch.isStatusStale(value),
+                          ),
                         ),
                         child: const SizedBox.square(dimension: 9),
                       ),
@@ -877,21 +971,16 @@ class _SubagentList extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  '${_status(s, value, watch.stale)} · ${agentName(value.agent)}',
+                  _status(s, value, watch.isStatusStale(value)),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!watch.stale && value.status == 'running') ...[
-                      const StatusMark(StatusTone.running, size: 12),
-                      const SizedBox(width: 12),
-                    ],
-                    const Icon(Icons.chevron_right),
-                  ],
-                ),
-                onTap: () => onSelect(value.id),
+                trailing: !catalogIds.contains(value.id)
+                    ? null
+                    : const Icon(Icons.chevron_right),
+                onTap: !catalogIds.contains(value.id)
+                    ? null
+                    : () => onSelect(value.id),
               ),
           ],
         if (watch.truncated)
@@ -901,18 +990,17 @@ class _SubagentList extends StatelessWidget {
   }
 }
 
-/// Colour identifies the child across status changes; status always has text.
-Color _identityColor(BuildContext context, String id) {
+Color _subagentColor(BuildContext context, SubagentSummary value, bool stale) {
   final theme = AppColors.of(context);
-  final colors = [
-    theme.completed.main,
-    theme.verify.main,
-    theme.running.main,
-    theme.waiting.main,
-    theme.failed.main,
-    theme.neutral.main,
-  ];
-  final hash = id.codeUnits.fold<int>(
+  if (stale || value.status == 'unknown' || value.status == 'stopped') {
+    return theme.neutral.main;
+  }
+  if (value.status.startsWith('waiting-')) return theme.waiting.main;
+  if (value.status == 'failed') return theme.failed.main;
+  if (value.status == 'completed') return theme.completed.main;
+  // Distinguish concurrent children within the same status.
+  final colors = [theme.completed.main, theme.verify.main, theme.running.main];
+  final hash = value.id.codeUnits.fold<int>(
     0,
     (value, unit) => (value * 31 + unit) & 0x7fffffff,
   );

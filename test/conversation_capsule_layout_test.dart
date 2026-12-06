@@ -184,7 +184,7 @@ void main() {
     );
     expect(
       find.descendant(of: capsule, matching: find.byType(Icon)),
-      findsNothing,
+      findsOneWidget,
     );
     final control = tester.widget(capsule);
     if (control is LiquidGlassButton) {
@@ -196,13 +196,16 @@ void main() {
   }
 
   for (final (locale, label) in [
-    (const Locale('en'), 'Subagents'),
-    (const Locale('zh'), '子代理'),
-    (const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '子代理'),
-    (const Locale('ja'), 'サブエージェント'),
+    (const Locale('en'), '1 subagent'),
+    (const Locale('zh'), '1 个子代理'),
+    (
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      '1 個子代理',
+    ),
+    (const Locale('ja'), 'サブエージェント 1 件'),
   ]) {
     testWidgets(
-      'the compact capsule contains only its localized label in $locale',
+      'the compact capsule contains the icon and localized count in $locale',
       (tester) async {
         await openGroup(tester, width: 393, locale: locale);
         expectOnlySubagentLabel(tester, label);
@@ -213,27 +216,26 @@ void main() {
     );
   }
 
-  testWidgets(
-    'active, stale and completed children do not change the capsule label',
-    (tester) async {
-      await openGroup(tester, width: 393);
-      expectOnlySubagentLabel(tester, 'Subagents');
-      final firstReads = client.childReads;
-      client.failChildren = true;
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
-      expect(client.childReads, greaterThan(firstReads));
-      expectOnlySubagentLabel(tester, 'Subagents');
-      client.failChildren = false;
-      client.childStatus = 'completed';
-      final staleReads = client.childReads;
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
-      expect(client.childReads, greaterThan(staleReads));
-      expectOnlySubagentLabel(tester, 'Subagents');
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('status changes retain the capsule count and history entry', (
+    tester,
+  ) async {
+    await openGroup(tester, width: 393);
+    expectOnlySubagentLabel(tester, '1 subagent');
+    final firstReads = client.childReads;
+    client.failChildren = true;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(client.childReads, greaterThan(firstReads));
+    expectOnlySubagentLabel(tester, '1 subagent');
+    client.failChildren = false;
+    client.childStatus = 'completed';
+    final staleReads = client.childReads;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(client.childReads, greaterThan(staleReads));
+    expectOnlySubagentLabel(tester, '1 subagent');
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'two capsules share one centered group rather than centering independently',

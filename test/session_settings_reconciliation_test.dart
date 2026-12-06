@@ -715,7 +715,10 @@ void main() {
         await open(tester, claude: true, locale: locale, textScale: 3.1);
         await tester.tap(find.byKey(const ValueKey('conversation-controls')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('menu-settings')));
+        final settings = find.byKey(const ValueKey('menu-settings'));
+        await tester.ensureVisible(settings);
+        await tester.pumpAndSettle();
+        await tester.tap(settings.hitTestable());
         await tester.pumpAndSettle();
         final effort = find.byWidgetPredicate(
           (widget) =>

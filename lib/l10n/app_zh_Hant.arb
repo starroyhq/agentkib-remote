@@ -1137,5 +1137,16 @@
   "projectAgentNoticeHoursMinutes": "剩餘 {hours} 小時 {minutes} 分",
   "projectAgentNoticeHours": "剩餘 {hours} 小時",
   "projectAgentNoticeMinutes": "剩餘 {minutes} 分",
-  "projectAgentNoticeEndingSoon": "即將到期"
+  "projectAgentNoticeEndingSoon": "即將到期",
+  "menuCopySessionId": "複製對話 ID",
+  "menuChanges": "變更",
+  "menuOpenLead": "開啟主控對話",
+  "capsuleSubagentsCount": "{count} 個子代理",
+  "changesTabModified": "已修改",
+  "changesTabAllFiles": "所有檔案",
+  "changesUnstaged": "未暫存",
+  "offlineRetryShort": "重試連線",
+  "approvalSheetTitle": "核准方式",
+  "advancedEffortTitle": "進階",
+  "composerSpeed": "速度"
 }

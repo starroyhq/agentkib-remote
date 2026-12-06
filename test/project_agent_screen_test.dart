@@ -672,7 +672,7 @@ void main() {
       // English formatting.
       await pump(tester);
       expect(find.text('GPT-5.4 · High · Fast'), findsOneWidget);
-      expect(find.text('Opus 4.6 · Maximum'), findsOneWidget);
+      expect(find.text('Opus 4.6 · Max'), findsOneWidget);
       expect(find.text('o3 · None · Standard'), findsOneWidget);
       expect(find.text('Ultrafast'), findsOneWidget);
       expect(find.text('Ultra · Turbo'), findsOneWidget);

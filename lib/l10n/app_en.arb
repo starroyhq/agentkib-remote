@@ -948,7 +948,7 @@
   "effortMedium": "Medium",
   "effortHigh": "High",
   "effortXhigh": "Extra high",
-  "effortMax": "Maximum",
+  "effortMax": "Max",
   "speedStandard": "Standard",
   "speedFast": "Fast",
   "speedUltrafast": "Ultrafast",
@@ -2363,5 +2363,23 @@
       }
     }
   },
-  "projectAgentNoticeEndingSoon": "Ending soon"
+  "projectAgentNoticeEndingSoon": "Ending soon",
+  "menuCopySessionId": "Copy session ID",
+  "menuChanges": "Changes",
+  "menuOpenLead": "Open Lead session",
+  "capsuleSubagentsCount": "{count, plural, one {1 subagent} other {{count} subagents}}",
+  "changesTabModified": "Modified",
+  "changesTabAllFiles": "All files",
+  "changesUnstaged": "Unstaged",
+  "offlineRetryShort": "Retry",
+  "approvalSheetTitle": "Approval mode",
+  "advancedEffortTitle": "Advanced",
+  "composerSpeed": "Speed",
+  "@capsuleSubagentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

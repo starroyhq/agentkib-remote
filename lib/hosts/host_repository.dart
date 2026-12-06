@@ -820,7 +820,13 @@ class HostRepository extends ChangeNotifier {
 
   void setForeground(bool value) {
     if (_disposed) return;
-    if (_foreground != value) ++_foregroundEpoch;
+    final clearOffline = value && !_foreground && hasRepeatedConnectionFailures;
+    if (_foreground != value) {
+      ++_foregroundEpoch;
+      // Only failures in the current foreground should mark the computer
+      // offline while the route is being verified again.
+      if (value) _connectionFailures = 0;
+    }
     _foreground = value;
     client?.setForeground(value);
     if (!value) {
@@ -846,6 +852,7 @@ class HostRepository extends ChangeNotifier {
       _watchPairing();
       _scheduleCatalogRead();
     }
+    if (clearOffline) _changed();
   }
 
   /// Track the displayed panes independently during transitions and split views.
