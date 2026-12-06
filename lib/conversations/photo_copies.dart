@@ -24,6 +24,9 @@ abstract final class PhotoCopies {
 
   static final _holds = <String, int>{};
   static final _handedOff = <String>{};
+  // Paths handed out in this run: a later photo with the same name gets its
+  // own path, so a stray release can never delete another photo's copy.
+  static final _used = <String>{};
 
   /// Moves a copy the photo picker made into AgentKib's folder and takes the
   /// first hold on it. A photo outside the temporary directory, or one that
@@ -35,14 +38,22 @@ abstract final class PhotoCopies {
           .resolveSymbolicLinks();
       final source = await File(photo.path).resolveSymbolicLinks();
       if (!source.startsWith('$root/')) return photo;
-      final folder = await Directory('$root/$folderName').create();
+      final path = '$root/$folderName';
+      // Only a real folder: a link could point anywhere.
+      if (await FileSystemEntity.isLink(path)) return photo;
+      final folder = await Directory(path).create();
       final name = source.split('/').last;
       var target = File('${folder.path}/$name');
-      for (var i = 1; await target.exists(); i++) {
+      for (
+        var i = 1;
+        await target.exists() || _used.contains(target.path);
+        i++
+      ) {
         target = File('${folder.path}/$i-$name');
       }
       final moved = await File(source).rename(target.path);
       _holds[moved.path] = 1;
+      _used.add(moved.path);
       return XFile(moved.path, mimeType: photo.mimeType);
     } on Object {
       return photo;
@@ -92,7 +103,10 @@ abstract final class PhotoCopies {
       final root = await (temporary ?? await getTemporaryDirectory())
           .resolveSymbolicLinks();
       final folder = Directory('$root/$folderName');
-      if (!await folder.exists()) return;
+      if (await FileSystemEntity.isLink(folder.path) ||
+          !await folder.exists()) {
+        return;
+      }
       final cutoff = (now ?? DateTime.now()).subtract(maxAge);
       await for (final entry in folder.list(followLinks: false)) {
         if (entry is! File || _holds.containsKey(entry.path)) continue;

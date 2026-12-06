@@ -35,6 +35,41 @@ void main() {
     expect(File(adopted.path).existsSync(), isFalse);
   });
 
+  test('never hands out the same path twice in a run', () async {
+    final first = await PhotoCopies.adopt(
+      XFile(file('IMG_0001.jpg').path),
+      temporary: folder,
+    );
+    await PhotoCopies.release(first.path);
+    expect(File(first.path).existsSync(), isFalse);
+    final second = await PhotoCopies.adopt(
+      XFile(file('IMG_0001.jpg').path),
+      temporary: folder,
+    );
+    expect(second.path, isNot(first.path));
+    // A stray release of the first copy leaves the second alone.
+    await PhotoCopies.release(first.path);
+    expect(File(second.path).existsSync(), isTrue);
+    await PhotoCopies.release(second.path);
+  });
+
+  test('neither moves into nor sweeps a folder that is a link', () async {
+    final elsewhere = Directory.systemTemp.createTempSync('photo-elsewhere-');
+    addTearDown(() => elsewhere.deleteSync(recursive: true));
+    final old = File('${elsewhere.path}/old.jpg')..writeAsBytesSync([1]);
+    old.setLastModifiedSync(DateTime(2020));
+    Link('${folder.path}/${PhotoCopies.folderName}').createSync(elsewhere.path);
+    final picked = file('image_picker_LINK.jpg');
+    final adopted = await PhotoCopies.adopt(
+      XFile(picked.path),
+      temporary: folder,
+    );
+    expect(adopted.path, picked.path);
+    expect(PhotoCopies.owns(adopted.path), isFalse);
+    await PhotoCopies.sweep(temporary: folder);
+    expect(old.existsSync(), isTrue);
+  });
+
   test('leaves a photo outside the temporary directory where it is', () async {
     final elsewhere = Directory.systemTemp.createTempSync('photo-elsewhere-');
     addTearDown(() => elsewhere.deleteSync(recursive: true));
