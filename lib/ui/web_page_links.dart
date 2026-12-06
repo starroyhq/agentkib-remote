@@ -24,17 +24,24 @@ bool isComputerLoopback(Uri uri) {
 
 Future<void> openWebPage(BuildContext context, Uri uri) async {
   if (!isWebPage(uri)) return;
-  const mode = LaunchMode.inAppBrowserView;
-  try {
-    // Without this check the Android plugin can fall back to a plain WebView.
-    if (!isComputerLoopback(uri) &&
-        await supportsLaunchMode(mode) &&
-        context.mounted &&
-        await launchUrl(uri, mode: mode)) {
-      return;
+  if (!isComputerLoopback(uri)) {
+    const panel = LaunchMode.inAppBrowserView;
+    try {
+      // Without this check the Android plugin can fall back to a plain WebView.
+      if (await supportsLaunchMode(panel) &&
+          context.mounted &&
+          await launchUrl(uri, mode: panel)) {
+        return;
+      }
+    } on PlatformException {
+      // Browser availability can change between detection and launch.
     }
-  } on PlatformException {
-    // The available browser can change between detection and launch.
+    if (!context.mounted) return;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Use the same notice for an external launch that throws or returns false.
+    }
   }
   if (!context.mounted) return;
   showAppToast(

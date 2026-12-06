@@ -42,6 +42,8 @@ void _tapLink(WidgetTester tester, String label) {
 class _Browser extends UrlLauncherPlatform {
   final opens = <(String, PreferredLaunchMode)>[];
   bool supported = true;
+  bool panelOpens = true, externalOpens = true;
+  bool panelThrows = false, externalThrows = false;
 
   @override
   Null get linkDelegate => null;
@@ -52,7 +54,11 @@ class _Browser extends UrlLauncherPlatform {
   @override
   Future<bool> launchUrl(String url, LaunchOptions options) async {
     opens.add((url, options.mode));
-    return true;
+    final panel = options.mode == PreferredLaunchMode.inAppBrowserView;
+    if (panel ? panelThrows : externalThrows) {
+      throw PlatformException(code: 'ACTIVITY_NOT_FOUND');
+    }
+    return panel ? panelOpens : externalOpens;
   }
 }
 
@@ -94,16 +100,50 @@ void main() {
     ]);
   });
 
-  testWidgets('does not fall back to a raw WebView', (tester) async {
+  const publicUrl = 'https://example.test/docs';
+  const external = (publicUrl, PreferredLaunchMode.externalApplication);
+  const panel = (publicUrl, PreferredLaunchMode.inAppBrowserView);
+
+  testWidgets('opens externally when the system panel is unsupported', (
+    tester,
+  ) async {
     browser.supported = false;
-    await markdown(tester, '[Public](https://example.test/docs)');
+    await markdown(tester, '[Public]($publicUrl)');
     _tapLink(tester, 'Public');
     await tester.pump();
-    expect(browser.opens, isEmpty);
-    expect(find.text('The page could not be opened'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
+    expect(browser.opens, [external]);
+    expect(find.text('The page could not be opened'), findsNothing);
   });
+
+  for (final throws in [false, true]) {
+    testWidgets('opens externally when the panel fails (throws: $throws)', (
+      tester,
+    ) async {
+      browser.panelOpens = false;
+      browser.panelThrows = throws;
+      await markdown(tester, '[Public]($publicUrl)');
+      _tapLink(tester, 'Public');
+      await tester.pump();
+      expect(browser.opens, [panel, external]);
+      expect(find.text('The page could not be opened'), findsNothing);
+    });
+
+    testWidgets(
+      'shows a notice after external launch fails (throws: $throws)',
+      (tester) async {
+        browser.supported = false;
+        browser.externalOpens = false;
+        browser.externalThrows = throws;
+        await markdown(tester, '[Public]($publicUrl)');
+        _tapLink(tester, 'Public');
+        await tester.pump();
+        expect(browser.opens, [external]);
+        expect(find.text('The page could not be opened'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 
   testWidgets('the selection menu copies the full loopback address', (
     tester,
