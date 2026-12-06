@@ -3146,14 +3146,15 @@ class SafeMarkdown extends StatefulWidget {
 class _SafeMarkdownState extends State<SafeMarkdown> {
   static final _fileSyntaxes = [FileCodeSyntax()];
   ValueChanged<String?>? _readLink;
+  ValueChanged<String>? get onOpenFile => widget.onOpenFile;
 
-  void _tapLink(String _, String? href, String title) {
+  void _tapLink(String? href) {
     final readLink = _readLink;
     if (readLink != null) {
       readLink(href);
       return;
     }
-    final openFile = widget.onOpenFile;
+    final openFile = onOpenFile;
     final reference = openFile == null ? null : fileReference(href);
     if (reference != null) {
       openFile!(reference);
@@ -3216,12 +3217,14 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     child: MarkdownBody(
       // The text is parsed again only when it changes; a new key parses it
       // again when file links come or go.
-      key: ValueKey(widget.onOpenFile != null),
+      key: ValueKey(onOpenFile != null),
       data: widget.text,
       selectable: true,
       contextMenuBuilder: _selectionMenu,
-      inlineSyntaxes: widget.onOpenFile == null ? null : _fileSyntaxes,
-      onTapLink: _tapLink,
+      inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
+      onTapLink: (_, href, _) {
+        _tapLink(href);
+      },
       imageBuilder: (uri, title, alt) =>
           uri.scheme == 'https' && uri.userInfo.isEmpty
           ? ConstrainedBox(
