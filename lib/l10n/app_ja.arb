@@ -1120,7 +1120,7 @@
   "statusSlotPendingQueueCount": "{count} 件待機中",
   "statusSlotPendingReportsCount": "{count} 件の報告",
   "statusSlotResuming": "再開中",
-  "statusSlotComputerOffline": "PC がオフライン",
+  "statusSlotComputerOffline": "オフライン",
   "statusSlotComputerOfflineNamed": "{name} オフライン",
   "statusSlotReconnecting": "再接続中",
   "statusSlotOccupied": "使用中",
