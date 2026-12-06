@@ -2356,12 +2356,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _composer(BuildContext context) {
     final s = context.strings;
-    // Disable host actions as soon as the route starts recovering, even
-    // during the delay before the connection status is shown.
+    // An HTTP snapshot can still send during the initial stream grace period.
+    // A recovering route or a visible connection status disables host actions.
     final waitingForConnection =
-        _disconnectPending ||
+        _connectionStatus != null ||
         _reconnecting ||
-        controller.connectionRestoring;
+        controller.client.routeState == ConnectionRouteState.recovering;
     final enabled =
         controller.valid &&
         (waitingForConnection || !controller.acting || controller.sendingDraft);
