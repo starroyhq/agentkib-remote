@@ -1,10 +1,14 @@
 import 'package:agentkib_remote/conversations/conversation_screen.dart'
     show SafeMarkdown;
 import 'package:agentkib_remote/core/strings.dart';
-import 'package:agentkib_remote/ui/web_page_screen.dart';
+import 'package:agentkib_remote/ui/web_page_links.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+// The test verifies the requested mode before a native plugin can fall back.
+// ignore: depend_on_referenced_packages
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 /// Taps the link labelled [label] in the rendered Markdown.
 void _tapLink(WidgetTester tester, String label) {
@@ -35,7 +39,108 @@ void _tapLink(WidgetTester tester, String label) {
   fail('No link "$label"');
 }
 
+class _Browser extends UrlLauncherPlatform {
+  final opens = <(String, PreferredLaunchMode)>[];
+  bool supported = true;
+
+  @override
+  Null get linkDelegate => null;
+
+  @override
+  Future<bool> supportsMode(PreferredLaunchMode mode) async => supported;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    opens.add((url, options.mode));
+    return true;
+  }
+}
+
 void main() {
+  late _Browser browser;
+
+  setUp(() {
+    final previous = UrlLauncherPlatform.instance;
+    UrlLauncherPlatform.instance = browser = _Browser();
+    addTearDown(() => UrlLauncherPlatform.instance = previous);
+  });
+
+  Future<void> markdown(WidgetTester tester, String text) => tester.pumpWidget(
+    MaterialApp(
+      locale: const Locale('en'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(body: SafeMarkdown(text)),
+    ),
+  );
+
+  testWidgets('web and LAN links open the system browser panel', (
+    tester,
+  ) async {
+    await markdown(
+      tester,
+      '[Public](https://example.test/docs) '
+      '[LAN](http://192.168.1.10:5173/) '
+      '[Credentials](https://user@example.test/docs) '
+      '[Other scheme](mailto:someone@example.test)',
+    );
+    for (final label in ['Public', 'LAN', 'Credentials', 'Other scheme']) {
+      _tapLink(tester, label);
+      await tester.pump();
+    }
+    expect(browser.opens, [
+      ('https://example.test/docs', PreferredLaunchMode.inAppBrowserView),
+      ('http://192.168.1.10:5173/', PreferredLaunchMode.inAppBrowserView),
+    ]);
+  });
+
+  testWidgets('does not fall back to a raw WebView', (tester) async {
+    browser.supported = false;
+    await markdown(tester, '[Public](https://example.test/docs)');
+    _tapLink(tester, 'Public');
+    await tester.pump();
+    expect(browser.opens, isEmpty);
+    expect(find.text('The page could not be opened'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the selection menu copies the full loopback address', (
+    tester,
+  ) async {
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await markdown(tester, 'Open [dev server](http://localhost:5173/docs).');
+    final selection = tester.state<EditableTextState>(
+      find.byType(EditableText),
+    );
+    selection.userUpdateTextEditingValue(
+      selection.textEditingValue.copyWith(
+        selection: const TextSelection(baseOffset: 5, extentOffset: 8),
+      ),
+      SelectionChangedCause.longPress,
+    );
+    selection.showToolbar();
+    await tester.pumpAndSettle();
+    expect(find.text('Copy'), findsOneWidget);
+    await tester.tap(find.text('Copy link'));
+    await tester.pump();
+
+    expect(clipboard, ['http://localhost:5173/docs']);
+    expect(browser.opens, isEmpty);
+    expect(find.text('The page could not be opened'), findsNothing);
+  });
+
   test("addresses on the computer itself are told apart", () {
     for (final address in [
       'http://localhost:5173/',
@@ -46,11 +151,7 @@ void main() {
       'http://0.0.0.0:3000',
       'http://[::1]:4000/',
     ]) {
-      expect(
-        WebPageScreen.onComputer(Uri.parse(address)),
-        isTrue,
-        reason: address,
-      );
+      expect(isComputerLoopback(Uri.parse(address)), isTrue, reason: address);
     }
     for (final address in [
       'https://example.com',
@@ -59,11 +160,7 @@ void main() {
       'http://10.0.0.2:3000',
       'https://localhost.example.com',
     ]) {
-      expect(
-        WebPageScreen.onComputer(Uri.parse(address)),
-        isFalse,
-        reason: address,
-      );
+      expect(isComputerLoopback(Uri.parse(address)), isFalse, reason: address);
     }
   });
 
@@ -85,7 +182,7 @@ void main() {
       _tapLink(tester, 'the dev server');
       await tester.pump();
       expect(find.text('The page could not be opened'), findsOneWidget);
-      expect(find.byType(WebPageScreen), findsNothing);
+      expect(browser.opens, isEmpty);
       // Let the notice go away.
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();

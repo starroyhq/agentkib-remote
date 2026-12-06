@@ -22,7 +22,7 @@ import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/preview_parts.dart';
 import '../ui/toast.dart';
-import '../ui/web_page_screen.dart';
+import '../ui/web_page_links.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
 import 'content_strings.dart';
@@ -241,8 +241,8 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     if (!model.current || text == null) return;
     final s = context.strings, uri = Uri.tryParse(href ?? '');
     if (uri == null ||
-        !WebPageScreen.opens(uri) ||
-        WebPageScreen.onComputer(uri)) {
+        !isWebPage(uri) ||
+        isComputerLoopback(uri)) {
       showAppToast(context, s.webPageUnavailable, success: false);
       return;
     }
