@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
@@ -16,7 +17,7 @@ import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
-import '../ui/web_page_screen.dart';
+import '../ui/web_page_links.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart' show appNavigationBar;
 import '../ui/common.dart';
@@ -2362,11 +2363,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _composer(BuildContext context) {
     final s = context.strings;
-    final waitingForConnection = _connectionStatus != null || _reconnecting;
+    // An HTTP snapshot can still send during the initial stream grace period.
+    // A recovering route or a visible connection status disables host actions.
+    final waitingForConnection =
+        _connectionStatus != null ||
+        _reconnecting ||
+        controller.client.routeState == ConnectionRouteState.recovering;
     final enabled =
-        !waitingForConnection &&
         controller.valid &&
-        (!controller.acting || controller.sendingDraft);
+        (waitingForConnection || !controller.acting || controller.sendingDraft);
     final alternatives = [
       for (final op in ['steer', 'queue-add'])
         if (controller.capabilities?.features.containsKey(op) == true) op,
@@ -2395,18 +2400,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final showStop =
         !sendBusy &&
         (stopBusy ||
-            !sendable && (controller.canStop || running && !_hasDraftContent));
+            !sendable &&
+                (!waitingForConnection && controller.canStop ||
+                    running && !_hasDraftContent));
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
       terminalClaude: isTerminalClaudeSession(controller),
     );
     final effort = model.effort ?? model.defaultEffort;
+    final settingsOptions = controller.effectiveSettings?.options;
+    final hasPermissionOptions =
+        settingsOptions?.policies.isNotEmpty == true ||
+        settingsOptions?.permissionModes.isNotEmpty == true;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
-      onPlanOff: plan.available
+      onPlanOff: !waitingForConnection && plan.available
           ? () => unawaited(_setPlan(false))
           : null,
       text: composer,
@@ -2478,18 +2489,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? _add
           : null,
       compactPermission: true,
-      permission: _permissionLabel(context) ??
-          (controller.effectiveSettings?.options.policies.isNotEmpty == true ||
-                  controller.effectiveSettings?.options.permissionModes.isNotEmpty == true
-              ? s.permission
-              : null),
+      permission:
+          _permissionLabel(context) ??
+          (hasPermissionOptions ? s.permission : null),
       permissionRisky: _permissionRisky(),
       permissionDimmed:
+          waitingForConnection ||
           running ||
           (!(isTerminalClaudeSession(controller) && !running) &&
               (!controls.allowed('settings'))),
       onPermission:
-                !isTerminalClaudeSession(controller) &&
+          !waitingForConnection &&
+              !isTerminalClaudeSession(controller) &&
               controls.allowed('settings')
           ? () => controls.openSettings(
               context,
@@ -2501,7 +2512,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? model.model ?? s.model
           : null,
       modelEffort: effort == null ? null : s.effortLabel(effort),
-      onModel: controller.valid && !controller.loading
+      onModel: !waitingForConnection && controller.valid && !controller.loading
           ? () => controls.openSettings(
               context,
               preserveEditorFocus: true,
@@ -2523,7 +2534,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final commands = controller.capabilities?.commands;
     // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。
     final dsh = agent == 'deepseek-harness' && (commands?.isNotEmpty ?? false);
-    final query = (agent == 'codex' || agent == 'claude-code' || dsh) && enabled
+    final query =
+        (agent == 'codex' || agent == 'claude-code' || dsh) &&
+            enabled &&
+            !waitingForConnection
         ? slashCommandQuery(draft)
         : null;
     final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
@@ -2538,7 +2552,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // Plan mode, where this conversation can switch it: first in the list
     // when the agent's own commands have none, and for `/plan` typed after a
     // space anywhere in the draft.
-    final planOption = enabled && plan.available
+    final planOption = enabled && !waitingForConnection && plan.available
         ? SlashCommandOption(name: 'plan', description: s.slashPlanMode)
         : null;
     final planQuery = planOption != null && query == null
@@ -3136,54 +3150,126 @@ class _TranscriptBlock {
   final ConversationItem? anchor;
 }
 
-class SafeMarkdown extends StatelessWidget {
+class SafeMarkdown extends StatefulWidget {
   const SafeMarkdown(this.text, {super.key, this.onOpenFile});
   final String text;
 
   /// Opens a file the text refers to, by a Markdown link to a local path or
   /// a path in a code span. Without it, file references stay plain text.
   final ValueChanged<String>? onOpenFile;
+  @override
+  State<SafeMarkdown> createState() => _SafeMarkdownState();
+}
+
+class _SafeMarkdownState extends State<SafeMarkdown> {
   static final _fileSyntaxes = [FileCodeSyntax()];
+  ValueChanged<String?>? _readLink;
+  ValueChanged<String>? get onOpenFile => widget.onOpenFile;
+
+  void _tapLink(String? href) {
+    final readLink = _readLink;
+    if (readLink != null) {
+      readLink(href);
+      return;
+    }
+    final openFile = onOpenFile;
+    final reference = openFile == null ? null : fileReference(href);
+    if (reference != null) {
+      openFile!(reference);
+      return;
+    }
+    final uri = Uri.tryParse(href ?? '');
+    if (uri != null) unawaited(openWebPage(context, uri));
+  }
+
+  Uri? _selectedLoopback(EditableTextState editor) {
+    final selection = editor.textEditingValue.selection;
+    if (!selection.isValid || selection.isCollapsed) return null;
+    final text = editor.renderEditable.text;
+    TapGestureRecognizer? linkAt(int offset) {
+      final span = text?.getSpanForPosition(TextPosition(offset: offset));
+      final link = span is TextSpan ? span.recognizer : null;
+      return link is TapGestureRecognizer ? link : null;
+    }
+
+    final link = linkAt(selection.start);
+    if (link == null || !identical(link, linkAt(selection.end - 1))) {
+      return null;
+    }
+
+    // Markdown exposes the href through onTapLink, not through its text span.
+    // For this synchronous lookup, capture the href before routing any action.
+    String? href;
+    _readLink = (value) => href = value;
+    try {
+      link.onTap?.call();
+    } finally {
+      _readLink = null;
+    }
+    final uri = Uri.tryParse(href ?? '');
+    return uri != null && isWebPage(uri) && isComputerLoopback(uri) ? uri : null;
+  }
+
+  Widget _selectionMenu(BuildContext context, EditableTextState editor) {
+    final loopback = _selectedLoopback(editor);
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editor.contextMenuAnchors,
+      buttonItems: [
+        ...editor.contextMenuButtonItems,
+        if (loopback != null)
+          ContextMenuButtonItem(
+            label: context.strings.copyLink,
+            onPressed: () {
+              editor.hideToolbar();
+              unawaited(
+                Clipboard.setData(ClipboardData(text: loopback.toString())),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => MarkdownOverflowHints(
     child: MarkdownBody(
       // The text is parsed again only when it changes; a new key parses it
       // again when file links come or go.
       key: ValueKey(onOpenFile != null),
-      data: text,
+      data: widget.text,
       selectable: true,
+      contextMenuBuilder: _selectionMenu,
       inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
-      onTapLink: (_, href, _) async {
-        final reference = onOpenFile == null ? null : fileReference(href);
-        if (reference != null) {
-          onOpenFile!(reference);
-          return;
-        }
-        // Web pages open as the next page here; it offers the browser. A page
-        // on the computer's own address, such as a dev server, cannot.
-        final uri = Uri.tryParse(href ?? '');
-        if (uri != null && WebPageScreen.opens(uri)) {
-          if (WebPageScreen.onComputer(uri)) {
-            WebPageScreen.explainComputerAddress(context);
-            return;
-          }
-          await Navigator.push<void>(
-            context,
-            MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
+      onTapLink: (_, href, _) {
+        _tapLink(href);
+      },
+      imageBuilder: (uri, _, alt) {
+        final label = alt?.trim().isNotEmpty == true
+            ? alt!
+            : context.strings.photo;
+        if (uri.scheme == 'https' && uri.userInfo.isEmpty) {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: Image.network(
+              uri.toString(),
+              semanticLabel: alt,
+              errorBuilder: (_, _, _) => Text(label),
+            ),
           );
         }
+        final local =
+            !uri.hasAuthority || uri.scheme == 'file' && uri.host.isEmpty;
+        final reference = local ? fileReference(uri.toString()) : null;
+        final openFile = onOpenFile;
+        if (reference == null || openFile == null) return Text(label);
+        return Semantics(
+          link: true,
+          child: InkWell(
+            onTap: () => openFile(reference),
+            child: Text(label, style: appMarkdownStyle(context).a),
+          ),
+        );
       },
-      imageBuilder: (uri, title, alt) =>
-          uri.scheme == 'https' && uri.userInfo.isEmpty
-          ? ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child: Image.network(
-                uri.toString(),
-                semanticLabel: alt,
-                errorBuilder: (_, _, _) => Text(alt ?? context.strings.photo),
-              ),
-            )
-          : Text(alt ?? context.strings.photo),
       styleSheet: appMarkdownStyle(context),
   ),
   );

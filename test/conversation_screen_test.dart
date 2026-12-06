@@ -535,6 +535,23 @@ void main() {
   testWidgets('only repeated computer failures show the named offline status', (
     tester,
   ) async {
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'device': {...client.identity!.device!.json, 'settings': true},
+    });
+    host.synchronizeAccess();
+    client.settingsAvailable = true;
+    client.state = client.state.merge({
+      'settings': {
+        'sessionId': 'session-test',
+        'revision': client.state.revision,
+        'available': true,
+        'current': {
+          'modelId': 'fixture-model',
+          'policyId': 'workspace-write-on-request',
+        },
+      },
+    });
     await chat(tester);
     final slot = find.byKey(const ValueKey('session-status-slot-a'));
     final offline = find.descendant(
@@ -548,6 +565,12 @@ void main() {
     final field = find.byType(TextField);
     await tester.enterText(field, 'Draft remains offline');
     await tester.pump();
+    final focus = tester.widget<TextField>(field).focusNode!;
+    final input = find.byType(ChatComposer);
+    final connected = tester.widget<ChatComposer>(input);
+    expect(connected.onAdd, isNotNull);
+    expect(connected.onModel, isNotNull);
+    expect(connected.onPermission, isNotNull);
     const recoveryFailure = ConnectionRouteFailure(
       route: ConnectionRouteState.public,
       stage: ConnectionRouteFailureStage.recovery,
@@ -558,6 +581,8 @@ void main() {
     client.changeRoute(ConnectionRouteState.recovering);
     client.failures.add(recoveryFailure);
     await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    expect(tester.widget<ChatComposer>(input).onAdd, isNull);
     await tester.pump(ConversationStatusStrip.settleDelay);
     expect(connectionLost, findsOneWidget);
     expect(offline, findsNothing);
@@ -583,22 +608,34 @@ void main() {
       ),
       findsNothing,
     );
-    final composer = tester.widget<ChatComposer>(find.byType(ChatComposer));
+    final composer = tester.widget<ChatComposer>(input);
     expect(composer.onAdd, isNull);
     expect(composer.onSend, isNull);
-    expect(composer.enabled, isFalse);
+    expect(composer.onSendLongPress, isNull);
+    expect(composer.onPermission, isNull);
+    expect(composer.onModel, isNull);
+    expect(composer.model, isNotNull);
+    expect(composer.permission, isNotNull);
+    expect(composer.enabled, isTrue);
+    expect(focus.hasFocus, isTrue);
     final addButton = find.byKey(const ValueKey('composer-attach'));
     expect(addButton, findsOneWidget);
     expect(
       tester.widget<TextField>(field).controller!.text,
       'Draft remains offline',
     );
+    await tester.enterText(field, 'Draft edited offline');
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    focus.unfocus();
     tester.widget<TextField>(field).controller!.clear();
     await settle(tester);
     expect(
       tester.getRect(field).left,
       greaterThanOrEqualTo(tester.getRect(addButton).right),
     );
+    await tester.enterText(field, 'Draft edited offline');
+    await tester.pump();
     expect(retry.hitTestable(), findsOneWidget);
     expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
 
@@ -606,6 +643,11 @@ void main() {
     client.ready();
     await tester.pumpAndSettle();
     expect(slot, findsNothing);
+    expect(focus.hasFocus, isTrue);
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'Draft edited offline',
+    );
     expect(find.text('Hello'), findsOneWidget);
   });
 
