@@ -83,7 +83,7 @@ void main() {
   test('effort labels match the desktop vocabulary in all four locales', () {
     const labels = {
       'en': ('Extra high', 'Max'),
-      'ja': ('最高', '最大'),
+      'ja': ('超高', '最大'),
       'zh': ('极高', '最高'),
       'zh-Hant': ('極高', '最高'),
     };
