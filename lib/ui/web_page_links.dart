@@ -1,5 +1,6 @@
 import 'dart:io' show InternetAddress;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,15 +29,19 @@ Future<void> openWebPage(BuildContext context, Uri uri) async {
     const panel = LaunchMode.inAppBrowserView;
     try {
       // Without this check the Android plugin can fall back to a plain WebView.
-      if (await supportsLaunchMode(panel) &&
-          context.mounted &&
-          await launchUrl(uri, mode: panel)) {
+      if (await supportsLaunchMode(panel)) {
+        if (!context.mounted) return;
+        // iOS returns false when the user closes Safari before the first load.
+        await launchUrl(uri, mode: panel);
         return;
       }
-    } on PlatformException {
-      // Browser availability can change between detection and launch.
+    } on PlatformException catch (error) {
+      // iOS can report a load error while still presenting the panel.
+      if (error.code != 'ACTIVITY_NOT_FOUND') return;
     }
-    if (!context.mounted) return;
+    if (!context.mounted || defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
     try {
       if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
     } on PlatformException {

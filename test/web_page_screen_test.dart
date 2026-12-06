@@ -43,7 +43,8 @@ class _Browser extends UrlLauncherPlatform {
   final opens = <(String, PreferredLaunchMode)>[];
   bool supported = true;
   bool panelOpens = true, externalOpens = true;
-  bool panelThrows = false, externalThrows = false;
+  String? panelError;
+  bool externalThrows = false;
 
   @override
   Null get linkDelegate => null;
@@ -55,8 +56,11 @@ class _Browser extends UrlLauncherPlatform {
   Future<bool> launchUrl(String url, LaunchOptions options) async {
     opens.add((url, options.mode));
     final panel = options.mode == PreferredLaunchMode.inAppBrowserView;
-    if (panel ? panelThrows : externalThrows) {
-      throw PlatformException(code: 'ACTIVITY_NOT_FOUND');
+    final error = panel
+        ? panelError
+        : (externalThrows ? 'ACTIVITY_NOT_FOUND' : null);
+    if (error != null) {
+      throw PlatformException(code: error);
     }
     return panel ? panelOpens : externalOpens;
   }
@@ -103,6 +107,8 @@ void main() {
   const publicUrl = 'https://example.test/docs';
   const external = (publicUrl, PreferredLaunchMode.externalApplication);
   const panel = (publicUrl, PreferredLaunchMode.inAppBrowserView);
+  final android = TargetPlatformVariant.only(TargetPlatform.android);
+  final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
   testWidgets('opens externally when the system panel is unsupported', (
     tester,
@@ -113,21 +119,51 @@ void main() {
     await tester.pump();
     expect(browser.opens, [external]);
     expect(find.text('The page could not be opened'), findsNothing);
-  });
+  }, variant: android);
 
-  for (final throws in [false, true]) {
-    testWidgets('opens externally when the panel fails (throws: $throws)', (
-      tester,
-    ) async {
-      browser.panelOpens = false;
-      browser.panelThrows = throws;
+  testWidgets(
+    'opens externally when Android cannot start the supported panel',
+    (tester) async {
+      browser.panelError = 'ACTIVITY_NOT_FOUND';
       await markdown(tester, '[Public]($publicUrl)');
       _tapLink(tester, 'Public');
       await tester.pump();
       expect(browser.opens, [panel, external]);
       expect(find.text('The page could not be opened'), findsNothing);
-    });
+    },
+    variant: android,
+  );
 
+  testWidgets(
+    'closing the Safari panel before the first load stays in the app',
+    (tester) async {
+      browser.panelOpens = false;
+      await markdown(tester, '[Public]($publicUrl)');
+      _tapLink(tester, 'Public');
+      await tester.pump();
+      expect(browser.opens, [panel]);
+      expect(find.text('The page could not be opened'), findsNothing);
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'keeps the browser panel when the first load fails',
+    (tester) async {
+      browser.panelError = 'Error';
+      await markdown(tester, '[Public]($publicUrl)');
+      _tapLink(tester, 'Public');
+      await tester.pump();
+      expect(browser.opens, [panel]);
+      expect(find.text('The page could not be opened'), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  for (final throws in [false, true]) {
     testWidgets(
       'shows a notice after external launch fails (throws: $throws)',
       (tester) async {
@@ -142,6 +178,7 @@ void main() {
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();
       },
+      variant: android,
     );
   }
 
