@@ -1,4 +1,8 @@
+import 'package:agentkib_remote/conversations/conversation_screen.dart'
+    show SafeMarkdown;
 import 'package:agentkib_remote/conversations/file_references.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -19,6 +23,47 @@ List<md.Element> _links(String text) => _elements(
 ).where((node) => node.tag == 'a').toList();
 
 void main() {
+  testWidgets('local image alt text opens a file only when tapped', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: SafeMarkdown(
+            '![Design screenshot](images/Phone%20header.png "Details")\n\n'
+            '![](file:///repo/other.png)\n\n'
+            '![External](//example.test/elsewhere.png)',
+            onOpenFile: opened.add,
+          ),
+        ),
+      ),
+    );
+
+    expect(opened, isEmpty);
+    await tester.tap(find.text('Design screenshot'));
+    await tester.tap(find.text('Photo'));
+    await tester.tap(find.text('External'));
+    expect(opened, ['images/Phone header.png', 'file:///repo/other.png']);
+  });
+
+  testWidgets('local image alt text is plain without file access', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: SafeMarkdown('![Design screenshot](images/header.png)'),
+        ),
+      ),
+    );
+
+    expect(find.text('Design screenshot'), findsOneWidget);
+    expect(find.byType(InkWell), findsNothing);
+  });
+
   test('file code spans recognize editor locations and platform paths', () {
     for (final path in [
       'src/app.dart:12:3',
