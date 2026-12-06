@@ -2356,11 +2356,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   Widget _composer(BuildContext context) {
     final s = context.strings;
-    final waitingForConnection = _connectionStatus != null || _reconnecting;
+    // Disable host actions as soon as the route starts recovering, even
+    // during the delay before the connection status is shown.
+    final waitingForConnection =
+        _disconnectPending ||
+        _reconnecting ||
+        controller.connectionRestoring;
     final enabled =
-        !waitingForConnection &&
         controller.valid &&
-        (!controller.acting || controller.sendingDraft);
+        (waitingForConnection || !controller.acting || controller.sendingDraft);
     final alternatives = [
       for (final op in ['steer', 'queue-add'])
         if (controller.capabilities?.features.containsKey(op) == true) op,
@@ -2400,7 +2404,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
-      onPlanOff: plan.available
+      onPlanOff: !waitingForConnection && plan.available
           ? () => unawaited(_setPlan(false))
           : null,
       text: composer,
@@ -2479,10 +2483,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               : null),
       permissionRisky: _permissionRisky(),
       permissionDimmed:
-          running ||
+          waitingForConnection || running ||
           (!(isTerminalClaudeSession(controller) && !running) &&
               (!controls.allowed('settings'))),
       onPermission:
+                !waitingForConnection &&
                 !isTerminalClaudeSession(controller) &&
               controls.allowed('settings')
           ? () => controls.openSettings(
@@ -2495,7 +2500,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? model.model ?? s.model
           : null,
       modelEffort: effort == null ? null : s.effortLabel(effort),
-      onModel: controller.valid && !controller.loading
+      onModel: !waitingForConnection && controller.valid && !controller.loading
           ? () => controls.openSettings(
               context,
               preserveEditorFocus: true,
@@ -2517,7 +2522,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final commands = controller.capabilities?.commands;
     // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。
     final dsh = agent == 'deepseek-harness' && (commands?.isNotEmpty ?? false);
-    final query = (agent == 'codex' || agent == 'claude-code' || dsh) && enabled
+    final query = (agent == 'codex' || agent == 'claude-code' || dsh) &&
+            enabled &&
+            !waitingForConnection
         ? slashCommandQuery(draft)
         : null;
     final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
@@ -2532,7 +2539,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // Plan mode, where this conversation can switch it: first in the list
     // when the agent's own commands have none, and for `/plan` typed after a
     // space anywhere in the draft.
-    final planOption = enabled && plan.available
+    final planOption = enabled && !waitingForConnection && plan.available
         ? SlashCommandOption(name: 'plan', description: s.slashPlanMode)
         : null;
     final planQuery = planOption != null && query == null
