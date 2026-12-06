@@ -58,6 +58,7 @@ import 'sent_attachments.dart';
 import 'session_status_slot.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
+import 'user_message_fold.dart';
 import 'worker_report_card.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
@@ -2019,27 +2020,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _dockedQuestionKey != dockedKey) {
       _transcriptItems = controller.displayItems;
       _dockedQuestionKey = dockedKey;
-      // 隐藏被包装的工具项（其内部原生项会替代它显示）、纯空白消息（避免在「执行过程」里
-      // 产生空白行或打断连续工具调用分组），以及当前由底部实时交互卡接管的待回答历史提问项。
-      final visible = [
+      bool visible(ConversationItem item) =>
+          !isHiddenWrapperTool(item) &&
+          !isHiddenBlankMessage(item) &&
+          !dockedQuestions.contains(item.id);
+
+      // A hidden end marker can carry the duration or outcome for the turn.
+      final turns = conversationTurns([
         for (final item in controller.displayItems)
-          if (!isHiddenWrapperTool(item) &&
-              !isHiddenBlankMessage(item) &&
-              !dockedQuestions.contains(item.id))
-            item,
-      ];
-      // 状态、额度或输入框变化不必重新计算未变化的会话分组。
+          if (visible(item) || item.turnMeta != null) item,
+      ]);
       final blocks = <_TranscriptBlock>[];
-      for (final turn in conversationTurns(visible)) {
-        for (final row in groupTurnRows(turn)) {
+      for (final (index, turn) in turns.indexed) {
+        final rows = turn.where(visible).toList();
+        final process = ProcessTurn(turn, latest: index == turns.length - 1);
+        for (final row in groupTurnRows(rows)) {
           blocks.add(
             row.isProcess
-                ? _TranscriptBlock.process(row.items, anchor: row.anchor)
+                ? _TranscriptBlock.process(row.items, process, anchor: row.anchor)
                 : _TranscriptBlock.row(row.items),
           );
         }
-        if (turnFileChanges(turn).isNotEmpty) {
-          blocks.add(_TranscriptBlock.files(turn));
+        if (turnFileChanges(rows).isNotEmpty) {
+          blocks.add(_TranscriptBlock.files(rows));
         }
       }
       _transcriptBlocks = blocks;
@@ -2133,7 +2136,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               final row = block.items, anchor = block.anchor ?? row.first;
               final presentationId = controller.messagePresentationId(anchor);
               final key = _messageKeys.putIfAbsent(presentationId, GlobalKey.new);
-              if (!block.process && row.length == 1) {
+              final process = block.process;
+              if (process == null) {
                 return MessageCard(
                   key: key,
                   item: row.first,
@@ -2145,6 +2149,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               return ToolActivityGroup(
                 key: key,
                 items: row,
+                turn: process,
+                live: controller.live,
                 expanded: _expandedTools.contains(anchor.id),
                 onExpandedChanged: (value) => setState(
                   () => value
@@ -3115,19 +3121,18 @@ String attachmentMime(String name) =>
 class _TranscriptBlock {
   _TranscriptBlock.row(this.items)
     : files = false,
-      process = false,
+      process = null,
       anchor = null;
-  _TranscriptBlock.process(this.items, {this.anchor})
-    : files = false,
-      process = true;
+  _TranscriptBlock.process(this.items, this.process, {this.anchor})
+    : files = false;
   _TranscriptBlock.files(this.items)
     : files = true,
-      process = false,
+      process = null,
       anchor = null;
 
   final List<ConversationItem> items;
   final bool files;
-  final bool process;
+  final ProcessTurn? process;
   final ConversationItem? anchor;
 }
 
@@ -3314,6 +3319,16 @@ class MessageCard extends StatelessWidget {
     if (!bubble && images.isEmpty && sentAttachments.isEmpty) {
       return const SizedBox.shrink();
     }
+    final displayText = text.length > 40000
+        ? String.fromCharCodes(text.runes.take(40000))
+        : text;
+    final body = SafeMarkdown(
+      key: text.trim().isEmpty ? null : contentKey,
+      displayText,
+      onOpenFile: conversation == null || conversation.host.access?.device?.files != true
+          ? null
+          : (reference) => openFileReference(context, conversation, reference),
+    );
     const receiptSpace = 14.0;
     final message = Padding(
       padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? receiptSpace : 16),
@@ -3384,25 +3399,7 @@ class MessageCard extends StatelessWidget {
                             ),
                           )
                         else
-                          SafeMarkdown(
-                            key: text.trim().isEmpty ? null : contentKey,
-                            text.length > 40000
-                                ? String.fromCharCodes(text.runes.take(40000))
-                                : text,
-                            // Only a device that may read the computer's files
-                            // gets file links; the open flow checks the grant
-                            // again.
-                            onOpenFile:
-                                conversation == null ||
-                                    conversation.host.access?.device?.files !=
-                                        true
-                                ? null
-                                : (reference) => openFileReference(
-                                    context,
-                                    conversation,
-                                    reference,
-                                  ),
-                          ),
+                          if (user) UserMessageFold(child: body) else body,
                         if (text.length > 40000)
                           TextButton(
                             onPressed: () => _details(context),

@@ -2058,13 +2058,19 @@ void main() {
         'tool_name': 'bash',
         'tool_status': 'completed',
         'turn_id': 't',
-        'turn_meta': {'duration_ms': 5000},
         'tool': {'kind': 'execute', 'content': <Object?>[]},
+      },
+      {
+        'id': 'end',
+        'kind': 'agent-message',
+        'turn_id': 't',
+        'turn_meta': {'outcome': 'completed', 'duration_ms': 5000},
       },
     ]);
     await chat(tester, size: const Size(800, 1600));
     expect(find.byType(ToolActivityGroup), findsOneWidget);
-    expect(find.textContaining('Worked 5s'), findsOneWidget);
+    expect(find.text('Worked 5s'), findsOneWidget);
+    expect(find.textContaining('commands'), findsNothing);
   });
 
   SessionSummary titled(String title) =>

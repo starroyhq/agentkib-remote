@@ -1247,6 +1247,9 @@
   "commandFailed": "Command failed",
   "fileChangeFailed": "File change failed",
   "toolFailed": "Tool call failed",
+  "messageShowMore": "Show more",
+  "processInterrupted": "Interrupted",
+  "processFailed": "Failed",
   "turnProcess": "Process",
   "exitCode": "Exit code {code}",
   "@exitCode": {

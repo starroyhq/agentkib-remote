@@ -183,7 +183,8 @@ void main() {
       // The whitespace-only assistant record must not render a blank MessageCard,
       // and must not split Turn 1's Bash + Read into separate rows.
       expect(find.byType(ToolActivityGroup), findsOneWidget);
-      expect(find.text('执行了 1 个命令 · 调用了 1 个工具'), findsOneWidget);
+      expect(find.text('过程'), findsOneWidget);
+      expect(find.text('执行了 1 个命令 · 调用了 1 个工具'), findsNothing);
       // Turn 2's single Bash stays in its own turn as a standalone ToolDetailRow.
       expect(find.byType(ToolDetailRow), findsOneWidget);
       expect(find.text('pnpm test'), findsOneWidget);

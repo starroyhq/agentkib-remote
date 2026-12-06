@@ -136,6 +136,14 @@ String toolDetailTitle(
   return name != null && name.isNotEmpty ? name : s.toolKindOther;
 }
 
+String toolActivityTitle(AppLocalizations s, ConversationItem item) {
+  final tool = _effectiveTool(item);
+  if (item.tool == null && tool.mcp == null) {
+    return _firstNonEmptyLine(item.content) ?? toolDetailTitle(s, item, tool);
+  }
+  return toolDetailTitle(s, item, tool);
+}
+
 String _agentActionLabel(AppLocalizations s, String action) => switch (action) {
   'spawn' => s.agentActionSpawn,
   'message' => s.agentActionMessage,
