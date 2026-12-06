@@ -236,7 +236,16 @@ void main() {
         // Only the unpersisted trailing suffix stays in the live stream area;
         // the persisted prefix is folded inside the single process card.
         expect(find.byType(ToolActivityGroup), findsOneWidget);
-        expect(find.text('执行了 2 个命令'), findsOneWidget);
+        expect(find.text('flutter test'), findsOneWidget);
+        expect(find.text('git status --short'), findsNothing);
+        expect(
+          tester
+              .widget<ToolActivityGroup>(find.byType(ToolActivityGroup))
+              .items
+              .where(isToolItem)
+              .map((item) => item.id),
+          ['toolu_1', 'toolu_2'],
+        );
         expect(find.text('接下来继续验证测试。'), findsOneWidget);
         expect(find.text('先检查代码状态。接下来继续验证测试。'), findsNothing);
 
@@ -273,7 +282,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(ToolActivityGroup), findsOneWidget);
-        expect(find.text('执行了 2 个命令'), findsOneWidget);
+        expect(find.text('过程'), findsOneWidget);
+        expect(find.text('flutter test'), findsNothing);
         expect(find.text('检查全部通过。'), findsOneWidget);
         expect(find.text('接下来继续验证测试。'), findsNothing);
         // Process card stays strictly above the final reply.
@@ -328,7 +338,7 @@ void main() {
 
       // All 3 tools + commentary fold into ONE process card before the final reply.
       expect(find.byType(ToolActivityGroup), findsOneWidget);
-      expect(find.text('执行了 3 个命令'), findsOneWidget);
+      expect(find.text('过程'), findsOneWidget);
       expect(find.text('全部三批检查已完成。'), findsOneWidget);
       expect(find.text('第一批检查完成，继续第二批。'), findsNothing);
       expect(

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 
 import '../conversations/tool_details.dart';
 import '../core/strings.dart';
-import 'activity_indicator.dart';
 import 'app_theme.dart';
 import 'tokens.dart';
 
@@ -171,18 +170,55 @@ String toolDuration(AppLocalizations s, int milliseconds) {
   return s.durationMinutes(seconds ~/ 60, seconds % 60);
 }
 
-/// A run of consecutive tool calls folded into one row, such as "Ran 3
-/// commands · Changed 2 files". Expanded, every call is a row with its
-/// command or file, status and duration; a row opens its details.
+/// Status of the turn that contains a folded process group.
+class ProcessTurn {
+  ProcessTurn(List<ConversationItem> items, {required this.latest})
+    : id = items.reversed.map((item) => item.turnId).nonNulls.firstOrNull,
+      outcome = items.reversed
+          .map((item) => item.turnMeta?.outcome)
+          .nonNulls
+          .firstOrNull,
+      durationMs = turnDurationOf(items),
+      hasReply = items.any(
+        (item) =>
+            item.kind == 'agent-message' &&
+            item.questionnaire == null &&
+            !isCommentaryItem(item) &&
+            !isHiddenBlankMessage(item),
+      );
+
+  final String? id, outcome;
+  final int? durationMs;
+  final bool latest, hasReply;
+
+  bool isRunning(LiveState? live, bool hasActiveTool) {
+    if (outcome != null || id != null && id == live?.completedTurnId) {
+      return false;
+    }
+    final activeId = live?.transcriptTurnId ?? live?.turnId;
+    final current = id != null && activeId != null ? id == activeId : latest;
+    return current &&
+        (live?.status == 'running' ||
+            live?.status == 'starting' ||
+            live?.externalTurn?.running == true ||
+            latest && live?.status != 'idle' && hasActiveTool);
+  }
+}
+
+/// A run of consecutive tools or commentary folded into one row.
 class ToolActivityGroup extends StatelessWidget {
   const ToolActivityGroup({
     super.key,
     required this.items,
+    required this.turn,
+    required this.live,
     required this.expanded,
     required this.onExpandedChanged,
     required this.onOpen,
   });
   final List<ConversationItem> items;
+  final ProcessTurn turn;
+  final LiveState? live;
   final bool expanded;
   final ValueChanged<bool> onExpandedChanged;
   final ValueChanged<ConversationItem> onOpen;
@@ -190,27 +226,45 @@ class ToolActivityGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    final toolItems = [
-      for (final item in items)
-        if (isToolItem(item)) item,
-    ];
-    final commands = toolItems
-        .where((v) => toolKind(v) == ToolKind.command)
-        .length;
-    final files = toolItems
-        .where((v) => toolKind(v) == ToolKind.fileChange)
-        .length;
-    final others = toolItems.length - commands - files;
-    final worked = turnDurationOf(items);
-    final parts = [
-      if (commands > 0) s.toolCommands(commands),
-      if (files > 0) s.toolFiles(files),
-      if (others > 0) s.toolOthers(others),
-      if (worked != null) s.worked(formatToolDuration(s, worked)),
-    ];
-    final summary = parts.isEmpty ? s.turnProcess : parts.join(' · ');
-    final running = toolItems.any((v) => _running(v.toolStatus));
-    final failed = toolItems.where((v) => isFailed(v.toolStatus)).length;
+    final latestTool = items.reversed
+        .where((item) => isToolItem(item) && _running(item.toolStatus))
+        .firstOrNull;
+    final running = turn.isRunning(live, latestTool != null);
+    final durationMs = turn.durationMs;
+    final duration = durationMs == null
+        ? null
+        : formatToolDuration(s, durationMs);
+    final outcome = switch (turn.outcome) {
+      'completed' when !turn.hasReply => s.completed,
+      'aborted' => s.processInterrupted,
+      'failed' => s.processFailed,
+      _ => null,
+    };
+    final step =
+        latestTool ??
+        items.reversed
+            .where((item) => isToolItem(item) || item.content.trim().isNotEmpty)
+            .firstOrNull;
+    final summary = switch ((running, step, outcome, duration)) {
+      (true, final item?, _, _) when isToolItem(item) => toolActivityTitle(
+        s,
+        item,
+      ),
+      (true, final item?, _, _) => item.content.trim().split('\n').first,
+      (true, null, _, _) => s.turnProcess,
+      (_, _, final label?, final elapsed?) => '$label · $elapsed',
+      (_, _, final label?, null) => label,
+      (_, _, null, final elapsed?) => s.worked(elapsed),
+      _ => s.turnProcess,
+    };
+    final failedCount =
+        !running &&
+            (turn.outcome == 'failed' ||
+                (turn.outcome == null && !turn.hasReply))
+        ? items
+              .where((item) => isToolItem(item) && isFailed(item.toolStatus))
+              .length
+        : 0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: DecoratedBox(
@@ -235,32 +289,15 @@ class ToolActivityGroup extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       child: Row(
                         children: [
-                          running
-                              ? AppActivityIndicator(
-                                  size: AppIconSize.small,
-                                  color: colors.textSecondary,
-                                )
-                              : Icon(
-                                  Icons.terminal,
-                                  size: AppIconSize.small,
-                                  color: failed > 0
-                                      ? colors.failed.text
-                                      : colors.textSecondary,
-                                ),
-                          const SizedBox(width: 10),
                           Expanded(
                             child: Text.rich(
                               TextSpan(
-                                style: AppText.rowSubtitle.copyWith(
-                                  fontSize: 15,
-                                  color: colors.textSecondary,
-                                ),
+                                text: summary,
                                 children: [
-                                  TextSpan(text: summary),
-                                  if (failed > 0) ...[
+                                  if (failedCount > 0) ...[
                                     const TextSpan(text: ' · '),
                                     TextSpan(
-                                      text: s.toolFailedCount(failed),
+                                      text: s.toolFailedCount(failedCount),
                                       style: TextStyle(
                                         color: colors.failed.text,
                                         fontWeight: FontWeight.w500,
@@ -268,6 +305,12 @@ class ToolActivityGroup extends StatelessWidget {
                                     ),
                                   ],
                                 ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.rowSubtitle.copyWith(
+                                fontSize: 15,
+                                color: colors.textSecondary,
                               ),
                             ),
                           ),
@@ -301,8 +344,13 @@ class ToolActivityGroup extends StatelessWidget {
   }
 }
 
-bool _running(String? status) =>
-    {'running', 'in_progress', 'inProgress', 'pending'}.contains(status);
+bool _running(String? status) => const {
+  'running',
+  'in-progress',
+  'inprogress',
+  'pending',
+  'queued',
+}.contains(status?.trim().toLowerCase());
 
 /// One tool call inside a folded tool group: delegates to [ToolDetailRow] so
 /// both structured and plain-text tool items expand inline in place.

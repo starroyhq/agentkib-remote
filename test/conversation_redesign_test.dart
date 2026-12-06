@@ -204,11 +204,12 @@ void main() {
         _tool('t4', 'read_file', 'lib/main.dart'),
       ],
     );
-    expect(find.text('Ran 2 commands · Changed 1 file'), findsOneWidget);
+    expect(find.text('Process'), findsOneWidget);
+    expect(find.text('Ran 2 commands · Changed 1 file'), findsNothing);
     expect(find.text('flutter analyze'), findsNothing);
     // A single call stays a row of its own.
     expect(find.textContaining('read_file'), findsOneWidget);
-    await tester.tap(find.text('Ran 2 commands · Changed 1 file'));
+    await tester.tap(find.text('Process'));
     await tester.pumpAndSettle();
     expect(find.text('exec_command'), findsNWidgets(2));
     expect(find.text('1m 12s'), findsOneWidget);
@@ -222,6 +223,121 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tool group switches between the current step and the outcome', (
+    tester,
+  ) async {
+    Future<void> render({
+      String firstStatus = 'completed',
+      bool latest = true,
+      String? outcome,
+      bool reply = false,
+      bool commentary = false,
+      bool cliError = false,
+    }) async {
+      final tools = [
+        ConversationItem.fromJson(
+          _tool('first', 'exec_command', 'flutter test', status: firstStatus),
+        ),
+        ConversationItem.fromJson({
+          ..._tool('second', 'exec_command', 'git diff --check'),
+          if (outcome != null)
+            'turn_meta': {'outcome': outcome, 'duration_ms': 5000},
+        }),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: ToolActivityGroup(
+              items: tools,
+              turn: ProcessTurn([
+                ...tools,
+                if (commentary)
+                  ConversationItem.fromJson({
+                    'id': 'note',
+                    'kind': 'agent-message',
+                    'message_phase': 'commentary',
+                    'content': 'One more check',
+                  }),
+                if (reply)
+                  ConversationItem.fromJson({
+                    'id': 'reply',
+                    'kind': 'agent-message',
+                    'message_phase': 'final_answer',
+                    'content': 'Done',
+                  }),
+                if (cliError)
+                  ConversationItem.fromJson({
+                    'id': 'cli-error',
+                    'kind': 'agent-message',
+                    'cli_output': true,
+                    'content': 'Not logged in · Please run /login',
+                  }),
+              ], latest: latest),
+              live: idleLive(1).merge({'status': 'running'}),
+              expanded: false,
+              onExpandedChanged: (_) {},
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      );
+    }
+
+    for (final status in [
+      'running',
+      ' In-Progress ',
+      'inProgress',
+      'pending',
+      'queued',
+    ]) {
+      await render(firstStatus: status);
+      expect(find.text('flutter test'), findsOneWidget, reason: status);
+      expect(find.text('git diff --check'), findsNothing, reason: status);
+    }
+
+    await render();
+    expect(find.text('flutter test'), findsNothing);
+    expect(find.text('git diff --check'), findsOneWidget);
+
+    await render(latest: false);
+    expect(find.text('git diff --check'), findsNothing);
+    expect(find.text('Process'), findsOneWidget);
+
+    await render(firstStatus: 'running', outcome: 'aborted');
+    expect(find.text('Interrupted · 5s'), findsOneWidget);
+    expect(find.text('flutter test'), findsNothing);
+
+    await render(firstStatus: 'running', outcome: 'failed');
+    expect(find.text('Failed · 5s'), findsOneWidget);
+    expect(find.textContaining('commands'), findsNothing);
+
+    await render(firstStatus: 'failed', outcome: 'failed');
+    expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
+
+    await render(firstStatus: 'failed', outcome: 'failed', reply: true);
+    expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
+
+    await render(firstStatus: 'failed', outcome: 'failed', cliError: true);
+    expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
+
+    await render(firstStatus: 'failed', outcome: 'completed', commentary: true);
+    expect(find.text('Completed · 5s'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
+
+    await render(firstStatus: 'failed', outcome: 'completed', reply: true);
+    expect(find.text('Worked 5s'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
+
+    await render(firstStatus: 'failed', latest: false, reply: true);
+    expect(find.text('Process'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
+
+    await render(firstStatus: 'failed');
+    expect(find.text('git diff --check'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsNothing);
   });
 
   testWidgets(
