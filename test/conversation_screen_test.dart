@@ -5,6 +5,7 @@ import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
@@ -649,6 +650,117 @@ void main() {
       'Draft edited offline',
     );
     expect(find.text('Hello'), findsOneWidget);
+  });
+
+  testWidgets('connection loss disables only remote attachment actions', (
+    tester,
+  ) async {
+    UploadedAttachment file(String id) => UploadedAttachment.fromJson({
+      'id': id,
+      'name': '$id.txt',
+      'mime': 'text/plain',
+      'version': '1',
+    });
+    final uploaded = file('uploaded');
+    final expired = file('expired');
+    client.availableAttachments = [uploaded];
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'historySearch': true,
+      'historySearchScope': 'test-scope',
+    });
+    host.synchronizeAccess();
+    await chat(tester, size: const Size(540, 844));
+    final store = ProviderScope.containerOf(
+      tester.element(find.byType(ConversationScreen)),
+    ).read(conversationStateProvider);
+    final controller = store.acquire(testSession());
+    addTearDown(() => store.release(controller));
+    controller.attachments = [uploaded, expired];
+    controller.invalidAttachmentIds.add(expired.id);
+    controller.references = [
+      HistoryReference.fromJson({'recordId': 'ref'}),
+    ];
+    controller.draftUploads = [
+      DraftAttachmentUpload(
+        id: 'failed',
+        name: 'failed.txt',
+        mime: 'text/plain',
+        size: 1,
+        openStream: () => Stream.value([1]),
+        status: DraftUploadStatus.failed,
+      ),
+    ];
+    await tester.enterText(find.byType(TextField), 'Keep this draft');
+    await settle(tester);
+
+    final retry = find.byKey(const ValueKey('attachment-retry'));
+    final removeUploaded = find.byTooltip('Remove uploaded.txt');
+    final removeExpired = find.byTooltip('Remove expired.txt');
+    final removeFailed = find.byTooltip('Remove failed.txt');
+    final composer = find.byType(ChatComposer);
+    final referenceLabel = tester.element(composer).strings.reference;
+    final removeReference = find.byTooltip('Remove $referenceLabel');
+    VoidCallback? removal(String id) => tester
+        .widget<ChatComposer>(composer)
+        .attachments
+        .singleWhere((item) => item.keyId == id)
+        .onRemove;
+    expect(tester.widget<InkWell>(retry).onTap, isNotNull);
+    expect(removal(uploaded.id), isNotNull);
+
+    const failure = ConnectionRouteFailure(
+      route: ConnectionRouteState.public,
+      stage: ConnectionRouteFailureStage.recovery,
+      category: ConnectionRouteFailureCategory.timeout,
+    );
+    client.disconnect();
+    client.changeRoute(ConnectionRouteState.recovering);
+    await settle(tester);
+    expect(tester.widget<InkWell>(retry).onTap, isNull);
+    expect(removal(uploaded.id), isNull);
+    client.failures.add(failure);
+    client.failures.add(failure);
+    await tester.pump();
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    await settle(tester);
+    expect(find.text('synthetic.example.test offline'), findsOneWidget);
+    expect(tester.widget<InkWell>(retry).onTap, isNull);
+    expect(removeUploaded, findsOneWidget);
+    expect(removal(uploaded.id), isNull);
+
+    await tester.tap(retry);
+    await tester.tap(removeUploaded);
+    expect(client.deletedAttachments, isEmpty);
+    expect(controller.draftUploads.single.status, DraftUploadStatus.failed);
+    expect(controller.attachments, hasLength(2));
+    expect(removal(expired.id), isNotNull);
+    expect(removal('ref:ref'), isNotNull);
+    expect(removal('failed'), isNotNull);
+    await tester.tap(removeReference);
+    await settle(tester);
+    await tester.tap(removeExpired);
+    await settle(tester);
+    expect(controller.references, isEmpty);
+    expect(controller.attachments.single.id, uploaded.id);
+    expect(client.deletedAttachments, isEmpty);
+
+    client.changeRoute(ConnectionRouteState.public);
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(tester.widget<InkWell>(retry).onTap, isNotNull);
+    expect(removal(uploaded.id), isNotNull);
+    await tester.tap(removeUploaded);
+    await tester.pumpAndSettle();
+    expect(client.deletedAttachments, ['uploaded']);
+    expect(controller.attachments, isEmpty);
+
+    client.changeRoute(ConnectionRouteState.recovering);
+    await settle(tester);
+    await tester.tap(removeFailed);
+    await settle(tester);
+    expect(controller.draftUploads, isEmpty);
+    expect(client.deletedAttachments, ['uploaded']);
   });
 
   testWidgets(
@@ -2158,6 +2270,22 @@ void main() {
 class ScreenClient extends FakeHostClient {
   ScreenClient(super.connection);
   final sentDrafts = <String>[];
+  List<UploadedAttachment>? availableAttachments;
+  final deletedAttachments = <String>[];
+
+  @override
+  Future<List<UploadedAttachment>> attachments(String sessionId) async =>
+      availableAttachments ?? await super.attachments(sessionId);
+
+  @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String attachmentId, {
+    required String version,
+  }) async {
+    deletedAttachments.add(attachmentId);
+  }
+
   Completer<Access>? foregroundAccess;
   final routes = StreamController<ConnectionRouteState>.broadcast();
   final failures = StreamController<ConnectionRouteFailure>.broadcast();
