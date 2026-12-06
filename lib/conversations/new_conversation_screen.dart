@@ -29,6 +29,7 @@ import 'conversation_screen.dart'
     show ConversationLaunch, attachmentMime;
 import 'photo_copies.dart';
 import 'photo_picking.dart';
+import 'photo_uploads.dart';
 import 'policy_labels.dart';
 
 /// Agents available when starting a new conversation, in menu order.
@@ -146,23 +147,10 @@ Future<void> createConversation(
   if (created == null) return;
   // The form passed its photos on; the conversation takes them over once it
   // uploads them, so let go here of those it never gets.
-  var launched = false;
-  try {
+  await openWithHandedOffPhotos(created.values.images, (launched) async {
     if (!context.mounted) return;
-    await _openCreated(
-      context,
-      host,
-      created,
-      onCreating,
-      () => launched = true,
-    );
-  } finally {
-    if (!launched) {
-      for (final image in created.values.images) {
-        unawaited(PhotoCopies.takeOver(image.path));
-      }
-    }
-  }
+    await _openCreated(context, host, created, onCreating, launched);
+  });
 }
 
 Future<void> _openCreated(

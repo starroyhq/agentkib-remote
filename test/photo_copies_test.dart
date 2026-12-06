@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:agentkib_remote/conversations/photo_copies.dart';
+import 'package:agentkib_remote/conversations/photo_uploads.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -68,6 +69,40 @@ void main() {
     expect(PhotoCopies.owns(adopted.path), isFalse);
     await PhotoCopies.sweep(temporary: folder);
     expect(old.existsSync(), isTrue);
+  });
+
+  group('a conversation created with photos', () {
+    Future<XFile> handedOff(String name) async {
+      final adopted = await PhotoCopies.adopt(
+        XFile(file(name).path),
+        temporary: folder,
+      );
+      PhotoCopies.handOff(adopted.path);
+      return adopted;
+    }
+
+    test('lets go of the photos when its page never opens', () async {
+      final photo = await handedOff('never-opened.jpg');
+      await openWithHandedOffPhotos([photo], (launched) async {});
+      expect(File(photo.path).existsSync(), isFalse);
+    });
+
+    test('lets go of the photos when opening its page fails', () async {
+      final photo = await handedOff('failed-open.jpg');
+      await expectLater(
+        openWithHandedOffPhotos([photo], (launched) async => throw StateError('gone')),
+        throwsStateError,
+      );
+      expect(File(photo.path).existsSync(), isFalse);
+    });
+
+    test('leaves the photos to its page once it opens', () async {
+      final photo = await handedOff('opened.jpg');
+      await openWithHandedOffPhotos([photo], (launched) async => launched());
+      expect(File(photo.path).existsSync(), isTrue);
+      await PhotoCopies.takeOver(photo.path);
+      expect(File(photo.path).existsSync(), isFalse);
+    });
   });
 
   test('leaves a photo outside the temporary directory where it is', () async {

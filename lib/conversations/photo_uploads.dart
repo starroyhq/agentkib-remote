@@ -73,6 +73,25 @@ Future<bool> uploadHandedOffPhotos(
   }
 }
 
+/// Opens the conversation the new session form created with [open], which
+/// calls `launched` once the conversation page has taken the photos on. If it
+/// never does, the holds the form handed off for [photos] end here.
+Future<void> openWithHandedOffPhotos(
+  List<XFile> photos,
+  Future<void> Function(void Function() launched) open,
+) async {
+  var launched = false;
+  try {
+    await open(() => launched = true);
+  } finally {
+    if (!launched) {
+      for (final photo in photos) {
+        unawaited(PhotoCopies.takeOver(photo.path));
+      }
+    }
+  }
+}
+
 /// Resolves a memory-safe thumbnail source for [image]: uses its file path
 /// directly when the file exists on disk so full photo bytes are never held
 /// in Dart memory, and falls back to a downscaled thumbnail PNG only for
