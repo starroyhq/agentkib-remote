@@ -2393,13 +2393,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final showStop =
         !sendBusy &&
         (stopBusy ||
-            !sendable && (controller.canStop || running && !_hasDraftContent));
+            !sendable &&
+                (!waitingForConnection && controller.canStop ||
+                    running && !_hasDraftContent));
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
       terminalClaude: isTerminalClaudeSession(controller),
     );
     final effort = model.effort ?? model.defaultEffort;
+    final settingsOptions = controller.effectiveSettings?.options;
+    final hasPermissionOptions =
+        settingsOptions?.policies.isNotEmpty == true ||
+        settingsOptions?.permissionModes.isNotEmpty == true;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
@@ -2476,19 +2482,18 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           ? _add
           : null,
       compactPermission: true,
-      permission: _permissionLabel(context) ??
-          (controller.effectiveSettings?.options.policies.isNotEmpty == true ||
-                  controller.effectiveSettings?.options.permissionModes.isNotEmpty == true
-              ? s.permission
-              : null),
+      permission:
+          _permissionLabel(context) ??
+          (hasPermissionOptions ? s.permission : null),
       permissionRisky: _permissionRisky(),
       permissionDimmed:
-          waitingForConnection || running ||
+          waitingForConnection ||
+          running ||
           (!(isTerminalClaudeSession(controller) && !running) &&
               (!controls.allowed('settings'))),
       onPermission:
-                !waitingForConnection &&
-                !isTerminalClaudeSession(controller) &&
+          !waitingForConnection &&
+              !isTerminalClaudeSession(controller) &&
               controls.allowed('settings')
           ? () => controls.openSettings(
               context,
@@ -2522,7 +2527,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final commands = controller.capabilities?.commands;
     // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。
     final dsh = agent == 'deepseek-harness' && (commands?.isNotEmpty ?? false);
-    final query = (agent == 'codex' || agent == 'claude-code' || dsh) &&
+    final query =
+        (agent == 'codex' || agent == 'claude-code' || dsh) &&
             enabled &&
             !waitingForConnection
         ? slashCommandQuery(draft)
