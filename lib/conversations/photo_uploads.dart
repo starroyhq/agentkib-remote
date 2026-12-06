@@ -85,9 +85,9 @@ Future<void> openWithHandedOffPhotos(
     await open(() => launched = true);
   } finally {
     if (!launched) {
-      for (final photo in photos) {
-        unawaited(PhotoCopies.takeOver(photo.path));
-      }
+      await Future.wait([
+        for (final photo in photos) PhotoCopies.takeOver(photo.path),
+      ]);
     }
   }
 }
