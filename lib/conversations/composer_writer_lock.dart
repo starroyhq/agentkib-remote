@@ -27,6 +27,7 @@ class ComposerWriterLock extends StatelessWidget {
         anchorContext: anchor,
         width: MediaQuery.sizeOf(context).width.clamp(200.0, 360.0) - 32,
         maxHeight: 160,
+        solid: true,
         semanticLabel: context.strings.writerLockDraftSaved,
         builder: (context) => Padding(
           padding: const EdgeInsets.all(8),

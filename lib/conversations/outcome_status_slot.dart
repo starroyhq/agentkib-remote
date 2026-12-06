@@ -320,8 +320,17 @@ class _OutcomeActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = action.onPressed != null;
     final isPrimary = action.style == OutcomeStatusActionStyle.primary;
-    final bg = isPrimary ? palette.primaryBg : palette.secondaryBg;
-    final fg = isPrimary ? palette.primaryFg : palette.fg;
+    final colors = AppColors.of(context);
+    final bg = !enabled
+        ? colors.surface2
+        : isPrimary
+        ? palette.primaryBg
+        : Color.alphaBlend(palette.secondaryBg, palette.bg);
+    final fg = !enabled
+        ? colors.textTertiary
+        : isPrimary
+        ? palette.primaryFg
+        : palette.fg;
 
     final capsule = Container(
       constraints: const BoxConstraints(minHeight: 28),
@@ -330,9 +339,12 @@ class _OutcomeActionButton extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(AppRadius.xl),
-        border: isPrimary
+        border: enabled && isPrimary
             ? null
-            : Border.all(color: palette.secondaryBorder, width: 1),
+            : Border.all(
+                color: enabled ? palette.secondaryBorder : colors.textTertiary,
+                width: 1,
+              ),
       ),
       child: Text(
         action.label,
@@ -348,19 +360,12 @@ class _OutcomeActionButton extends StatelessWidget {
       ),
     );
 
-    // Maintain a >= 44x44 pt accessible tap region (D6 §2.3) around the
-    // compact 28 pt capsule while keeping disabled controls silently dimmed at
-    // 0.36 (light) / 0.32 (dark) (D6 §2.4 / U16).
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final disabledOpacity = dark ? 0.32 : 0.36;
-    final visual = enabled
-        ? capsule
-        : Opacity(opacity: disabledOpacity, child: capsule);
+    // Keep the >= 44x44 pt hit area around the compact capsule.
     final hitArea = ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
-        child: Center(widthFactor: 1, heightFactor: 1, child: visual),
+        child: Center(widthFactor: 1, heightFactor: 1, child: capsule),
       ),
     );
 

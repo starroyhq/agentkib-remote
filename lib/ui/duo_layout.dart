@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'app_theme.dart';
+import 'solid_surface.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -563,26 +564,25 @@ class _RailIconButton extends StatelessWidget {
               },
         onLongPress: action.onLongPress,
         onLongPressHint: action.longPressSemanticLabel,
-        child: Opacity(
-          opacity: enabled ? 1 : .48,
-          child: LiquidGlassSurface(
-            radius: AppRadius.xl,
-            style: LiquidGlassSurfaceStyle.control,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: ValueKey(action.id),
-                borderRadius: BorderRadius.circular(AppRadius.xl),
-                onTap: action.onPressed,
-                onLongPress: action.onLongPress,
-                child: SizedBox.square(
-                  dimension: 56,
-                  child: Center(
-                    child: Icon(
-                      action.icon ?? Icons.more_horiz,
-                      size: 22,
-                      color: foreground,
-                    ),
+        child: LiquidGlassSurface(
+          radius: AppRadius.xl,
+          style: LiquidGlassSurfaceStyle.control,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: ValueKey(action.id),
+              borderRadius: BorderRadius.circular(AppRadius.xl),
+              onTap: action.onPressed,
+              onLongPress: action.onLongPress,
+              child: SizedBox.square(
+                dimension: 56,
+                child: Center(
+                  child: Icon(
+                    action.icon ?? Icons.more_horiz,
+                    size: 22,
+                    color: enabled
+                        ? foreground
+                        : AppColors.of(context).textTertiary,
                   ),
                 ),
               ),
@@ -630,27 +630,25 @@ class _VerticalActionCapsule extends StatelessWidget {
                       },
                 onLongPress: action.onLongPress,
                 onLongPressHint: action.longPressSemanticLabel,
-                child: Opacity(
-                  opacity:
-                      action.onPressed == null && action.onLongPress == null
-                      ? .48
-                      : 1,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      key: ValueKey(action.id),
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
-                      onTap: action.onPressed,
-                      onLongPress: action.onLongPress,
-                      child: SizedBox(
-                        width: 56,
-                        height: 48,
-                        child: Center(
-                          child: Icon(
-                            action.icon ?? Icons.more_horiz,
-                            size: 22,
-                            color: foreground,
-                          ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: ValueKey(action.id),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    onTap: action.onPressed,
+                    onLongPress: action.onLongPress,
+                    child: SizedBox(
+                      width: 56,
+                      height: 48,
+                      child: Center(
+                        child: Icon(
+                          action.icon ?? Icons.more_horiz,
+                          size: 22,
+                          color:
+                              action.onPressed == null &&
+                                  action.onLongPress == null
+                              ? AppColors.of(context).textTertiary
+                              : foreground,
                         ),
                       ),
                     ),
@@ -681,6 +679,7 @@ class _VerticalTabCapsule extends StatelessWidget {
     final unselectedColor =
         glassColors.foreground ?? theme.colorScheme.onSurface;
     final dark = theme.brightness == Brightness.dark;
+    final solid = LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque;
     return LiquidGlassSurface(
       key: const ValueKey('duo-vertical-tab-bar'),
       radius: 28,
@@ -695,9 +694,11 @@ class _VerticalTabCapsule extends StatelessWidget {
               selected: i == tabs.selectedIndex,
               selectedColor: selectedAccent,
               unselectedColor: unselectedColor,
-              selectedFill: theme.colorScheme.onSurface.withValues(
-                alpha: dark ? .14 : .08,
-              ),
+              selectedFill: solid
+                  ? colors.surface2
+                  : theme.colorScheme.onSurface.withValues(
+                      alpha: dark ? .14 : .08,
+                    ),
               onTap: () => tabs.onSelected(i),
             ),
         ],
@@ -748,10 +749,7 @@ class _VerticalTabButton extends StatelessWidget {
               width: 48,
               height: 48,
               decoration: selected
-                  ? BoxDecoration(
-                      color: selectedFill,
-                      shape: BoxShape.circle,
-                    )
+                  ? BoxDecoration(color: selectedFill, shape: BoxShape.circle)
                   : null,
               alignment: Alignment.center,
               child: item.badge == null
@@ -765,9 +763,7 @@ class _VerticalTabButton extends StatelessWidget {
   }
 }
 
-/// Shows a glass alert constrained to the active detail pane when a separating
-/// fold or Duo vertical bar is present, and delegates directly to
-/// [showLiquidGlassAlert] otherwise.
+/// Shows a solid alert, constrained to the active pane on a split display.
 Future<T?> showPaneAwareAlert<T>({
   required BuildContext context,
   required List<LiquidGlassAlertAction<T>> actions,
@@ -777,17 +773,6 @@ Future<T?> showPaneAwareAlert<T>({
   bool barrierDismissible = true,
   String? semanticLabel,
 }) {
-  if (DuoWindowLayout.of(context).modalPaneBounds == null) {
-    return showLiquidGlassAlert<T>(
-      context: context,
-      title: title,
-      content: content,
-      actions: actions,
-      style: style,
-      barrierDismissible: barrierDismissible,
-      semanticLabel: semanticLabel,
-    );
-  }
   final stableActions = List<LiquidGlassAlertAction<T>>.unmodifiable(actions);
   return _showPaneDialog<T>(
     context: context,
@@ -804,9 +789,7 @@ Future<T?> showPaneAwareAlert<T>({
   );
 }
 
-/// Shows a glass sheet constrained to the active detail pane when a separating
-/// fold or Duo vertical bar is present, and delegates directly to
-/// [showLiquidGlassSheet] otherwise.
+/// Shows a solid sheet constrained to the active pane on a split display.
 Future<T?> showPaneAwareSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -814,18 +797,8 @@ Future<T?> showPaneAwareSheet<T>({
   bool barrierDismissible = true,
   bool enableDrag = true,
   bool showDragHandle = true,
+  bool allowGlassControls = false,
 }) {
-  if (DuoWindowLayout.of(context).modalPaneBounds == null) {
-    return showLiquidGlassSheet<T>(
-      context: context,
-      semanticLabel: semanticLabel,
-      fitContent: true,
-      barrierDismissible: barrierDismissible,
-      enableDrag: enableDrag,
-      showDragHandle: showDragHandle,
-      builder: builder,
-    );
-  }
   return _showPaneDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
@@ -836,6 +809,7 @@ Future<T?> showPaneAwareSheet<T>({
       enableDrag: enableDrag,
       showDragHandle: showDragHandle,
       semanticLabel: semanticLabel,
+      allowGlassControls: allowGlassControls,
     ),
   );
 }
@@ -852,9 +826,10 @@ Future<T?> showPaneAwarePopover<T>({
   double gap = 8,
   bool fitContent = false,
   String? semanticLabel,
+  bool solid = false,
 }) {
   if (!anchorContext.mounted) return Future<T?>.value();
-  if (DuoWindowLayout.of(context).modalPaneBounds == null) {
+  if (!solid && DuoWindowLayout.of(context).modalPaneBounds == null) {
     return showLiquidGlassPopover<T>(
       context: context,
       anchorContext: anchorContext,
@@ -863,7 +838,10 @@ Future<T?> showPaneAwarePopover<T>({
       gap: gap,
       fitContent: fitContent,
       semanticLabel: semanticLabel,
-      builder: builder,
+      // Keep the underlying controls in their static replacements while the
+      // floating glass panel is visible.
+      builder: (context) =>
+          LiquidGlassOverlayGuard(child: Builder(builder: builder)),
     );
   }
   return _showPaneDialog<T>(
@@ -879,6 +857,7 @@ Future<T?> showPaneAwarePopover<T>({
       gap: gap,
       fitContent: fitContent,
       semanticLabel: semanticLabel,
+      solid: solid,
     ),
   );
 }
@@ -961,11 +940,16 @@ class _PanePopupRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    Widget result = LiquidGlassOverlayGuard(
-      child: Builder(builder: builder),
-    );
-    if (localGlass != null) {
-      result = LiquidGlassTheme(data: localGlass!, child: result);
+    Widget result = LiquidGlassOverlayGuard(child: Builder(builder: builder));
+    if (localGlass case final local?) {
+      final root = LiquidGlassTheme.of(context);
+      result = LiquidGlassTheme(
+        data: local.copyWith(
+          reduceTransparency: root.reduceTransparency,
+          reduceMotion: root.reduceMotion,
+        ),
+        child: result,
+      );
     }
     return themes.wrap(result);
   }
@@ -1023,8 +1007,9 @@ class _PaneAlert<T> extends StatelessWidget {
 
     Widget button(LiquidGlassAlertAction<T> action) => TextButton(
       onPressed: action.enabled
-          ? () =>
-                Navigator.of(context).pop<T>(action.cancel ? null : action.value)
+          ? () => Navigator.of(
+              context,
+            ).pop<T>(action.cancel ? null : action.value)
           : null,
       style: TextButton.styleFrom(
         enableFeedback: false,
@@ -1067,7 +1052,7 @@ class _PaneAlert<T> extends StatelessWidget {
                       semanticLabel ??
                       MaterialLocalizations.of(context).alertDialogLabel,
                   explicitChildNodes: true,
-                  child: LiquidGlassSurface(
+                  child: AppSolidSurface(
                     key: const ValueKey('duo-pane-alert-surface'),
                     radius: 28,
                     child: Material(
@@ -1135,12 +1120,14 @@ class _PaneSheet extends StatefulWidget {
     required this.enableDrag,
     required this.showDragHandle,
     required this.semanticLabel,
+    required this.allowGlassControls,
   });
 
   final WidgetBuilder builder;
   final bool enableDrag;
   final bool showDragHandle;
   final String? semanticLabel;
+  final bool allowGlassControls;
 
   @override
   State<_PaneSheet> createState() => _PaneSheetState();
@@ -1177,7 +1164,11 @@ class _PaneSheetState extends State<_PaneSheet>
 
   void _release([DragEndDetails? details]) {
     if (_closing) return;
-    if (_pulled.value > 72 || (details?.primaryVelocity ?? 0) > 700) {
+    final split = DuoWindowLayout.of(context).modalPaneBounds != null;
+    final height =
+        (_panel.currentContext?.findRenderObject() as RenderBox?)?.size.height;
+    if (_pulled.value > (split ? 72 : (height ?? 0) * .25) ||
+        (details?.primaryVelocity ?? 0) > (split ? 700 : 900)) {
       _dismiss();
     } else if (reduceMotionOf(context)) {
       _pulled.value = 0;
@@ -1189,6 +1180,8 @@ class _PaneSheetState extends State<_PaneSheet>
       );
     }
   }
+
+  final _panel = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -1223,15 +1216,17 @@ class _PaneSheetState extends State<_PaneSheet>
                       child: child,
                     ),
                     child: Semantics(
+                      key: _panel,
                       scopesRoute: true,
                       namesRoute: true,
                       label:
                           widget.semanticLabel ??
                           MaterialLocalizations.of(context).dialogLabel,
                       explicitChildNodes: true,
-                      child: LiquidGlassSurface(
+                      child: AppSolidSurface(
                         key: const ValueKey('liquid-glass-sheet-surface'),
                         radius: 28,
+                        allowGlassControls: widget.allowGlassControls,
                         child: Material(
                           color: Colors.transparent,
                           child: Column(
@@ -1313,6 +1308,7 @@ class _PanePopover extends StatefulWidget {
     required this.gap,
     required this.fitContent,
     required this.semanticLabel,
+    required this.solid,
   });
 
   final BuildContext anchorContext;
@@ -1322,6 +1318,7 @@ class _PanePopover extends StatefulWidget {
   final double gap;
   final bool fitContent;
   final String? semanticLabel;
+  final bool solid;
 
   @override
   State<_PanePopover> createState() => _PanePopoverState();
@@ -1392,6 +1389,11 @@ class _PanePopoverState extends State<_PanePopover> {
       math.max(safeLeft, safeRight),
       math.max(safeTop, safeBottom),
     );
+    final content = Material(
+      color: Colors.transparent,
+      child: Builder(builder: widget.builder),
+    );
+    const surfaceKey = ValueKey('liquid-glass-popover-surface');
     return CustomSingleChildLayout(
       delegate: _PanePopoverLayout(
         anchor: anchor,
@@ -1409,14 +1411,9 @@ class _PanePopoverState extends State<_PanePopover> {
             widget.semanticLabel ??
             MaterialLocalizations.of(context).popupMenuLabel,
         explicitChildNodes: true,
-        child: LiquidGlassSurface(
-          key: const ValueKey('liquid-glass-popover-surface'),
-          radius: 24,
-          child: Material(
-            color: Colors.transparent,
-            child: Builder(builder: widget.builder),
-          ),
-        ),
+        child: widget.solid
+            ? AppSolidSurface(key: surfaceKey, radius: 24, child: content)
+            : LiquidGlassSurface(key: surfaceKey, radius: 24, child: content),
       ),
     );
   }
@@ -1463,8 +1460,14 @@ class _PanePopoverLayout extends SingleChildLayoutDelegate {
         ? anchor.bottom + gap
         : anchor.top - gap - childSize.height;
     return Offset(
-      x.clamp(bounds.left, math.max(bounds.left, bounds.right - childSize.width)),
-      y.clamp(bounds.top, math.max(bounds.top, bounds.bottom - childSize.height)),
+      x.clamp(
+        bounds.left,
+        math.max(bounds.left, bounds.right - childSize.width),
+      ),
+      y.clamp(
+        bounds.top,
+        math.max(bounds.top, bounds.bottom - childSize.height),
+      ),
     );
   }
 

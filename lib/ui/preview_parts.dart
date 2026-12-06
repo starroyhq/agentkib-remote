@@ -303,7 +303,11 @@ class _MediaCircleButton extends StatelessWidget {
         message: semanticLabel,
         child: Material(
           color: prominent ? colors.prominent : colors.surface2,
-          shape: const CircleBorder(),
+          shape: CircleBorder(
+            side: MediaQuery.highContrastOf(context)
+                ? BorderSide(color: colors.textPrimary, width: 1.25)
+                : BorderSide.none,
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,

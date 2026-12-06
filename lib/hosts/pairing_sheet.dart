@@ -8,6 +8,7 @@ import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
 
@@ -381,7 +382,7 @@ class _WaitingApproval extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            LiquidGlassButton(
+            AppSolidButton(
               key: const ValueKey('pair-cancel'),
               id: 'pair-cancel',
               label: s.cancelPairing,

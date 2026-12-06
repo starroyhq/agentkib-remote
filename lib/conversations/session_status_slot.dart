@@ -450,14 +450,19 @@ class _SlotActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = action.onPressed != null;
     final isPrimary = action.style == SessionStatusActionStyle.primary;
-    final bg = isPrimary
+    final colors = AppColors.of(context);
+    final bg = !enabled
+        ? colors.surface2
+        : isPrimary
         ? palette.primaryBg
-        : palette.pillBg.withValues(alpha: 0.45);
-    final fg = isPrimary
+        : Color.alphaBlend(palette.pillBg.withValues(alpha: 0.45), palette.bg);
+    final fg = !enabled
+        ? colors.textTertiary
+        : isPrimary
         ? palette.primaryFg
         : (action.destructive ? palette.destructiveFg : palette.fg);
-    final borderColor = isPrimary
-        ? Colors.transparent
+    final borderColor = !enabled
+        ? colors.textTertiary
         : (action.destructive ? palette.destructiveBorder : palette.border);
 
     final capsule = Container(
@@ -467,7 +472,9 @@ class _SlotActionButton extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(AppRadius.xl),
-        border: isPrimary ? null : Border.all(color: borderColor, width: 1),
+        border: enabled && isPrimary
+            ? null
+            : Border.all(color: borderColor, width: 1),
       ),
       child: Text(
         action.label,
@@ -483,21 +490,14 @@ class _SlotActionButton extends StatelessWidget {
       ),
     );
 
-    // Maintain a >= 44x44 pt accessible tap region (D6 §2.3) around the
-    // compact 26/28 pt capsule while keeping disabled controls silently dimmed
-    // at 0.36 (light) / 0.32 (dark) (D6 §2.4 / U16).
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final disabledOpacity = dark ? 0.32 : 0.36;
-    final visual = enabled
-        ? capsule
-        : Opacity(opacity: disabledOpacity, child: capsule);
+    // Keep the >= 44x44 pt hit area around the compact capsule.
     final hitArea = ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       child: Padding(
         padding: compact
             ? const EdgeInsets.fromLTRB(2, 5, 2, 13)
             : const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
-        child: Center(widthFactor: 1, heightFactor: 1, child: visual),
+        child: Center(widthFactor: 1, heightFactor: 1, child: capsule),
       ),
     );
 

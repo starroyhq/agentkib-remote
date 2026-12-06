@@ -410,16 +410,13 @@ class _SentFileCardBody extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Opacity(
-                    opacity: muted ? 0.7 : 1,
-                    child: Icon(
-                      attachmentIconForKind(
-                        classification.icon,
-                        Icons.insert_drive_file_outlined,
-                      ),
-                      size: 20,
-                      color: iconColor,
+                  Icon(
+                    attachmentIconForKind(
+                      classification.icon,
+                      Icons.insert_drive_file_outlined,
                     ),
+                    size: 20,
+                    color: iconColor,
                   ),
                   const SizedBox(height: 3),
                   if (retryLabel != null)
@@ -463,47 +460,45 @@ class _SentFileCardBody extends StatelessWidget {
                   else ...[
                     if (classification.badge case final badge?
                         when badge.isNotEmpty)
-                      Opacity(
-                        opacity: muted ? 0.65 : 1,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.textPrimary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(
-                              AppRadius.sm / 2,
-                            ),
-                          ),
-                          child: Text(
-                            badge,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 8.5,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.3,
-                              height: 1.1,
-                              color: colors.textSecondary,
-                            ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: muted
+                              ? colors.surface
+                              : colors.textPrimary.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(AppRadius.sm / 2),
+                        ),
+                        child: Text(
+                          badge,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.3,
+                            height: 1.1,
+                            color: muted
+                                ? colors.textTertiary
+                                : colors.textSecondary,
                           ),
                         ),
                       ),
                     if (sizeLabel != null) ...[
                       const SizedBox(height: 2),
-                      Opacity(
-                        opacity: muted ? 0.65 : 1,
-                        child: Text(
-                          sizeLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 8.5,
-                            height: 1.1,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            color: colors.textSecondary,
-                          ),
+                      Text(
+                        sizeLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          height: 1.1,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: muted
+                              ? colors.textTertiary
+                              : colors.textSecondary,
                         ),
                       ),
                     ],

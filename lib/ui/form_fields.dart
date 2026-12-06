@@ -303,22 +303,23 @@ class AppCheckMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return Opacity(
-      opacity: enabled ? 1 : .4,
-      child: Container(
-        width: 24,
-        height: 24,
-        decoration: BoxDecoration(
-          color: checked ? colors.prominent : null,
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          border: checked
-              ? null
-              : Border.all(color: colors.textTertiary, width: 1.5),
-        ),
-        child: checked
-            ? Icon(Icons.check, size: 16, color: colors.onProminent)
-            : null,
+    return Container(
+      width: 24,
+      height: 24,
+      decoration: BoxDecoration(
+        color: checked ? (enabled ? colors.prominent : colors.surface2) : null,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: checked && enabled
+            ? null
+            : Border.all(color: colors.textTertiary, width: 1.5),
       ),
+      child: checked
+          ? Icon(
+              Icons.check,
+              size: 16,
+              color: enabled ? colors.onProminent : colors.textTertiary,
+            )
+          : null,
     );
   }
 }
@@ -331,30 +332,27 @@ class AppRadioMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return Opacity(
-      opacity: enabled ? 1 : .4,
-      child: Container(
-        width: 24,
-        height: 24,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: selected ? colors.prominent : null,
-          border: selected
-              ? null
-              : Border.all(color: colors.textTertiary, width: 1.5),
-        ),
-        child: selected
-            ? Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.onProminent,
-                ),
-              )
-            : null,
+    return Container(
+      width: 24,
+      height: 24,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: selected ? (enabled ? colors.prominent : colors.surface2) : null,
+        border: selected && enabled
+            ? null
+            : Border.all(color: colors.textTertiary, width: 1.5),
       ),
+      child: selected
+          ? Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: enabled ? colors.onProminent : colors.textTertiary,
+              ),
+            )
+          : null,
     );
   }
 }
@@ -685,6 +683,7 @@ class ChoiceOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final enabled = onTap != null;
+    final foreground = enabled ? colors.textPrimary : colors.textTertiary;
     return Semantics(
       button: true,
       checked: selected,
@@ -693,72 +692,68 @@ class ChoiceOption extends StatelessWidget {
       label: description == null ? label : '$label, $description',
       excludeSemantics: true,
       onTap: onTap,
-      child: Opacity(
-        opacity: enabled ? 1 : .48,
-        child: Material(
-          color: fill ?? colors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            side: selected
-                ? BorderSide(color: colors.textPrimary, width: 1.5)
-                : BorderSide.none,
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    if (multiSelect)
-                      AppCheckMark(checked: selected)
-                    else
-                      AppRadioMark(selected: selected),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            style: AppText.rowTitle.copyWith(
-                              fontSize: 16,
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: colors.textPrimary,
-                            ),
+      child: Material(
+        color: fill ?? colors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          side: selected || MediaQuery.highContrastOf(context)
+              ? BorderSide(color: foreground, width: 1.5)
+              : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  if (multiSelect)
+                    AppCheckMark(checked: selected, enabled: enabled)
+                  else
+                    AppRadioMark(selected: selected, enabled: enabled),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: AppText.rowTitle.copyWith(
+                            fontSize: 16,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: foreground,
                           ),
-                          if (description != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(
-                                description!,
-                                style: AppText.rowSubtitle.copyWith(
-                                  color: colors.textSecondary,
-                                ),
+                        ),
+                        if (description != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              description!,
+                              style: AppText.rowSubtitle.copyWith(
+                                color: enabled
+                                    ? colors.textSecondary
+                                    : colors.textTertiary,
                               ),
                             ),
-                        ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      trailing!,
+                      style: AppText.rowSubtitle.copyWith(
+                        color: colors.textTertiary,
                       ),
                     ),
-                    if (trailing != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        trailing!,
-                        style: AppText.rowSubtitle.copyWith(
-                          color: colors.textTertiary,
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
             ),
           ),

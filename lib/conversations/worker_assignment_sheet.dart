@@ -626,15 +626,12 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                 builder: (context, constraints) => Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Opacity(
-                      opacity: dimmed ? 0.45 : 1,
-                      child: SizedBox.square(
-                        dimension: 24,
-                        child: Center(
-                          child: AgentMark(
-                            agent: candidate.agent ?? session?.agent,
-                            size: 20,
-                          ),
+                    SizedBox.square(
+                      dimension: 24,
+                      child: Center(
+                        child: AgentMark(
+                          agent: candidate.agent ?? session?.agent,
+                          size: 20,
                         ),
                       ),
                     ),

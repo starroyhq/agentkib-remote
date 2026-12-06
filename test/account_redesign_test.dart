@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/solid_surface.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/account/account_scope.dart';
 import 'package:agentkib_remote/account/account_screen.dart';
@@ -238,19 +239,19 @@ void main() {
       expect(_key('recovery-codes'), findsOneWidget);
 
       tester
-          .widget<LiquidGlassButton>(
+          .widget<AppSolidButton>(
             find.byWidgetPredicate(
-              (widget) => widget is LiquidGlassButton && widget.label == 'Copy',
+              (widget) => widget is AppSolidButton && widget.label == 'Copy',
             ),
           )
           .onPressed!();
       await tester.pump();
       expect(copied, _codes.join('\n'));
 
-      expect(_button(tester, 'recovery-continue').onPressed, isNull);
+      expect(tester.widget<AppSolidButton>(_key('recovery-continue')).onPressed, isNull);
       await tester.tap(_key('recovery-confirm'));
       await tester.pumpAndSettle();
-      _button(tester, 'recovery-continue').onPressed!();
+      tester.widget<AppSolidButton>(_key('recovery-continue')).onPressed!();
       await tester.pumpAndSettle();
       expect(_key('recovery-codes'), findsNothing);
       expect(confirmed, isTrue);
@@ -318,7 +319,7 @@ void main() {
       expect(find.text(_codes.first), findsOneWidget);
       await tester.tap(_key('recovery-confirm'));
       await tester.pumpAndSettle();
-      _button(tester, 'recovery-continue').onPressed!();
+      tester.widget<AppSolidButton>(_key('recovery-continue')).onPressed!();
       await tester.pumpAndSettle();
       expect(find.text(_codes.first), findsNothing);
       expect(find.byType(SecurityScreen), findsOneWidget);
@@ -381,7 +382,7 @@ void main() {
         ),
       );
       expect(find.text(_en.openInAuthenticator), findsOneWidget);
-      _button(tester, 'totp-open').onPressed!();
+      tester.widget<AppSolidButton>(_key('totp-open')).onPressed!();
       await tester.pump();
       await tester.pump();
       expect(launched, ['otpauth://totp/synthetic']);

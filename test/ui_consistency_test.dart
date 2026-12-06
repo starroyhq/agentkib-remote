@@ -48,7 +48,10 @@ void main() {
     ),
     'Glass surfaces come from flutter_adaptive_liquid_glass, not hand-drawn blur':
         (RegExp(r'\bBackdropFilter\b|ImageFilter\.blur\b'), {}),
-    'Search uses LiquidGlassSearchField': (RegExp(r'\bSearchBar\('), {}),
+    'Search uses the glass dock and a Flutter editor': (
+      RegExp(r'\bSearchBar\('),
+      {},
+    ),
     'Floating actions use LiquidGlassButton': (
       RegExp(r'\bFloatingActionButton\b'),
       {},

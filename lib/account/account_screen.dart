@@ -26,6 +26,7 @@ import '../ui/pickers.dart';
 import '../push/notification_policy_screen.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/toast.dart';
 import '../ui/account_rows.dart';
 import '../ui/form_fields.dart';
@@ -1346,11 +1347,10 @@ class _AuthenticatorSetupSheetState extends State<_AuthenticatorSetupSheet> {
         ),
         if (widget.link != null) ...[
           const SizedBox(height: 12),
-          LiquidGlassButton(
+          AppSolidButton(
             key: const ValueKey('totp-open'),
             id: 'totp-open',
             icon: Icons.open_in_new,
-            sfSymbol: 'arrow.up.forward.app',
             label: s.openInAuthenticator,
             onPressed: _openAuthenticator,
           ),

@@ -4,6 +4,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'agent_identity.dart';
 import 'app_theme.dart';
 import 'form_fields.dart';
+import 'solid_surface.dart';
 import 'tokens.dart';
 
 /// The icon of a file by its preview kind, or by its name when the host
@@ -360,10 +361,10 @@ class SelectionBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            LiquidGlassButton(
+            AppSolidButton(
               key: actionId == null ? null : ValueKey<String>(actionId!),
               id: actionId,
-              prominent: true,
+              primary: true,
               label: actionLabel,
               onPressed: onAction,
             ),

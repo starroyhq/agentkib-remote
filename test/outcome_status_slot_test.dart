@@ -1031,12 +1031,12 @@ void main() {
   );
 
   testWidgets(
-    'OutcomeStatusSlot obeys U44 300ms spinner delay, >=44x44pt hit targets, and D6 disabled opacity (0.36 light / 0.32 dark)',
+    'OutcomeStatusSlot delays its spinner and keeps 44x44pt targets and opaque disabled styling',
     (tester) async {
-      for (final (brightness, expectedOpacity) in [
-        (Brightness.light, 0.36),
-        (Brightness.dark, 0.32),
-      ]) {
+      for (final brightness in Brightness.values) {
+        final colors = brightness == Brightness.light
+            ? AppColors.light
+            : AppColors.dark;
         var retried = 0;
         await tester.pumpWidget(
           MaterialApp(
@@ -1102,14 +1102,20 @@ void main() {
         await tester.tapAt(Offset(enabledRect.center.dx, enabledRect.top + 2));
         expect(retried, 1);
 
-        // Disabled action stays in place silently dimmed (U16, no Tooltip) with D6 opacity.
+        // Keep the disabled action unclickable and readable in place (U16/U273).
         final action = find.byKey(const ValueKey('dimmed-action'));
         expect(action, findsOneWidget);
         expect(find.byType(Tooltip), findsNothing);
-        final opacity = tester.widget<Opacity>(
+        expect(tester.widget<InkWell>(action).onTap, isNull);
+        expect(
           find.descendant(of: action, matching: find.byType(Opacity)),
+          findsNothing,
         );
-        expect(opacity.opacity, expectedOpacity, reason: '$brightness');
+        final capsule = tester.widget<Container>(
+          find.descendant(of: action, matching: find.byType(Container)),
+        );
+        expect((capsule.decoration! as BoxDecoration).color, colors.surface2);
+        expect((capsule.child! as Text).style!.color, colors.textTertiary);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();

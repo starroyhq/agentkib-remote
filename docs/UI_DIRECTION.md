@@ -9,7 +9,7 @@
 - 玻璃：集中用于导航、圆形按钮、操作胶囊、分段控件和浮动输入区；长正文、代码、列表和内容卡片（审批、提问、待核对）是实体表面，不逐行加模糊。
 - 相邻操作共享一个连续的玻璃胶囊，内部按钮保留各自命中区与语义标签，不再各套圆形玻璃。独立的返回、发送和停止操作可用圆形按钮；分隔在布局两端的操作无需强行合并。
 - 旧iOS与Android的fallback参考 `yuandian/apps/mobile/lib/ui/components/` 中的导航操作组和浮动胶囊：采用单色半透明表面、细描边和轻阴影，去掉斜向高光、亮白边与装饰渐变。顶部按钮使用较轻材质，底栏与输入区使用较实的浮层；分段控件使用实色轨道和选中滑块。
-- iOS 26+ 紧凑窗口的标签栏使用 UIKit `UITabBarController`。主题、减少动效、大字号和不透明偏好不将其切换为 Flutter 底栏。系统负责原生形状、选中态和玻璃材质；旧 iOS 与 Android 使用包内 fallback。
+- iOS 26+ 紧凑窗口的标签栏使用 UIKit `UITabBarController`。主题、减少动效、大字号和不透明偏好不将其切换为 Flutter 底栏。系统负责原生形状、选中态和玻璃材质。iOS「降低透明度」与 App 的不透明设置合流，任一开启即为标签栏铺实底，保留 UIKit 的交互。高对比度同时启用不透明材质并加深描边和分隔线。旧 iOS 与 Android 使用包内实色 fallback。
 - 界面文案：标题、按钮、状态、短提示及权限说明末尾不加中文或英文句号，四语言保持一致；多句说明中间的断句、问号和省略号保留。只调整 App 自有文案，不处理用户或 Agent 正文、代码、URL、文件内容与协议数据。
 - 文案位置：全部在 `lib/l10n/app_<语言>.arb`，英文 `app_en.arb` 为模板，简体为 `app_zh.arb`，繁体为 `app_zh_Hant.arb`；四个文件的键必须一致（`l10n_test` 检查）。代码通过 `context.strings.<键>` 读取；电脑或客户端在运行时给出的值（错误码、状态、决定名）由 `*_strings.dart` 中的扩展方法映射，未知值原样显示。英文计数用 ICU 复数，中文与日文保持单一写法。
 - 无障碍：最小触摸目标 48dp；图标操作有四语言语义标签；状态不能只靠颜色表达；布局允许大字号与窄屏，减少动效与透明度偏好可用。
@@ -43,7 +43,7 @@
 - 状态必须带文字：`StatusTag`、`StatusStrip`、`ComputerSwitcher` 都显示状态文字，并以同一文字作语义标签。
 - 只显示电脑实际报告的状态。目录里拿不到的运行中、已完成、失败不显示，也不猜测；协议补充前不在列表与首页出现。
 - 错误色（`colorScheme.error`）取红色组主色，与失败、高风险一致。
-- 浅色页面改为灰底后，直接放在页面上的输入框、选择框、提示条和代码块改为白色（与卡片同层）；放在卡片里的次级元素用 `surface2`。玻璃包的材质仍按原来的白与黑推导，不随页面灰底改变；弹层底色和遮罩由玻璃包绘制，没有 App 令牌。
+- 浅色页面改为灰底后，直接放在页面上的输入框、选择框、提示条和代码块改为白色（与卡片同层）；放在卡片里的次级元素用 `surface2`。玻璃包的材质仍按原来的白与黑推导，不随页面灰底改变。承载正文、表单和安全决策的弹层使用 `AppSolidSurface` 和 `surface`。
 
 ## 字号与边距
 
@@ -72,16 +72,16 @@
 | 推入页的标题头部 | `AppPageHeader`：玻璃返回键、居中最多两行标题与一行说明、玻璃操作胶囊；没有操作时保留同宽空白让标题居中。放在页面正文里，高度随文字增长，大字号与窄屏不溢出。用于对话页（“智能体 · 电脑”，文件与更多）、搜索结果定位、文件与变更、差异查看、电脑详情 | `lib/ui/chrome.dart` |
 | 页面底部操作行 | `AppBottomBar`：前后两组玻璃控件分在两端；放不下时（窄屏、大字号）整行横向滚动，不压缩按钮。用于搜索结果定位与差异查看 | `lib/ui/chrome.dart` |
 | 分区标题 | `AppSectionTitle`：20 / 700 标题，后面的数量用辅助文字色，如“匹配的会话 1” | `lib/ui/group.dart` |
-| 轻提示 | `showAppToast`：屏幕顶部的玻璃胶囊，几秒后消失，新提示替换旧提示；放在根 overlay 上，页面跳转后仍可见，读屏会播报。用于“已连接 X”“已复制” | `lib/ui/toast.dart` |
+| 轻提示 | `showAppToast`：顶栏下方的实底胶囊，几秒后消失，新提示替换旧提示；放在根 overlay 上，页面跳转后仍可见，读屏会播报。用于“已连接 X”“已复制” | `lib/ui/toast.dart` |
 | 正文末尾状态 | `ConversationStatusStrip`：轻量文字随正文滚动，导航栏下不保留固定横条。明确运行时显示“正在工作…”，不把原生客户端占用视为运行；待审批、提问、核对、整理上下文和重连等必要状态保留。连接与加载持续超过一秒才显示，审批或提问可点开处理；错误重试和查看未读结果入口同样放在正文末尾 | `lib/conversations/conversation_status.dart` |
 | 工具活动 | `ToolActivityGroup`：连续两条以上工具调用折叠成一行“执行了 N 个命令 · 修改 M 个文件”，展开逐行显示命令或文件、非成功状态、耗时（电脑提供时），点行看详情；单条仍为一行 | `lib/ui/tool_activity.dart` |
 | 输入区 | `ChatComposer`：附件卡片、最多 6 行的输入框，以及＋、模型胶囊和末尾一个按钮的一行；按钮是发送或停止（`showStop`），进行中显示进度（`busy`）。决定由页面做，组件只报告点了哪个按钮 | `lib/conversations/chat_composer.dart` |
-| 输入区辅助弹层 | ＋菜单、模型设置与其嵌套选择器不主动抢走编辑焦点，保留键盘、草稿、选区与展开状态；从收起状态打开＋菜单不会唤起键盘。`EditorPopupAnchor` 标记整个输入框，弹层底边与其顶部保留 8 px，空间不足时弹层内部滚动。辅助弹层的 `LiquidGlassSurface` 使用 Flutter 玻璃材质，避免额外的原生合成层；无障碍不透明材质继续生效。`showEditorPopup` 禁用路由自动聚焦；其他表单沿用原弹层。正文向下拖动仍按现有阈值收起键盘 | `lib/ui/editor_popup.dart` |
+| 输入区辅助弹层 | ＋菜单、模型设置与其嵌套选择器不主动抢走编辑焦点，保留键盘、草稿、选区与展开状态；从收起状态打开＋菜单不会唤起键盘。`EditorPopupAnchor` 标记整个输入框，弹层底边与其顶部保留 8 px，空间不足时弹层内部滚动。辅助弹层使用实底 `AppSolidSurface`，其中的短控选择菜单保留单层原生材质。`showEditorPopup` 禁用路由自动聚焦；其他表单沿用原弹层。正文向下拖动仍按现有阈值收起键盘 | `lib/ui/editor_popup.dart` |
 | 对话末尾失败诊断 | `FailureCard` 显示失败工具；有日志时可打开详情，「让 Agent 修复」预填草稿 | `lib/ui/turn_cards.dart` |
 | 弹出菜单 | `showPopoverMenu`：玻璃浮层里的分组行，可带副标题、末尾数值；不可用行置灰，同组相同原因只在组下显示一次。用于更多菜单、＋菜单和运行中发送 | `lib/ui/popover_menu.dart` |
 | 选择行 | `AppPickerRow`：分组列表里的一行，可带前置图标，标签在前，当前值和展开标记在后，点开玻璃菜单；窄屏或大字号时当前值换到标签下方。与 `AppPickerField` 同一菜单 | `lib/ui/pickers.dart` |
 | 确认、提示 | `confirmAction`、`showLiquidGlassAlert` | `lib/ui/common.dart` |
-| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：按内容定高的底部玻璃面板（玻璃包的 `fitContent` sheet），最高占可用空间的 92%，超出后内容滚动、按钮行固定并随键盘上移；确认动作放最后，它是靠右的实心主按钮，其余动作合并为靠左的一个玻璃胶囊（玻璃包的 `LiquidGlassActionBar`）；只有一个通栏按钮的弹层（恢复码）把按钮和勾选行放进 `footer`；拖动手柄或点遮罩关闭，`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
+| 表单、详情弹层 | `showAppSheet` + `AppSheetPage`：按内容定高的底部实色面板，最高占可用空间的 92%，超出后内容滚动、按钮行固定并随键盘上移；确认动作放最后，用实色主按钮，其余动作使用浅色填充。只有一个通栏按钮的弹层（恢复码）把按钮和勾选行放进 `footer`；拖动手柄或点遮罩关闭，`dismissible: false` 用于必须读完的内容 | `lib/ui/sheets.dart` |
 | 弹层标题 | `AppSheetHeader`：黑底白图标的方块（或智能体图标）、标题、副标题，末尾可放状态标签。用于配对、恢复码、设置验证器、重新验证身份 | `lib/ui/sheets.dart` |
 | 表单字段 | `AppTextField`：标签在框上方，白色填充框；错误时红色描边，错误文字带图标、读屏会播报，说明文字留在错误下方（两者相同时只显示错误）；密码框带眼睛按钮，清空后重新遮挡；其他框有内容时带清除按钮。随 `Form` 校验，内容改动后错误消失；`errorText` 显示服务端给出的字段错误。`InputSheet`（`inputDialog`）的输入框也用它 | `lib/ui/form_fields.dart` |
 | 勾选确认 | `AppCheckRow`：整行可点的勾选行，未勾选时后续主按钮不可用（保存恢复码；流程 14 的接管确认）；`AppCheckMark`、`AppRadioMark` 是多选、单选的标记 | `lib/ui/form_fields.dart` |
@@ -98,7 +98,7 @@
 | 从几项里选一项 | `AppPickerField`：与填充输入框同形，玻璃菜单弹出 | `lib/ui/pickers.dart` |
 | 互斥范围 | `LiquidGlassSegmentedControl` | 玻璃包 |
 | 开关 | `LiquidGlassSwitch` | 玻璃包 |
-| 搜索 | `LiquidGlassSearchField` | 玻璃包 |
+| 搜索 | `LiquidGlassSurface` 承载 Flutter 搜索编辑器，占位文字用实体字色，增强对比度时用主字色 | `lib/search/search_screen.dart` |
 | 页内通知 | `AppBanner`；页内错误条 `ErrorNotice`：白色圆角卡片、红色错误图标与文字，可带玻璃「刷新」按钮，大字号时按钮换到文字下方，读屏会播报 | `lib/ui/common.dart` |
 | 空态 | `EmptyState`：浅色圆底图标、可选标题、说明与一个玻璃按钮，居中并可滚动。用于会话为空（刷新）、筛选无结果（显示全部）、标题搜索无结果（清除搜索）、待处理为空（刷新）、相机不可用（输入地址）与已撤销的电脑（扫码连接） | `lib/ui/common.dart` |
 | 电脑已断开或切换 | `HostChangedState`：断开图标、标题、说明与玻璃「返回」（回到首页）；对话、文件、预览、搜索结果、会话控制等页共用 | `lib/ui/common.dart` |

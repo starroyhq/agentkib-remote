@@ -1530,12 +1530,12 @@ void main() {
     );
 
     testWidgets(
-      'Slot A and Slot B action buttons meet 44x44pt hit targets and D6 disabled opacity (0.36 light / 0.32 dark)',
+      'Slot A and Slot B action buttons keep 44x44pt targets and opaque disabled styling',
       (tester) async {
-        for (final (brightness, expectedOpacity) in [
-          (Brightness.light, 0.36),
-          (Brightness.dark, 0.32),
-        ]) {
+        for (final brightness in Brightness.values) {
+          final colors = brightness == Brightness.light
+              ? AppColors.light
+              : AppColors.dark;
           var topTapped = 0;
           var bottomTapped = 0;
           await tester.pumpWidget(
@@ -1624,18 +1624,25 @@ void main() {
           expect(topTapped, 1);
           expect(bottomTapped, 1);
 
-          // Verify D6 §2.4 disabled opacity per brightness.
+          // U273 keeps the button disabled without fading its whole surface.
           for (final key in [
             const ValueKey('slot-a-disabled'),
             const ValueKey('slot-b-disabled'),
           ]) {
-            final opacity = tester.widget<Opacity>(
+            final action = find.byKey(key);
+            expect(tester.widget<InkWell>(action).onTap, isNull);
+            expect(
               find.descendant(
-                of: find.byKey(key),
+                of: action,
                 matching: find.byType(Opacity),
               ),
+              findsNothing,
             );
-            expect(opacity.opacity, expectedOpacity, reason: '$brightness $key');
+            final capsule = tester.widget<Container>(
+              find.descendant(of: action, matching: find.byType(Container)),
+            );
+            expect((capsule.decoration! as BoxDecoration).color, colors.surface2);
+            expect((capsule.child! as Text).style!.color, colors.textTertiary);
           }
         }
       },

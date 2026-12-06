@@ -521,6 +521,7 @@ class _SubagentPanelState extends State<SubagentPanel> {
       await showAppSheet<void>(
         context,
         title: context.strings.subagents,
+        allowGlassControls: true,
         builder: (_) => _SubagentSheet(watch: watch),
       );
     } finally {

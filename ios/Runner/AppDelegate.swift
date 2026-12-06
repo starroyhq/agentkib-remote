@@ -6,6 +6,7 @@ import Network
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let networkMonitor = RemoteNetworkMonitor()
   private var networkChannel: FlutterEventChannel?
+  private let reduceTransparencyMonitor = ReduceTransparencyMonitor()
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -40,10 +41,52 @@ import Network
       channel.setStreamHandler(networkMonitor)
       networkChannel = channel
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentKibAccessibility") {
+      FlutterEventChannel(
+        name: "ai.agentkib.remote/reduce-transparency", binaryMessenger: registrar.messenger()
+      ).setStreamHandler(reduceTransparencyMonitor)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentKibPush") {
       PushBridge.shared.register(with: registrar.messenger())
     }
   }
+}
+
+private final class ReduceTransparencyMonitor: NSObject, FlutterStreamHandler {
+  private var observers: [NSObjectProtocol] = []
+  private var sink: FlutterEventSink?
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    stop()
+    sink = events
+    observers = [
+      UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+      UIApplication.didBecomeActiveNotification,
+    ].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.publish()
+      }
+    }
+    publish()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    stop()
+    return nil
+  }
+
+  private func publish() {
+    sink?(UIAccessibility.isReduceTransparencyEnabled)
+  }
+
+  private func stop() {
+    sink = nil
+    observers.forEach { NotificationCenter.default.removeObserver($0) }
+    observers.removeAll()
+  }
+
+  deinit { stop() }
 }
 
 private final class RemoteNetworkMonitor: NSObject, FlutterStreamHandler {

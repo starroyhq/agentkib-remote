@@ -9,7 +9,6 @@ import 'package:agentkib_remote/conversations/queue_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'support/sheet_actions.dart';
@@ -1674,9 +1673,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
     verifyNever(() => controller.toggleResource(any()));
-    tester
-        .widget<LiquidGlassButton>(find.byKey(const ValueKey('resources-add')))
-        .onPressed!();
+    await tester.tap(find.byKey(const ValueKey('resources-add')));
     await tester.pumpAndSettle();
     verify(() => controller.toggleResource('file-chrome')).called(1);
     expect(tester.takeException(), isNull);

@@ -3,6 +3,7 @@ import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -113,6 +114,21 @@ Future<HostRepository> _mount(
 final _search = primaryNavigationIcon(Icons.search);
 
 void main() {
+  test('D22 tertiary text meets AA against the three app surfaces', () {
+    for (final palette in [AppColors.light, AppColors.dark]) {
+      final text = palette.textTertiary.computeLuminance();
+      for (final surface in [
+        palette.background,
+        palette.surface,
+        palette.surface2,
+      ]) {
+        final fill = surface.computeLuminance();
+        final (lighter, darker) = text > fill ? (text, fill) : (fill, text);
+        expect((lighter + .05) / (darker + .05), greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
   testWidgets('inbox without a computer explains how to connect one', (
     tester,
   ) async {
@@ -155,9 +171,26 @@ void main() {
   testWidgets('search filters conversation titles on the current computer', (
     tester,
   ) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await _mount(tester);
     await tester.tap(_search);
     await tester.pumpAndSettle();
+    final query = find.byKey(const ValueKey('search-query'));
+    final field = find.descendant(of: query, matching: find.byType(TextField));
+    expect(tester.testTextInput.isVisible, true);
+    final placeholder = tester
+        .widget<TextField>(field)
+        .decoration!
+        .hintStyle!
+        .color!;
+    expect(placeholder, AppColors.light.textTertiary);
+    for (final surface in [Colors.white, const Color(0xfff2f2f5)]) {
+      final contrast =
+          (surface.computeLuminance() + .05) /
+          (placeholder.computeLuminance() + .05);
+      expect(contrast, greaterThanOrEqualTo(4.8));
+    }
     await tester.enterText(find.byKey(const ValueKey('search-query')), 'notes');
     await tester.pumpAndSettle();
     expect(find.text('Release notes draft'), findsOneWidget);
@@ -167,7 +200,7 @@ void main() {
     expect(find.text('Release notes draft'), findsNothing);
     expect(find.byKey(const ValueKey('search-no-titles')), findsOneWidget);
     expect(find.text('No conversation titles match'), findsOneWidget);
-    // Clearing the search empties the field and returns to the hint.
+    // Clearing the search from the empty state resets both field and results.
     await tester.tap(find.byKey(const ValueKey('search-clear-titles')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('search-no-titles')), findsNothing);
@@ -190,6 +223,37 @@ void main() {
       ),
       findsOneWidget,
     );
+    // The dock's own clear button remains available and keeps the keyboard.
+    await tester.enterText(query, 'notes');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: query, matching: find.byIcon(Icons.cancel_outlined)),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(tester.testTextInput.isVisible, true);
+    final editor = find.descendant(
+      of: field,
+      matching: find.byType(EditableText),
+    );
+    final editingState = tester.state<EditableTextState>(editor);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(highContrast: true);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(field).decoration?.hintStyle?.color,
+      AppColors.light.textPrimary,
+    );
+    expect(tester.state<EditableTextState>(editor), same(editingState));
+    expect(tester.testTextInput.isVisible, true);
+    final closeLabel = MaterialLocalizations.of(
+      tester.element(field),
+    ).closeButtonLabel;
+    await tester.tap(find.byTooltip(closeLabel));
+    await tester.pumpAndSettle();
+    expect(query, findsNothing);
+    expect(_search, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

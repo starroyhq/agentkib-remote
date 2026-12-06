@@ -664,6 +664,8 @@ class _DiffBodyState extends State<DiffBody> {
     final scaler = MediaQuery.textScalerOf(context);
     final mono = appMono.merge(_textStyle).copyWith(color: colors.textPrimary);
     final numbers = mono.copyWith(color: colors.textTertiary);
+    final addedNumbers = mono.copyWith(color: colors.completed.text);
+    final removedNumbers = mono.copyWith(color: colors.failed.text);
     final last = file.hunks.last;
     final digits = rows
         .whereType<_LineRow>()
@@ -698,6 +700,11 @@ class _DiffBodyState extends State<DiffBody> {
       final text = textWidth == null
           ? (Widget child) => Expanded(child: child)
           : (Widget child) => SizedBox(width: textWidth, child: child);
+      final numberStyle = switch (row) {
+        _LineRow(line: DiffLine(kind: DiffLineKind.added)) => addedNumbers,
+        _LineRow(line: DiffLine(kind: DiffLineKind.removed)) => removedNumbers,
+        _ => numbers,
+      };
       return switch (row) {
         _HunkRow(:final hunk) => Container(
           color: colors.surface2,
@@ -731,7 +738,7 @@ class _DiffBodyState extends State<DiffBody> {
                 child: Text(
                   '${line.oldLine ?? ''}',
                   textAlign: TextAlign.right,
-                  style: numbers,
+                  style: numberStyle,
                 ),
               ),
               SizedBox(
@@ -739,7 +746,7 @@ class _DiffBodyState extends State<DiffBody> {
                 child: Text(
                   '${line.newLine ?? ''}',
                   textAlign: TextAlign.right,
-                  style: numbers,
+                  style: numberStyle,
                 ),
               ),
               SizedBox(
@@ -751,11 +758,7 @@ class _DiffBodyState extends State<DiffBody> {
                     _ => '',
                   },
                   textAlign: TextAlign.center,
-                  style: mono.copyWith(
-                    color: line.kind == DiffLineKind.added
-                        ? colors.completed.text
-                        : colors.failed.text,
-                  ),
+                  style: numberStyle,
                 ),
               ),
               text(

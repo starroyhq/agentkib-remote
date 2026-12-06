@@ -38,7 +38,11 @@ ContentClient _client(Map<String, String> records) {
 }
 
 Future<void> _search(WidgetTester tester) async {
-  await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
+  final field = find.byWidgetPredicate(
+    (widget) =>
+        widget is TextField && widget.textInputAction == TextInputAction.search,
+  );
+  await tester.enterText(field, 'Hello');
   await tester.testTextInput.receiveAction(TextInputAction.search);
   await tester.pumpAndSettle();
 }

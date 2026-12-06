@@ -543,6 +543,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
   Widget _page(BuildContext context) {
     final s = context.strings;
     const light = Colors.white;
+    final opaque = LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final pixel = 1 / MediaQuery.devicePixelRatioOf(context);
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
@@ -632,11 +635,28 @@ class _ScannerScreenState extends State<ScannerScreen> {
                         : Column(
                             children: [
                               const Spacer(flex: 5),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
+                              Container(
+                                key: const ValueKey('scanner-hint-capsule'),
+                                margin: const EdgeInsets.symmetric(
                                   horizontal: 24,
                                 ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: opaque
+                                      ? Colors.black
+                                      : Colors.black.withValues(alpha: .68),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.lg,
+                                  ),
+                                  border: highContrast
+                                      ? Border.all(color: light, width: pixel)
+                                      : null,
+                                ),
                                 child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
                                       _invalidQr ? s.invalidQr : s.scanTitle,
@@ -651,7 +671,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                                       s.scanAuto,
                                       textAlign: TextAlign.center,
                                       style: AppText.rowSubtitle.copyWith(
-                                        color: light.withValues(alpha: .7),
+                                        color: light,
                                       ),
                                     ),
                                   ],
