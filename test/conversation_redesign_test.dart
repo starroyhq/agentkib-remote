@@ -234,6 +234,7 @@ void main() {
       String? outcome,
       bool reply = false,
       bool commentary = false,
+      bool cliError = false,
     }) async {
       final tools = [
         ConversationItem.fromJson(
@@ -264,7 +265,15 @@ void main() {
                   ConversationItem.fromJson({
                     'id': 'reply',
                     'kind': 'agent-message',
+                    'message_phase': 'final_answer',
                     'content': 'Done',
+                  }),
+                if (cliError)
+                  ConversationItem.fromJson({
+                    'id': 'cli-error',
+                    'kind': 'agent-message',
+                    'cli_output': true,
+                    'content': 'Not logged in · Please run /login',
                   }),
               ], latest: latest),
               live: idleLive(1).merge({'status': 'running'}),
@@ -309,8 +318,10 @@ void main() {
     expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
 
     await render(firstStatus: 'failed', outcome: 'failed', reply: true);
-    expect(find.text('Failed · 5s'), findsOneWidget);
-    expect(find.textContaining('1 failed'), findsNothing);
+    expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
+
+    await render(firstStatus: 'failed', outcome: 'failed', cliError: true);
+    expect(find.text('Failed · 5s · 1 failed'), findsOneWidget);
 
     await render(firstStatus: 'failed', outcome: 'completed', commentary: true);
     expect(find.text('Completed · 5s'), findsOneWidget);
