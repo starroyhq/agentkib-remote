@@ -295,6 +295,7 @@ if (check) {
         if (kept && fresh.equals(kept)) continue;
         // Native glass can dither a level apart between runs: said, not failed.
         const { largest, count, area } = kept ? difference(fresh, kept) : { largest: Infinity };
+        if (!largest) continue;
         if (largest <= 1) {
           nearly++;
           console.log(`within one level: ${language}/${size}/${file} (${count} pixels, ${area})`);
