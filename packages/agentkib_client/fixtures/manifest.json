@@ -17,6 +17,11 @@
       "sourceBlob": "196ddd050a4a652d5ab03ba716774396bfe41beb"
     },
     {
+      "fixture": "interaction-refusals.json",
+      "sourceFiles": ["packages/runtime-protocol/remote-contract.json"],
+      "status": "Synthetic host refusal scenarios for interaction submissions (currently registered remote-contract error codes, reasons, and controlOutcome values); to be aligned with desktop #891 shared fixture when published."
+    },
+    {
       "fixture": "conversation-input-correlation.json",
       "sourceCommit": "eb8d64947dea826ed414bcc30fb0d89121ccbef8",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/conversation-input-correlation.json"],

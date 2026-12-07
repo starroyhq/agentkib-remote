@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/request_presentation.dart';
@@ -339,7 +342,7 @@ void main() {
     });
 
     testWidgets(
-      'expired and handledElsewhere dim card in place (0.36 light / 0.32 dark) with neutral top pill and no red banner',
+      'expired and handledElsewhere dim card in place (0.36 light and dark) with neutral top pill and no red banner',
       (tester) async {
         for (final (state, expectedText, keyName) in const [
           (RequestCardState.expired, '已失效', 'request-expired'),
@@ -349,10 +352,7 @@ void main() {
             'request-handled-elsewhere',
           ),
         ]) {
-          for (final (brightness, expectedOpacity) in const [
-            (Brightness.light, 0.36),
-            (Brightness.dark, 0.32),
-          ]) {
+          for (final brightness in Brightness.values) {
             var submitted = 0;
             await tester.pumpWidget(
               _app(
@@ -371,7 +371,7 @@ void main() {
             final bodyOpacity = tester.widget<Opacity>(
               find.byKey(const ValueKey('question-disabled-body')),
             );
-            expect(bodyOpacity.opacity, expectedOpacity);
+            expect(bodyOpacity.opacity, 0.36);
 
             await tester.tap(
               find.byKey(const ValueKey('question-option-upgrade-0')),
@@ -455,11 +455,167 @@ void main() {
     );
 
     testWidgets(
-      'ConversationController + QuestionPrompt maps interaction_expired, interaction_already_submitted, and not-dispatched into U211 card states without breaking U118 unknown',
+      'ConversationController + QuestionPrompt satisfies shared interaction-refusals.json fixture with 0 automatic retries',
       (tester) async {
+        final fixture =
+            jsonDecode(
+                  File(
+                    'packages/agentkib_client/fixtures/interaction-refusals.json',
+                  ).readAsStringSync(),
+                )
+                as Map<String, Object?>;
+        final scenarios = (fixture['scenarios']! as List)
+            .cast<Map<String, Object?>>();
+        expect(scenarios, isNotEmpty);
+
         final req = UserQuestionRequest.fromJson({
           'requestId': 'q-ctrl',
           'turnId': 'turn-c',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'q1',
+              'header': '门禁',
+              'question': '继续合并吗？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '继续'},
+                {'label': '暂停'},
+              ],
+            },
+          ],
+        });
+
+        RequestCardState expectedStateFor(String raw) => switch (raw) {
+          'expired' => RequestCardState.expired,
+          'handled-elsewhere' => RequestCardState.handledElsewhere,
+          'not-delivered' => RequestCardState.notDelivered,
+          'checking' => RequestCardState.checking,
+          _ => throw ArgumentError('Unknown fixture cardState: $raw'),
+        };
+
+        for (final scenario in scenarios) {
+          final id = scenario['id']! as String;
+          final res = scenario['response']! as Map<String, Object?>;
+          final expected = scenario['expected']! as Map<String, Object?>;
+          final expectedState = expectedStateFor(
+            expected['cardState']! as String,
+          );
+          final expectedRetries = expected['automaticRetries']! as int;
+
+          late _QuestionStateClient client;
+          final host = HostRepository(
+            MemorySecrets(),
+            clientFactory: (conn, _, _) {
+              client = _QuestionStateClient(conn)
+                ..state = LiveState.fromJson({
+                  ...idleLive(4).json,
+                  'status': 'waiting-input',
+                  'turnId': 'turn-c',
+                  'questions': [req.json],
+                });
+              return client;
+            },
+          );
+          await host.connect('https://d18.example.test', name: 'Mac');
+          final controller = ConversationController(
+            host,
+            testSession(agent: 'claude-code'),
+            loadHistory: false,
+            watch: false,
+          );
+          await controller.initialize();
+          controller.connected = true;
+
+          var attempts = 0;
+          client.onAnswer = () async {
+            attempts++;
+            throw ApiException(
+              res['error']! as String,
+              statusCode: res['httpStatus']! as int,
+              reason: res['reason'] as String?,
+              controlOutcome: res['controlOutcome']! as String,
+              requestId: 'req-$id',
+            );
+          };
+
+          await expectLater(
+            controller.answer(req, const {
+              'q1': ['继续'],
+            }),
+            throwsA(isA<ApiException>()),
+          );
+
+          expect(
+            attempts,
+            1 + expectedRetries,
+            reason: '$id must not trigger automatic retries',
+          );
+          expect(
+            questionCardState(controller, req),
+            expectedState,
+            reason: '$id card state mismatch',
+          );
+          expect(
+            controller.questionCurrent(req),
+            expected['retryable'] == true,
+            reason: '$id retryable mismatch',
+          );
+
+          await tester.pumpWidget(
+            _app(
+              QuestionPrompt(
+                key: ValueKey('prompt-$id'),
+                controller: controller,
+                question: req,
+                title: '提问',
+                subtitle: 'Claude Code',
+                onAnswer: (answers, decision, {answerNotes}) async {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          switch (expectedState) {
+            case RequestCardState.expired:
+              expect(find.byKey(const ValueKey('request-expired')), findsOneWidget);
+              expect(find.text('已失效'), findsOneWidget);
+              expect(find.byKey(const ValueKey('question-not-delivered')), findsNothing);
+              expect(find.text('已在别处处理'), findsNothing);
+            case RequestCardState.notDelivered:
+              expect(
+                find.byKey(const ValueKey('question-not-delivered')),
+                findsOneWidget,
+              );
+              expect(find.text('未送达'), findsOneWidget);
+            case RequestCardState.checking:
+              expect(find.byKey(const ValueKey('question-not-delivered')), findsNothing);
+              expect(find.text('未送达'), findsNothing);
+              expect(find.text('核对中'), findsWidgets);
+            case RequestCardState.handledElsewhere:
+              expect(
+                find.byKey(const ValueKey('request-handled-elsewhere')),
+                findsOneWidget,
+              );
+            case RequestCardState.pending || RequestCardState.readOnly:
+              fail('Unexpected refusal state $expectedState');
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          controller.dispose();
+          host.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'unregistered error codes never fabricate handledElsewhere and changing selection clears 未送达',
+      (tester) async {
+        final req = UserQuestionRequest.fromJson({
+          'requestId': 'q-clear',
+          'turnId': 'turn-clr',
           'method': 'claude/AskUserQuestion',
           'supported': true,
           'questions': [
@@ -485,7 +641,7 @@ void main() {
               ..state = LiveState.fromJson({
                 ...idleLive(4).json,
                 'status': 'waiting-input',
-                'turnId': 'turn-c',
+                'turnId': 'turn-clr',
                 'questions': [req.json],
               });
             return client;
@@ -503,46 +659,66 @@ void main() {
         await controller.initialize();
         controller.connected = true;
 
-        // 1. Confirmed not-dispatched -> notDelivered (retryable).
-        client.onAnswer = () async => throw const ApiException(
-          'busy',
-          controlOutcome: 'not-dispatched',
+        // 1. Confirmed not-dispatched via registered operation_busy shows 未送达.
+        client.onAnswer = () async => throw ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['operationBusy']!,
+          statusCode: 409,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
         );
         await expectLater(
-          controller.answer(req, const {'q1': ['继续']}),
+          controller.answer(req, const {
+            'q1': ['继续'],
+          }),
           throwsA(isA<ApiException>()),
         );
         expect(questionCardState(controller, req), RequestCardState.notDelivered);
-        expect(controller.questionCurrent(req), isTrue);
 
-        // 2. Retrying and receiving interaction_already_submitted -> handledElsewhere.
-        client.onAnswer = () async => throw const ApiException(
+        await tester.pumpWidget(
+          _app(
+            AnimatedBuilder(
+              animation: controller,
+              builder: (_, _) => QuestionPrompt(
+                controller: controller,
+                question: req,
+                title: '提问',
+                subtitle: 'Claude Code',
+                onAnswer: (answers, decision, {answerNotes}) async {},
+              ),
+            ),
+          ),
+        );
+        expect(
+          find.byKey(const ValueKey('question-not-delivered')),
+          findsOneWidget,
+        );
+
+        // 2. Changing selection clears 未送达 immediately via onSelectionChanged.
+        await tester.tap(find.byKey(const ValueKey('question-option-q1-1')));
+        await tester.pump();
+        expect(questionCardState(controller, req), RequestCardState.pending);
+        expect(
+          find.byKey(const ValueKey('question-not-delivered')),
+          findsNothing,
+        );
+
+        // 3. Unregistered client-invented codes must never map to handledElsewhere.
+        client.onAnswer = () async => throw ApiException(
           'interaction_already_submitted',
-          controlOutcome: 'not-dispatched',
+          statusCode: 409,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
         );
         await expectLater(
-          controller.answer(req, const {'q1': ['继续']}),
+          controller.answer(req, const {
+            'q1': ['暂停'],
+          }),
           throwsA(isA<ApiException>()),
         );
         expect(
           questionCardState(controller, req),
-          RequestCardState.handledElsewhere,
+          isNot(RequestCardState.handledElsewhere),
         );
-        expect(controller.questionCurrent(req), isFalse);
-
-        // Render QuestionPrompt and verify neutral 已在别处处理 tag.
-        await tester.pumpWidget(
-          _app(
-            QuestionPrompt(
-              controller: controller,
-              question: req,
-              title: '提问',
-              subtitle: 'Claude Code',
-              onAnswer: (answers, decision, {answerNotes}) async {},
-            ),
-          ),
-        );
-        expect(find.text('已在别处处理'), findsOneWidget);
       },
     );
   });

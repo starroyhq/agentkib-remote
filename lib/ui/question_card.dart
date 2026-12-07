@@ -269,7 +269,6 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final highContrast = MediaQuery.highContrastOf(context);
     final displayState =
         !widget.supported && _isInteractiveState(widget.state)
@@ -662,7 +661,7 @@ class _QuestionCardState extends State<QuestionCard> {
               if (invalidated)
                 Opacity(
                   key: const ValueKey('question-disabled-body'),
-                  opacity: dark ? 0.32 : 0.36,
+                  opacity: 0.36,
                   child: IgnorePointer(child: questionBody),
                 )
               else

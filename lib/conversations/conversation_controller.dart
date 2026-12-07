@@ -703,8 +703,6 @@ class ConversationController extends ChangeNotifier {
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
   final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
-  final _handledElsewhereInteractions =
-      <(String, Object, String), (int, Object?)>{};
   final _notDeliveredInteractions = <(String, Object, String)>{};
   final _interactionReceipts =
       <(String, Object, String), ({String id, bool unconfirmed})>{};
@@ -1488,7 +1486,6 @@ class ConversationController extends ChangeNotifier {
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
-    _handledElsewhereInteractions.clear();
     _notDeliveredInteractions.clear();
     _interactionReceipts.clear();
     _draftText = '';
@@ -3691,14 +3688,6 @@ class ConversationController extends ChangeNotifier {
       _expiredInteractions[key] ==
       (live?.revision, live?.json['runtimeBootId']);
 
-  bool approvalHandledElsewhere(Approval value) =>
-      _isHandledElsewhere(('approve', value.requestId, value.turnId));
-  bool questionHandledElsewhere(UserQuestionRequest value) =>
-      _isHandledElsewhere(('answer', value.requestId, value.turnId));
-  bool _isHandledElsewhere((String, Object, String) key) =>
-      _handledElsewhereInteractions[key] ==
-      (live?.revision, live?.json['runtimeBootId']);
-
   bool approvalNotDelivered(Approval value) => _notDeliveredInteractions
       .contains(('approve', value.requestId, value.turnId));
   bool questionNotDelivered(UserQuestionRequest value) =>
@@ -3771,8 +3760,7 @@ class ConversationController extends ChangeNotifier {
       approvalPending(value) &&
       !approvalChecking(value) &&
       !approvalResolved(value) &&
-      !approvalExpired(value) &&
-      !approvalHandledElsewhere(value);
+      !approvalExpired(value);
 
   bool questionCurrent(UserQuestionRequest value) =>
       canControl &&
@@ -3780,15 +3768,7 @@ class ConversationController extends ChangeNotifier {
       questionPending(value) &&
       !questionChecking(value) &&
       !questionResolved(value) &&
-      !questionExpired(value) &&
-      !questionHandledElsewhere(value);
-
-  static bool _isHandledElsewhereError(ApiException error) =>
-      error.code == 'interaction_already_submitted' ||
-      error.code == 'interaction_answered_elsewhere' ||
-      error.code == 'answered_elsewhere' ||
-      error.reason == 'interaction-answered-elsewhere' ||
-      error.reason == 'answered-elsewhere';
+      !questionExpired(value);
 
   Future<ControlResult> _runInteraction(
     (String, Object, String) key,
@@ -3799,6 +3779,10 @@ class ConversationController extends ChangeNotifier {
       choice?.binding.revision ?? context.expectedRevision,
       choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
     );
+    final interactionExpired =
+        AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
+    final notDispatched =
+        AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
     _notDeliveredInteractions.remove(key);
     try {
       final result = await action(context);
@@ -3808,14 +3792,14 @@ class ConversationController extends ChangeNotifier {
       }
       return result;
     } on ApiException catch (error) {
-      if (valid && error.code == 'interaction_expired') {
+      // Check error code before controlOutcome: host interaction_expired
+      // refusals also carry controlOutcome: not-dispatched.
+      if (valid && error.code == interactionExpired) {
         _expiredInteractions[key] = binding;
-      } else if (valid && _isHandledElsewhereError(error)) {
-        _handledElsewhereInteractions[key] = binding;
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
         _interactionReceipts[key] = (id: error.requestId!, unconfirmed: false);
         if (watch && !connectionRestoring) _controlRefresh = true;
-      } else if (valid && error.controlOutcome == 'not-dispatched') {
+      } else if (valid && error.controlOutcome == notDispatched) {
         _notDeliveredInteractions.add(key);
       }
       rethrow;
