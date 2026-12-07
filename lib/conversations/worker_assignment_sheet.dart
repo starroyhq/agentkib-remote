@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'session_row_menu.dart';
 import 'worker_role_editor.dart';
 
 const _maxCachedLeads = 8;
+const _workerNoticeThreshold = 10;
 
 final LinkedHashMap<String, ProjectAgentAssignmentOptions> _optionsCache =
     LinkedHashMap<String, ProjectAgentAssignmentOptions>();
@@ -101,6 +103,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
 
 class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   late final String _key;
+  ProjectAgent? _lead;
   ProjectAgentAssignmentOptions? _options;
   ProjectAgentFailure? _loadFailure;
   ProjectAgentFailure? _submitFailure;
@@ -117,6 +120,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   void initState() {
     super.initState();
     _key = _cacheKey(widget.client, widget.leadSession.id);
+    _lead = widget.lead;
     _options = _readCachedOptions(_key);
     if (_options == null) {
       _loadingTimer = Timer(const Duration(milliseconds: 300), () {
@@ -126,6 +130,14 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       });
     }
     unawaited(_loadOptions());
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkerAssignmentSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.lead != oldWidget.lead) {
+      _lead = widget.lead;
+    }
   }
 
   @override
@@ -175,8 +187,12 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     }
   }
 
+  static int _selectionLimit(ProjectAgentAssignmentOptions options) =>
+      math.min(options.remaining, projectAgentMaxWorkers);
+
   void _pruneSelection(ProjectAgentAssignmentOptions options) {
-    if (!options.capable || options.reason != null || options.remaining <= 0) {
+    final limit = _selectionLimit(options);
+    if (!options.capable || options.reason != null || limit <= 0) {
       _selected.clear();
       return;
     }
@@ -185,8 +201,8 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
         if (candidate.selectable) candidate.sessionId,
     };
     _selected.removeWhere((id) => !eligible.contains(id));
-    if (_selected.length > options.remaining) {
-      _selected.removeRange(options.remaining, _selected.length);
+    if (_selected.length > limit) {
+      _selected.removeRange(limit, _selected.length);
     }
   }
 
@@ -265,6 +281,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       _writeCachedOptions(_key, options);
       widget.onStatusUpdated?.call(status);
       setState(() {
+        _lead = status.lead;
         _options = options;
         _selected.clear();
         _reconciling = false;
@@ -316,17 +333,59 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
 
   Map<String, ProjectAgentWorker> _workersById() {
     final map = <String, ProjectAgentWorker>{};
-    for (final worker in widget.lead?.workers ?? const <ProjectAgentWorker>[]) {
+    for (final worker in _lead?.workers ?? const <ProjectAgentWorker>[]) {
       map[worker.sessionId] = worker;
     }
     return map;
   }
 
+  int _assignedCount(
+    ProjectAgentAssignmentOptions options,
+    Map<String, SessionSummary> sessionsById,
+  ) {
+    final candidateIds = <String>{};
+    var assignedInOptions = 0;
+    for (final candidate in options.candidates) {
+      candidateIds.add(candidate.sessionId);
+      if (candidate.assigned) assignedInOptions++;
+    }
+    final lead = _lead;
+    if (lead != null) {
+      final outsideIds = <String>{};
+      for (final worker in lead.workers) {
+        if (!candidateIds.contains(worker.sessionId)) {
+          outsideIds.add(worker.sessionId);
+        }
+      }
+      return assignedInOptions + outsideIds.length;
+    }
+    final orchestration =
+        sessionsById[widget.leadSession.id]?.orchestration ??
+        widget.leadSession.orchestration;
+    if (orchestration == null || !orchestration.isLead) {
+      return assignedInOptions;
+    }
+    var catalogAssignedInOptions = 0;
+    for (final id in candidateIds) {
+      final item = sessionsById[id]?.orchestration;
+      if (item != null &&
+          item.isWorker &&
+          item.leadId == widget.leadSession.id) {
+        catalogAssignedInOptions++;
+      }
+    }
+    final adjusted =
+        orchestration.workers -
+        math.max<int>(0, catalogAssignedInOptions - assignedInOptions);
+    return math.max<int>(assignedInOptions, adjusted);
+  }
+
   List<String> _validSelected(ProjectAgentAssignmentOptions? options) {
+    final limit = options == null ? 0 : _selectionLimit(options);
     if (options == null ||
         !options.capable ||
         options.reason != null ||
-        options.remaining <= 0) {
+        limit <= 0) {
       return const [];
     }
     final eligible = {
@@ -335,7 +394,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     };
     return _selected
         .where(eligible.contains)
-        .take(options.remaining)
+        .take(limit)
         .toList(growable: false);
   }
 
@@ -358,9 +417,10 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     if (options != null) _pruneSelection(options);
     final candidates = options == null ? null : _visibleCandidates(options);
     final validSelected = _validSelected(options);
-    final effectiveRemaining = options == null
+    final selectionLimit = options == null ? 0 : _selectionLimit(options);
+    final effectiveRemaining = selectionLimit <= 0
         ? 0
-        : (options.remaining - validSelected.length).clamp(0, options.remaining);
+        : (selectionLimit - validSelected.length).clamp(0, selectionLimit);
     final busy = _submitting;
     final canConfirm =
         widget.mayAssign &&
@@ -376,11 +436,74 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     );
     final sessionsById = _sessionsById();
     final workersById = _workersById();
+    final canShowBottomNotice =
+        options != null && options.capable && options.reason == null;
+    final limitReached = canShowBottomNotice && options.remaining == 0;
+    final assignedCount = options == null
+        ? 0
+        : _assignedCount(options, sessionsById);
+    final overTenNotice =
+        canShowBottomNotice &&
+        options.remaining > 0 &&
+        assignedCount + validSelected.length > _workerNoticeThreshold;
+
+    final Widget? footerNote;
+    if (limitReached) {
+      footerNote = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Text(
+          projectAgentReasonPhrase(
+            locale,
+            AgentKibRemoteContract.remoteErrorCodes['workerLimitReached']!,
+          ),
+          key: const ValueKey('assign-workers-limit-reached'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppText.meta.copyWith(color: colors.textSecondary),
+        ),
+      );
+    } else if (overTenNotice) {
+      footerNote = Semantics(
+        liveRegion: true,
+        child: Padding(
+          key: const ValueKey('assign-workers-over-ten-notice'),
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: ExcludeSemantics(
+                  child: Icon(
+                    Icons.warning_amber_rounded,
+                    size: 15,
+                    color: colors.waiting.main,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  s.projectAgentAssignOverTenNotice,
+                  style: AppText.meta.copyWith(
+                    color: colors.waiting.text,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      footerNote = null;
+    }
 
     return PopScope(
       canPop: !busy,
       child: AppSheetPage(
         key: const ValueKey('worker-assignment-sheet'),
+        footerNote: footerNote,
         actions: [
           LiquidGlassAction(
             id: 'assign-workers-cancel',
@@ -514,22 +637,6 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                     ),
                 ],
               ),
-            if (options.capable && options.reason == null) ...[
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Text(
-                  s.projectAgentAssignRemaining(effectiveRemaining),
-                  key: const ValueKey('assign-workers-remaining'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.meta.copyWith(
-                    color: colors.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
           ],
         ],
       ),
@@ -561,7 +668,8 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     } else if (options.reason != null) {
       unavailableReason = options.reason;
     } else if (!checked && options.remaining == 0) {
-      unavailableReason = 'worker-limit-reached';
+      unavailableReason =
+          AgentKibRemoteContract.remoteErrorCodes['workerLimitReached']!;
     } else {
       unavailableReason = null;
     }

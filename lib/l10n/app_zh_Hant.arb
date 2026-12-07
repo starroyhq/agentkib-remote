@@ -1095,7 +1095,7 @@
   "projectAgentRoleChangedCleared": "{actor}清除了 {worker} 的職責",
   "projectAgentAssignWorkers": "指派 Worker",
   "projectAgentAssignConfirm": "確認指派",
-  "projectAgentAssignRemaining": "還可指派 {count} 個 Worker",
+  "projectAgentAssignOverTenNotice": "超過 10 個 Worker 可能影響電腦效能",
   "projectAgentAssignEmpty": "此專案中沒有其他對話",
   "projectAgentWorkerAssigned": "已指派",
   "projectAgentAssignOutcomeUnknown": "結果未確認",

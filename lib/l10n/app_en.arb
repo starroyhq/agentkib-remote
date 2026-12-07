@@ -2262,14 +2262,7 @@
   },
   "projectAgentAssignWorkers": "Assign Workers",
   "projectAgentAssignConfirm": "Assign",
-  "projectAgentAssignRemaining": "{count, plural, =1{1 Worker slot remaining} other{{count} Worker slots remaining}}",
-  "@projectAgentAssignRemaining": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "projectAgentAssignOverTenNotice": "More than 10 Workers may affect computer performance",
   "projectAgentAssignEmpty": "No other sessions in this project",
   "projectAgentWorkerAssigned": "Assigned",
   "projectAgentAssignOutcomeUnknown": "Outcome unconfirmed",

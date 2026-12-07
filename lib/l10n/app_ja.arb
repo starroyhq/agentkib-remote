@@ -1095,7 +1095,7 @@
   "projectAgentRoleChangedCleared": "{actor}が {worker} の役割をクリア",
   "projectAgentAssignWorkers": "ワーカーを割り当てる",
   "projectAgentAssignConfirm": "割り当てる",
-  "projectAgentAssignRemaining": "あと {count} 件割り当て可能",
+  "projectAgentAssignOverTenNotice": "ワーカーが 10 件を超えるとコンピューターの性能に影響する場合があります",
   "projectAgentAssignEmpty": "このプロジェクトにほかのセッションはありません",
   "projectAgentWorkerAssigned": "割り当て済み",
   "projectAgentAssignOutcomeUnknown": "結果未確認",

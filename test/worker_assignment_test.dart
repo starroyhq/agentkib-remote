@@ -235,9 +235,15 @@ void main() {
         ),
       );
       await pumpScreen(tester);
-      await tester.tap(
-        find.byKey(const ValueKey('project-agent-assign-workers')),
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
       );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
       await tester.pumpAndSettle();
 
       final unlisted = find.byKey(
@@ -367,13 +373,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Assigned checkmark, short status phrases, remaining quota.
+      // Assigned checkmark, short status phrases, and U290: no remaining quota line when <= 10.
       expect(find.byKey(const ValueKey('assign-worker-check-w-assigned')), findsOneWidget);
       expect(find.text('未连接'), findsOneWidget);
       expect(find.text('未登录'), findsOneWidget);
       expect(find.text('占用中'), findsOneWidget);
       expect(find.text('仅可查看'), findsOneWidget);
-      expect(find.text('还可指派 2 个 Worker'), findsOneWidget);
+      expect(find.textContaining('还可指派'), findsNothing);
+      expect(find.byKey(const ValueKey('assign-workers-over-ten-notice')), findsNothing);
+      expect(find.byKey(const ValueKey('assign-workers-limit-reached')), findsNothing);
 
       // Long title uses single-line ellipsis without overflow (ref #482).
       final longTitle = tester.widget<Text>(
@@ -388,10 +396,11 @@ void main() {
       expect(find.textContaining('连接终端'), findsNothing);
       expect(find.textContaining('首次指派会将此会话设为项目 Agent'), findsNothing);
 
-      // Selecting updates remaining count live and disables unavailable rows.
+      // Selecting keeps bottom notice hidden when total <= 10 and disables unavailable rows.
       await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
       await tester.pump();
-      expect(find.text('还可指派 1 个 Worker'), findsOneWidget);
+      expect(find.textContaining('还可指派'), findsNothing);
+      expect(find.byKey(const ValueKey('assign-workers-over-ten-notice')), findsNothing);
       expect(find.byKey(const ValueKey('assign-worker-check-w-ready-1')), findsOneWidget);
 
       // Unavailable row is non-interactive.
@@ -413,9 +422,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(calls, 2);
       expect(find.text('实现登录校验'), findsOneWidget);
-      expect(find.text('还可指派 2 个 Worker'), findsOneWidget);
+      expect(find.textContaining('还可指派'), findsNothing);
 
-      // Background refresh completes with updated remaining count.
+      // Background refresh completes with updated candidate list.
       refreshedCompleter.complete(
         _options(
           remaining: 1,
@@ -426,7 +435,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('还可指派 1 个 Worker'), findsOneWidget);
+      expect(find.textContaining('还可指派'), findsNothing);
       expect(find.byKey(const ValueKey('assign-worker-row-w-disconnected')), findsNothing);
     },
   );
@@ -462,10 +471,10 @@ void main() {
       await tester.tap(entry);
       await tester.pumpAndSettle();
 
-      // Candidates remain visible.
+      // Candidates remain visible; U290 hides old remaining count when <= 10.
       expect(find.text('实现登录校验'), findsOneWidget);
       expect(find.text('未连接'), findsOneWidget);
-      expect(find.text('还可指派 2 个 Worker'), findsOneWidget);
+      expect(find.textContaining('还可指派'), findsNothing);
 
       // Selectable row cannot be selected and confirm action is disabled.
       expect(
@@ -628,35 +637,416 @@ void main() {
   );
 
   testWidgets(
-    'localizes Assign Workers copy cleanly across zh, zh_Hant, en, and ja',
+    'U290: shows over-10 performance notice only when assigned + selected > 10, shows limit-reached at 0 remaining, hides otherwise, and keeps per-batch cap at 10',
     (tester) async {
+      final assignedWorkers = [
+        for (var i = 1; i <= 10; i++)
+          {
+            'name': 'w$i',
+            'sessionId': 'w-a-$i',
+            'status': 'idle',
+            'title': '已指派 $i',
+            'lastReportAt': null,
+          },
+      ];
+      final extraCandidates = [
+        for (var i = 1; i <= 11; i++)
+          {'id': 'w-c-$i', 'agent': 'codex', 'title': '候选 $i'},
+      ];
+      when(() => host.catalog).thenReturn(
+        _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控项目发布'},
+          for (var i = 1; i <= 10; i++)
+            {'id': 'w-a-$i', 'agent': 'codex', 'title': '已指派 $i'},
+          ...extraCandidates,
+        ]),
+      );
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': assignedWorkers},
+        }),
+      );
+      // Host reports 22 total slots remaining (32 total - 10 assigned).
       when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
         (_) async => _options(
-          remaining: 1,
+          remaining: 22,
+          candidates: [
+            for (var i = 1; i <= 10; i++)
+              {
+                'sessionId': 'w-a-$i',
+                'reason': 'session-is-a-worker',
+                'assigned': true,
+              },
+            for (var i = 1; i <= 11; i++) {'sessionId': 'w-c-$i', 'reason': null},
+          ],
+        ),
+      );
+      when(
+        () => client.assignProjectAgentWorkers('lead-1', ['w-c-1']),
+      ).thenAnswer(
+        (_) async => ProjectAgentAssignWorkersResult.fromJson({
+          'controlOutcome': 'accepted',
+          'capable': true,
+          'lead': {
+            ..._leadBase,
+            'workers': [
+              ...assignedWorkers,
+              {
+                'name': 'w11',
+                'sessionId': 'w-c-1',
+                'status': 'idle',
+                'title': '候选 1',
+                'lastReportAt': null,
+              },
+            ],
+          },
+        }),
+      );
+
+      await pumpScreen(tester, size: const Size(390, 900));
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pumpAndSettle();
+
+      // 10 assigned + 0 selected = 10 -> no notice, no old remaining line.
+      expect(find.textContaining('还可指派'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('assign-workers-limit-reached')),
+        findsNothing,
+      );
+
+      // Select 11th worker -> 10 + 1 = 11 > 10 -> shows warning without blocking submit.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('assign-worker-row-w-c-1')),
+      );
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-c-1')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('超过 10 个 Worker 可能影响电脑性能'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('assign-workers-limit-reached')),
+        findsNothing,
+      );
+
+      // Mobile single-batch cap remains 10 even when host remaining is 22:
+      // select candidates 2..10, then candidate 11 must be dimmed/non-tappable.
+      for (var i = 2; i <= 10; i++) {
+        final row = find.byKey(ValueKey('assign-worker-row-w-c-$i'));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pump();
+      }
+      final eleventhCandidate = find.byKey(
+        const ValueKey('assign-worker-row-w-c-11'),
+      );
+      await tester.ensureVisible(eleventhCandidate);
+      expect(tester.widget<InkWell>(eleventhCandidate).onTap, isNull);
+
+      // Uncheck candidates 2..10, then uncheck 1 -> notice disappears.
+      for (var i = 10; i >= 1; i--) {
+        final row = find.byKey(ValueKey('assign-worker-row-w-c-$i'));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pump();
+      }
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+
+      // Re-select candidate 1 and confirm -> warning never blocks submission.
+      final firstCandidate = find.byKey(
+        const ValueKey('assign-worker-row-w-c-1'),
+      );
+      await tester.ensureVisible(firstCandidate);
+      await tester.tap(firstCandidate);
+      await tester.pump();
+      await tester.tap(find.text('确认指派'));
+      await tester.pumpAndSettle();
+      verify(
+        () => client.assignProjectAgentWorkers('lead-1', ['w-c-1']),
+      ).called(1);
+    },
+  );
+
+  testWidgets(
+    'U290: shows limit-reached at remaining == 0 without over-10 notice',
+    (tester) async {
+      final assignedWorkers = [
+        for (var i = 1; i <= 12; i++)
+          {
+            'name': 'w$i',
+            'sessionId': 'w-full-$i',
+            'status': 'idle',
+            'title': '已指派 $i',
+            'lastReportAt': null,
+          },
+      ];
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': assignedWorkers},
+        }),
+      );
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 0,
           candidates: [
             {'sessionId': 'w-ready-1', 'reason': null},
           ],
         ),
       );
-      final cases = <(Locale, String, String, String)>[
-        (const Locale('zh'), '指派 Worker', '确认指派', '还可指派 1 个 Worker'),
+
+      await pumpScreen(tester);
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('assign-workers-limit-reached')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('assign-workers-limit-reached')),
+            )
+            .data,
+        '名额已满',
+      );
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+      expect(find.textContaining('还可指派'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'U290: counts cross-workspace and disabled-provider assigned workers toward the 10-worker threshold',
+    (tester) async {
+      // 8 assigned in other workspaces (only in lead.workers) + 1 assigned with
+      // a policy-disabled provider (in options.candidates, hidden from list) +
+      // 1 assigned in this workspace = 10 already assigned.
+      disabled = {'devin': 'session-unavailable'};
+      final assignedWorkers = [
+        for (var i = 1; i <= 8; i++)
+          {
+            'name': 'ext-$i',
+            'sessionId': 'w-ext-$i',
+            'status': 'idle',
+            'title': '其他项目 $i',
+            'lastReportAt': null,
+          },
+        {
+          'name': 'hidden',
+          'sessionId': 'w-hidden',
+          'status': 'idle',
+          'title': '隐藏 Provider',
+          'lastReportAt': null,
+        },
+        {
+          'name': 'local',
+          'sessionId': 'w-local',
+          'status': 'idle',
+          'title': '同项目',
+          'lastReportAt': null,
+        },
+      ];
+      when(() => host.catalog).thenReturn(
+        _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控项目发布'},
+          {'id': 'w-hidden', 'agent': 'devin', 'title': '隐藏 Provider'},
+          {'id': 'w-local', 'agent': 'codex', 'title': '同项目'},
+          {'id': 'w-ready-1', 'agent': 'codex', 'title': '实现登录校验'},
+        ]),
+      );
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': assignedWorkers},
+        }),
+      );
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 22,
+          candidates: [
+            {
+              'sessionId': 'w-hidden',
+              'agent': 'devin',
+              'reason': 'session-is-a-worker',
+              'assigned': true,
+            },
+            {
+              'sessionId': 'w-local',
+              'agent': 'codex',
+              'reason': 'session-is-a-worker',
+              'assigned': true,
+            },
+            {'sessionId': 'w-ready-1', 'agent': 'codex', 'reason': null},
+          ],
+        ),
+      );
+
+      await pumpScreen(tester);
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      // 10 assigned + 0 selected = 10 -> hidden.
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+      // Hidden disabled-provider row is still omitted from visible list.
+      expect(find.byKey(const ValueKey('assign-worker-row-w-hidden')), findsNothing);
+
+      // Selecting 1 more makes 11 -> shows notice.
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'localizes Assign Workers copy and U290 notices cleanly across zh, zh_Hant, en, and ja',
+    (tester) async {
+      final elevenWorkers = [
+        for (var i = 1; i <= 11; i++)
+          {
+            'name': 'w$i',
+            'sessionId': 'w-l10n-$i',
+            'status': 'idle',
+            'title': 'Worker $i',
+            'lastReportAt': null,
+          },
+      ];
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': elevenWorkers},
+        }),
+      );
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+          ],
+        ),
+      );
+      final cases = <(Locale, String, String, String, String)>[
+        (
+          const Locale('zh'),
+          '指派 Worker',
+          '确认指派',
+          '超过 10 个 Worker 可能影响电脑性能',
+          '名额已满',
+        ),
         (
           const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
           '指派 Worker',
           '確認指派',
-          '還可指派 1 個 Worker',
+          '超過 10 個 Worker 可能影響電腦效能',
+          '名額已滿',
         ),
-        (const Locale('en'), 'Assign Workers', 'Assign', '1 Worker slot remaining'),
-        (const Locale('ja'), 'ワーカーを割り当てる', '割り当てる', 'あと 1 件割り当て可能'),
+        (
+          const Locale('en'),
+          'Assign Workers',
+          'Assign',
+          'More than 10 Workers may affect computer performance',
+          'Limit reached',
+        ),
+        (
+          const Locale('ja'),
+          'ワーカーを割り当てる',
+          '割り当てる',
+          'ワーカーが 10 件を超えるとコンピューターの性能に影響する場合があります',
+          '上限に到達',
+        ),
       ];
-      for (final (locale, entryLabel, confirmLabel, remainingLabel) in cases) {
+      for (final (locale, entryLabel, confirmLabel, noticeLabel, fullLabel)
+          in cases) {
         clearWorkerAssignmentCache();
+        when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+          (_) async => _options(
+            remaining: 10,
+            candidates: [
+              {'sessionId': 'w-ready-1', 'reason': null},
+            ],
+          ),
+        );
         await pumpScreen(tester, locale: locale);
+        final assignEntry = find.byKey(
+          const ValueKey('project-agent-assign-workers'),
+        );
+        await tester.scrollUntilVisible(
+          assignEntry,
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text(entryLabel), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('project-agent-assign-workers')));
+        await tester.tap(assignEntry);
         await tester.pumpAndSettle();
         expect(find.text(confirmLabel), findsOneWidget);
-        expect(find.text(remainingLabel), findsOneWidget);
+        expect(find.text(noticeLabel), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+
+        clearWorkerAssignmentCache();
+        when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+          (_) async => _options(
+            remaining: 0,
+            candidates: [
+              {'sessionId': 'w-ready-1', 'reason': null},
+            ],
+          ),
+        );
+        await pumpScreen(tester, locale: locale);
+        await tester.scrollUntilVisible(
+          assignEntry,
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(assignEntry);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('assign-workers-limit-reached')),
+              )
+              .data,
+          fullLabel,
+        );
+        expect(find.text(noticeLabel), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
