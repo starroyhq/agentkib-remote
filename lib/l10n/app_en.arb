@@ -126,6 +126,7 @@
   "retry": "Retry",
   "save": "Save",
   "copy": "Copy",
+  "copyLink": "Copy link",
   "copied": "Copied",
   "continueAction": "Continue",
   "password": "Password",
@@ -508,7 +509,8 @@
   "budget": "Budget",
   "resources": "Resources",
   "reference": "Add to context",
-  "connectionLost": "Connection interrupted. Reconnecting…",
+  "connectionLost": "Connection lost",
+  "conversationConnecting": "Connecting",
   "permissionDenied": "This computer has not granted this permission",
   "lanWarning": "LAN HTTP is unencrypted and has limited controls. Use only on a trusted network",
   "forgetPairing": "End this device’s access",
@@ -632,7 +634,7 @@
     }
   },
   "diagnostics": "Diagnostics",
-  "diagnosticHint": "Up to 200 local events are shared only on export. Messages, file contents, addresses and credentials are excluded. Sign-out or unpairing clears the log",
+  "diagnosticHint": "Latest 200 events · Send failures up to 24 h / 128 KiB",
   "exportDiagnostics": "Export diagnostics",
   "previewDiagnostics": "Preview JSON",
   "clearDiagnostics": "Clear events",
@@ -702,7 +704,6 @@
     }
   },
   "diagnosticReceipt": "Operation receipt",
-  "diagnosticError": "Error category",
   "diagnosticLifecycle": "App lifecycle",
   "diagnosticExportDone": "Share action completed",
   "diagnosticExportOpened": "System sharing opened; completion cannot be confirmed",
@@ -897,7 +898,6 @@
   "sessionSettings": "Conversation settings",
   "draftKept": "Draft kept",
   "connectionRestoring": "Connection lost, restoring…",
-  "reconnectingShort": "Reconnecting",
   "relaySendUnavailable": "Remote access temporarily unavailable",
   "toolCommands": "{n, plural, =1{Ran 1 command} other{Ran {n} commands}}",
   "@toolCommands": {
@@ -949,10 +949,11 @@
   "effortMedium": "Medium",
   "effortHigh": "High",
   "effortXhigh": "Extra high",
-  "effortMax": "Maximum",
+  "effortMax": "Max",
   "speedStandard": "Standard",
   "speedFast": "Fast",
   "speedUltrafast": "Ultrafast",
+  "allAgentsDisabled": "All Agents disabled",
   "allAgents": "All agents",
   "computer": "Computer",
   "firstMessage": "First message",
@@ -1247,6 +1248,10 @@
   "commandFailed": "Command failed",
   "fileChangeFailed": "File change failed",
   "toolFailed": "Tool call failed",
+  "messageShowMore": "Show more",
+  "messageCollapse": "Collapse",
+  "processInterrupted": "Interrupted",
+  "processFailed": "Failed",
   "turnProcess": "Process",
   "exitCode": "Exit code {code}",
   "@exitCode": {
@@ -1487,6 +1492,27 @@
   "deleteConfirm": "Delete permanently",
   "deleteCodexDetail": "The session is deleted in Codex, so Codex Desktop and the terminal no longer show it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
   "deleteClaudeDetail": "The session's transcript is deleted from Claude Code, so claude --resume no longer lists it. This can't be undone. AgentKib's records and this session's uploads are deleted too.",
+  "deleteLeadImpactWorkersAndReports": "This also stops it from being a Project Agent. {workers, plural, one {1 worker returns} other {{workers} workers return}} to ordinary sessions (unstarted tasks are withdrawn), and {reports, plural, one {1 pending report is} other {{reports} pending reports are}} discarded.",
+  "@deleteLeadImpactWorkersAndReports": {
+    "placeholders": {
+      "workers": {"type": "int"},
+      "reports": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactWorkers": "This also stops it from being a Project Agent. {workers, plural, one {1 worker returns} other {{workers} workers return}} to ordinary sessions (unstarted tasks are withdrawn).",
+  "@deleteLeadImpactWorkers": {
+    "placeholders": {
+      "workers": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactReports": "This also stops it from being a Project Agent, and {reports, plural, one {1 pending report is} other {{reports} pending reports are}} discarded.",
+  "@deleteLeadImpactReports": {
+    "placeholders": {
+      "reports": {"type": "int"}
+    }
+  },
+  "deleteLeadImpactFallback": "This also stops it from being a Project Agent.",
+  "deleteWorkerImpact": "It is also removed from its Project Agent.",
   "deleteOwnerBusy": "Session in use, not deleted",
   "deleteClaudeOwnerBusy": "Session in use, not deleted",
   "worktreeRunningIn": "Running in git worktree {name}",
@@ -2253,27 +2279,14 @@
   "readStateConflict": "Read status changed",
   "sentAttachments": "Sent attachments",
   "newSessionHint": "Describe the task to start a session in the chosen workspace…",
-  "queueDockTitle": "Queued · {count}",
-  "@queueDockTitle": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "queueDockPaused": "Queue paused",
-  "queueDockPausedCount": "Queue paused · {count}",
-  "@queueDockPausedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "queueDockExpand": "Expand queue",
-  "queueDockCollapse": "Collapse queue",
+  "pauseQueue": "Pause queue",
+  "resumeQueue": "Resume queue",
+  "writeLockedRestartComputer": "Writes locked · Restart computer",
+  "restartComputerShort": "Restart computer",
+  "writerLockFork": "Fork session",
+  "writerLockDraftSaved": "Draft saved",
   "statusSlotEndProcess": "End process",
-  "statusSlotForkContinue": "Fork to continue",
+  "statusSlotForkContinue": "Fork & continue",
   "statusSlotScopeSettings": "Settings",
   "statusSlotScopeSend": "Send",
   "statusSlotScopeApproval": "Approval",
@@ -2305,11 +2318,73 @@
     }
   },
   "statusSlotReconnecting": "Reconnecting",
-  "statusSlotOccupied": "Occupied",
+  "statusSlotOccupied": "In use",
+  "statusSlotBackgroundProcess": "Background process",
   "statusSlotTakeOver": "Take over",
   "statusSlotNotConnected": "Not connected",
   "statusSlotViewOnly": "View only",
   "statusSlotWaitingAuth": "Awaiting authorization",
   "statusSlotIncompatibleVersion": "Incompatible version",
-  "statusSlotRePair": "Pair again"
+  "statusSlotRePair": "Pair again",
+  "projectAgentReviewsTitle": "Review loops",
+  "projectAgentReviewing": "Reviewing",
+  "projectAgentReviewFixing": "Fixing",
+  "projectAgentReviewWaiting": "Waiting on limit",
+  "projectAgentReviewPaused": "Paused",
+  "projectAgentReviewParticipant": "In review",
+  "projectAgentReviewsMore": "{count} more",
+  "@projectAgentReviewsMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeTitle": "Current notice",
+  "projectAgentNoticeHoursMinutes": "{hours}h {minutes}m left",
+  "@projectAgentNoticeHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeHours": "{hours}h left",
+  "@projectAgentNoticeHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeMinutes": "{minutes}m left",
+  "@projectAgentNoticeMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "projectAgentNoticeEndingSoon": "Ending soon",
+  "menuCopySessionId": "Copy session ID",
+  "menuChanges": "Changes",
+  "menuOpenLead": "Open Lead session",
+  "capsuleSubagentsCount": "{count, plural, one {1 subagent} other {{count} subagents}}",
+  "changesTabModified": "Modified",
+  "changesTabAllFiles": "All files",
+  "changesUnstaged": "Unstaged",
+  "offlineRetryShort": "Retry",
+  "approvalSheetTitle": "Approval mode",
+  "advancedEffortTitle": "Advanced",
+  "composerSpeed": "Speed",
+  "@capsuleSubagentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

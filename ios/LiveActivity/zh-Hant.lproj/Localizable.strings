@@ -1,6 +1,6 @@
 "ACTIVITY_RUNNING_COUNT" = "%lld 個執行中";
 "ACTIVITY_WAITING_COUNT" = "%lld 個需要你處理";
-"ACTIVITY_RUNNING" = "執行中";
+"ACTIVITY_RUNNING" = "進行中";
 "ACTIVITY_NEED_APPROVAL" = "等待核准";
 "ACTIVITY_NEED_QUESTION" = "等待回答";
 "ACTIVITY_NEED_VERIFY" = "結果未確認";

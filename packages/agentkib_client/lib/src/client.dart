@@ -1018,7 +1018,7 @@ class AgentKibClient {
     final uri = connection.endpoint(_routes['stream']!, {
       'protocolVersion': _protocolVersion.toString(),
       if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
-      if (watcher.sessionId.isEmpty && _supportsTaskSummary) 'taskSummary': '1',
+      ..._catalogStreamQuery(watcher),
       if (watcher.state.cursor != null && watcher.state.resyncRequired == null)
         'afterCursor': watcher.state.cursor!,
     });
@@ -2104,9 +2104,12 @@ class AgentKibClient {
     final generation = _identityGeneration;
     var routeEpoch = _routeEpoch;
     int? httpStatus;
+    final elapsed = Stopwatch()..start();
+    ApiException? busyRetryError;
     try {
       return await (() async {
-        for (var retries = 0; ; retries++) {
+        var retries = 0, busyRetries = 0;
+        while (true) {
           routeEpoch = _routeEpoch;
           httpStatus = null;
           final request =
@@ -2183,7 +2186,7 @@ class AgentKibClient {
                 body == null &&
                 error.statusCode == _accessRuntimeStarting &&
                 error.code == _errors['runtimeUnavailable']) {
-              final delay = _startupAccessRetryDelay(retries, retryAfter);
+              final delay = _startupAccessRetryDelay(retries++, retryAfter);
               if (delay == null) rethrow;
               await _sleep(delay, [
                 abort.whenCancelled,
@@ -2202,6 +2205,39 @@ class AgentKibClient {
               }
               continue;
             }
+            // Old hosts can briefly hold the admission lock during a write.
+            // Keep the busy wait inside the original GET deadline.
+            if (!bestEffort &&
+                body == null &&
+                _access?.approved == true &&
+                error.statusCode == 409 &&
+                error.code == _errors['operationBusy'] &&
+                busyRetries < 8) {
+              final delay = Duration(milliseconds: 250 << min(busyRetries, 3));
+              if (elapsed.elapsed + delay >= requestTimeout) rethrow;
+              busyRetries++;
+              busyRetryError = error;
+              await _sleep(delay, [
+                abort.whenCancelled,
+                _closedToken.whenCancelled,
+                if (cancellation != null) cancellation.whenCancelled,
+              ]);
+              if (_closed) throw const ApiException('client_closed');
+              if (cancellation?.isCancelled == true) {
+                throw const ApiException('request_cancelled');
+              }
+              if (generation != _identityGeneration ||
+                  (accessRead != null && accessRead != _accessReads)) {
+                throw const ApiException('stale_response');
+              }
+              if (!_foreground ||
+                  abort.isCancelled ||
+                  elapsed.elapsed >= requestTimeout) {
+                rethrow;
+              }
+              _checkRequest(path, false, mutation);
+              continue;
+            }
             // A verified handover fences the old GET response, but its caller
             // still needs fresh data (including the initial catalog). Retry
             // only this route race, within the original deadline and identity;
@@ -2214,12 +2250,19 @@ class AgentKibClient {
                 _access?.approved != true) {
               rethrow;
             }
+            retries++;
           }
         }
       })().timeout(
         requestTimeout,
         onTimeout: () {
           abort.cancel();
+          // The shared deadline includes busy backoff. Expiry after a retry
+          // reflects that exhausted budget, not evidence of a broken route.
+          if (busyRetryError case final error?
+              when cancellation?.isCancelled != true) {
+            throw error;
+          }
           if (!bestEffort && cancellation?.isCancelled != true) {
             _transportFailed(
               routeEpoch: routeEpoch,
@@ -2791,6 +2834,7 @@ class AgentKibClient {
     String? permission,
     void Function()? checkHttpSend,
     bool allowManagedClaudeSteerProgress = false,
+    bool useSendAdmission = false,
   }) {
     _ensureOpen();
     final access = _access;
@@ -2820,7 +2864,8 @@ class AgentKibClient {
       );
     }
     final current = _live[context.sessionId];
-    if (current != null &&
+    if (!useSendAdmission &&
+        current != null &&
         !context.acceptsObservedRevision(current) &&
         !(allowManagedClaudeSteerProgress &&
             context.allowsSteerProgress(current))) {
@@ -3021,6 +3066,7 @@ class AgentKibClient {
             (remembered || original != null
                 ? _outcomes['unknown']
                 : _outcomes['notDispatched']),
+        reason: kind == 'send' ? error.reason : null,
         requestId: id,
       );
     } catch (_) {
@@ -3049,6 +3095,108 @@ class AgentKibClient {
     resourceIds: resourceIds,
     historyReferences: historyReferences,
   );
+
+  /// Submit a managed Claude message against the revision the user saw.
+  /// The one permitted retry follows a definite rejection, using its own
+  /// receipt identity and the original display evidence.
+  Future<ControlResult> sendWithAdmission(
+    ControlContext context, {
+    required LiveState shown,
+    required String text,
+    required bool Function() isCurrent,
+    required void Function(LiveState) onRefresh,
+    required void Function(String) onRetry,
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) async {
+    const notReady = ApiException(
+      'control_not_ready',
+      controlOutcome: 'not-dispatched',
+    );
+    final original = _access;
+    final generation = _identityGeneration;
+    final route = _routeEpoch;
+    final sessionId = context.sessionId;
+
+    bool grantIsCurrent() =>
+        !_closed &&
+        _foreground &&
+        isCurrent() &&
+        _routeState != ConnectionRouteState.recovering &&
+        generation == _identityGeneration &&
+        route == _routeEpoch &&
+        _access?.approved == true &&
+        _access?.experimentalEnabled == true &&
+        _access?.bootId == context.bootId &&
+        _access?.accountLogin?.accountId == original?.accountLogin?.accountId &&
+        _access?.device?.id == original?.device?.id &&
+        _access?.device?.send == true;
+
+    void check() {
+      if (!grantIsCurrent() ||
+          (_live[sessionId] ?? shown).supportsSendAdmission(_access) != true) {
+        throw notReady;
+      }
+    }
+
+    Future<ControlResult> dispatch(ControlContext attempt) => _send(
+      attempt,
+      text: text,
+      attachmentIds: attachmentIds,
+      resourceIds: resourceIds,
+      historyReferences: historyReferences,
+      checkHttpSend: check,
+      useSendAdmission: true,
+    );
+
+    if (context.requestId?.isNotEmpty != true ||
+        shown.sessionId != sessionId ||
+        shown.json['revision'] is! int ||
+        shown.revision < 0 ||
+        shown.revision != context.expectedRevision ||
+        !shown.supportsSendAdmission(original)) {
+      throw notReady;
+    }
+    try {
+      return await dispatch(context);
+    } on ApiException catch (error) {
+      final retry =
+          AgentKibRemoteContract.remoteErrorContract['sendAdmissionUnsettled']!;
+      final http = retry['http']! as Map<String, Object>;
+      if (error.statusCode != http['status'] ||
+          error.code != http['reasonFor'] ||
+          error.controlOutcome != _outcomes['notDispatched'] ||
+          error.reason != retry['code'] ||
+          retry['retry'] != 'after-refresh' ||
+          !grantIsCurrent()) {
+        rethrow;
+      }
+      LiveState fresh;
+      try {
+        await _readAccess();
+        if (!grantIsCurrent()) throw notReady;
+        fresh = await live(sessionId);
+        if (!grantIsCurrent()) throw notReady;
+        onRefresh(fresh);
+      } catch (_) {
+        // No send was dispatched. A failed refresh cannot turn the first
+        // definite rejection into an uncertain submission.
+        throw error;
+      }
+      final reconciliation = fresh.json['reconciliation'];
+      if (!fresh.supportsSendAdmission(_access) ||
+          fresh.status == 'running' ||
+          (fresh.status != 'idle' &&
+              (reconciliation is! Map ||
+                  reconciliation['phase'] != 'reconciling'))) {
+        rethrow;
+      }
+      final retryId = _requestId();
+      onRetry(retryId);
+      return dispatch(context.withRequestId(retryId));
+    }
+  }
 
   /// One explicit send when the official relay's session stream is unavailable.
   /// An access check and live snapshot are both fetched from the same public
@@ -3166,11 +3314,13 @@ class AgentKibClient {
     required List<String> resourceIds,
     required List<HistoryReference> historyReferences,
     void Function()? checkHttpSend,
+    bool useSendAdmission = false,
   }) {
     _guard(
       context,
       permission: _deviceCapabilities['send']!,
       checkHttpSend: checkHttpSend,
+      useSendAdmission: useSendAdmission,
     );
     if (text.trim().isEmpty &&
         attachmentIds.isEmpty &&
@@ -3188,7 +3338,8 @@ class AgentKibClient {
       );
     }
     final current = _live[context.sessionId];
-    if (current != null &&
+    if (!useSendAdmission &&
+        current != null &&
         (!current.sendEnabled || current.activity == 'compacting')) {
       throw ApiException(
         'send_unavailable',
@@ -3951,6 +4102,7 @@ class AgentKibClient {
     // Devin starts a session with its first message, so the create carries it.
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) {
     _agent(agent);
     if (!{'create', 'release', 'reconcile'}.contains(operation)) {
@@ -3964,6 +4116,16 @@ class AgentKibClient {
         !supportsControl) {
       throw ApiException(
         _errors['permissionDenied']!,
+        controlOutcome: _outcomes['notDispatched'],
+      );
+    }
+    if (endOwnedProcess &&
+        (agent != 'claude-code' ||
+            operation != 'reconcile' ||
+            expectedRevision == null ||
+            expectedRevision < 0)) {
+      throw ApiException(
+        _errors['invalidOperation']!,
         controlOutcome: _outcomes['notDispatched'],
       );
     }
@@ -4000,6 +4162,7 @@ class AgentKibClient {
       'agentPreset': ?agentPreset,
       'prompt': ?prompt,
       'expectedRevision': ?expectedRevision,
+      if (endOwnedProcess) 'endOwnedProcess': true,
     }, agent: agent);
   }
 
@@ -4466,9 +4629,26 @@ class AgentKibClient {
 
   /// One subscription per selected session, plus optionally sessionId="" for
   /// catalog/control invalidations. Cancel on background and recreate on resume.
-  Stream<ConversationUpdate> watchSession(String sessionId) {
+  Stream<ConversationUpdate> watchSession(String sessionId) =>
+      _watchSession(sessionId, activityPatches: false);
+
+  /// Opts the global stream into the existing v2 catalog projection.
+  /// Hosts without patches continue sending ordinary invalidations.
+  Stream<ConversationUpdate> watchCatalogPatches() =>
+      _watchSession('', activityPatches: true);
+
+  Map<String, String> _catalogStreamQuery(_SessionWatcher watcher) {
+    if (watcher.sessionId.isNotEmpty) return const {};
+    if (watcher.activityPatches) return const {'catalogPatch': '2'};
+    return _supportsTaskSummary ? const {'taskSummary': '1'} : const {};
+  }
+
+  Stream<ConversationUpdate> _watchSession(
+    String sessionId, {
+    required bool activityPatches,
+  }) {
     _ensureOpen();
-    final watcher = _SessionWatcher(this, sessionId);
+    final watcher = _SessionWatcher(this, sessionId, activityPatches);
     _watchers.add(watcher);
     // An update can remain queued while the listener is paused. A payload
     // authorized for an old device, reader scope or route cannot be delivered
@@ -4477,7 +4657,7 @@ class AgentKibClient {
         .where(
           (frame) =>
               frame.taskSummaryScope == null ||
-              _supportsTaskSummary &&
+              (activityPatches || _supportsTaskSummary) &&
                   frame.taskSummaryScope == _taskSummaryStreamScope,
         )
         .map((frame) => frame.update);
@@ -4622,8 +4802,7 @@ class AgentKibClient {
         final query = {
           'protocolVersion': _protocolVersion.toString(),
           if (watcher.sessionId.isNotEmpty) 'sessionId': watcher.sessionId,
-          if (watcher.sessionId.isEmpty && _supportsTaskSummary)
-            'taskSummary': '1',
+          ..._catalogStreamQuery(watcher),
           if (watcher.state.cursor != null &&
               watcher.state.resyncRequired == null)
             'afterCursor': watcher.state.cursor!,
@@ -4861,7 +5040,8 @@ class AgentKibClient {
             watcher.emit(
               event,
               taskSummaryScope:
-                  data.containsKey('taskSummary') ||
+                  data.containsKey('catalogPatch') ||
+                      data.containsKey('taskSummary') ||
                       data.containsKey(
                         _accessCapabilities['taskSummaryVersion'],
                       )
@@ -5298,7 +5478,7 @@ typedef _WatcherUpdate = ({
 });
 
 class _SessionWatcher {
-  _SessionWatcher(this.client, this.sessionId)
+  _SessionWatcher(this.client, this.sessionId, this.activityPatches)
     : state = ConversationState(sessionId: sessionId) {
     controller = StreamController<_WatcherUpdate>(
       onListen: () {
@@ -5309,6 +5489,7 @@ class _SessionWatcher {
   }
   final AgentKibClient client;
   final String sessionId;
+  final bool activityPatches;
   late final StreamController<_WatcherUpdate> controller;
   ConversationState state;
   final CancellationToken stopToken = CancellationToken();

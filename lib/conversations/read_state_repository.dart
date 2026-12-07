@@ -155,6 +155,9 @@ class ReadStateRepository extends ChangeNotifier {
     host.access?.device?.id,
     _accountGeneration(),
   );
+  /// Identifies the host, device, boot and account used to verify visibility.
+  Object get scopeIdentity => _scope;
+
   bool get current =>
       !_disposed &&
       host.isForeground &&
@@ -277,7 +280,7 @@ class ReadStateRepository extends ChangeNotifier {
     _readBackPause = null;
     _attempted.clear();
     _catalog = null;
-    _blockedCatalog = requireFreshCatalog ? host.catalog : null;
+    _blockedCatalog = requireFreshCatalog ? host.catalogReadSnapshot : null;
     _lastAccount = _accountGeneration();
     _identity = _scope;
     if (!_disposed) notifyListeners();
@@ -288,7 +291,8 @@ class ReadStateRepository extends ChangeNotifier {
     if (_identity != _scope) {
       reset(requireFreshCatalog: _lastAccount != _accountGeneration());
     }
-    if (_blockedCatalog != null && identical(_blockedCatalog, host.catalog)) {
+    final snapshot = host.catalogReadSnapshot;
+    if (_blockedCatalog != null && identical(_blockedCatalog, snapshot)) {
       return;
     }
     _blockedCatalog = null;
@@ -297,8 +301,7 @@ class ReadStateRepository extends ChangeNotifier {
       var changed = false;
       // Disk directories contain only a safe stale projection. Retain that
       // knowledge on cold start, without turning it into an authorized read.
-      for (final session
-          in host.catalog?.sessions ?? const <SessionSummary>[]) {
+      for (final session in snapshot?.sessions ?? const <SessionSummary>[]) {
         if (_states.containsKey(session.id)) continue;
         try {
           final incoming = session.readState;
@@ -320,14 +323,14 @@ class ReadStateRepository extends ChangeNotifier {
       if (changed) notifyListeners();
       return;
     }
-    if (identical(_catalog, host.catalog)) {
+    if (identical(_catalog, snapshot)) {
       _drainReadBacks();
       return;
     }
-    _catalog = host.catalog;
+    _catalog = snapshot;
     final order = host.catalogRequestOrder;
     var changed = false;
-    for (final session in host.catalog?.sessions ?? const <SessionSummary>[]) {
+    for (final session in snapshot?.sessions ?? const <SessionSummary>[]) {
       final id = session.id;
       try {
         final incoming = session.readState;

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:intl/intl.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
@@ -51,7 +51,7 @@ class RelayUsagePanel extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  LiquidGlassProgressView(
+                  AppProgressView(
                     progress: usage.fraction,
                     height: 6,
                     color: critical

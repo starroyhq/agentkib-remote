@@ -45,6 +45,40 @@ AgentKibClient _client(http.Client transport) {
 }
 
 void main() {
+  test('policy uses the host reason without hiding ACP-only history', () {
+    for (final wire in [
+      null,
+      false,
+      {'antigravity': 'antigravity-acp-disabled'},
+      {'devin': true},
+      {'devin': 'invalid'},
+    ]) {
+      final access = Access.fromJson({
+        ...fixture('access'),
+        'disabledSessionProviders': wire,
+      });
+      expect(access.disabledProviderIds, isEmpty);
+    }
+    final access = Access.fromJson({
+      ...fixture('access'),
+      'disabledSessionProviders': {
+        'antigravity': 'antigravity-acp-disabled',
+        'devin': 'session-unavailable',
+      },
+    });
+    expect(access.disabledProviderIds, {'devin'});
+  });
+
+  test('task entries and their counts exclude disabled Providers together', () {
+    final original = TaskSummary.tryFromJson(_snapshot)!;
+    final entry = original.group(TaskKind.running).entries.single;
+    final filtered = original.withoutProviders({entry.agent});
+    expect(filtered.group(TaskKind.running).count, 0);
+    expect(filtered.group(TaskKind.running).entries, isEmpty);
+    expect(original.group(TaskKind.running).count, 1);
+    expect(original.withoutProviders({'future-provider'}), same(original));
+  });
+
   test('decodes six groups, result overlap and partial source coverage', () {
     final value = TaskSummary.tryFromJson(_snapshot)!;
     expect(value.version, 'synthetic-scope-1');
@@ -253,6 +287,42 @@ void main() {
     },
   );
 
+  test(
+    'the catalog list can opt into v2 instead of the task summary',
+    () async {
+      final queries = <Map<String, String>>[];
+      final client = _client(
+        MockClient.streaming((request, _) async {
+          if (endpoint(request) == 'stream') {
+            queries.add(request.url.queryParameters);
+          }
+          return switch (endpoint(request)) {
+            'info' => _json({...fixture('info'), 'transport': 'local'}),
+            'access' => _json(_access),
+            'stream' => _stream(
+              Stream.fromIterable([
+                _frame('session-ready', const {}),
+                _frame('catalog-invalidated', {
+                  'catalogPatch': {'updates': <Object?>[]},
+                }),
+              ]),
+            ),
+            _ => throw StateError('Unexpected request'),
+          };
+        }),
+      );
+      await client.connect();
+      final received = await client
+          .watchCatalogPatches()
+          .firstWhere((update) => update.event.type == 'catalog-invalidated')
+          .timeout(_deadline);
+      expect(queries, [
+        {'protocolVersion': '2', 'catalogPatch': '2'},
+      ]);
+      expect(received.event.data['catalogPatch'], {'updates': <Object?>[]});
+    },
+  );
+
   test('detail and legacy global streams keep their original query', () async {
     for (final (sessionId, access) in [
       ('', fixture('access')),
@@ -399,6 +469,57 @@ void main() {
     await currentReady.future.timeout(_deadline);
     expect(versions, ['synthetic-scope-1', 'current-reader']);
     expect(markers, isEmpty);
+  });
+
+  test('queued catalog patches from the previous scope are dropped', () async {
+    final first = StreamController<List<int>>();
+    final second = StreamController<List<int>>();
+    final connected = Completer<void>();
+    var access = {..._access, 'historySearchScope': 'previous'};
+    var opens = 0;
+    final client = _client(
+      MockClient.streaming((request, _) async {
+        switch (endpoint(request)) {
+          case 'info':
+            return _json({...fixture('info'), 'transport': 'local'});
+          case 'access':
+            return _json(access);
+          case 'stream':
+            if (++opens == 1) return _stream(first.stream);
+            connected.complete();
+            return _stream(second.stream);
+        }
+        throw StateError('Unexpected request');
+      }),
+    );
+    addTearDown(first.close);
+    addTearDown(second.close);
+    await client.connect();
+    final ready = Completer<void>(), updated = Completer<void>();
+    final patches = <Object?>[];
+    final subscription = client.watchCatalogPatches().listen((update) {
+      if (update.event.type == 'session-ready' && !ready.isCompleted) {
+        ready.complete();
+      }
+      if (update.event.type == 'catalog-invalidated') {
+        patches.add(update.event.data['catalogPatch']);
+        if (patches.last == 'current') updated.complete();
+      }
+    });
+    addTearDown(subscription.cancel);
+    first.add(_frame('session-ready', const {}));
+    await ready.future.timeout(_deadline);
+    subscription.pause();
+    access = {..._access, 'historySearchScope': 'current'};
+    first.add([
+      ..._frame('catalog-invalidated', {'catalogPatch': 'previous'}),
+      ..._frame('access-changed', const {}),
+    ]);
+    await connected.future.timeout(_deadline);
+    second.add(_frame('catalog-invalidated', {'catalogPatch': 'current'}));
+    subscription.resume();
+    await updated.future.timeout(_deadline);
+    expect(patches, ['current']);
   });
 
   test('scope changes while an old summary GET is in flight', () async {

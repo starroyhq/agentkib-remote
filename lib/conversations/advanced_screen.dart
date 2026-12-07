@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
@@ -16,12 +17,22 @@ import '../ui/inspector_header.dart';
 import '../ui/pickers.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/tokens.dart';
+import 'advanced_settings_draft.dart';
+import 'composer_model_display.dart';
 import 'advanced_strings.dart';
+import 'approval_panel.dart';
 import 'policy_labels.dart';
 import 'conversation_controller.dart';
 import 'conversation_status.dart';
 import 'conversation_controls.dart';
+
+export 'advanced_settings_draft.dart' show AdvancedSettingsDraft;
+export 'composer_model_display.dart' show composerModelDisplay;
+
+/// The two shortcuts in the expanded composer. The menu opens the full sheet.
+enum SessionSettingsPanel { approval, model }
 
 /// Opens with the settings read last for this session, when there are any,
 /// and reads them again behind the open sheet. Only a first visit waits.
@@ -29,6 +40,7 @@ Future<void> showSessionSettings(
   BuildContext context,
   ConversationController c, {
   bool preserveEditorFocus = false,
+  SessionSettingsPanel? panel,
 }) async {
   final cached = c.host.cachedSessionSettings(c.session.id);
   final settings = cached?.sessionId == c.session.id
@@ -44,16 +56,32 @@ Future<void> showSessionSettings(
     return;
   }
   c.host.rememberSessionSettings(settings);
+  final s = context.strings;
   await showAppSheet<void>(
     context,
-    title: context.strings.settings,
+    title: switch (panel) {
+      SessionSettingsPanel.approval => s.approvalSheetTitle,
+      SessionSettingsPanel.model => s.advancedEffortTitle,
+      null => s.settings,
+    },
     preserveEditorFocus: preserveEditorFocus,
-    builder: (_) => _SettingsSheet(
-      controller: c,
-      initial: settings,
-      // Claude Code reports its current models only when asked, as on the desktop.
-      refresh: cached != null || c.session.agent == 'claude-code',
-    ),
+    builder: (context) {
+      final sheet = _SettingsSheet(
+        controller: c,
+        initial: settings,
+        panel: panel,
+        // Claude Code reports its current models only when asked, as on the desktop.
+        refresh: cached != null || c.session.agent == 'claude-code',
+      );
+      return panel == null
+          ? sheet
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .5,
+              ),
+              child: sheet,
+            );
+    },
   );
   if (c.valid && (c.session.agent != 'claude-code' || !c.stagesModelChoice)) {
     await c.refreshSettings();
@@ -399,158 +427,16 @@ class _UnavailableActionsState extends State<_UnavailableActions> {
   }
 }
 
-/// A draft sends only writable fields the user actually changed. Claude's
-/// empty effort means inherit (null); Codex has no equivalent wire operation.
-class AdvancedSettingsDraft {
-  AdvancedSettingsDraft(
-    this.settings, {
-    required this.claude,
-    this.devin = false,
-    this.antigravity = false,
-  }) {
-    final selected = settings.selected;
-    final current = settings.current;
-    model = selected?.modelId ?? current.modelId ?? '';
-    model =
-        settings.options.models
-            .where((v) => v.id == model || v.resolvedModel == model)
-            .firstOrNull
-            ?.id ??
-        model;
-    effort = claude && selected?.json.containsKey('effort') == true
-        ? selected?.effort ?? ''
-        : selected?.effort ?? current.effort ?? '';
-    mode = selected?.mode ?? current.mode ?? '';
-    policy = selected?.policyId ?? current.policyId ?? '';
-    tier = selected?.serviceTierId ?? current.serviceTierId ?? '';
-    permission = selected?.permissionMode ?? current.permissionMode ?? '';
-  }
-  final SessionSettings settings;
-  final bool claude;
-  static const claudePermissions = ['default', 'plan', 'acceptEdits', 'auto'];
-  // Devin's settings are a model and one of its own permission modes.
-  final bool devin;
-  static const devinPermissions = [
-    'accept-edits',
-    'auto',
-    'smart',
-    'dangerous',
-  ];
-  // Antigravity's settings are a model, a thought level and one of its modes.
-  final bool antigravity;
-  static const antigravityPermissions = [
-    'default',
-    'accept-edits',
-    'auto',
-    'plan',
-  ];
-  late String model, effort, mode, policy, tier, permission;
-  final edited = <String>{};
-  bool writable(String key) => settings.writable[key]?.available == true;
-  ModelOption? get modelOption =>
-      settings.options.models.where((v) => v.id == model).firstOrNull;
-  void setModel(String value) {
-    model = value;
-    edited.add('model');
-    if (modelOption?.efforts.contains(effort) != true) {
-      effort = modelOption?.defaultEffort ?? '';
-      edited.add('effort');
-    }
-    if (modelOption?.serviceTierIds.contains(tier) != true) {
-      tier = '';
-      edited.add('serviceTier');
-    }
-  }
-
-  bool _claudePermissionSelectable(String id) {
-    if (!claudePermissions.contains(id)) return false;
-    final reported = settings.options.permissionModes
-        .where((v) => v.id == id)
-        .firstOrNull;
-    if (id == 'auto') return reported != null && reported.available;
-    return reported == null || reported.available;
-  }
-
-  /// Uses the latest host values and keeps edits for fields still in the draft.
-  AdvancedSettingsDraft follow(
-    SessionSettings next, {
-    Set<String> submitted = const {},
-  }) {
-    final updated = AdvancedSettingsDraft(
-      next,
-      claude: claude,
-      devin: devin,
-      antigravity: antigravity,
-    );
-    updated.edited.addAll(edited.difference(submitted));
-    if (updated.edited.contains('model')) updated.model = model;
-    if (updated.edited.contains('effort')) updated.effort = effort;
-    if (updated.edited.contains('mode')) updated.mode = mode;
-    if (updated.edited.contains('policy')) updated.policy = policy;
-    if (updated.edited.contains('serviceTier')) updated.tier = tier;
-    if (updated.edited.contains('permissionMode')) {
-      updated.permission = permission;
-    }
-    return updated;
-  }
-
-  bool _offered(List<NamedOption> options, String id) =>
-      id.isNotEmpty &&
-      options.any((option) => option.id == id && option.available);
-
-  JsonMap parameters() => {
-    if (edited.contains('model') &&
-        writable('model') &&
-        _offered(settings.options.models, model))
-      'model': model,
-    if (edited.contains('effort') &&
-        writable('effort') &&
-        (claude && effort.isEmpty ||
-            modelOption?.available == true &&
-                modelOption!.efforts.contains(effort)))
-      'effort': effort.isEmpty ? null : effort,
-    if (!claude &&
-        !devin &&
-        !antigravity &&
-        edited.contains('mode') &&
-        writable('mode') &&
-        _offered(settings.options.collaborationModes, mode))
-      'mode': mode,
-    if (!claude &&
-        !devin &&
-        !antigravity &&
-        edited.contains('policy') &&
-        writable('policy') &&
-        _offered(settings.options.policies, policy))
-      'policyId': policy,
-    if (!claude &&
-        !devin &&
-        !antigravity &&
-        edited.contains('serviceTier') &&
-        writable('serviceTier') &&
-        _offered(settings.options.serviceTiers, tier) &&
-        (modelOption?.serviceTierIds.isNotEmpty != true ||
-            modelOption!.serviceTierIds.contains(tier)))
-      'serviceTierId': tier,
-    if (edited.contains('permissionMode') &&
-        writable('permissionMode') &&
-        (claude && _claudePermissionSelectable(permission) ||
-            (devin && devinPermissions.contains(permission) ||
-                    antigravity &&
-                        antigravityPermissions.contains(permission)) &&
-                _offered(settings.options.permissionModes, permission)))
-      'permissionMode': permission,
-  };
-}
-
 class _SettingsSheet extends StatefulWidget {
   const _SettingsSheet({
     required this.controller,
     required this.initial,
     this.refresh = false,
+    this.panel,
   });
   final ConversationController controller;
   final SessionSettings initial;
+  final SessionSettingsPanel? panel;
 
   /// Reads the settings again once the sheet shows [initial].
   final bool refresh;
@@ -669,7 +555,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return c.client.sessionSettings(c.session.id, agent: c.session.agent);
   }
 
-  Future<void> _save({bool restore = false}) async {
+  Future<void> _save({
+    bool restore = false,
+    bool closeOnSuccess = false,
+  }) async {
     final settings = draft.settings;
     if (!advancedActionAvailable(
       c,
@@ -680,7 +569,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     }
     final params = restore
         ? <String, Object?>{'restoreDefaults': true}
-        : draft.parameters();
+        : _parameters();
     if (params.isEmpty || restore && !draft.writable('restoreDefaults')) return;
     final submitted = restore
         ? draft.edited.toSet()
@@ -731,6 +620,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         }
       }
     }
+    if (closeOnSuccess &&
+        result?.accepted == true &&
+        mounted &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
   }
 
   bool get _editable =>
@@ -769,10 +664,123 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     return choices;
   }
 
-  /// The host names Codex and DeepSeek Harness policies in English; the app
-  /// shows them in its own language by id.
-  List<NamedOption> _policies(List<NamedOption> options) =>
-      localizedPolicies(options, Localizations.localeOf(context));
+  bool get _usesPermissionMode =>
+      draft.claude || draft.devin || draft.antigravity;
+
+  String get _approvalField =>
+      _usesPermissionMode ? 'permissionMode' : 'policy';
+
+  Widget _approvalPicker() {
+    final options = approvalOptions(
+      context,
+      c.session.agent,
+      draft.settings.options,
+      usesPermissionMode: _usesPermissionMode,
+    );
+    final current = _usesPermissionMode ? draft.permission : draft.policy;
+    return _select(
+      _approvalField,
+      context.strings.permission,
+      current,
+      options,
+      (value) {
+        if (_usesPermissionMode) {
+          draft.permission = value;
+        } else {
+          draft.policy = value;
+        }
+      },
+      riskyChoices: {
+        for (final id in [...options.map((option) => option.id), current])
+          if (isRiskyPermission(c.session.agent, id)) id,
+      },
+    );
+  }
+
+  bool _approvalOptionEnabled(NamedOption option) =>
+      option.available &&
+      (!draft.devin ||
+          !{'smart', 'dangerous'}.contains(option.id) ||
+          c.host.access?.device?.accessMode == 'full');
+
+  Widget _approvalPanel(List<Widget> notices) {
+    final settings = draft.settings;
+    final selected = settings.selected;
+    final current = _usesPermissionMode
+        ? selected?.permissionMode ?? settings.current.permissionMode
+        : selected?.policyId ?? settings.current.policyId;
+    final available =
+        settings.available && _editable && draft.writable(_approvalField);
+    final options = approvalOptions(
+      context,
+      c.session.agent,
+      draft.settings.options,
+      usesPermissionMode: _usesPermissionMode,
+    );
+
+    return ApprovalPanel(
+      agent: c.session.agent,
+      current: current,
+      options: options,
+      notices: notices,
+      unsupported: settings.available && options.isEmpty,
+      onChoose: available
+          ? (option) async {
+              if (!_editable ||
+                  !draft.writable(_approvalField) ||
+                  !_approvalOptionEnabled(option)) {
+                return;
+              }
+              if (option.id == current) {
+                Navigator.of(context).pop();
+                return;
+              }
+              setState(() {
+                draft.edited.add(_approvalField);
+                if (_usesPermissionMode) {
+                  draft.permission = option.id;
+                } else {
+                  draft.policy = option.id;
+                }
+              });
+              await _save(closeOnSuccess: true);
+            }
+          : null,
+      enabled: _approvalOptionEnabled,
+    );
+  }
+
+  bool get _canClearSpeed =>
+      widget.panel == SessionSettingsPanel.model &&
+      c.session.agent == 'codex' &&
+      c.live?.executionMode == 'codex-managed';
+
+  JsonMap _parameters() => draft.parameters(clearUnsetSpeed: _canClearSpeed);
+
+  List<NamedOption> _speedOptions() {
+    if (c.session.agent != 'codex') return const [];
+    final model = draft.modelOption;
+    final s = context.strings;
+    final options = [
+      for (final option in draft.settings.options.serviceTiers)
+        if (model?.serviceTierIds.contains(option.id) == true)
+          NamedOption.fromJson({
+            ...option.json,
+            'name': s.speedLabel(option.id, fallback: option.name),
+          }),
+    ];
+    // Managed Codex uses a null service tier for standard speed. Some models
+    // only advertise their faster tiers, so allow switching back via null.
+    if (_canClearSpeed &&
+        options.isNotEmpty &&
+        !options.any((option) => {'default', 'standard'}.contains(option.id))) {
+      return [
+        NamedOption.fromJson({'id': '', 'name': s.speedStandard}),
+        ...options,
+      ];
+    }
+    return options;
+  }
 
   /// A field the person picks from a menu, when the computer lets it change.
   Widget _select(
@@ -782,6 +790,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     List<NamedOption> options,
     ValueChanged<String> change, {
     bool allowDefault = false,
+    String? defaultLabel,
     String Function(String id)? name,
     Set<String> disabledChoices = const {},
     Set<String> riskyChoices = const {},
@@ -794,7 +803,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       options,
       value,
       allowDefault: allowDefault,
-      defaultLabel: field == 'effort' ? context.strings.effortDefault : null,
+      defaultLabel:
+          defaultLabel ??
+          (field == 'effort' ? context.strings.effortDefault : null),
       name: name,
     ),
     disabledChoices: {
@@ -832,7 +843,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   /// The reasoning effort: a segmented control for a few levels, otherwise
   /// a menu like the other fields.
-  Widget _effort() {
+  Widget _effort({required bool quick}) {
     final s = context.strings;
     final efforts = [
       for (final v in draft.modelOption?.efforts ?? <String>[])
@@ -846,21 +857,44 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       _stageModelFields('effort');
     }
 
+    final projected =
+        quick &&
+            !draft.edited.contains('model') &&
+            !draft.edited.contains('effort')
+        ? composerModelDisplay(
+            draft.settings,
+            terminalClaude: isTerminalClaudeSession(c),
+          )
+        : null;
+    // Claude can explicitly inherit, so retain the empty selection as a
+    // distinct choice even when we can show the concrete inherited level.
+    final inherited = draft.claude && !isTerminalClaudeSession(c)
+        ? advertisedModelEffort(draft.modelOption)
+        : null;
+    final defaultLabel = quick && inherited != null
+        ? '${s.effortDefault} · ${s.effortLabel(inherited)}'
+        : s.effortDefault;
+    final value = projected == null
+        ? draft.effort
+        : projected.effort ??
+              (draft.claude ? null : projected.defaultEffort) ??
+              '';
     final choices = _choices(
       efforts,
-      draft.effort,
+      value,
       allowDefault: draft.claude,
-      defaultLabel: s.effortDefault,
+      defaultLabel: defaultLabel,
       name: s.effortLabel,
     );
     final enabled = _editableField('effort') && draft.writable('effort');
     Widget menu() => _select(
       'effort',
       s.effort,
-      draft.effort,
+      value,
       efforts,
       (v) => draft.effort = v,
       allowDefault: draft.claude,
+      defaultLabel: defaultLabel,
       name: s.effortLabel,
     );
     if (choices.length > 4 || choices.length < 2) return menu();
@@ -904,7 +938,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   for (final entry in choices.entries)
                     LiquidGlassSegment(value: entry.key, label: entry.value),
                 ],
-                selected: draft.effort,
+                selected: value,
                 onChanged: enabled ? change : null,
               ),
             ],
@@ -960,18 +994,71 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         );
       }
 
+      if (!c.valid) {
+        return AppSheetPage(
+          title: s.sessionSettings,
+          actions: [
+            LiquidGlassAction(
+              id: 'settings-done',
+              label: s.done,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+          children: [Text(s.hostChanged)],
+        );
+      }
+      final notices = [
+        if (_showBusy)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Center(child: AppActivityIndicator(size: 28)),
+          ),
+        if (error ?? c.modelSettingsError case final modelError?)
+          ErrorNotice(modelError),
+        if (!settings.available) notice(s.unsupported),
+        // Settings shown from the last visit are replaced by the read in flight.
+        if (stale && !loading) notice(s.staleDraft, tone: StatusTone.verify),
+        if (settings.applicationStatus == 'unknown')
+          notice(s.settingsUnknown, tone: StatusTone.verify),
+      ];
+      if (widget.panel == SessionSettingsPanel.approval) {
+        return _approvalPanel(notices);
+      }
+
+      final quick = widget.panel == SessionSettingsPanel.model;
+      final terminalEffortKnown =
+          !isTerminalClaudeSession(c) ||
+          composerModelDisplay(draft.settings, terminalClaude: true).effort !=
+              null;
+      final speedOptions = _speedOptions();
+      final speedSelection =
+          draft.tier.isNotEmpty ||
+              speedOptions.any((option) => option.id.isEmpty)
+          ? draft.tier
+          : speedOptions
+                    .where(
+                      (option) => {'standard', 'default'}.contains(option.id),
+                    )
+                    .firstOrNull
+                    ?.id ??
+                '';
+      final hasEdits = _parameters().isNotEmpty;
+      final canClose =
+          ((quick ||
+              draft.claude && c.live?.executionMode == 'claude-managed') &&
+          !hasEdits);
+
       return AppSheetPage(
-        title: s.sessionSettings,
+        key: quick ? const ValueKey('composer-model-sheet') : null,
+        title: quick ? s.advancedEffortTitle : s.sessionSettings,
         actions: [
-          if (draft.writable('restoreDefaults'))
+          if (!quick && draft.writable('restoreDefaults'))
             LiquidGlassAction(
               id: 'settings-restore',
               label: s.restoreDefaults,
               onPressed: canSave ? () => _save(restore: true) : null,
             ),
-          if (draft.claude &&
-              c.live?.executionMode == 'claude-managed' &&
-              draft.parameters().isEmpty)
+          if (canClose)
             LiquidGlassAction(
               id: 'settings-done',
               label: s.done,
@@ -981,181 +1068,82 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             LiquidGlassAction(
               id: 'settings-save',
               label: s.save,
-              onPressed: canSave && draft.parameters().isNotEmpty
-                  ? _save
-                  : null,
+              onPressed: canSave && hasEdits ? _save : null,
             ),
         ],
         children: [
-          Text(
-            '$title · ${agentName(c.session.agent)}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: 14),
-          if (!c.valid)
-            Text(s.hostChanged)
-          else ...[
-            if (_showBusy)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: Center(child: LiquidGlassActivityIndicator(size: 28)),
+          if (!quick) ...[
+            Text(
+              '$title · ${agentName(c.session.agent)}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
+            ),
+            const SizedBox(height: 14),
+          ],
+          ...notices,
+          AppGroup(
+            children: [
+              _select(
+                'model',
+                s.model,
+                draft.model,
+                options.models,
+                draft.setModel,
+                allowDefault: !quick,
               ),
-            if (error ?? c.modelSettingsError case final modelError?)
-              ErrorNotice(modelError),
-            if (!settings.available) notice(s.unsupported),
-            // Settings shown from the last visit are replaced by the read in flight.
-            if (stale && !loading)
-              notice(s.staleDraft, tone: StatusTone.verify),
-            if (settings.applicationStatus == 'unknown')
-              notice(s.settingsUnknown, tone: StatusTone.verify),
+              // A model that offers no reasoning effort has nothing to choose.
+              if ((!quick || !draft.devin && terminalEffortKnown) &&
+                  (draft.modelOption?.efforts.isNotEmpty ?? !quick))
+                _effort(quick: quick),
+              if (quick && speedOptions.isNotEmpty)
+                _select(
+                  'serviceTier',
+                  s.composerSpeed,
+                  speedSelection,
+                  speedOptions,
+                  (v) => draft.tier = v,
+                  name: (id) => s.speedLabel(
+                    id,
+                    fallback: speedOptions
+                        .where((v) => v.id == id)
+                        .firstOrNull
+                        ?.name,
+                  ),
+                ),
+            ],
+          ),
+          if (!quick &&
+              (c.session.agent != 'deepseek-harness' ||
+                  options.policies.isNotEmpty)) ...[
+            const SizedBox(height: 14),
             AppGroup(
               children: [
-                _select(
-                  'model',
-                  s.model,
-                  draft.model,
-                  options.models,
-                  draft.setModel,
-                  allowDefault: true,
-                ),
-                // A model that offers no reasoning effort has nothing to choose.
-                if (draft.modelOption?.efforts.isNotEmpty ?? true) _effort(),
-              ],
-            ),
-            // DeepSeek Harness offers a model, its effort and its permission
-            // presets (sandbox mode with approval policy) here.
-            if (c.session.agent == 'deepseek-harness' &&
-                options.policies.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              AppGroup(
-                children: [
+                _approvalPicker(),
+                if (c.session.agent == 'codex') ...[
                   _select(
-                    'policy',
-                    s.permission,
-                    draft.policy,
-                    _policies(options.policies),
-                    (v) => draft.policy = v,
+                    'mode',
+                    s.mode,
+                    draft.mode,
+                    options.collaborationModes
+                        .where((v) => {'default', 'plan'}.contains(v.id))
+                        .toList(),
+                    (v) => draft.mode = v,
                   ),
-                ],
-              ),
-            ],
-            if (c.session.agent != 'deepseek-harness') ...[
-              const SizedBox(height: 14),
-              AppGroup(
-                children: [
-                  if (draft.devin)
-                    _select(
-                      'permissionMode',
-                      s.permission,
-                      draft.permission,
-                      [
-                        for (final v in options.permissionModes)
-                          if (AdvancedSettingsDraft.devinPermissions.contains(
-                            v.id,
-                          ))
-                            NamedOption.fromJson({
-                              'id': v.id,
-                              'name': s.devinPermissionName(v.id),
-                            }),
-                      ],
-                      (v) => draft.permission = v,
-                    )
-                  else if (draft.antigravity)
-                    _select(
-                      'permissionMode',
-                      s.permission,
-                      draft.permission,
-                      [
-                        for (final v in options.permissionModes)
-                          if (AdvancedSettingsDraft.antigravityPermissions
-                              .contains(v.id))
-                            NamedOption.fromJson({
-                              'id': v.id,
-                              'name': s.antigravityPermissionName(v.id),
-                            }),
-                      ],
-                      (v) => draft.permission = v,
-                    )
-                  else if (draft.claude)
-                    Builder(
-                      builder: (context) {
-                        final locale = Localizations.localeOf(context);
-                        final claudeModes = options.permissionModes
-                            .where(
-                              (v) => AdvancedSettingsDraft.claudePermissions
-                                  .contains(v.id),
-                            )
-                            .toList();
-                        final disabledChoices = {
-                          for (final v in claudeModes)
-                            if (!v.available) v.id,
-                        };
-                        final riskyChoices = {
-                          for (final v in claudeModes)
-                            if (isClaudeRiskyPermissionMode(v.id)) v.id,
-                          if (isClaudeRiskyPermissionMode(draft.permission))
-                            draft.permission,
-                        };
-                        return _select(
-                          'permissionMode',
-                          s.permission,
-                          draft.permission,
-                          claudeModes,
-                          (v) => draft.permission = v,
-                          name: (id) =>
-                              claudePermissionLabel(id, locale) ??
-                              claudeModes
-                                  .where((item) => item.id == id)
-                                  .firstOrNull
-                                  ?.name ??
-                              id,
-                          disabledChoices: disabledChoices,
-                          riskyChoices: riskyChoices,
-                        );
-                      },
-                    )
-                  else ...[
-                    _select(
-                      'policy',
-                      s.permission,
-                      draft.policy,
-                      _policies(options.policies),
-                      (v) => draft.policy = v,
-                    ),
-                    _select(
-                      'mode',
-                      s.mode,
-                      draft.mode,
-                      options.collaborationModes
-                          .where((v) => {'default', 'plan'}.contains(v.id))
-                          .toList(),
-                      (v) => draft.mode = v,
-                    ),
+                  if (speedOptions.isNotEmpty)
                     _select(
                       'serviceTier',
                       s.serviceTier,
                       draft.tier,
-                      [
-                        for (final v in options.serviceTiers)
-                          if (draft.modelOption?.serviceTierIds.isNotEmpty !=
-                                  true ||
-                              draft.modelOption!.serviceTierIds.contains(v.id))
-                            NamedOption.fromJson({
-                              ...v.json,
-                              'name': s.speedLabel(v.id, fallback: v.name),
-                            }),
-                      ],
+                      speedOptions,
                       (v) => draft.tier = v,
                       allowDefault: true,
                     ),
-                  ],
                 ],
-              ),
-            ],
-            const SizedBox(height: 8),
+              ],
+            ),
           ],
+          const SizedBox(height: 8),
         ],
       );
     },
@@ -1410,22 +1398,20 @@ class _GoalSheetState extends State<_GoalSheet> {
                 overflowSpacing: 8,
                 children: [
                   if (paused)
-                    LiquidGlassButton(
+                    AppSolidButton(
                       key: const ValueKey('goal-resume'),
                       id: 'goal-resume',
                       icon: Icons.play_arrow,
-                      sfSymbol: 'play.fill',
                       label: s.resume,
                       onPressed: enabled('resume')
                           ? () => _run('resume')
                           : null,
                     )
                   else if (status == 'active')
-                    LiquidGlassButton(
+                    AppSolidButton(
                       key: const ValueKey('goal-pause'),
                       id: 'goal-pause',
                       icon: Icons.pause,
-                      sfSymbol: 'pause.fill',
                       label: s.pause,
                       onPressed: enabled('pause') ? () => _run('pause') : null,
                     ),
@@ -1539,7 +1525,7 @@ class _GoalUsage extends StatelessWidget {
           ),
           if (progress != null) ...[
             const SizedBox(height: 10),
-            LiquidGlassProgressView(
+            AppProgressView(
               progress: progress,
               color: status == null
                   ? null

@@ -25,7 +25,7 @@ void main() {
     (
       const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
       '首頁',
-      '會話',
+      '對話',
       '我的',
       '登入 / 註冊',
     ),

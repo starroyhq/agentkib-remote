@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/editor_popup.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
@@ -27,6 +28,7 @@ class ComposerAttachment {
     this.uploading = false,
     this.progress,
     this.failed = false,
+    this.showRetry = false,
     this.onRetry,
     this.onRemove,
     this.removeKey,
@@ -42,7 +44,7 @@ class ComposerAttachment {
   final AttachmentContentPreview? contentPreview;
   final bool uploading;
   final double? progress;
-  final bool failed;
+  final bool failed, showRetry;
   final VoidCallback? onRetry;
   final VoidCallback? onRemove;
   final Key? removeKey;
@@ -60,6 +62,7 @@ class ComposerAttachment {
     uploading: uploading,
     progress: progress,
     failed: failed,
+    showRetry: showRetry,
     onRetry: onRetry,
     onRemove: onRemove,
     removeKey: removeKey,
@@ -82,13 +85,16 @@ class ChatComposer extends StatefulWidget {
     required this.onChanged,
     this.fieldKey,
     this.onAdd,
+    this.showAdd = false,
     this.model,
+    this.modelEffort,
     this.modelDimmed = false,
     this.onModel,
     this.onModelAnchor,
     this.permission,
     this.permissionRisky = false,
     this.permissionDimmed = false,
+    this.compactPermission = false,
     this.onPermission,
     this.onPermissionAnchor,
     this.onStop,
@@ -116,12 +122,17 @@ class ChatComposer extends StatefulWidget {
 
   /// The model and effort of the conversation, null when it has none.
   final String? model;
+  final String? modelEffort;
+  final bool showAdd;
   final bool modelDimmed;
   final VoidCallback? onModel;
   final ValueChanged<BuildContext>? onModelAnchor;
   final String? permission;
   final bool permissionRisky;
   final bool permissionDimmed;
+
+  /// Uses the expanded conversation composer’s shield-only approval entry.
+  final bool compactPermission;
   final VoidCallback? onPermission;
   final ValueChanged<BuildContext>? onPermissionAnchor;
   final VoidCallback? onStop;
@@ -165,6 +176,7 @@ class ChatComposer extends StatefulWidget {
 
 class _ChatComposerState extends State<ChatComposer> {
   final _focus = FocusNode();
+  final _editorSurfaceContent = GlobalKey();
   // Graft the editor subtree when accessibility settings remove its animation
   // wrapper, rather than replacing a focused native text input.
   final _contentKey = GlobalKey();
@@ -262,6 +274,7 @@ class _ChatComposerState extends State<ChatComposer> {
   Widget build(BuildContext context) {
     final s = context.strings;
     final composer = widget;
+    final showAdd = composer.showAdd || composer.onAdd != null;
     final content = KeyedSubtree(
       key: _contentKey,
       child: Column(
@@ -283,7 +296,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   padding: _expanded
                       ? const EdgeInsets.fromLTRB(12, 0, 12, 52)
                       : EdgeInsetsDirectional.only(
-                          start: composer.onAdd == null ? 12 : 56,
+                          start: showAdd ? 56 : 12,
                           end: 56,
                         ),
                   child: TextField(
@@ -325,7 +338,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 bottom: 0,
                 child: Row(
                   children: [
-                    if (composer.onAdd != null)
+                    if (showAdd)
                       Builder(
                         builder: (anchor) => KeyedSubtree(
                           key: const ValueKey('composer-actions'),
@@ -334,7 +347,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             semanticLabel: s.attach,
                             icon: Icons.add,
                             prominent: false,
-                            onPressed: composer.enabled
+                            onPressed: composer.enabled && composer.onAdd != null
                                 ? () => composer.onAdd!(anchor)
                                 : null,
                           ),
@@ -358,28 +371,43 @@ class _ChatComposerState extends State<ChatComposer> {
                               final permissionChip = permission == null
                                   ? null
                                   : Builder(
-                                      builder: (anchor) => _ModelCapsule(
-                                        label: permission,
-                                        controlKey: const ValueKey(
-                                          'composer-permission',
-                                        ),
-                                        icon: Icons.shield_outlined,
-                                        risky: composer.permissionRisky,
-                                        dimmed: composer.permissionDimmed,
-                                        onPressed: !composer.enabled
+                                      builder: (anchor) {
+                                        final tap = !composer.enabled
                                             ? null
                                             : composer.onPermissionAnchor !=
                                                   null
-                                            ? () => composer
-                                                  .onPermissionAnchor!(anchor)
-                                            : composer.onPermission,
-                                      ),
+                                            ? () =>
+                                                  composer.onPermissionAnchor!(
+                                                    anchor,
+                                                  )
+                                            : composer.onPermission;
+                                        return composer.compactPermission
+                                            ? _PermissionShield(
+                                                value: permission,
+                                                risky: composer.permissionRisky,
+                                                dimmed:
+                                                    composer.permissionDimmed,
+                                                onPressed: tap,
+                                              )
+                                            : _ModelCapsule(
+                                                label: permission,
+                                                controlKey: const ValueKey(
+                                                  'composer-permission',
+                                                ),
+                                                icon: Icons.shield_outlined,
+                                                risky: composer.permissionRisky,
+                                                dimmed:
+                                                    composer.permissionDimmed,
+                                                onPressed: tap,
+                                              );
+                                      },
                                     );
                               final modelChip = model == null
                                   ? null
                                   : Builder(
                                       builder: (anchor) => _ModelCapsule(
                                         label: model,
+                                        effort: composer.modelEffort,
                                         controlKey: const ValueKey(
                                           'composer-model',
                                         ),
@@ -393,6 +421,22 @@ class _ChatComposerState extends State<ChatComposer> {
                                             : composer.onModel,
                                       ),
                                     );
+                              if (composer.compactPermission &&
+                                  constraints.maxWidth >= 88) {
+                                return Row(
+                                  children: [
+                                    ?permissionChip,
+                                    if (modelChip != null)
+                                      Expanded(
+                                        child: Align(
+                                          alignment:
+                                              AlignmentDirectional.centerEnd,
+                                          child: modelChip,
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              }
                               if (permissionChip != null && modelChip != null) {
                                 final limit = BoxConstraints(
                                   maxWidth: constraints.maxWidth,
@@ -457,7 +501,8 @@ class _ChatComposerState extends State<ChatComposer> {
                                 ? null
                                 : () => composer.onSend!(anchor),
                             onLongPress:
-                                composer.busy || composer.onSendLongPress == null
+                                composer.busy ||
+                                    composer.onSendLongPress == null
                                 ? null
                                 : () => composer.onSendLongPress!(anchor),
                           ),
@@ -498,7 +543,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 key: const ValueKey('composer-surface'),
                 radius: AppRadius.xl,
                 padding: EdgeInsets.all(_expanded ? 8 : 4),
-                child: editor,
+                child: KeyedSubtree(key: _editorSurfaceContent, child: editor),
               ),
             ),
           ),
@@ -562,7 +607,7 @@ class ComposerCircleButton extends StatelessWidget {
                 dimension: 38,
                 child: Center(
                   child: loading
-                      ? LiquidGlassActivityIndicator(
+                      ? AppActivityIndicator(
                           size: 18,
                           style: LiquidGlassActivityIndicatorStyle.medium,
                           color: fg,
@@ -578,11 +623,74 @@ class ComposerCircleButton extends StatelessWidget {
   }
 }
 
+/// The current approval mode is exposed to VoiceOver as the shield's value.
+class _PermissionShield extends StatelessWidget {
+  const _PermissionShield({
+    required this.value,
+    required this.risky,
+    required this.dimmed,
+    this.onPressed,
+  });
+  final String value;
+  final bool risky;
+  final bool dimmed;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = context.strings.approvalSheetTitle;
+    final colors = AppColors.of(context);
+    final highlighted = risky && !dimmed;
+    final color = dimmed
+        ? colors.textTertiary
+        : highlighted
+        ? colors.waiting.main
+        : onPressed == null
+        ? colors.textTertiary
+        : colors.textPrimary;
+    return Semantics(
+      label: label,
+      value: value,
+      button: true,
+      enabled: onPressed != null,
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: label,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: const ValueKey('composer-permission'),
+            onTap: onPressed,
+            customBorder: const CircleBorder(),
+            child: SizedBox.square(
+              dimension: 44,
+              child: Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: highlighted ? colors.waiting.soft : colors.surface2,
+                    shape: BoxShape.circle,
+                  ),
+                  child: SizedBox.square(
+                    dimension: 34,
+                    child: Icon(Icons.shield_outlined, size: 18, color: color),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The current model and effort; opens the conversation settings.
 class _ModelCapsule extends StatelessWidget {
   const _ModelCapsule({
     required this.label,
     required this.controlKey,
+    this.effort,
     this.icon,
     this.risky = false,
     this.dimmed = false,
@@ -590,6 +698,7 @@ class _ModelCapsule extends StatelessWidget {
   });
   final String label;
   final Key controlKey;
+  final String? effort;
   final IconData? icon;
   final bool risky;
   final bool dimmed;
@@ -623,14 +732,7 @@ class _ModelCapsule extends StatelessWidget {
                   Icon(icon, size: 15, color: color),
                   const SizedBox(width: 4),
                 ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.rowSubtitle.copyWith(color: color),
-                  ),
-                ),
+                Flexible(child: _label(context, color)),
                 if (icon == null) ...[
                   const SizedBox(width: 3),
                   Icon(Icons.expand_more, size: 15, color: color),
@@ -640,6 +742,48 @@ class _ModelCapsule extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _label(BuildContext context, Color color) {
+    final style = AppText.rowSubtitle.copyWith(color: color);
+    final effort = this.effort;
+    final model = Text(
+      label,
+      semanticsLabel: effort == null ? null : '$label · $effort',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (effort == null) return model;
+    final effortStyle = style.copyWith(
+      color: dimmed || onPressed == null
+          ? color
+          : AppColors.of(context).textSecondary,
+    );
+    final suffix = ' · $effort';
+    final scaler = MediaQuery.textScalerOf(context);
+    final painter = TextPainter(
+      text: TextSpan(text: suffix, style: effortStyle),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    // Reserve room for the model's leading word and ellipsis on very narrow
+    // layouts. Otherwise keep the whole effort label and ellipsize the model.
+    final minWidth = painter.width + scaler.scale(40);
+    painter.dispose();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < minWidth) return model;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: model),
+            ExcludeSemantics(child: Text(suffix, style: effortStyle)),
+          ],
+        );
+      },
     );
   }
 }

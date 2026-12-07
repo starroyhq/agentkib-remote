@@ -28,6 +28,9 @@ class AppGroup extends StatelessWidget {
       color: colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: MediaQuery.highContrastOf(context)
+            ? BorderSide(color: colors.textSecondary, width: 1.25)
+            : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -72,9 +75,7 @@ class AppGroup extends StatelessWidget {
             padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 0),
             child: Text(
               footer!,
-              style: AppText.rowSubtitle.copyWith(
-                color: colors.textSecondary,
-              ),
+              style: AppText.rowSubtitle.copyWith(color: colors.textSecondary),
             ),
           ),
       ],

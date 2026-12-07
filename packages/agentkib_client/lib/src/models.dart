@@ -117,6 +117,12 @@ class HostInfo extends WireModel {
 }
 
 class Access extends WireModel {
+  int? get sendAdmissionVersion =>
+      switch (json[_accessCapabilities['sendAdmissionVersion']]) {
+        final int version => version,
+        _ => null,
+      };
+
   /// Maximum UTF-8 message size supported by this host, when advertised.
   int? get messageTextLimitBytes => _messageTextLimit(json);
 
@@ -184,6 +190,21 @@ class Access extends WireModel {
   bool get supportsProjectAgentAssignment =>
       projectAgentAssignmentVersion ==
       _featureVersions['projectAgentAssignmentVersion'];
+
+  /// Providers explicitly turned off by the host. An ACP-only refusal still
+  /// permits viewing Antigravity history, as on hosts without this projection.
+  late final Set<String> disabledProviderIds = _disabledProviderIds();
+
+  Set<String> _disabledProviderIds() {
+    final providers = json[_accessCapabilities['disabledSessionProviders']];
+    if (!approved || providers is! JsonMap) return const {};
+    final disabled =
+        AgentKibRemoteContract.remoteErrorCodes['sessionUnavailable']!;
+    return Set.unmodifiable({
+      for (final entry in providers.entries)
+        if (entry.value == disabled) entry.key,
+    });
+  }
 
   Access.fromJson(JsonMap value) : super({...value}..remove('bearerToken'));
   String get status => string('status');
@@ -678,6 +699,76 @@ class ProjectAgentWorker extends WireModel {
       object('settings', WorkerModelSettings.fromJson);
 }
 
+class ProjectAgentReview extends WireModel {
+  ProjectAgentReview._(super.value);
+  String get exchange => string('exchange');
+  String get subject => string('subject');
+  String get author => string('author');
+  String get reviewer => string('reviewer');
+  String? get authorSessionId => optionalString('authorSessionId');
+  String? get reviewerSessionId => optionalString('reviewerSessionId');
+  int get round => json['round']! as int;
+  int get maxRounds => json['maxRounds']! as int;
+  String get waitingFor => string('waitingFor');
+  String get status => string('status');
+  DateTime get createdAt => dateValue(json['createdAt'])!;
+
+  static ProjectAgentReview? _decode(Object? value) {
+    if (value is! Map<String, Object?> ||
+        ![
+          'exchange',
+          'subject',
+          'author',
+          'reviewer',
+          'waitingFor',
+        ].every((key) => value[key] is String) ||
+        !const {
+          'reviewing',
+          'fixing',
+          'waiting-limit',
+          'paused',
+        }.contains(value['status']) ||
+        value['createdAt'] is! String ||
+        dateValue(value['createdAt']) == null) {
+      return null;
+    }
+    final round = value['round'];
+    final maxRounds = value['maxRounds'];
+    if (round is! int ||
+        maxRounds is! int ||
+        (maxRounds != 2 && maxRounds != 3) ||
+        round < 0 ||
+        round > maxRounds) {
+      return null;
+    }
+    return ProjectAgentReview._(value);
+  }
+}
+
+class ProjectAgentNotice {
+  const ProjectAgentNotice({required this.text, required this.expiresAt});
+
+  final String text;
+  final DateTime expiresAt;
+
+  static ProjectAgentNotice? _decode(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    final text = value['text'];
+    final expires = value['expiresAt'];
+    if (text is! String ||
+        text.trim().isEmpty ||
+        expires is! int ||
+        expires <= 0 ||
+        expires > 8640000000000000) {
+      return null;
+    }
+    return ProjectAgentNotice(
+      text: text,
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(expires, isUtc: true),
+    );
+  }
+}
+
 class ProjectAgent extends WireModel {
   ProjectAgent.fromJson(super.value);
   String get sessionId => string('sessionId');
@@ -694,6 +785,14 @@ class ProjectAgent extends WireModel {
       json.containsKey('roleChanges') && json['roleChanges'] != null
       ? list('roleChanges', (v) => WorkerRoleChange.fromJson(jsonObject(v)))
       : null;
+
+  List<ProjectAgentReview> get reviews {
+    final value = json['reviews'];
+    if (value is! List) return const [];
+    return value.map(ProjectAgentReview._decode).nonNulls.toList();
+  }
+
+  ProjectAgentNotice? get notice => ProjectAgentNotice._decode(json['notice']);
 
   List<ProjectAgentWorker> get workers =>
       list('workers', (v) => ProjectAgentWorker.fromJson(jsonObject(v)));
@@ -738,6 +837,10 @@ class ProjectAgentAssignmentCandidate extends WireModel {
   }
 
   String get sessionId => string('sessionId');
+  String? get agent => switch (json['agent']) {
+    final String value when value.trim().isNotEmpty => value,
+    _ => null,
+  };
   String? get reason => optionalString('reason');
   bool get assigned => flag('assigned');
   bool get selectable => !assigned && reason == null;
@@ -853,6 +956,7 @@ class IncompleteSessionSource extends WireModel {
   IncompleteSessionSource.fromJson(super.value);
   String get workspaceId => string('workspaceId');
   String get agent => string('agent');
+  bool get progressOnly => json['progressOnly'] == true;
 }
 
 /// Registered source-level failure projected onto a workspace visible to this
@@ -872,11 +976,26 @@ class ConversationCatalogSourceIssue extends WireModel {
 }
 
 class ConversationCatalog extends WireModel {
-  ConversationCatalog.fromJson(super.value);
-  late final List<SessionSummary> _sessions = list(
-    'sessions',
-    (row) => SessionSummary._fromFrozen(_row(row)),
-  );
+  ConversationCatalog.fromJson(super.value) : _updatedSessions = null;
+  ConversationCatalog._withRows(super.json, this._updatedSessions)
+    : super._fromFrozen();
+  final List<SessionSummary>? _updatedSessions;
+  late final List<SessionSummary> _sessions =
+      _updatedSessions ??
+      list('sessions', (row) => SessionSummary._fromFrozen(_row(row)));
+
+  /// Keeps immutable rows and other catalog fields when a stream updates the session rows.
+  ConversationCatalog withSessionRows(List<SessionSummary> rows) {
+    final sessions = List<SessionSummary>.unmodifiable(rows);
+    return ConversationCatalog._withRows(
+      Map.unmodifiable({
+        ...json,
+        'sessions': List<JsonMap>.unmodifiable(sessions.map((row) => row.json)),
+      }),
+      sessions,
+    );
+  }
+
   late final List<WorkspaceSummary>? _workspaces =
       json.containsKey('workspaces')
       ? list('workspaces', (row) => WorkspaceSummary._fromFrozen(_row(row)))
@@ -909,6 +1028,13 @@ class ConversationCatalog extends WireModel {
     'incompleteSources',
     (v) => IncompleteSessionSource.fromJson(jsonObject(v)),
   );
+
+  /// Hosts without the optional hint and unscoped gaps are not scan progress.
+  bool get hasOnlyScanProgress {
+    if (complete != false) return false;
+    final sources = incompleteSources;
+    return sources.isNotEmpty && sources.every((source) => source.progressOnly);
+  }
 
   /// Registered failures for workspace sources visible to this device.
   List<ConversationCatalogSourceIssue> get sourceIssues => List.unmodifiable(
@@ -1383,6 +1509,18 @@ Map<String, String>? sanitizeAnswerNotes(
 }
 
 class LiveState extends WireModel {
+  int? get sendAdmissionVersion => switch (json['sendAdmissionVersion']) {
+    final int version => version,
+    _ => null,
+  };
+
+  bool supportsSendAdmission(Access? access) {
+    final version = _featureVersions['sendAdmissionVersion']!;
+    return executionMode == 'claude-managed' &&
+        (sendAdmissionVersion ?? 0) >= version &&
+        (access?.sendAdmissionVersion ?? 0) >= version;
+  }
+
   LiveState.fromJson(super.value);
   String get sessionId => string('sessionId');
   String get status => string('status');

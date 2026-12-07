@@ -71,6 +71,7 @@ class _SlotTestClient extends FakeHostClient {
   final List<(String action, int expectedRevision, Map<String, Object?> params)>
   dispatched = [];
   int reconcileCalls = 0;
+  final endWriterRevisions = <int?>[];
   final List<String> projectAgentOps = [];
 
   @override
@@ -184,9 +185,11 @@ class _SlotTestClient extends FakeHostClient {
     String? name,
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) async {
     if (action == 'reconcile') {
       reconcileCalls++;
+      if (endOwnedProcess) endWriterRevisions.add(expectedRevision);
       if (onReconcile != null) return onReconcile!();
       state = state.merge({'schedule': null, 'revision': state.revision + 1});
       return ControlResult.fromJson({
@@ -208,6 +211,7 @@ class _SlotTestClient extends FakeHostClient {
       name: name,
       prompt: prompt,
       expectedRevision: expectedRevision,
+      endOwnedProcess: endOwnedProcess,
     );
   }
 
@@ -307,6 +311,255 @@ void main() {
     return (host: host, client: client);
   }
 
+  group('D20 writer restart', () {
+    final locked = LiveState.fromJson({
+      ...idleLive(12).json,
+      'executionMode': 'claude-managed',
+      'status': 'outcome-unknown',
+      'sendEnabled': false,
+    });
+    SessionCapabilities capabilities([Map<String, Object?> extra = const {}]) =>
+        SessionCapabilities.fromJson({
+          'sessionId': 'session-test',
+          'executionMode': 'claude-managed',
+          'status': 'outcome-unknown',
+          'features': {
+            'writer-cleanup-restart': {'available': true},
+            ...extra,
+          },
+        });
+    final lock = find.byKey(const ValueKey('composer-writer-lock'));
+    final draftChip = find.byKey(const ValueKey('writer-lock-draft'));
+    final editor = find.descendant(
+      of: find.byType(ChatComposer),
+      matching: find.byType(TextField),
+    );
+
+    testWidgets(
+      'replaces the editor, shows the draft, and restores it on unlock',
+      (tester) async {
+        final fixture = await openSession(tester, capabilities: capabilities());
+        await tester.enterText(editor, '保留这份草稿');
+        fixture.client.state = locked;
+        fixture.client.ready();
+        await tester.pumpAndSettle();
+
+        expect(lock, findsOneWidget);
+        expect(find.byType(ChatComposer), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
+        expect(find.text('写入锁定 · 需重启电脑'), findsOneWidget);
+        expect(find.text('保留这份草稿'), findsNothing);
+        await tester.tap(draftChip);
+        await tester.pumpAndSettle();
+        expect(find.text('保留这份草稿'), findsOneWidget);
+        expect(find.text('复制'), findsOneWidget);
+        Navigator.of(tester.element(find.text('保留这份草稿'))).pop();
+        await tester.pumpAndSettle();
+
+        fixture.client.state = idleLive(
+          13,
+        ).merge({'executionMode': 'claude-managed'});
+        fixture.client.ready();
+        await tester.pumpAndSettle();
+        expect(lock, findsNothing);
+        expect(tester.widget<TextField>(editor).controller!.text, '保留这份草稿');
+        expect(fixture.client.sends, 0);
+      },
+    );
+
+    testWidgets('no send permission puts View only below the restart header', (
+      tester,
+    ) async {
+      final fixture = await openSession(
+        tester,
+        live: locked,
+        capabilities: capabilities({
+          'recovery-fork': {'available': true},
+          'fork': {'available': true},
+        }),
+        deviceOverrides: {'send': false, 'organize': true},
+      );
+      expect(lock, findsOneWidget);
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(find.text('仅可查看'), findsOneWidget);
+      expect(find.byType(AppPageHeader), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppPageHeader), matching: find.text('需重启电脑')),
+        findsOneWidget,
+      );
+      expect(find.text('写入锁定 · 需重启电脑'), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+      expect(find.byKey(const ValueKey('writer-lock-fork')), findsNothing);
+      expect(fixture.client.dispatched, isEmpty);
+    });
+
+    testWidgets('restart offers a fork and never offers to end the process', (
+      tester,
+    ) async {
+      final fixture = await openSession(
+        tester,
+        live: locked,
+        capabilities: capabilities({
+          'end-process': {'available': true},
+          'recovery-fork': {'available': true},
+          'fork': {'available': true},
+        }),
+        deviceOverrides: {'organize': true},
+      );
+      final end = find.byKey(const ValueKey('writer-lock-end-process'));
+      final fork = find.byKey(const ValueKey('writer-lock-fork'));
+      expect(end, findsNothing);
+      expect(find.byKey(const ValueKey('slot-b-end-process')), findsNothing);
+      expect(fork, findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(fixture.client.endWriterRevisions, isEmpty);
+
+      fixture.client.identity = Access.fromJson({
+        ...fixture.client.identity!.json,
+        'device': {...fixture.client.identity!.device!.json, 'manage': false},
+      });
+      fixture.host.synchronizeAccess();
+      fixture.client.ready();
+      await tester.pumpAndSettle();
+      expect(lock, findsOneWidget);
+      expect(end, findsNothing);
+      expect(fork, findsNothing);
+    });
+
+    testWidgets(
+      'an older host and contradictory lease never request a restart',
+      (tester) async {
+        final fixture = await openSession(tester, live: locked);
+        expect(lock, findsNothing);
+        expect(find.byType(ChatComposer), findsOneWidget);
+
+        fixture.client.capsOverride = capabilities();
+        fixture.client.state = locked.merge({
+          'state': {
+            'lease': {'reason': 'takeover-unconfirmed'},
+          },
+        });
+        final controller = tester
+            .widget<ConversationStatusStrip>(
+              find.byType(ConversationStatusStrip),
+            )
+            .controller;
+        await controller.refreshCapabilities();
+        fixture.client.ready();
+        await tester.pumpAndSettle();
+        expect(lock, findsNothing);
+        expect(find.byType(ChatComposer), findsOneWidget);
+      },
+    );
+  });
+
+  group('M670 owned writer recovery', () {
+    final fenced = idleLive(12).merge({
+      'executionMode': 'claude-managed',
+      'status': 'outcome-unknown',
+      'sendEnabled': false,
+      'state': {
+        'lease': {'reason': 'writer-unconfirmed'},
+      },
+    });
+
+    SessionCapabilities capabilities({bool available = true}) =>
+        SessionCapabilities.fromJson({
+          'sessionId': 'session-test',
+          'executionMode': 'claude-managed',
+          'features': {
+            'end-process': {'available': available},
+          },
+        });
+
+    final end = find.byKey(const ValueKey('slot-b-end-process'));
+
+    testWidgets('manage without send can end the writer once at its revision', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: fenced,
+        capabilities: capabilities(),
+        deviceOverrides: {'send': false},
+      );
+      final result = Completer<ControlResult>();
+      env.client.onReconcile = () => result.future;
+      expect(find.byKey(const ValueKey('composer-writer-lock')), findsNothing);
+      expect(end, findsOneWidget);
+      expect(find.text('后台进程'), findsOneWidget);
+      expect(find.byKey(const ValueKey('slot-b-fork-continue')), findsNothing);
+
+      await tester.tap(end);
+      await tester.pump();
+      expect(env.client.endWriterRevisions, [12]);
+      await tester.tap(end);
+      await tester.pump();
+      expect(env.client.endWriterRevisions, [12]);
+
+      env.client.state = idleLive(
+        13,
+      ).merge({'executionMode': 'claude-managed'});
+      result.complete(
+        ControlResult.fromJson({
+          'accepted': true,
+          'reconciled': true,
+          'live': env.client.state.json,
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(end, findsNothing);
+      expect(env.client.endWriterRevisions, [12]);
+    });
+
+    for (final (label, manage, available, live) in [
+      ('no manage grant', false, true, fenced),
+      ('capability unavailable', true, false, fenced),
+      ('writer no longer fenced', true, true, idleLive(13)),
+      (
+        'writer already reconciling',
+        true,
+        true,
+        fenced.merge({
+          'reconciliation': {'phase': 'reconciling'},
+        }),
+      ),
+    ]) {
+      testWidgets('no end process action when $label', (tester) async {
+        final env = await openSession(
+          tester,
+          live: live,
+          capabilities: capabilities(available: available),
+          deviceOverrides: {'manage': manage},
+        );
+        expect(end, findsNothing);
+        expect(env.client.endWriterRevisions, isEmpty);
+      });
+    }
+
+    testWidgets('a pending reconcile receipt prevents another end request', (
+      tester,
+    ) async {
+      final env = await openSession(
+        tester,
+        live: fenced,
+        capabilities: capabilities(),
+        pending: const [
+          PendingControl(
+            requestId: 'pending-end',
+            kind: 'reconcile',
+            sessionId: 'session-test',
+          ),
+        ],
+      );
+      expect(end, findsNothing);
+      expect(env.client.endWriterRevisions, isEmpty);
+    });
+  });
+
   group('Slot B — reconcile & #514 schedule states', () {
     testWidgets(
       'U140: reconciles a queue control in the background without taking Slot B',
@@ -398,7 +651,7 @@ void main() {
     );
 
     testWidgets(
-      'shows 排队已暂停 + [2 条待发] + 恢复, submits queue-resume with live.revision, keeps manual send unlocked, and avoids duplicate paused bar in QueueDock',
+      'resumes beside the first pending item with live.revision and keeps manual send unlocked',
       (tester) async {
         final env = await openSession(
           tester,
@@ -419,12 +672,17 @@ void main() {
           ],
         );
 
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsOneWidget);
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(find.text('2 条待发'), findsOneWidget);
-        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsOneWidget);
-        // QueueDock still lets user inspect items, without duplicate paused resume button.
-        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
+        expect(find.text('排队已暂停'), findsNothing);
+        expect(find.text('2 条待发'), findsNothing);
+        expect(find.text('恢复'), findsNothing);
+        final resume = find.byKey(const ValueKey('queue-dock-resume'));
+        final edit = find.byKey(const ValueKey('queue-dock-edit-q1'));
+        expect(tester.widget<IconButton>(resume).tooltip, '恢复队列');
+        expect(tester.getCenter(resume).dy, tester.getCenter(edit).dy);
 
         // Composer remains unlocked for manual send.
         await tester.enterText(find.byType(TextField), 'Send right now');
@@ -439,11 +697,14 @@ void main() {
         );
 
         // Tapping 恢复 dispatches queue-resume with live.revision (12), NOT schedule.revision (4).
-        await tester.tap(find.byKey(const ValueKey('slot-b-queue-resume')));
+        await tester.tap(resume);
         await tester.pumpAndSettle();
         expect(env.client.dispatched.single.$1, 'queue-resume');
         expect(env.client.dispatched.single.$2, 12);
-        expect(find.byKey(const ValueKey('session-status-slot-b')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('session-status-slot-b')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -475,9 +736,9 @@ void main() {
           ],
         );
 
-        final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
-        expect(find.text('排队已暂停'), findsOneWidget);
-        expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+        final resume = find.byKey(const ValueKey('queue-dock-resume'));
+        expect(find.text('排队已暂停'), findsNothing);
+        expect(tester.widget<IconButton>(resume).onPressed, isNotNull);
 
         await tester.tap(resume);
         await tester.pumpAndSettle();
@@ -537,7 +798,7 @@ void main() {
               {'id': 'q1', 'text': 'Follow-up', 'status': 'pending'},
             ],
           );
-          final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+          final resume = find.byKey(const ValueKey('queue-dock-resume'));
           expect(find.text('排队已暂停'), findsNothing);
           expect(resume, findsNothing);
 
@@ -548,8 +809,8 @@ void main() {
           );
           env.client.ready();
           await tester.pumpAndSettle();
-          expect(find.text('排队已暂停'), findsOneWidget);
-          expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+          expect(find.text('排队已暂停'), findsNothing);
+          expect(tester.widget<IconButton>(resume).onPressed, isNotNull);
 
           await tester.tap(resume);
           await tester.pumpAndSettle();
@@ -717,17 +978,16 @@ void main() {
             );
             expect(find.byType(InlineNotice), findsNothing);
             expect(find.textContaining('Synthetic limit detail'), findsNothing);
-            expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
-            final resume = find.byKey(const ValueKey('slot-b-queue-resume'));
+            final resume = find.byKey(const ValueKey('queue-dock-resume'));
+            expect(find.text(strings.statusSlotQueuePaused), findsNothing);
             if (armed) {
+              expect(resume, findsNothing);
               expect(
                 find.byKey(const ValueKey('session-status-slot-b')),
                 findsNothing,
               );
-              expect(find.text(strings.statusSlotQueuePaused), findsNothing);
             } else {
-              expect(find.text(strings.statusSlotQueuePaused), findsOneWidget);
-              expect(tester.widget<InkWell>(resume).onTap, isNotNull);
+              expect(tester.widget<IconButton>(resume).onPressed, isNotNull);
             }
 
             await tester.enterText(find.byType(TextField), 'Continue now');
@@ -828,8 +1088,7 @@ void main() {
         );
 
         expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
-        expect(find.text('委派已暂停'), findsOneWidget);
-        expect(find.text('2 条汇报'), findsOneWidget);
+        expect(find.text('委派已暂停 · 2 条汇报'), findsOneWidget);
         final resumeBtn = find.byKey(
           const ValueKey('slot-a-delegation-resume'),
         );
@@ -855,7 +1114,7 @@ void main() {
     );
 
     testWidgets(
-      'dims 委派已暂停 恢复 silently (U16) when device lacks manage permission',
+      'does not reserve a delegation capsule when this device cannot resume',
       (tester) async {
         await openSession(
           tester,
@@ -868,20 +1127,13 @@ void main() {
           deviceOverrides: {'manage': false},
         );
 
-        expect(find.text('委派已暂停'), findsOneWidget);
-        expect(
-          tester
-              .widget<InkWell>(
-                find.byKey(const ValueKey('slot-a-delegation-resume')),
-              )
-              .onTap,
-          isNull,
-        );
+        expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
+        expect(find.byKey(const ValueKey('slot-a-delegation-resume')), findsNothing);
       },
     );
 
     testWidgets(
-      '电脑离线 + 重试连接 supersedes 委派已暂停 in Slot A while preserving transcript and draft',
+      'connection loss replaces the delegation capsule and keeps transcript and draft',
       (tester) async {
         final env = await openSession(
           tester,
@@ -895,7 +1147,7 @@ void main() {
 
         await tester.enterText(find.byType(TextField), 'Unsent important draft');
         await tester.pump();
-        expect(find.text('委派已暂停'), findsOneWidget);
+        expect(find.text('委派已暂停 · 3 条汇报'), findsOneWidget);
 
         env.client.updates.add(
           ConversationUpdate(
@@ -911,11 +1163,11 @@ void main() {
         await tester.pump(ConversationStatusStrip.settleDelay);
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('session-status-slot-a')), findsOneWidget);
-        expect(find.text('MacBook Pro 离线'), findsOneWidget);
-        expect(find.text('重试连接'), findsOneWidget);
-        // Only one row in Slot A: 委派已暂停 is superseded while offline.
-        expect(find.text('委派已暂停'), findsNothing);
+        expect(find.byKey(const ValueKey('session-status-slot-a')), findsNothing);
+        expect(find.text('连接中断'), findsOneWidget);
+        expect(find.text('MacBook Pro 离线'), findsNothing);
+        expect(find.text('重试连接'), findsNothing);
+        expect(find.text('委派已暂停 · 3 条汇报'), findsNothing);
         // Cached transcript & draft remain intact.
         expect(find.text('Ready to continue.'), findsOneWidget);
         expect(
@@ -1278,12 +1530,12 @@ void main() {
     );
 
     testWidgets(
-      'Slot A and Slot B action buttons meet 44x44pt hit targets and D6 disabled opacity (0.36 light / 0.32 dark)',
+      'Slot A and Slot B action buttons keep 44x44pt targets and opaque disabled styling',
       (tester) async {
-        for (final (brightness, expectedOpacity) in [
-          (Brightness.light, 0.36),
-          (Brightness.dark, 0.32),
-        ]) {
+        for (final brightness in Brightness.values) {
+          final colors = brightness == Brightness.light
+              ? AppColors.light
+              : AppColors.dark;
           var topTapped = 0;
           var bottomTapped = 0;
           await tester.pumpWidget(
@@ -1372,18 +1624,25 @@ void main() {
           expect(topTapped, 1);
           expect(bottomTapped, 1);
 
-          // Verify D6 §2.4 disabled opacity per brightness.
+          // U273 keeps the button disabled without fading its whole surface.
           for (final key in [
             const ValueKey('slot-a-disabled'),
             const ValueKey('slot-b-disabled'),
           ]) {
-            final opacity = tester.widget<Opacity>(
+            final action = find.byKey(key);
+            expect(tester.widget<InkWell>(action).onTap, isNull);
+            expect(
               find.descendant(
-                of: find.byKey(key),
+                of: action,
                 matching: find.byType(Opacity),
               ),
+              findsNothing,
             );
-            expect(opacity.opacity, expectedOpacity, reason: '$brightness $key');
+            final capsule = tester.widget<Container>(
+              find.descendant(of: action, matching: find.byType(Container)),
+            );
+            expect((capsule.decoration! as BoxDecoration).color, colors.surface2);
+            expect((capsule.child! as Text).style!.color, colors.textTertiary);
           }
         }
       },

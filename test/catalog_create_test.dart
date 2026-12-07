@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/photo_picking.dart' show photoPickLimit;
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
@@ -128,6 +129,7 @@ class _CreateClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) async {
     creates.add({
       'operation': operation,
@@ -263,6 +265,68 @@ _openNewSession(
 }
 
 void main() {
+  testWidgets('skips a stopped new-session Agent while keeping a live draft', (
+    tester,
+  ) async {
+    final fixture = await _openNewSession(
+      tester,
+      initialAgent: 'devin',
+      setup: (client, _) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'disabledSessionProviders': {'devin': 'session-unavailable'},
+        });
+      },
+    );
+    final client = fixture.client;
+    expect(client.optionReads, [('codex', null)]);
+    await tester.tap(find.byKey(const ValueKey('create-agent')));
+    await tester.pumpAndSettle();
+    expect(find.text('Devin'), findsNothing);
+    await tester.tap(find.text('Claude Code').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Synthetic draft');
+    await tester.pump();
+
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'disabledSessionProviders': {
+        'claude-code': 'session-unavailable',
+        'devin': 'session-unavailable',
+      },
+    });
+    fixture.host.synchronizeAccess();
+    await tester.pumpAndSettle();
+    expect(find.text('Synthetic draft'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(client.optionReads.map((entry) => entry.$1), [
+      'codex',
+      'claude-code',
+    ]);
+  });
+
+  testWidgets('disabled default skips enabled Agents that cannot create', (
+    tester,
+  ) async {
+    final fixture = await _openNewSession(
+      tester,
+      initialAgent: 'devin',
+      setup: (client, _) {
+        client.identity = Access.fromJson({
+          ...client.identity!.json,
+          'disabledSessionProviders': {'devin': 'session-unavailable'},
+        });
+        client.codexOptions = {'available': false};
+      },
+    );
+    expect(fixture.client.optionReads, [
+      ('codex', null),
+      ('claude-code', null),
+    ]);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(fixture.client.creates, isEmpty);
+  });
+
   test('3-tier default priority resolves context -> remembered -> first', () {
     final workspaces = [
       WorkspaceSummary.fromJson({'id': 'ws-a', 'name': 'Alpha'}),
@@ -1029,4 +1093,163 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'a photo removed from the form, or left when it closes, loses its copy',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('create-copies');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final paths = [
+        (File('${folder.path}/first.png')..writeAsBytesSync(png(800, 600)))
+            .path,
+        (File('${folder.path}/second.png')..writeAsBytesSync(png(800, 600)))
+            .path,
+      ];
+      for (final (channel, handler) in [
+        (
+          const MethodChannel('plugins.flutter.io/image_picker'),
+          (MethodCall call) async =>
+              call.method == 'pickMultiImage' ? paths : null,
+        ),
+        (
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async =>
+              call.method == 'getTemporaryDirectory' ? folder.path : null,
+        ),
+      ]) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          handler,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      final copies = '${folder.resolveSymbolicLinksSync()}/agentkib-photo-copies';
+      Future<bool> gone(String name) async =>
+          await tester.runAsync(() async {
+            final file = File('$copies/$name');
+            for (var i = 0; i < 100 && file.existsSync(); i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            return !file.existsSync();
+          }) ??
+          false;
+      await _openNewSession(
+        tester,
+        setup: (client, _) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'attachments': true,
+              },
+            },
+          };
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-photo')));
+      await settleRealIo(
+        tester,
+        () => find
+            .byKey(const ValueKey('create-remove-second.png'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(File('$copies/first.png').existsSync(), isTrue);
+      await tester.tap(find.byKey(const ValueKey('create-remove-first.png')));
+      await tester.pumpAndSettle();
+      expect(await gone('first.png'), isTrue);
+      expect(File('$copies/second.png').existsSync(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(await gone('second.png'), isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos picked beyond the limit lose their copies at once',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('create-copies');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final names = [
+        for (var i = 1; i <= photoPickLimit + 1; i++)
+          'p${i.toString().padLeft(2, '0')}.png',
+      ];
+      final paths = [
+        for (final name in names)
+          (File('${folder.path}/$name')..writeAsBytesSync(png(8, 6))).path,
+      ];
+      for (final (channel, handler) in [
+        (
+          const MethodChannel('plugins.flutter.io/image_picker'),
+          (MethodCall call) async =>
+              call.method == 'pickMultiImage' ? paths : null,
+        ),
+        (
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async =>
+              call.method == 'getTemporaryDirectory' ? folder.path : null,
+        ),
+      ]) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          handler,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      final copies = '${folder.resolveSymbolicLinksSync()}/agentkib-photo-copies';
+      Future<bool> gone(String name) async =>
+          await tester.runAsync(() async {
+            final file = File('$copies/$name');
+            for (var i = 0; i < 100 && file.existsSync(); i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            return !file.existsSync();
+          }) ??
+          false;
+      await _openNewSession(
+        tester,
+        setup: (client, _) {
+          client.codexOptions = {
+            'provider': {
+              'create': {
+                'mode': 'empty',
+                'catalogScope': 'host',
+                'attachments': true,
+              },
+            },
+          };
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-photo')));
+      await settleRealIo(
+        tester,
+        () => find
+            .byKey(ValueKey('create-remove-${names.first}'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      for (final name in names.take(photoPickLimit)) {
+        expect(File('$copies/$name').existsSync(), isTrue, reason: name);
+      }
+      expect(await gone(names.last), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      for (final name in names) {
+        expect(await gone(name), isTrue, reason: name);
+      }
+    },
+  );
 }

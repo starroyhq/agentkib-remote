@@ -88,6 +88,43 @@ AccountRepository repository(
 
 void main() {
   test(
+    'push status reads only this login and requires a boolean relay fact',
+    () async {
+      Json status = {
+        'available': true,
+        'registered': true,
+        'liveActivities': true,
+      };
+      var calls = 0;
+      final repo = repository(MemorySecretStore(), (request) {
+        if (isLogin(request)) return response(tokens());
+        expect(request.url.path, '/v1/account/push');
+        expect(request.method, 'GET');
+        expect(request.headers['authorization'], 'Bearer ${token('a')}');
+        expect(request.body, isEmpty);
+        ++calls;
+        return response(status);
+      });
+      await repo.login(username: 'account_a', password: 'example-password');
+      expect(await repo.readLiveActivityStartTokenPresence(), isTrue);
+      status = {'available': true, 'registered': true, 'liveActivities': false};
+      expect(await repo.readLiveActivityStartTokenPresence(), isFalse);
+      status = {'available': true, 'registered': false};
+      expect(await repo.readLiveActivityStartTokenPresence(), isFalse);
+      status = {
+        'available': true,
+        'registered': true,
+        'liveActivities': 'not-a-boolean',
+      };
+      await expectLater(
+        repo.readLiveActivityStartTokenPresence(),
+        throwsA(failure('invalid_response')),
+      );
+      expect(calls, 4);
+    },
+  );
+
+  test(
     'native login sends credentials only to the fixed API without web credentials',
     () async {
       final store = MemorySecretStore();

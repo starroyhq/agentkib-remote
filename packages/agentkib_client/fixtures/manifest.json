@@ -18,6 +18,12 @@
       "status": "Byte-for-byte shared examples for negotiation and Live Activity body decoding."
     },
     {
+      "fixture": "send-admission-scenarios.json",
+      "sourceCommit": "ac5338b68352bc629d12a5b59d543bb6eafb52d9",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/send-admission-scenarios.json"],
+      "sourceBlob": "196ddd050a4a652d5ab03ba716774396bfe41beb"
+    },
+    {
       "fixture": "conversation-input-correlation.json",
       "sourceCommit": "eb8d64947dea826ed414bcc30fb0d89121ccbef8",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/conversation-input-correlation.json"],
@@ -31,8 +37,9 @@
     },
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "f6b3bae2e2922c63eb83c52002f45740cc97154c",
+      "sourceCommit": "3c6267ffb1b530f95fe6e30f4dd51cf24965c5cd",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
+      "sourceBlob": "a78f235bb0a06f94f15a8d3f3b32ddb97070117b",
       "contractVersion": 1
     },
     {

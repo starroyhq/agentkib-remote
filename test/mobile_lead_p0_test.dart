@@ -410,7 +410,7 @@ void main() {
 
         final group = find.byType(ToolActivityGroup);
         expect(group, findsOneWidget);
-        expect(find.textContaining('1 failed'), findsOneWidget);
+        expect(find.textContaining('Process · 1 failed'), findsOneWidget);
 
         await tester.tap(
           find.descendant(of: group, matching: find.byType(InkWell)).first,

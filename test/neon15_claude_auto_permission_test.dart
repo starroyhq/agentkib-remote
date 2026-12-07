@@ -385,7 +385,9 @@ void main() {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             theme: buildAppTheme(Brightness.light),
-            home: ConversationScreen(session: testSession(agent: 'claude-code')),
+            home: ConversationScreen(
+              session: testSession(agent: 'claude-code'),
+            ),
           ),
         ),
       );
@@ -399,10 +401,11 @@ void main() {
 
       final chip = find.byKey(const ValueKey('composer-permission'));
       expect(chip, findsOneWidget);
-      final managedLabel = tester.widget<Text>(
-        find.descendant(of: chip, matching: find.text('自动批准')),
+      Icon shield() => tester.widget<Icon>(
+        find.descendant(of: chip, matching: find.byIcon(Icons.shield_outlined)),
       );
-      expect(managedLabel.style?.color, AppColors.light.waiting.main);
+      expect(find.byTooltip('批准方式'), findsOneWidget);
+      expect(shield().color, AppColors.light.waiting.main);
       expect(tester.widget<InkWell>(chip).onTap, isNotNull);
 
       // Running turn (U44): chip greys out and cannot open settings.
@@ -415,10 +418,7 @@ void main() {
       client.ready();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      final runningLabel = tester.widget<Text>(
-        find.descendant(of: chip, matching: find.text('自动批准')),
-      );
-      expect(runningLabel.style?.color, AppColors.light.textTertiary);
+      expect(shield().color, AppColors.light.textTertiary);
       expect(tester.widget<InkWell>(chip).onTap, isNull);
 
       // Terminal Claude session observing auto while idle: orange accent, read-only.
@@ -435,10 +435,7 @@ void main() {
       client.ready();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      final terminalLabel = tester.widget<Text>(
-        find.descendant(of: chip, matching: find.text('自动批准')),
-      );
-      expect(terminalLabel.style?.color, AppColors.light.waiting.main);
+      expect(shield().color, AppColors.light.waiting.main);
       expect(tester.widget<InkWell>(chip).onTap, isNull);
     },
   );

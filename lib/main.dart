@@ -15,11 +15,13 @@ import 'conversations/read_state_repository.dart';
 import 'core/preferences.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
+import 'core/system_reduce_transparency.dart';
 import 'account/account_repository.dart';
 import 'account/computer_names.dart';
 import 'core/strings.dart';
 import 'hosts/computer_details_screen.dart';
 import 'hosts/computers_screen.dart';
+import 'hosts/catalog_visibility.dart';
 import 'inbox/inbox_controller.dart';
 import 'inbox/inbox_screen.dart';
 import 'push/push_platform.dart';
@@ -28,6 +30,7 @@ import 'search/search_screen.dart';
 import 'hosts/host_repository.dart';
 import 'files/files_screen.dart';
 import 'history/history_search_screen.dart';
+import 'conversations/photo_copies.dart';
 import 'ui/adaptive_layout.dart';
 import 'ui/app_theme.dart';
 import 'ui/chrome.dart';
@@ -52,6 +55,7 @@ void main() {
     return previousPlatformError?.call(error, stack) ?? false;
   };
   unawaited(appDiagnostics.initialize());
+  unawaited(PhotoCopies.sweep());
   runApp(const ProviderScope(child: AgentKibApp()));
 }
 
@@ -77,11 +81,17 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
         routes: [
           GoRoute(
             path: '/inbox',
-            pageBuilder: (_, state) => _tabPage(state, const InboxScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              const CatalogVisibility(home: true, child: InboxScreen()),
+            ),
           ),
           GoRoute(
             path: '/sessions',
-            pageBuilder: (_, state) => _tabPage(state, const CatalogScreen()),
+            pageBuilder: (_, state) => _tabPage(
+              state,
+              const CatalogVisibility(child: CatalogScreen()),
+            ),
           ),
           GoRoute(
             path: '/account',
@@ -543,6 +553,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       }
     });
     final preferences = ref.watch(preferencesProvider);
+    final systemReduceTransparency = ref.watch(
+      systemReduceTransparencyProvider,
+    );
+    final opaque = preferences.reduceTransparency || systemReduceTransparency;
     return MaterialApp.router(
       title: 'AgentKib',
       debugShowCheckedModeBanner: false,
@@ -552,14 +566,18 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       supportedLocales: Preferences.supportedLocales,
       localeListResolutionCallback: Preferences.resolveLocale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
-      theme: buildAppTheme(Brightness.light),
-      darkTheme: buildAppTheme(Brightness.dark),
+      theme: buildAppTheme(Brightness.light, opaque: opaque),
+      darkTheme: buildAppTheme(Brightness.dark, opaque: opaque),
+      highContrastTheme: buildHighContrastAppTheme(Brightness.light),
+      highContrastDarkTheme: buildHighContrastAppTheme(Brightness.dark),
       builder: (context, child) => LiquidGlassWindowGeometryScope(
         child: LiquidGlassAppearance(
           mode: preferences.theme,
           child: LiquidGlassTheme(
             data: LiquidGlassThemeData(
-              reduceTransparency: preferences.reduceTransparency,
+              // The native tab bar keeps its UIKit interaction but needs the
+              // merged flag to put an opaque surface behind it.
+              reduceTransparency: opaque || MediaQuery.highContrastOf(context),
               reduceMotion:
                   preferences.reduceMotion ||
                   MediaQuery.disableAnimationsOf(context),

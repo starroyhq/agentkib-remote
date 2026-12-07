@@ -221,9 +221,11 @@ void main() {
       'approvals': [_approval('a1')],
     };
     final diagnostics = AppDiagnostics();
+    var catalogElapsed = Duration.zero;
     final host = HostRepository(
       MemorySecrets(),
       diagnostics: diagnostics,
+      catalogElapsed: () => catalogElapsed,
       clientFactory: (connection, credentials, pending) => AgentKibClient(
         connection: connection,
         credentialStore: credentials,
@@ -272,6 +274,8 @@ void main() {
       'revision': 4,
       'questions': [_question('q1')],
     };
+    catalogElapsed += const Duration(seconds: 5);
+    host.setCatalogVisible(true);
     computer.invalidateCatalog();
     await _until(() => inbox.count == 2, 'inbox reads the change');
     expect(inbox.waitingSessionIds, {'session-6', 'session-7'});

@@ -5,12 +5,13 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import 'app_theme.dart';
 import 'duo_layout.dart';
+import 'solid_surface.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
 OverlayEntry? _shown;
 
-/// Shows [message] in a glass capsule at the top of the screen for a few
+/// Shows [message] in a solid capsule below the top controls for a few
 /// seconds, such as "Connected to Studio" or "Copied". A newer toast
 /// replaces the one on screen. Screen readers announce the message.
 void showAppToast(
@@ -91,7 +92,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     final colors = AppColors.of(context);
     final still = reduceMotionOf(context);
     final curve = CurvedAnimation(parent: controller, curve: Curves.easeOut);
-    final toast = LiquidGlassSurface(
+    final toast = AppSolidSurface(
       radius: AppRadius.xl,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
@@ -125,7 +126,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppSpace.gutter,
-            8,
+            72,
             AppSpace.gutter,
             0,
           ),
@@ -157,10 +158,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     if (pane == null) return toastBody;
     return Padding(
       padding: paneInsets(media.size, pane),
-      child: MediaQuery(
-        data: paneMediaQuery(media, pane),
-        child: toastBody,
-      ),
+      child: MediaQuery(data: paneMediaQuery(media, pane), child: toastBody),
     );
   }
 }

@@ -6,8 +6,9 @@ import 'package:agentkib_remote/conversations/project_agent_screen.dart';
 import 'package:agentkib_remote/conversations/worker_assignment_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/sheets.dart';
+import 'package:agentkib_remote/ui/solid_surface.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -82,6 +83,7 @@ void main() {
   late _Controller controller;
   late Map<String, Object?> device;
   int? assignmentVersion;
+  Map<String, String>? disabled;
 
   setUp(() {
     clearWorkerAssignmentCache();
@@ -89,6 +91,7 @@ void main() {
     client = _Client();
     controller = _Controller();
     assignmentVersion = 1;
+    disabled = null;
     device = {
       'id': 'phone',
       'name': 'Phone',
@@ -106,6 +109,7 @@ void main() {
         'csrfToken': 'csrf',
         'bootId': 'boot',
         'projectAgentAssignmentVersion': ?assignmentVersion,
+        'disabledSessionProviders': ?disabled,
         'device': device,
       }),
     );
@@ -177,6 +181,142 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('worker candidates omit policy-disabled Providers', (
+    tester,
+  ) async {
+    disabled = {
+      'devin': 'session-unavailable',
+      'antigravity': 'antigravity-acp-disabled',
+    };
+    when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+      (_) async => _options(
+        candidates: [
+          {'sessionId': 'w-ready-1', 'reason': null},
+          {'sessionId': 'w-login', 'reason': null},
+          {'sessionId': 'w-disabled', 'reason': 'antigravity-acp-disabled'},
+          {'sessionId': 'w-legacy-unlisted', 'reason': null},
+        ],
+      ),
+    );
+    await pumpScreen(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('project-agent-assign-workers')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-login')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-ready-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-disabled')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('assign-worker-row-w-legacy-unlisted')),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+    'candidate Agent takes precedence over a missing or stale catalog',
+    (tester) async {
+      disabled = {'devin': 'session-unavailable'};
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          candidates: [
+            {'sessionId': 'w-unlisted', 'agent': 'codex'},
+            {'sessionId': 'w-ready-1', 'agent': 'devin'},
+            {'sessionId': 'w-login', 'agent': 'claude-code'},
+          ],
+        ),
+      );
+      await pumpScreen(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pumpAndSettle();
+
+      final unlisted = find.byKey(
+        const ValueKey('assign-worker-row-w-unlisted'),
+      );
+      expect(tester.widget<InkWell>(unlisted).onTap, isNotNull);
+      expect(find.text('未命名会话'), findsOneWidget);
+      expect(find.text('w-unlisted'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('assign-worker-row-w-ready-1')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('assign-worker-row-w-login')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  for (final (locale, label) in const [
+    (Locale('zh'), '不可控制'),
+    (Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '不可控制'),
+    (Locale('en'), 'Not controllable'),
+    (Locale('ja'), '制御不可'),
+  ]) {
+    testWidgets('Devin trust refusals use the desktop label in $locale', (
+      tester,
+    ) async {
+      const reasons = {
+        'untrusted': 'devin-workspace-untrusted',
+        'unverified': 'devin-workspace-trust-unverified',
+      };
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          candidates: [
+            for (final entry in reasons.entries)
+              {'sessionId': entry.key, 'agent': 'devin', 'reason': entry.value},
+          ],
+        ),
+      );
+      await pumpScreen(tester, locale: locale);
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pumpAndSettle();
+
+      for (final id in reasons.keys) {
+        final row = find.byKey(ValueKey('assign-worker-row-$id'));
+        expect(find.descendant(of: row, matching: find.text(label)), findsOne);
+        expect(tester.widget<InkWell>(row).onTap, isNull);
+      }
+    });
+  }
+
+  testWidgets('a Provider disabled just before confirm is not assigned', (
+    tester,
+  ) async {
+    when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+      (_) async => _options(candidates: [
+        {'sessionId': 'w-login', 'reason': null},
+      ]),
+    );
+    await pumpScreen(tester);
+    await tester.tap(find.byKey(const ValueKey('project-agent-assign-workers')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-login')));
+    await tester.pumpAndSettle();
+
+    final sheet = tester.widget<AppSheetPage>(
+      find.byKey(const ValueKey('worker-assignment-sheet')),
+    );
+    final action = sheet.actions.singleWhere((a) => a.id == 'assign-workers-confirm');
+    expect(action.onPressed, isNotNull);
+    disabled = {'devin': 'session-unavailable'};
+    action.onPressed!();
+    await tester.pump();
+    verifyNever(() => client.assignProjectAgentWorkers('lead-1', ['w-login']));
+  });
+
   testWidgets(
     'hides Assign Workers entry when host omits projectAgentAssignmentVersion',
     (tester) async {
@@ -221,12 +361,10 @@ void main() {
         return refreshedCompleter.future;
       });
 
-      await pumpScreen(
-        tester,
-        size: const Size(320, 720),
-        textScale: 1.25,
+      await pumpScreen(tester, size: const Size(320, 720), textScale: 1.25);
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
       );
-      await tester.tap(find.byKey(const ValueKey('project-agent-assign-workers')));
       await tester.pumpAndSettle();
 
       // Assigned checkmark, short status phrases, remaining quota.
@@ -234,7 +372,7 @@ void main() {
       expect(find.text('未连接'), findsOneWidget);
       expect(find.text('未登录'), findsOneWidget);
       expect(find.text('占用中'), findsOneWidget);
-      expect(find.text('已停用'), findsOneWidget);
+      expect(find.text('仅可查看'), findsOneWidget);
       expect(find.text('还可指派 2 个 Worker'), findsOneWidget);
 
       // Long title uses single-line ellipsis without overflow (ref #482).
@@ -338,13 +476,12 @@ void main() {
             .onTap,
         isNull,
       );
-      final bar = tester.widget<LiquidGlassActionBar>(
-        find.byType(LiquidGlassActionBar),
+      final confirm = find.byKey(const ValueKey('assign-workers-confirm'));
+      expect(tester.widget<AppSolidButton>(confirm).onPressed, isNull);
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: confirm, matching: find.byType(FilledButton)),
       );
-      final confirmAction = bar.actions.firstWhere(
-        (a) => a.id == 'assign-workers-confirm',
-      );
-      expect(confirmAction.onPressed, isNull);
+      expect(button.onPressed, isNull);
     },
   );
 

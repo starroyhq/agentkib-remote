@@ -77,11 +77,13 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 上次处理过的 [HostRepository.catalogChanges]。
   int? _changes;
+  int? _controlChanges;
   String? _summaryVersion;
 
   /// 上一轮重读后的间隔。间隔内又有变化时 [_rereadPending] 为真。
   Timer? _rereadCooldown;
   bool _rereadPending = false;
+  bool _rereadTaskSummary = false;
 
   /// 上次读失败、等着重试的会话，按会话 ID 各记各的退避。
   final _failed = <String, _Retry>{};
@@ -308,6 +310,9 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
         (_changes != host.catalogChanges ||
             _summaryVersion != summary?.version);
     _changes = host.catalogChanges;
+    final controlChanged =
+        host.inboxVisible && _controlChanges != host.inboxControlChanges;
+    if (host.inboxVisible) _controlChanges = host.inboxControlChanges;
     _summaryVersion = summary?.version;
     for (final id in _sessions.keys.toList()) {
       if (!keep.containsKey(id) || !_sessions[id]!.valid) {
@@ -334,7 +339,15 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _sessions
       ..clear()
       ..addAll(next);
-    if (changed || _catalogPaused) _reread();
+    if (controlChanged && summary != null && _reportedWaiting(summary) > 0) {
+      _rereadTaskSummary = true;
+    }
+    if (changed ||
+        controlChanged ||
+        _catalogPaused ||
+        host.inboxVisible && _rereadTaskSummary) {
+      _reread();
+    }
     _notify();
   }
 
@@ -375,6 +388,10 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
         _retry();
       }
     });
+    if (host.inboxVisible && _rereadTaskSummary) {
+      _rereadTaskSummary = false;
+      unawaited(host.refreshTaskSummary(afterControlChange: true));
+    }
     unawaited(_read(controllers));
   }
 
@@ -471,12 +488,14 @@ class InboxController extends ChangeNotifier with WidgetsBindingObserver {
     _rereadCooldown?.cancel();
     _rereadCooldown = null;
     _rereadPending = false;
+    _rereadTaskSummary = false;
     _stopRetries();
   }
 
   void _clear() {
     _catalogPaused = false;
     _summaryVersion = null;
+    _controlChanges = host.inboxControlChanges;
     _resumePending.clear();
     for (final controller in _sessions.values) {
       controller

@@ -119,6 +119,8 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     switch call.method {
     case "state":
       state(result)
+    case "activityDiagnostics":
+      Task { @MainActor in result(LiveActivityDiagnostics.shared.snapshot) }
     case "requestPermission":
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
         granted, _ in
@@ -140,9 +142,12 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
     case "signedOut":
       // Another account must not inherit this one's reports or its computers' activities.
       PushKeychain.clearReporter()
-      if #available(iOS 17.2, *) { LiveActivityWatcher.shared.endAll() }
       clearApprovals()
-      result(nil)
+      Task { @MainActor in
+        LiveActivityDiagnostics.shared.clear()
+        if #available(iOS 17.2, *) { LiveActivityWatcher.shared.endAll() }
+        result(nil)
+      }
     case "setVisible":
       if let device = arguments["device"] as? String, let session = arguments["sessionId"] as? String {
         visible = (device, session)
@@ -411,21 +416,57 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
   }()
 }
 
+/// One redacted observation per stage, available even if Flutter was not
+/// listening when ActivityKit woke this process in the background.
+@MainActor
+private final class LiveActivityDiagnostics {
+  enum Step: String { case updateToken, removal, start, end }
+  enum Outcome: String { case accepted, failed, unavailable, observed, alreadyActive, ended, dismissed }
+
+  static let shared = LiveActivityDiagnostics()
+  private(set) var snapshot: [String: [String: Any]] = [:]
+  private(set) var generation = 0
+
+  func record(_ step: Step, _ outcome: Outcome, status: Int? = nil) {
+    var row: [String: Any] = [
+      "outcome": outcome.rawValue,
+      "atMs": Int64(Date().timeIntervalSince1970 * 1000),
+    ]
+    if let status, (100...599).contains(status) { row["httpStatus"] = status }
+    snapshot[step.rawValue] = row
+  }
+
+  func clear() {
+    generation += 1
+    snapshot.removeAll()
+  }
+}
+
 /// Follows the computers' Live Activities: reports each one's update token and its end, so the
 /// computer updates it, and stops when the person removes it.
 @available(iOS 17.2, *)
 final class LiveActivityWatcher {
   static let shared = LiveActivityWatcher()
   private var watched = Set<String>()
-  private let reporter = ActivityReporter()
+  private let reporter = ActivityReporter(onDiagnostic: { removing, status, hasCredentials in
+    await MainActor.run {
+      let outcome: LiveActivityDiagnostics.Outcome = !hasCredentials
+        ? .unavailable
+        : (status.map { (200...299).contains($0) } == true ? .accepted : .failed)
+      LiveActivityDiagnostics.shared.record(
+        removing ? .removal : .updateToken, outcome, status: status)
+    }
+  })
 
   func start(onStartToken: @escaping (String, Int) -> Void) {
     Task { @MainActor in
-      for activity in Activity<ComputerActivityAttributes>.activities { self.watch(activity) }
+      for activity in Activity<ComputerActivityAttributes>.activities {
+        self.watch(activity, alreadyActive: true)
+      }
     }
     Task { @MainActor in
       for await activity in Activity<ComputerActivityAttributes>.activityUpdates {
-        self.watch(activity)
+        self.watch(activity, alreadyActive: false)
       }
     }
     Task {
@@ -448,8 +489,15 @@ final class LiveActivityWatcher {
     }
   }
 
-  @MainActor private func watch(_ activity: Activity<ComputerActivityAttributes>) {
+  @MainActor private func watch(
+    _ activity: Activity<ComputerActivityAttributes>, alreadyActive: Bool
+  ) {
     guard watched.insert(activity.id).inserted else { return }
+    let diagnostics = LiveActivityDiagnostics.shared
+    let generation = diagnostics.generation
+    if activity.activityState != .ended && activity.activityState != .dismissed {
+      diagnostics.record(.start, alreadyActive ? .alreadyActive : .observed)
+    }
     let device = activity.attributes.deviceId, id = activity.id
     let reporter = reporter
     Task {
@@ -467,6 +515,9 @@ final class LiveActivityWatcher {
     }
     Task {
       for await state in activity.activityStateUpdates where state == .dismissed || state == .ended {
+        if diagnostics.generation == generation {
+          diagnostics.record(.end, state == .dismissed ? .dismissed : .ended)
+        }
         await reporter.remove(device: device, activity: id)
         break
       }
@@ -489,11 +540,14 @@ actor ActivityReporter {
   private var sending = false
   private let credentials: () -> Credentials?
   private let send: (URLRequest) async -> Int?
+  private let onDiagnostic: (Bool, Int?, Bool) async -> Void
 
   init(
     credentials: (() -> Credentials?)? = nil,
-    send: ((URLRequest) async -> Int?)? = nil
+    send: ((URLRequest) async -> Int?)? = nil,
+    onDiagnostic: @escaping (Bool, Int?, Bool) async -> Void = { _, _, _ in }
   ) {
+    self.onDiagnostic = onDiagnostic
     self.credentials = credentials ?? Self.loadCredentials
     self.send = send ?? Self.send
   }
@@ -518,7 +572,12 @@ actor ActivityReporter {
   }
 
   func flush() async {
-    guard !sending, !pending.isEmpty, let authority = credentials() else { return }
+    guard !sending, !pending.isEmpty else { return }
+    guard let authority = credentials() else {
+      let reports = Set(pending.values.map { $0.token == nil })
+      for removing in reports { await onDiagnostic(removing, nil, false) }
+      return
+    }
     sending = true
     defer { sending = false }
     await Self.withBackgroundTime { await self.flush(using: authority) }
@@ -547,6 +606,9 @@ actor ActivityReporter {
         guard !Task.isCancelled, let current = credentials(), current == authority else { return }
         guard pending[device] == report else { break }
         let status = await send(request)
+        if let current = credentials(), current == authority, pending[device] == report {
+          await onDiagnostic(report.token == nil, status, true)
+        }
         if status == 429 { return }  // Leave the report pending without retrying the relay's limit.
         if let status, status < 500 {
           if pending[device] == report { pending[device] = nil }

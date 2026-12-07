@@ -7,8 +7,11 @@ import '../hosts/host_repository.dart';
 import '../core/diagnostics.dart';
 import '../core/reason_codes.dart';
 import 'composer_attachments.dart';
+import 'photo_copies.dart';
 
 enum DraftUploadStatus { uploading, failed }
+
+typedef _AdmissionTurn = ({String requestId, String runtimeBootId});
 
 /// One attachment currently uploading or failed on the composer strip, holding
 /// its local preview and an optional re-openable stream factory so failed cards
@@ -25,6 +28,7 @@ class DraftAttachmentUpload {
     this.previewFilePath,
     this.previewBytes,
     this.contentPreview,
+    this.photoCopy,
     this.status = DraftUploadStatus.uploading,
     this.progress = 0,
     this.error,
@@ -40,6 +44,9 @@ class DraftAttachmentUpload {
   final String? previewFilePath;
   final Uint8List? previewBytes;
   final AttachmentContentPreview? contentPreview;
+
+  /// The photo picker's temporary copy behind this upload; see [PhotoCopies].
+  final String? photoCopy;
   DraftUploadStatus status;
   double? progress;
   Object? error;
@@ -156,6 +163,7 @@ class ConversationController extends ChangeNotifier {
   final _modelEdits = <String, (int, Object?)>{};
   LiveState? _stagedModelBinding;
   (LiveState, int)? _confirmedModelRevision;
+  LiveState? _modelWriteAwaitingLive;
   (String?, LiveState, JsonMap)? _uncertainModelSettings;
   int _modelEdit = 0;
   Timer? _modelEditTimer;
@@ -248,12 +256,16 @@ class ConversationController extends ChangeNotifier {
 
   Future<void> _writeModelChoice() async {
     final fields = Map.of(_modelEdits);
-    final binding = live;
+    var binding = live;
     final staged = _stagedModelBinding;
     final parameters = {
       for (final entry in fields.entries) entry.key: entry.value.$2,
     };
     try {
+      if (_modelWriteAwaitingLive != null) {
+        await _readLiveAfterModelWrite(_loadEpoch);
+        binding = live;
+      }
       if (binding == null ||
           staged == null ||
           (binding != staged &&
@@ -367,13 +379,14 @@ class ConversationController extends ChangeNotifier {
         return;
       }
     }
+    _modelWriteAwaitingLive = binding;
     await refreshSettings();
   }
 
   Future<void> _checkModelReceipt() async {
     final pending = _uncertainModelSettings;
     if (pending == null || pending.$1 == null || !valid || _suspended) return;
-    final receipt = await client.receipt(pending.$1!);
+    final receipt = await _readDiagnosticReceipt(pending.$1!, _loadEpoch);
     if (!valid ||
         _suspended ||
         _uncertainModelSettings != pending ||
@@ -388,6 +401,7 @@ class ConversationController extends ChangeNotifier {
       if (receipt.ack case final ack?) {
         await _applyModelResult(ack, pending.$2, pending.$3);
       } else {
+        _modelWriteAwaitingLive = pending.$2;
         await refreshSettings();
       }
     } else if (receipt.status == 'not-dispatched') {
@@ -419,7 +433,47 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  Future<void>? _prepareComposerMutation({bool draftSubmitted = false}) {
+  Future<void> _readLiveAfterModelWrite(int epoch) async {
+    final written = _modelWriteAwaitingLive;
+    final before = live;
+    if (written == null || before == null) return;
+    if (written != before && !written.matchesModelSettingsExecution(before)) {
+      _modelWriteAwaitingLive = null;
+      return;
+    }
+    // An accepted settings ACK without a usable revision needs a
+    // control-state read. The settings form read does not update live state.
+    const stale = ApiException('stale_state', controlOutcome: 'not-dispatched');
+    final delivery = _liveDelivery;
+    final LiveState next;
+    try {
+      final read = await client.live(session.id);
+      next = delivery == _liveDelivery ? read : live ?? read;
+    } catch (error) {
+      if (_current(epoch)) {
+        _recordConnectionFailure(error, DiagnosticRequest.live);
+      }
+      // This read happens before any attempt to dispatch the composer action.
+      throw stale;
+    }
+    if (!_current(epoch) ||
+        !connected ||
+        _modelWriteAwaitingLive != written ||
+        !written.matchesModelSettingsExecution(next) ||
+        next.revision <= written.revision ||
+        next.revision < before.revision) {
+      throw stale;
+    }
+    live = next;
+    streamText = next.streamText;
+    _modelWriteAwaitingLive = null;
+    _changed();
+  }
+
+  Future<void>? _prepareComposerMutation({
+    bool draftSubmitted = false,
+    bool useSendAdmission = false,
+  }) {
     if (_composerModelWait) {
       throw const ApiException(
         'operation_unavailable',
@@ -428,7 +482,8 @@ class ConversationController extends ChangeNotifier {
     }
     if (!_savingModel &&
         _modelEdits.isEmpty &&
-        _uncertainModelSettings == null) {
+        _uncertainModelSettings == null &&
+        _modelWriteAwaitingLive == null) {
       return null;
     }
     final before = live;
@@ -436,7 +491,9 @@ class ConversationController extends ChangeNotifier {
     final editor = (_referenceEpoch, attachments, references, _draftResources);
     _composerModelWait = true;
     return _drainModelChoices()
-        .then((_) {
+        .then((_) async {
+          if (useSendAdmission) return;
+          await _readLiveAfterModelWrite(epoch);
           final current = live;
           if (!_current(epoch) ||
               before == null ||
@@ -552,7 +609,7 @@ class ConversationController extends ChangeNotifier {
       if (selected != null)
         'selected': {
           'modelId': selected.modelId,
-          'effort': selected.effort,
+          if (selected.json.containsKey('effort')) 'effort': selected.effort,
           if (selected.policyId != null) 'policyId': selected.policyId,
           if (selected.permissionMode != null)
             'permissionMode': selected.permissionMode,
@@ -563,7 +620,9 @@ class ConversationController extends ChangeNotifier {
             {
               'id': model.id,
               'name': model.name,
-              if (model.efforts.isNotEmpty) 'efforts': model.efforts,
+              if (model.json.containsKey('efforts')) 'efforts': model.efforts,
+              'resolvedModel': ?model.resolvedModel,
+              'defaultEffort': ?model.defaultEffort,
             },
         ],
         'policies': [
@@ -937,6 +996,9 @@ class ConversationController extends ChangeNotifier {
   String get draftText => _draftText;
   bool get suspended => _suspended;
   bool get resuming => _resumeFlight != null;
+
+  /// A deliberate suspension releases the stream without reporting a loss.
+  bool get shouldReportConnectionLoss => !_suspended || _resumeRequested;
   bool get connectionRestoring =>
       _suspended ||
       !connected ||
@@ -989,21 +1051,27 @@ class ConversationController extends ChangeNotifier {
 
   bool canSubmitDraft(String operation, {String? text}) {
     final uncertain = _uncertainSend;
+    final draftText = text ?? _draftText;
+    final useSendAdmission =
+        operation == 'send' && _usesSendAdmission(draftText);
     if (_composerModelWait ||
         hasUploadingDrafts ||
-        uncertain != null && (text ?? _draftText).trim().isEmpty && !hasDraft ||
         hasFailedDraftUploads ||
         invalidAttachmentIds.isNotEmpty ||
         !attachments.every((item) => _acceptsAttachment(item.mime)) ||
-        // This is the input already sent under an unknown receipt. Changing
-        // the operation does not turn that input into a different draft.
+        // Semantic admission accepts a new editor draft even if its text is
+        // identical. A stale action without that draft cannot resend it.
         uncertain != null &&
-            (_matchesDraftPayload(uncertain, text ?? _draftText) ||
-                !hasDraft && uncertain.text == text)) {
+            (!useSendAdmission || !hasDraft || draftText != _draftText) &&
+            ((!hasDraft &&
+                    (draftText.trim().isEmpty || uncertain.text == text)) ||
+                _matchesDraftPayload(uncertain, draftText))) {
       return false;
     }
     if (hasPendingAttachmentValidation) return false;
-    if (operation == 'send') return canSend;
+    if (operation == 'send') {
+      return useSendAdmission ? _canSendWithAdmission : _canSendLegacy;
+    }
     if (!{'steer', 'queue-add'}.contains(operation) ||
         !canControl ||
         !AgentKibClient.controlledAgents.contains(session.agent) ||
@@ -1070,6 +1138,7 @@ class ConversationController extends ChangeNotifier {
       }
     }();
     _resumeFlight = operation;
+    if (_suspended) _changed();
     return operation.whenComplete(() {
       if (!identical(_resumeFlight, operation)) return;
       _resumeFlight = null;
@@ -1100,6 +1169,87 @@ class ConversationController extends ChangeNotifier {
       client.supportsControl &&
       host.access?.experimentalEnabled == true &&
       live?.sessionId == session.id;
+  bool _usesSendAdmission(String text) =>
+      session.agent == 'claude-code' &&
+      !text.trimLeft().startsWith('/') &&
+      live?.supportsSendAdmission(host.access) == true;
+
+  bool get _hasSendAdmissionRoute =>
+      valid &&
+      !_suspended &&
+      !loading &&
+      host.isForeground &&
+      client.supportsControl &&
+      client.routeState != ConnectionRouteState.recovering &&
+      host.access?.experimentalEnabled == true &&
+      host.access?.device?.send == true;
+
+  _AdmissionTurn? _lastAcceptedAdmissionTurn;
+
+  bool _hasDisplayedReplyToLocalTurn(LiveState snapshot) {
+    final turnId = snapshot.turnId;
+    if (turnId == null || snapshot.ownershipReason != null) return false;
+    final turn = _admissionTurn(turnId, snapshot);
+    if (turn == null ||
+        (_lastAcceptedAdmissionTurn != turn &&
+            _uncertainSend?.admissionAttempt != turn &&
+            !_priorUncertainSends.any(
+              (draft) => draft.admissionAttempt == turn,
+            ))) {
+      return false;
+    }
+    // Managed Claude's displayed rows use the live turn ID. An earlier reply
+    // does not qualify if a tool or another visible item follows it.
+    final last = items.reversed
+        .where(
+          (item) =>
+              item.turnId == turnId &&
+              !isHiddenBlankMessage(item) &&
+              (!isHiddenWrapperTool(item) || item.toolStatus == 'running'),
+        )
+        .firstOrNull;
+    return last != null &&
+        last.kind == 'agent-message' &&
+        last.toolName == null &&
+        !last.ephemeral &&
+        !last.cliOutput &&
+        last.questionnaire == null &&
+        last.messagePhase != 'commentary' &&
+        !last.flag('claude_update_summary') &&
+        last.content.trim().isNotEmpty;
+  }
+
+  _AdmissionTurn? _admissionTurn(String requestId, LiveState? snapshot) {
+    final runtime = snapshot?.json['runtimeBootId'];
+    return runtime is String && runtime.isNotEmpty
+        ? (requestId: requestId, runtimeBootId: runtime)
+        : null;
+  }
+
+  void _rememberAcceptedAdmissionTurn(_SubmittedDraft draft, Object? runtime) {
+    final attempt = draft.admissionAttempt;
+    if (attempt != null &&
+        draft.requestId == attempt.requestId &&
+        runtime == attempt.runtimeBootId) {
+      _lastAcceptedAdmissionTurn = attempt;
+    }
+  }
+
+  bool get _canSendWithAdmission {
+    final snapshot = live!;
+    return _hasSendAdmissionRoute &&
+        !acting &&
+        !resolvingReferences &&
+        snapshot.sessionId == session.id &&
+        snapshot.activity != 'compacting' &&
+        !snapshot.cancelling &&
+        snapshot.approvals.isEmpty &&
+        snapshot.questions.isEmpty &&
+        (snapshot.status == 'running'
+            ? _hasDisplayedReplyToLocalTurn(snapshot)
+            : snapshot.sendEnabled);
+  }
+
   bool get canSendViaRelaySnapshot =>
       relayConnectionInterrupted &&
       valid &&
@@ -1118,7 +1268,80 @@ class ConversationController extends ChangeNotifier {
       client.connection.isOfficialRelay &&
       (!connected || client.routeState == ConnectionRouteState.recovering);
 
+  bool get _hasUnconfirmedWriter {
+    final current = live;
+    if (!valid ||
+        connectionRestoring ||
+        loading ||
+        host.access?.approved != true ||
+        current?.sessionId != session.id ||
+        current?.executionMode != 'claude-managed' ||
+        current?.status != 'outcome-unknown' ||
+        current?.json['sendEnabled'] != false ||
+        capabilities?.sessionId != session.id) {
+      return false;
+    }
+    if (current!.json['reconciliation'] case {'phase': 'reconciling'}) {
+      return false;
+    }
+    return true;
+  }
+
+  /// The restart hint is valid only for the current, still-fenced writer.
+  /// A newer live lease or a working send channel supersedes it.
+  bool get writerRestartRequired {
+    if (!_hasUnconfirmedWriter ||
+        capabilities?.allows('writer-cleanup-restart') != true) {
+      return false;
+    }
+    final state = live!.json['state'];
+    final lease = state is Map ? state['lease'] : null;
+    return lease == null ||
+        lease is Map && lease['reason'] == 'writer-unconfirmed';
+  }
+
+  bool _endingOwnedProcess = false;
+  bool get endingOwnedProcess => _endingOwnedProcess;
+
+  bool get canEndOwnedProcess =>
+      !_endingOwnedProcess &&
+      _hasUnconfirmedWriter &&
+      capabilities?.allows('writer-cleanup-restart') != true &&
+      canControl &&
+      host.access?.device?.manage == true &&
+      live!.revision >= 0 &&
+      capabilities?.allows('end-process') == true &&
+      !pending.any(
+        (entry) => entry.sessionId == session.id && entry.kind == 'reconcile',
+      );
+
+  Future<void> endOwnedProcess(int revision) async {
+    if (!canEndOwnedProcess || live?.revision != revision) return;
+    _endingOwnedProcess = true;
+    try {
+      await run(
+        (_) => client.managedAction(
+          'reconcile',
+          agent: session.agent,
+          sessionId: session.id,
+          expectedRevision: revision,
+          endOwnedProcess: true,
+        ),
+      );
+    } finally {
+      try {
+        if (valid) await reconcile();
+      } finally {
+        _endingOwnedProcess = false;
+        _changed();
+      }
+    }
+  }
+
   bool get canSend =>
+      _usesSendAdmission(_draftText) ? _canSendWithAdmission : _canSendLegacy;
+
+  bool get _canSendLegacy =>
       canControl &&
           live!.sendEnabled &&
           live!.status == 'idle' &&
@@ -1244,6 +1467,7 @@ class ConversationController extends ChangeNotifier {
     _modelEdits.clear();
     _uncertainModelSettings = null;
     _confirmedModelRevision = null;
+    _modelWriteAwaitingLive = null;
     invalidAttachmentIds.clear();
     _pendingAttachmentValidationIds.clear();
     readingPosition.reset();
@@ -1356,7 +1580,10 @@ class ConversationController extends ChangeNotifier {
                   // The client emits the structured terminal failure first.
                   if (e is! ApiException ||
                       e.code != 'stream_recovery_failed') {
-                    _recordConnectionFailure(e);
+                    _recordConnectionFailure(
+                      e,
+                      DiagnosticRequest.conversationStream,
+                    );
                   }
                   error = e;
                   connected = false;
@@ -1381,7 +1608,11 @@ class ConversationController extends ChangeNotifier {
         if (loadHistory)
           () async {
             final latestRead = history.beginLatestPageRead();
-            final page = await client.events(session.id);
+            final page = await _diagnoseRequest(
+              DiagnosticRequest.history,
+              epoch,
+              () => client.events(session.id),
+            );
             if (!_current(epoch)) return;
             _mergeLatestHistory(
               page,
@@ -1392,7 +1623,11 @@ class ConversationController extends ChangeNotifier {
           }(),
         if (client.supportsControl)
           () async {
-            final next = await client.live(session.id);
+            final next = await _diagnoseRequest(
+              DiagnosticRequest.live,
+              epoch,
+              () => client.live(session.id),
+            );
             if (!_current(epoch)) return;
             if (next.sessionId != session.id) {
               throw const ApiException('session_mismatch');
@@ -1419,7 +1654,12 @@ class ConversationController extends ChangeNotifier {
                   capabilities = next;
                 }
               } on ApiException catch (e) {
-                if (e.statusCode != 404) rethrow;
+                if (e.statusCode != 404) {
+                  if (_current(epoch)) {
+                    _recordConnectionFailure(e, DiagnosticRequest.capabilities);
+                  }
+                  rethrow;
+                }
               }
             }
             if (!_current(epoch)) return;
@@ -1428,7 +1668,11 @@ class ConversationController extends ChangeNotifier {
             if (!_current(epoch)) return;
             await _checkInteractionReceipt();
             if (!_current(epoch)) return;
-            final nextPending = await client.reconcilePending();
+            final nextPending = await _diagnoseRequest(
+              DiagnosticRequest.pendingControls,
+              epoch,
+              client.reconcilePending,
+            );
             if (!_current(epoch)) return;
             _setPending(nextPending);
             if (resuming) await _revalidateAttachments(epoch);
@@ -1512,10 +1756,18 @@ class ConversationController extends ChangeNotifier {
         _liveAgain = false;
         final epoch = _loadEpoch;
         try {
-          final entries = await client.pendingControls();
+          final entries = await _diagnoseRequest(
+            DiagnosticRequest.pendingControls,
+            epoch,
+            client.pendingControls,
+          );
           if (!_current(epoch)) continue;
           _setPending(entries);
-          final next = await client.live(session.id);
+          final next = await _diagnoseRequest(
+            DiagnosticRequest.live,
+            epoch,
+            () => client.live(session.id),
+          );
           if (!_current(epoch)) continue;
           if (next.sessionId != session.id) {
             throw const ApiException('session_mismatch');
@@ -1602,7 +1854,10 @@ class ConversationController extends ChangeNotifier {
           _rememberHistoryBlocks(history.items);
         }
       }
-      if (update.state.live?.sessionId == session.id) {
+      // Non-live frames carry the reducer's existing snapshot. They must
+      // not replace a newer snapshot read over HTTP.
+      if ((event.type == 'snapshot' || event.type == 'state') &&
+          update.state.live?.sessionId == session.id) {
         _liveDelivery++;
         if (event.type == 'state') _settingsLiveUpdate++;
         live = update.state.live;
@@ -1791,6 +2046,7 @@ class ConversationController extends ChangeNotifier {
         _changed();
       } catch (e) {
         if (_current(epoch) && request == _historyReloadEpoch) {
+          _recordConnectionFailure(e, DiagnosticRequest.history);
           error = e;
           _changed();
         }
@@ -1853,6 +2109,7 @@ class ConversationController extends ChangeNotifier {
       }
     } catch (e) {
       if (_current(epoch) && request == _capabilityEpoch) {
+        _recordConnectionFailure(e, DiagnosticRequest.capabilities);
         error = e;
         _changed();
       }
@@ -1956,12 +2213,7 @@ class ConversationController extends ChangeNotifier {
     } catch (e) {
       // Settings are optional; reading the conversation must still work.
       if (_current(epoch) && request == _settingsEpoch) {
-        host.diagnostics.recordError(
-          e,
-          source: DiagnosticErrorSource.conversation,
-          hostKey: client.connection.baseUri.origin,
-          sessionKey: session.id,
-        );
+        _recordConnectionFailure(e, DiagnosticRequest.settings);
       }
     }
   }
@@ -2048,23 +2300,32 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<ControlResult> _runOperation(
-    Future<ControlResult> Function() action,
-  ) async {
+    Future<ControlResult> Function() action, {
+    bool refreshSendRefusal = false,
+  }) async {
     final epoch = _loadEpoch;
     acting = true;
     error = null;
     _changed();
     try {
+      final delivered = _liveDelivery;
       final result = await action();
       if (!valid) throw const ApiException('connection_closed');
       final next = result.live;
+      final before = live;
       if (_current(epoch) &&
-          next?.sessionId == session.id &&
-          next!.revision >= (live?.revision ?? -1)) {
+          next != null &&
+          next.sessionId == session.id &&
+          (before != null && !_sameLiveRevisionSource(before, next)
+              ? delivered == _liveDelivery
+              : next.revision >= (before?.revision ?? -1))) {
         live = next;
       }
       return result;
     } catch (e) {
+      if (refreshSendRefusal && e is ApiException) {
+        await _refreshAfterSendRefusal(e, epoch);
+      }
       if (valid) error = e;
       rethrow;
     } finally {
@@ -2083,6 +2344,55 @@ class ConversationController extends ChangeNotifier {
       }
     }
   }
+
+  Future<void> _refreshAfterSendRefusal(ApiException refusal, int epoch) async {
+    final contract = AgentKibRemoteContract
+        .remoteErrorContract['sendAdmissionRevisionUnavailable']!;
+    final http = contract['http'] as Map<String, Object?>;
+    if (refusal.controlOutcome != 'not-dispatched' ||
+        refusal.code != http['reasonFor'] ||
+        refusal.reason != contract['code'] ||
+        refusal.statusCode != http['status'] ||
+        !_current(epoch) ||
+        !host.isForeground) {
+      return;
+    }
+    final delivery = _liveDelivery;
+    try {
+      final next = await _diagnoseRequest(
+        DiagnosticRequest.live,
+        epoch,
+        () => client.live(session.id),
+      );
+      if (!_current(epoch) ||
+          !host.isForeground ||
+          next.sessionId != session.id ||
+          delivery != _liveDelivery ||
+          !_shouldApplyRefreshedLive(next)) {
+        return;
+      }
+      live = next;
+      streamText = next.streamText;
+      _liveDelivery++;
+      _settingsLiveUpdate++;
+      _calibrateSettings();
+    } catch (_) {
+      // Keep the proven refusal and its draft even when this read fails.
+    }
+  }
+
+  bool _shouldApplyRefreshedLive(LiveState next) {
+    final before = live;
+    // Each execution source has its own revision counter.
+    return before == null ||
+        !_sameLiveRevisionSource(before, next) ||
+        next.revision >= before.revision;
+  }
+
+  bool _sameLiveRevisionSource(LiveState before, LiveState next) =>
+      next.json['runtimeBootId'] == before.json['runtimeBootId'] &&
+      next.executionMode == before.executionMode &&
+      next.json['connectionGeneration'] == before.json['connectionGeneration'];
 
   void updateDraft(String text) {
     if (_draftText != text) {
@@ -2327,10 +2637,7 @@ class ConversationController extends ChangeNotifier {
 
   bool _sameQueueAppend(LiveState before, LiveState next) =>
       next.sessionId == before.sessionId &&
-      next.json['runtimeBootId'] == before.json['runtimeBootId'] &&
-      next.executionMode == before.executionMode &&
-      next.json['connectionGeneration'] ==
-          before.json['connectionGeneration'] &&
+      _sameLiveRevisionSource(before, next) &&
       sameJson(
         next.json['queueAppendScope'],
         before.json['queueAppendScope'],
@@ -2351,8 +2658,17 @@ class ConversationController extends ChangeNotifier {
         controlOutcome: 'not-dispatched',
       );
     }
-    final preparation = _prepareComposerMutation(draftSubmitted: true);
-    final viaRelay = operation == 'send' && canSendViaRelaySnapshot;
+    final useSendAdmission = operation == 'send' && _usesSendAdmission(text);
+    final admissionSnapshot = useSendAdmission ? live : null;
+    final admissionContext = admissionSnapshot == null
+        ? null
+        : ControlContext.from(host.access!, admissionSnapshot);
+    final preparation = _prepareComposerMutation(
+      draftSubmitted: true,
+      useSendAdmission: useSendAdmission,
+    );
+    final viaRelay =
+        !useSendAdmission && operation == 'send' && canSendViaRelaySnapshot;
     // The managed Claude runner uses the host request UUID for the native
     // user-message ID. Other routes do not promise that identity.
     final bindsNativeMessage =
@@ -2389,14 +2705,17 @@ class ConversationController extends ChangeNotifier {
     _restoreDraft(_SubmittedDraft('send', '', [], [], [], viaRelay: false));
     _changed();
     void archivePreviousUncertain() {
-      if (previousUncertain == null || identical(previousUncertain, draft)) {
+      if (previousUncertain == null ||
+          !identical(_uncertainSend, previousUncertain) ||
+          previousUncertain.phase != _DraftPhase.unknown) {
         return;
       }
       final prevId = previousUncertain.requestId;
-      if (prevId != null &&
-          !_priorUncertainSends.any((item) => item.requestId == prevId)) {
+      if (prevId == null) return;
+      if (!_priorUncertainSends.any((item) => item.requestId == prevId)) {
         _priorUncertainSends.add(previousUncertain);
       }
+      _uncertainSend = null;
     }
 
     try {
@@ -2406,10 +2725,9 @@ class ConversationController extends ChangeNotifier {
       final turnId = live?.turnId, revision = live?.revision;
       final context = viaRelay
           ? null
-          : _contextAfterModelSettings(
-              controlContext,
-              live!,
-            ).withRequestId(draft.requestId!);
+          : (admissionContext ??
+                    _contextAfterModelSettings(controlContext, live!))
+                .withRequestId(draft.requestId!);
       final result = await _runOperation(() async {
         await _resolve(draft.references, text);
         final current = live;
@@ -2420,7 +2738,11 @@ class ConversationController extends ChangeNotifier {
             context != null &&
             current?.hasProgressForManagedClaudeSteer(context) == true;
         if (!_current(epoch) ||
-            (!viaRelay &&
+            (useSendAdmission &&
+                (!_hasSendAdmissionRoute ||
+                    current?.supportsSendAdmission(host.access) != true)) ||
+            (!useSendAdmission &&
+                !viaRelay &&
                 (!connected ||
                     (current?.revision != revision && !sameManagedSteer))) ||
             (operation == 'steer' && current?.turnId != turnId) ||
@@ -2498,6 +2820,34 @@ class ConversationController extends ChangeNotifier {
             parameters: parameters,
           );
         }
+        if (admissionSnapshot != null) {
+          draft.admissionAttempt = _admissionTurn(draft.requestId!, current);
+          return client.sendWithAdmission(
+            context!,
+            shown: admissionSnapshot,
+            text: text,
+            attachmentIds: attachmentIds,
+            resourceIds: draft.resources,
+            historyReferences: draft.references,
+            isCurrent: () =>
+                _current(epoch) &&
+                _hasSendAdmissionRoute &&
+                live?.supportsSendAdmission(host.access) == true,
+            onRefresh: (fresh) {
+              live = fresh;
+              _liveDelivery++;
+              _settingsLiveUpdate++;
+              _calibrateSettings();
+              host.synchronizeAccess();
+              _changed();
+            },
+            onRetry: (requestId) {
+              draft.requestId = requestId;
+              draft.admissionAttempt = _admissionTurn(requestId, live);
+              if (bindsNativeMessage) draft.nativeMessageId = requestId;
+            },
+          );
+        }
         return client.send(
           context!,
           text: text,
@@ -2505,13 +2855,18 @@ class ConversationController extends ChangeNotifier {
           resourceIds: draft.resources,
           historyReferences: draft.references,
         );
-      });
+      }, refreshSendRefusal: operation == 'send');
       if (_current(epoch) &&
           (result.requestId == null || result.requestId == draft.requestId) &&
           (result.sessionId == null || result.sessionId == session.id)) {
         _applyNativeMessageEvidence(draft, result);
       }
       if (result.accepted) {
+        if (_current(epoch) &&
+            result.requestId == draft.requestId &&
+            result.sessionId == session.id) {
+          _rememberAcceptedAdmissionTurn(draft, result.json['runtimeBootId']);
+        }
         archivePreviousUncertain();
         _acknowledge(draft, receiptChecked: result.reconciled);
       } else {
@@ -2527,7 +2882,9 @@ class ConversationController extends ChangeNotifier {
       }
       return result;
     } catch (e) {
-      if (viaRelay && valid) _recordConnectionFailure(e);
+      if (_current(epoch) && dispatched) {
+        _recordConnectionFailure(e, DiagnosticRequest.forSubmission(operation));
+      }
       if (viaRelay && valid && e is ApiException && !e.outcomeUnknown) {
         relaySendFailure = e;
         _changed();
@@ -2588,16 +2945,40 @@ class ConversationController extends ChangeNotifier {
       }
       rethrow;
     } finally {
-      if (viaRelay && identical(host.client, client)) host.synchronizeAccess();
+      if ((viaRelay || useSendAdmission) && identical(host.client, client)) {
+        host.synchronizeAccess();
+      }
     }
   }
 
-  void _recordConnectionFailure(Object error) => host.diagnostics.recordError(
-    error,
-    source: DiagnosticErrorSource.conversation,
-    hostKey: client.connection.baseUri.origin,
-    sessionKey: session.id,
-  );
+  Future<T> _diagnoseRequest<T>(
+    DiagnosticRequest request,
+    int epoch,
+    Future<T> Function() run,
+  ) async {
+    try {
+      return await run();
+    } catch (error) {
+      if (_current(epoch)) _recordConnectionFailure(error, request);
+      rethrow;
+    }
+  }
+
+  Future<ControlReceipt> _readDiagnosticReceipt(String requestId, int epoch) =>
+      _diagnoseRequest(
+        DiagnosticRequest.receipt,
+        epoch,
+        () => client.receipt(requestId),
+      );
+
+  void _recordConnectionFailure(Object error, DiagnosticRequest request) =>
+      host.diagnostics.recordError(
+        error,
+        source: DiagnosticErrorSource.conversation,
+        request: request,
+        hostKey: client.connection.baseUri.origin,
+        sessionKey: session.id,
+      );
 
   Future<void> _checkRelayReceipt() async {
     if (_uncertainSend?.viaRelay != true ||
@@ -2611,8 +2992,8 @@ class ConversationController extends ChangeNotifier {
       // The POST is never replayed. Pending or unavailable receipts stay
       // visible passively and can be checked automatically on reconnect.
       await reconcile();
-    } catch (e) {
-      if (valid) _recordConnectionFailure(e);
+    } catch (_) {
+      // The failed read was recorded at the request boundary.
     }
   }
 
@@ -2737,6 +3118,7 @@ class ConversationController extends ChangeNotifier {
       attachmentImagePreviews.remove(sent.id);
       attachmentContentPreviews.remove(sent.id);
       compressedAttachmentIds.remove(sent.id);
+      unawaited(PhotoCopies.release(_photoCopies.remove(sent.id)));
     }
     acknowledgedDraft = _draftText == draft.text && hasDraft
         ? null
@@ -2763,7 +3145,7 @@ class ConversationController extends ChangeNotifier {
     final epoch = _loadEpoch;
     final draft = _uncertainSend, requestId = _uncertainSend?.requestId;
     if (draft != null && requestId != null) {
-      final receipt = await client.receipt(requestId);
+      final receipt = await _readDiagnosticReceipt(requestId, epoch);
       if (_current(epoch) &&
           identical(draft, _uncertainSend) &&
           !receipt.found) {
@@ -2785,6 +3167,9 @@ class ConversationController extends ChangeNotifier {
         } else if (_receiptMatchesDraft(receipt, draft)) {
           _applyNativeMessageEvidence(draft, receipt.ack);
           if (receipt.status == 'accepted') {
+            if (live?.turnId == requestId) {
+              _rememberAcceptedAdmissionTurn(draft, receipt.runtimeBootId);
+            }
             _acknowledge(draft, receiptChecked: true);
             if (attachments.isNotEmpty) {
               _pendingAttachmentValidationIds.addAll(
@@ -2816,7 +3201,7 @@ class ConversationController extends ChangeNotifier {
         _retirePriorSend(prior);
         continue;
       }
-      final receipt = await client.receipt(priorId);
+      final receipt = await _readDiagnosticReceipt(priorId, epoch);
       if (!_current(epoch)) return;
       if (!receipt.found) {
         _recordDraftResult(prior, DiagnosticReceiptOutcome.notFound);
@@ -2830,6 +3215,9 @@ class ConversationController extends ChangeNotifier {
       if (!_receiptMatchesDraft(receipt, prior)) continue;
       _applyNativeMessageEvidence(prior, receipt.ack);
       if (receipt.status == 'accepted') {
+        if (live?.turnId == priorId) {
+          _rememberAcceptedAdmissionTurn(prior, receipt.runtimeBootId);
+        }
         _acknowledge(prior, receiptChecked: true);
         _retirePriorSend(prior);
       } else if (receipt.status == 'not-dispatched') {
@@ -2869,7 +3257,11 @@ class ConversationController extends ChangeNotifier {
       await _checkModelReceipt();
       await _checkInteractionReceipt();
       if (!_current(epoch)) return;
-      final value = await client.reconcilePending();
+      final value = await _diagnoseRequest(
+        DiagnosticRequest.pendingControls,
+        epoch,
+        client.reconcilePending,
+      );
       if (!_current(epoch)) return;
       _setPending(value);
       if (!refreshState) {
@@ -2882,15 +3274,13 @@ class ConversationController extends ChangeNotifier {
         return;
       }
       final delivered = _liveDelivery;
-      final state = await client.live(session.id);
+      final state = await _diagnoseRequest(
+        DiagnosticRequest.live,
+        epoch,
+        () => client.live(session.id),
+      );
       if (_current(epoch) && state.sessionId == session.id) {
-        final previousBoot = live?.json['runtimeBootId'];
-        final nextBoot = state.json['runtimeBootId'];
-        if (delivered == _liveDelivery &&
-            (state.revision >= (live?.revision ?? -1) ||
-                previousBoot is String &&
-                    nextBoot is String &&
-                    nextBoot != previousBoot)) {
+        if (delivered == _liveDelivery && _shouldApplyRefreshedLive(state)) {
           live = state;
           streamText = state.streamText;
         }
@@ -3077,6 +3467,10 @@ class ConversationController extends ChangeNotifier {
   /// can say so.
   final compressedAttachmentIds = <String>{};
 
+  /// The photo picker's temporary copy behind each uploaded attachment; the
+  /// attachment holds it (see [PhotoCopies]) until it is sent or removed.
+  final _photoCopies = <String, String>{};
+
   /// Starts an attachment upload tracked as a card on the composer strip
   /// (uploading progress ring -> uploaded card, or inline failed card).
   /// Pass [openStream] when the source can be reopened for retry, or a one-shot
@@ -3091,6 +3485,7 @@ class ConversationController extends ChangeNotifier {
     String? previewFilePath,
     Uint8List? previewBytes,
     AttachmentContentPreview? contentPreview,
+    String? photoCopy,
   }) async {
     assert(openStream != null || stream != null);
     if (!canUpload || !_acceptsAttachment(mime)) return false;
@@ -3104,7 +3499,10 @@ class ConversationController extends ChangeNotifier {
       previewFilePath: previewFilePath,
       previewBytes: previewFilePath == null ? previewBytes : null,
       contentPreview: contentPreview,
+      photoCopy: photoCopy,
     );
+    // The upload, then the attachment it becomes, holds the copy.
+    PhotoCopies.hold(photoCopy);
     draftUploads = [...draftUploads, entry];
     return _runDraftUpload(entry, initialStream: stream);
   }
@@ -3132,6 +3530,7 @@ class ConversationController extends ChangeNotifier {
     if (entry == null) return;
     entry.cancellation?.cancel();
     draftUploads = draftUploads.where((item) => item.id != id).toList();
+    unawaited(PhotoCopies.release(entry.photoCopy));
     _changed();
   }
 
@@ -3167,6 +3566,7 @@ class ConversationController extends ChangeNotifier {
         draftUploads = draftUploads.where((item) => item != entry).toList();
         attachments = [...attachments, result];
         if (entry.compressed) compressedAttachmentIds.add(result.id);
+        if (entry.photoCopy != null) _photoCopies[result.id] = entry.photoCopy!;
         if (entry.previewFilePath != null) {
           attachmentImagePaths[result.id] = entry.previewFilePath!;
         } else if (entry.previewBytes != null) {
@@ -3217,8 +3617,10 @@ class ConversationController extends ChangeNotifier {
       attachmentImagePaths.remove(value.id);
       attachmentImagePreviews.remove(value.id);
       attachmentContentPreviews.remove(value.id);
+      final copy = _photoCopies.remove(value.id);
       attachments = attachments.where((item) => item.id != value.id).toList();
       _changed();
+      await PhotoCopies.release(copy);
     }
   }
 
@@ -3395,7 +3797,7 @@ class ConversationController extends ChangeNotifier {
 
       final ControlReceipt receipt;
       try {
-        receipt = await client.receipt(checking.id);
+        receipt = await _readDiagnosticReceipt(checking.id, epoch);
       } catch (e) {
         markUnconfirmed();
         firstError ??= e;
@@ -3597,6 +3999,7 @@ class _SubmittedDraft {
   final bool viaRelay;
   final bool waitsForSettings;
   String? requestId;
+  _AdmissionTurn? admissionAttempt;
   String? nativeMessageId;
   _NativeInputHandoff? nativeHandoff;
   bool nativeWaitEnded = false;

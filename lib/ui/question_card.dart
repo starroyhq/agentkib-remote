@@ -291,18 +291,22 @@ class _QuestionCardState extends State<QuestionCard> {
         displayState != RequestCardState.checking;
     // Paging a card that cannot be answered only reads it: the buttons stay
     // usable but carry no weight, so they do not look like a submission.
+    final highContrast = MediaQuery.highContrastOf(context);
     final pageStyle = OutlinedButton.styleFrom(
       minimumSize: const Size(0, 38),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       foregroundColor: _interactive ? null : colors.textSecondary,
-      side: _interactive ? null : BorderSide.none,
+      side: _interactive || highContrast ? null : BorderSide.none,
     );
     return Card(
       shape: widget.terminalOwned
           ? RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppRadius.lg),
               side: BorderSide(
-                color: colors.waiting.main.withValues(alpha: 0.45),
+                color: highContrast
+                    ? colors.waiting.text
+                    : colors.waiting.main.withValues(alpha: 0.45),
+                width: highContrast ? 1.25 : 1,
               ),
             )
           : null,
@@ -395,7 +399,6 @@ class _QuestionCardState extends State<QuestionCard> {
                 _Options(
                   question: activeQuestion,
                   selected: selected[activeQuestion.id] ?? const {},
-                  dimmed: !_interactive,
                   onToggle: _interactive
                       ? (label) => _toggle(activeQuestion, label)
                       : null,
@@ -792,7 +795,8 @@ class _QuestionPreviewBlockState extends State<QuestionPreviewBlock> {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final label = widget.label?.trim();
-    final block = Container(
+    final textColor = widget.dimmed ? colors.textTertiary : colors.textPrimary;
+    return Container(
       decoration: BoxDecoration(
         color: colors.surface2,
         borderRadius: BorderRadius.circular(AppRadius.md),
@@ -823,7 +827,9 @@ class _QuestionPreviewBlockState extends State<QuestionPreviewBlock> {
                   overflow: TextOverflow.ellipsis,
                   style: AppText.meta.copyWith(
                     fontWeight: FontWeight.w600,
-                    color: colors.textSecondary,
+                    color: widget.dimmed
+                        ? colors.textTertiary
+                        : colors.textSecondary,
                   ),
                 ),
               ),
@@ -844,7 +850,7 @@ class _QuestionPreviewBlockState extends State<QuestionPreviewBlock> {
                       style: appMono.copyWith(
                         fontSize: 12,
                         height: 1.5,
-                        color: colors.textPrimary,
+                        color: textColor,
                       ),
                     ),
                   ),
@@ -859,7 +865,6 @@ class _QuestionPreviewBlockState extends State<QuestionPreviewBlock> {
         ),
       ),
     );
-    return widget.dimmed ? Opacity(opacity: 0.6, child: block) : block;
   }
 }
 
@@ -1089,16 +1094,14 @@ class _Options extends StatelessWidget {
     required this.question,
     required this.selected,
     required this.onToggle,
-    this.dimmed = false,
   });
   final UserQuestion question;
   final Set<String> selected;
   final ValueChanged<String>? onToggle;
-  final bool dimmed;
 
   @override
   Widget build(BuildContext context) {
-    final content = LayoutBuilder(
+    return LayoutBuilder(
       builder: (context, constraints) {
         final twoColumns =
             constraints.maxWidth >= 480 &&
@@ -1128,7 +1131,6 @@ class _Options extends StatelessWidget {
         );
       },
     );
-    return dimmed ? Opacity(opacity: 0.55, child: content) : content;
   }
 }
 
@@ -1143,7 +1145,8 @@ class _CustomAnswerRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final enabled = onTap != null;
-    final row = Material(
+    final foreground = enabled ? colors.textSecondary : colors.textTertiary;
+    return Material(
       key: const ValueKey('question-custom-row'),
       color: enabled ? colors.surface : colors.surface2,
       shape: RoundedRectangleBorder(
@@ -1164,15 +1167,13 @@ class _CustomAnswerRow extends StatelessWidget {
                 Icon(
                   Icons.edit_outlined,
                   size: AppIconSize.tiny,
-                  color: colors.textSecondary,
+                  color: foreground,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     label,
-                    style: AppText.rowSubtitle.copyWith(
-                      color: colors.textSecondary,
-                    ),
+                    style: AppText.rowSubtitle.copyWith(color: foreground),
                   ),
                 ),
               ],
@@ -1181,7 +1182,6 @@ class _CustomAnswerRow extends StatelessWidget {
         ),
       ),
     );
-    return enabled ? row : Opacity(opacity: 0.5, child: row);
   }
 }
 

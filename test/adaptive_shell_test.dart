@@ -24,6 +24,25 @@ Future<void> _pumpLayout(WidgetTester tester) async {
   await tester.pump();
 }
 
+class _CatalogClient extends FakeHostClient {
+  _CatalogClient(super.connection);
+
+  int catalogReads = 0;
+
+  @override
+  Future<ConversationCatalog> catalog() {
+    ++catalogReads;
+    return super.catalog();
+  }
+
+  void invalidateCatalog() => updates.add(
+    ConversationUpdate(
+      state: ConversationState(sessionId: ''),
+      event: const HostEvent(type: 'catalog-invalidated'),
+    ),
+  );
+}
+
 void main() {
   Future<void> checkSidebarOnResize(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
@@ -37,11 +56,13 @@ void main() {
     });
 
     final secrets = MemorySecrets();
-    late FakeHostClient client;
+    late _CatalogClient client;
+    final clock = tester.binding.clock, start = clock.now();
     final host = HostRepository(
       secrets,
+      catalogElapsed: () => clock.now().difference(start),
       clientFactory: (connection, _, _) =>
-          client = FakeHostClient(connection)
+          client = _CatalogClient(connection)
             ..page = ConversationEventPage.fromJson({
               'events': [
                 for (var index = 0; index < 60; index++)
@@ -162,11 +183,27 @@ void main() {
       expectSameConversation();
     }
 
+    Future<void> directoryInvalidation({required bool shouldRead}) async {
+      final before = client.catalogReads;
+      client.invalidateCatalog();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      await _pumpLayout(tester);
+      expect(client.catalogReads, before + (shouldRead ? 1 : 0));
+    }
+
     expect(sidebar, findsNothing);
     expect(toggle, findsNothing);
+    await directoryInvalidation(shouldRead: false);
     await resize(const Size(1024, 768));
     expect(sidebar, findsOneWidget);
     expect(editable.focusNode.hasFocus, isTrue);
+    expect(
+      client.catalogReads,
+      2,
+      reason: 'opening the dock drains the notice',
+    );
+    await directoryInvalidation(shouldRead: true);
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await _pumpLayout(tester);
@@ -176,20 +213,26 @@ void main() {
     await _pumpLayout(tester);
 
     await toggleSidebar();
-    expect(sidebar, findsNothing);
+    final android =
+        Theme.of(tester.element(conversation)).platform ==
+        TargetPlatform.android;
+    expect(sidebar, android ? findsOneWidget : findsNothing);
+    await directoryInvalidation(shouldRead: false);
     await toggleSidebar();
     expect(sidebar, findsOneWidget);
 
-    await resize(const Size(834, 1194));
-    expect(sidebar, findsNothing);
+    await resize(const Size(800, 1194));
+    expect(sidebar, android ? findsOneWidget : findsNothing);
     final portraitViewport = tester.getRect(transcript);
     await toggleSidebar();
     expect(sidebar, findsOneWidget);
     expect(tester.getRect(transcript), portraitViewport);
+    await directoryInvalidation(shouldRead: true);
     await tester.tap(dismissSidebar);
     await _pumpLayout(tester);
     expectSameConversation();
-    expect(sidebar, findsNothing);
+    expect(sidebar, android ? findsOneWidget : findsNothing);
+    await directoryInvalidation(shouldRead: false);
 
     await resize(const Size(390, 844));
     expect(sidebar, findsNothing);
@@ -202,6 +245,9 @@ void main() {
   testWidgets(
     'resizing and toggling the sidebar keep the open conversation',
     checkSidebarOnResize,
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
   );
 }

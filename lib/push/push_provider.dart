@@ -12,11 +12,15 @@ import 'push_platform.dart';
 final pushProvider = ChangeNotifierProvider<PushController>((ref) {
   final account = ref.watch(accountProvider.notifier);
   final host = ref.watch(hostProvider.notifier);
+  final platform = MethodChannelPushPlatform();
   return PushController(
-    platform: MethodChannelPushPlatform(),
+    platform: platform,
+    activityDiagnostics: platform.readActivityDiagnostics,
+    relayStartTokenPresent: account.readLiveActivityStartTokenPresence,
     preferences: ref.watch(preferencesProvider.notifier),
     apiOrigin: ref.watch(configProvider).apiOrigin,
     accountId: () => account.profile?.id,
+    accountSessionGeneration: () => account.sessionGeneration,
     approve: (action) async {
       await awaitPushAccountRestoration(account);
       final owner = account.profile?.id;

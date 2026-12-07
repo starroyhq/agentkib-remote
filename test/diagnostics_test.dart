@@ -8,6 +8,7 @@ import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/diagnostics_screen.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/push/push_controller.dart';
+import 'package:agentkib_remote/push/push_diagnostic.dart';
 import 'package:agentkib_remote/push/push_platform.dart';
 import 'package:agentkib_remote/push/push_provider.dart';
 import 'package:agentkib_remote/ui/settings_row.dart';
@@ -28,12 +29,14 @@ List<Map<String, dynamic>> events(AppDiagnostics log) =>
     (log.snapshot()['events'] as List).cast<Map<String, dynamic>>();
 
 const _persistedEvents = 'diagnostics.events.v1';
+const _persistedSendFailures = 'diagnostics.sendFailures.v1';
 
 Future<void> pumpDiagnostics(
   WidgetTester tester,
   AppDiagnostics log, {
   DiagnosticShare? share,
   Future<List<HostRateDiagnostic>> Function()? loadHostRates,
+  Future<PushDiagnosticsSnapshot?> Function()? loadPush,
   Locale locale = const Locale('en'),
   DiagnosticPushStatus push = (
     registered: false,
@@ -48,6 +51,9 @@ Future<void> pumpDiagnostics(
       if (overrides.isEmpty)
         diagnosticPushStatusProvider.overrideWithValue(push),
       diagnosticsProvider.overrideWithValue(log),
+      diagnosticPushExportProvider.overrideWithValue(
+        loadPush ?? () async => null,
+      ),
       diagnosticHostRatesProvider.overrideWithValue(
         loadHostRates ?? () async => const [],
       ),
@@ -67,6 +73,217 @@ Future<void> pumpDiagnostics(
 );
 
 void main() {
+  testWidgets('preview and clear work with only retained send failures', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 12, 5);
+    SharedPreferences.setMockInitialValues({
+      _persistedSendFailures: jsonEncode([
+        {
+          'at': now.toIso8601String(),
+          'kind': 'receipt',
+          'operation': 'send',
+          'outcome': 'unknown',
+        },
+      ]),
+    });
+    final store = await SharedPreferences.getInstance();
+    final log = AppDiagnostics(loadStore: () async => store, now: () => now);
+    addTearDown(log.dispose);
+    await log.initialize();
+    expect(log.length, 0);
+    await pumpDiagnostics(tester, log);
+    await tester.tap(find.byKey(const Key('diagnostics-preview')));
+    await tester.pumpAndSettle();
+    final document = tester
+        .widget<SelectableText>(find.byKey(const Key('diagnostics-json')))
+        .data!;
+    expect((jsonDecode(document) as Map)['sendFailureEvents'], hasLength(1));
+    expect(find.textContaining('24 h / 128 KiB'), findsOneWidget);
+    Navigator.of(
+      tester.element(find.byKey(const Key('diagnostics-json'))),
+    ).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('diagnostics-clear')));
+    await tester.pumpAndSettle();
+    expect(store.containsKey(_persistedSendFailures), isFalse);
+    expect(log.hasEvents, isFalse);
+  });
+
+  test(
+    'request diagnostics persist registered codes and fixed categories only',
+    () async {
+      const secret = 'private-body-token-key';
+      SharedPreferences.setMockInitialValues({});
+      final store = await SharedPreferences.getInstance();
+      final first = AppDiagnostics(loadStore: () async => store);
+      addTearDown(first.dispose);
+      await first.initialize();
+      first.recordError(
+        const ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: 'send-admission-revision-unavailable',
+        ),
+        request: DiagnosticRequest.send,
+        source: DiagnosticErrorSource.conversation,
+      );
+      first.recordError(
+        const ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: secret,
+        ),
+        request: DiagnosticRequest.send,
+        source: DiagnosticErrorSource.conversation,
+      );
+      first.recordError(
+        const ApiException(secret, statusCode: 409),
+        request: DiagnosticRequest.access,
+        source: DiagnosticErrorSource.host,
+      );
+      await Future<void>.delayed(Duration.zero);
+      final second = AppDiagnostics(loadStore: () async => store);
+      addTearDown(second.dispose);
+      await second.initialize();
+      final [send, sendWithoutKnownReason, access] = events(second);
+      expect(send['request'], 'send');
+      expect(send['code'], 'send-admission-revision-unavailable');
+      expect(send['httpStatus'], 409);
+      expect(sendWithoutKnownReason['code'], 'stale_state');
+      expect(access['request'], 'access');
+      expect(access.containsKey('code'), isFalse);
+      expect(access['httpStatus'], 409);
+      expect(second.exportJson(), isNot(contains(secret)));
+    },
+  );
+
+  test('only a definite send refusal replaces the top-level code', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await SharedPreferences.getInstance();
+    final log = AppDiagnostics(loadStore: () async => store);
+    addTearDown(log.dispose);
+    await log.initialize();
+    log.recordError(
+      const ApiException(
+        'outcome_unknown',
+        statusCode: 504,
+        controlOutcome: 'unknown',
+        reason: 'runtime_read_timeout',
+      ),
+      request: DiagnosticRequest.send,
+      source: DiagnosticErrorSource.conversation,
+    );
+    log.recordError(
+      const ApiException(
+        'stale_state',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        reason: 'turn-interleaved',
+      ),
+      request: DiagnosticRequest.steer,
+      source: DiagnosticErrorSource.conversation,
+    );
+    expect(events(log).map((event) => event['code']), [
+      'outcome_unknown',
+      'stale_state',
+    ]);
+  });
+
+  testWidgets('recent failures use only the status and optional HTTP code', (
+    tester,
+  ) async {
+    final log = AppDiagnostics()
+      ..recordError(const ApiException('stale_state', statusCode: 409))
+      ..recordError(const ApiException('unregistered'));
+    addTearDown(log.dispose);
+    await pumpDiagnostics(tester, log);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('diagnostics-events')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Failed'), findsOneWidget);
+    expect(find.text('Failed · HTTP 409'), findsOneWidget);
+    expect(find.text('Error category'), findsNothing);
+  });
+
+  testWidgets('push export sanitizes native observations and keeps statuses', (
+    tester,
+  ) async {
+    final log = AppDiagnostics();
+    addTearDown(log.dispose);
+    final at = DateTime.utc(2026, 12, 2);
+    final rows = LiveActivityDiagnostic.fromPlatform({
+      'start': {
+        'outcome': 'observed',
+        'atMs': at.millisecondsSinceEpoch,
+        'title': 'private-transcript',
+      },
+      'end': {'outcome': 'dismissed', 'atMs': at.millisecondsSinceEpoch},
+      'updateToken': {
+        'outcome': 'failed',
+        'atMs': at.millisecondsSinceEpoch,
+        'httpStatus': 403,
+        'token': 'private-token',
+      },
+      'removal': {'outcome': 'private-key', 'atMs': at.millisecondsSinceEpoch},
+      'computerId': 'private-computer',
+    });
+    String? document;
+    var reads = 0;
+    await pumpDiagnostics(
+      tester,
+      log,
+      loadPush: () async {
+        ++reads;
+        return PushDiagnosticsSnapshot(
+          registrationConfirmed: true,
+          startTokenOnPhone: true,
+          liveActivitiesAllowed: true,
+          relayStartToken: PushDiagnosticRecord(
+            PushDiagnosticOutcome.absent,
+            at,
+          ),
+          registration: PushDiagnosticRecord(
+            PushDiagnosticOutcome.accepted,
+            at,
+            liveActivity: true,
+          ),
+          computerSubscription: PushDiagnosticRecord(
+            PushDiagnosticOutcome.failed,
+            at,
+            httpStatus: 409,
+          ),
+          activity: rows,
+        );
+      },
+      share: (value, _) async {
+        document = value;
+        return DiagnosticShareOutcome.completed;
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    await tester.tap(find.byKey(const Key('export-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    final push = (jsonDecode(document!) as Map)['push'] as Map;
+    expect(push['relayStartToken'], {
+      'outcome': 'absent',
+      'at': at.toIso8601String(),
+    });
+    expect(push['registration']['liveActivity'], isTrue);
+    expect(push['computerSubscription']['httpStatus'], 409);
+    expect(push['activity']['start']['outcome'], 'observed');
+    expect(push['activity']['end']['outcome'], 'dismissed');
+    expect(push['activity']['updateToken']['httpStatus'], 403);
+    expect(push['activity']['removal'], isNull);
+    expect(document, isNot(contains('private-')));
+  });
+
   test(
     'ordinary startup restores only the latest 200 anonymized events',
     () async {
@@ -455,11 +672,13 @@ void main() {
     expect(events0[0], containsPair('httpStatus', 403));
     expect(events0[0], containsPair('transportCategory', 'authorization'));
     expect(events0[0], containsPair('retryDelayMs', 2000));
+    expect(events0[1]['request'], 'catalogStream');
     expect(events0[1].keys.toSet(), {
       'at',
       'kind',
       'computer',
       'state',
+      'request',
       'phase',
       'wasReady',
     });
@@ -468,6 +687,7 @@ void main() {
       'kind',
       'computer',
       'state',
+      'request',
       'reason',
       'code',
     });
@@ -900,14 +1120,21 @@ void main() {
     await pumpDiagnostics(tester, log);
     await tester.pumpAndSettle();
     final recent = find.byKey(const Key('diagnostics-connection-errors'));
-    for (final word in ['Connection lost', 'Connection failed', 'Invalid data']) {
+    for (final word in [
+      'Connection lost',
+      'Connection failed',
+      'Invalid data',
+    ]) {
       expect(
         find.descendant(of: recent, matching: find.text(word)),
         findsOneWidget,
         reason: word,
       );
     }
-    expect(find.descendant(of: recent, matching: find.text('Failed')), findsNothing);
+    expect(
+      find.descendant(of: recent, matching: find.text('Failed')),
+      findsNothing,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1076,7 +1303,7 @@ void main() {
       expect(find.text('Connection restored'), findsOneWidget);
       expect(find.text('Offline'), findsOneWidget);
       expect(find.text('Request timed out'), findsOneWidget);
-      expect(find.text('Error category'), findsOneWidget);
+      expect(find.text('Error category'), findsNothing);
       expect(find.text('Accepted by computer'), findsOneWidget);
       expect(find.text('Moved to background'), findsOneWidget);
       expect(find.text('Returned to foreground'), findsNothing);

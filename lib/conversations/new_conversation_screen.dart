@@ -27,7 +27,9 @@ import '../ui/tokens.dart';
 import 'chat_composer.dart';
 import 'conversation_screen.dart'
     show ConversationLaunch, attachmentMime;
+import 'photo_copies.dart';
 import 'photo_picking.dart';
+import 'photo_uploads.dart';
 import 'policy_labels.dart';
 
 /// Agents available when starting a new conversation, in menu order.
@@ -49,18 +51,6 @@ bool newSessionRequiresFullAccess(String agent, String? policy, String? mode) =>
         (agent != 'codex' || policy != 'workspace-write-on-request') ||
     agent == 'devin' && const {'smart', 'dangerous'}.contains(mode) ||
     agent == 'antigravity' && mode == 'auto';
-
-bool _isRiskyPermission(String agent, String? id) {
-  if (id == null || id.isEmpty) return false;
-  if (id == 'full-access-on-request' ||
-      id == 'danger-full-access' ||
-      id == 'dangerous') {
-    return true;
-  }
-  if (agent == 'claude-code') return isClaudeRiskyPermissionMode(id);
-  if (agent == 'antigravity' && id == 'auto') return true;
-  return false;
-}
 
 const _permissionFailures = {
   'create-permission-unconfirmed',
@@ -84,17 +74,25 @@ const _codexPolicies = {
 /// 1. context where "+" was tapped (filter / quick start)
 /// 2. last created on this computer
 /// 3. first available agent
-String resolveNewSessionAgent({
+String? resolveNewSessionAgent({
   String? contextAgent,
   String? rememberedAgent,
+  List<String> availableAgents = newSessionAgents,
 }) {
-  if (contextAgent != null && newSessionAgents.contains(contextAgent)) {
-    return contextAgent;
-  }
-  if (rememberedAgent != null && newSessionAgents.contains(rememberedAgent)) {
-    return rememberedAgent;
-  }
-  return newSessionAgents.first;
+  if (availableAgents.contains(contextAgent)) return contextAgent;
+  if (availableAgents.contains(rememberedAgent)) return rememberedAgent;
+  return availableAgents.firstOrNull;
+}
+
+List<String> _enabledNewSessionAgents(HostRepository host) {
+  final disabled = host.access?.disabledProviderIds;
+  if (disabled == null || disabled.isEmpty) return newSessionAgents;
+  return newSessionAgents.where((agent) => !disabled.contains(agent)).toList();
+}
+
+bool allSessionProvidersDisabled(HostRepository host) {
+  final disabled = host.access?.disabledProviderIds;
+  return disabled != null && newSessionAgents.every(disabled.contains);
 }
 
 /// 3-tier default priority for Workspace:
@@ -124,7 +122,8 @@ bool canCreateConversation(HostRepository host) =>
     !host.catalogIsCached &&
     host.routeState != ConnectionRouteState.recovering &&
     !host.busy &&
-    host.pending.isEmpty;
+    host.pending.isEmpty &&
+    !allSessionProvidersDisabled(host);
 
 /// Opens the full-screen empty new-session page from either Home or Catalog.
 /// [agent] and [workspaceId] supply tier-1 context defaults.
@@ -145,7 +144,22 @@ Future<void> createConversation(
       ),
     ),
   );
-  if (!context.mounted || created == null) return;
+  if (created == null) return;
+  // The form passed its photos on; the conversation takes them over once it
+  // uploads them, so let go here of those it never gets.
+  await openWithHandedOffPhotos(created.values.images, (launched) async {
+    if (!context.mounted) return;
+    await _openCreated(context, host, created, onCreating, launched);
+  });
+}
+
+Future<void> _openCreated(
+  BuildContext context,
+  HostRepository host,
+  _CreatedConversation created,
+  ValueChanged<bool>? onCreating,
+  VoidCallback launched,
+) async {
   bool owns() =>
       context.mounted &&
       host.generation == created.epoch &&
@@ -169,17 +183,19 @@ Future<void> createConversation(
           'availability': 'readable',
         });
     final message = values.message.trim();
+    final launch =
+        values.withFirstMessage || (message.isEmpty && values.images.isEmpty)
+        ? null
+        : ConversationLaunch(
+            session,
+            firstMessage: message,
+            firstImages: values.images,
+          );
     context.push(
       '/conversation/${Uri.encodeComponent(session.id)}',
-      extra:
-          values.withFirstMessage || (message.isEmpty && values.images.isEmpty)
-          ? session
-          : ConversationLaunch(
-              session,
-              firstMessage: message,
-              firstImages: values.images,
-            ),
+      extra: launch ?? session,
     );
+    if (launch != null) launched();
   } finally {
     if (context.mounted && owns()) {
       unawaited(host.refreshPending().catchError((Object _) {}));
@@ -274,6 +290,8 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
   String? _permission, _model, _effort, _preset;
   bool _permissionUserChosen = false;
   bool _initialContextActive = true;
+  bool _recoveringAgent = false;
+  final _unavailableDefaults = <String>{};
   bool _switchingComputer = false;
   bool _submitting = false;
   bool _outcomeUnknown = false;
@@ -290,10 +308,14 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     final prefs = ref.read(preferencesProvider);
     _captureOwnership(host);
     final remembered = prefs.newSessionDefaultsFor(host.current?.address);
-    _agent = resolveNewSessionAgent(
-      contextAgent: widget.initialAgent,
-      rememberedAgent: remembered?.agent,
+    _recoveringAgent = _defaultWasDisabled(
+      host,
+      remembered,
+      widget.initialAgent,
     );
+    _agent =
+        _resolveAgent(host, remembered, contextAgent: widget.initialAgent) ??
+        newSessionAgents.first;
     _applyRememberedAgentDefaults(remembered?.forAgent(_agent));
   }
 
@@ -321,8 +343,16 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     _permissionUserChosen = false;
   }
 
+  /// Set once the photos were passed on to the created conversation.
+  var _handedOff = false;
+
   @override
   void dispose() {
+    if (!_handedOff) {
+      for (final item in _images) {
+        unawaited(PhotoCopies.release(item.file.path));
+      }
+    }
     _message.dispose();
     super.dispose();
   }
@@ -418,7 +448,9 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         _initialContextActive = false;
         _explicitWorkspace = null;
         _options.clear();
-        _agent = resolveNewSessionAgent(rememberedAgent: remembered?.agent);
+        _unavailableDefaults.clear();
+        _recoveringAgent = _defaultWasDisabled(host, remembered, null);
+        _agent = _resolveAgent(host, remembered) ?? _agent;
         _applyRememberedAgentDefaults(remembered?.forAgent(_agent));
       });
     } catch (error) {
@@ -429,11 +461,86 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     }
   }
 
+  bool _defaultWasDisabled(
+    HostRepository host,
+    NewSessionDefaults? remembered,
+    String? contextAgent,
+  ) {
+    final disabled = host.access?.disabledProviderIds;
+    final enabled = _enabledNewSessionAgents(host);
+    if (enabled.contains(contextAgent)) return false;
+    return disabled?.contains(contextAgent) == true ||
+        disabled?.contains(remembered?.agent) == true;
+  }
+
+  /// An enabled Agent may not be installed. Only a policy-driven fallback
+  /// tries other enabled Agents, one at a time, when availability is confirmed.
+  bool _tryNextDefault(
+    HostRepository host,
+    NewSessionDefaults? remembered,
+    List<String> enabled,
+  ) {
+    if (!_recoveringAgent || _submitting) return false;
+    final current = _agent;
+    final next = enabled
+        .where(
+          (agent) => agent != current && !_unavailableDefaults.contains(agent),
+        )
+        .firstOrNull;
+    if (next == null) return false;
+    final epoch = _epoch;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _agent != current ||
+          _epoch != epoch ||
+          !_owns(host) ||
+          !_recoveringAgent ||
+          !_enabledNewSessionAgents(host).contains(next)) {
+        return;
+      }
+      setState(() {
+        _unavailableDefaults.add(current);
+        _agent = next;
+        _applyRememberedAgentDefaults(remembered?.forAgent(next));
+      });
+    });
+    return true;
+  }
+
+  String? _resolveAgent(
+    HostRepository host,
+    NewSessionDefaults? remembered, {
+    String? contextAgent,
+  }) {
+    final enabled = _enabledNewSessionAgents(host);
+    final choice = resolveNewSessionAgent(
+      contextAgent: contextAgent,
+      rememberedAgent: remembered?.agent,
+      availableAgents: enabled,
+    );
+    if (host.access?.disabledProviderIds.isNotEmpty != true ||
+        choice == contextAgent ||
+        choice == remembered?.agent) {
+      return choice;
+    }
+    // Prefer already confirmed create options when falling back from a
+    // disabled preference. The selected Agent still gets the usual probe.
+    return enabled
+            .where(
+              (agent) => host.cachedManagedOptions(agent)?.available == true,
+            )
+            .firstOrNull ??
+        choice;
+  }
+
   void _selectAgent(HostRepository host, String value, {String? preset}) {
+    if (!_enabledNewSessionAgents(host).contains(value)) return;
     final prefs = ref.read(preferencesProvider);
     final remembered = prefs.newSessionDefaultsFor(host.current?.address);
     setState(() {
       final changed = _agent != value;
+      _recoveringAgent = false;
+      _unavailableDefaults.clear();
       _agent = value;
       if (changed) {
         _applyRememberedAgentDefaults(remembered?.forAgent(value));
@@ -504,10 +611,17 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         selectedAgent != _agent ||
         picked == null ||
         picked.isEmpty) {
+      for (final item in picked ?? const <_PickedImage>[]) {
+        unawaited(PhotoCopies.release(item.file.path));
+      }
       return;
     }
+    final room = _maxImages - _images.length;
+    for (final item in picked.skip(room)) {
+      unawaited(PhotoCopies.release(item.file.path));
+    }
     setState(() {
-      _images.addAll(picked.take(_maxImages - _images.length));
+      _images.addAll(picked.take(room));
       _submitError = null;
     });
   }
@@ -533,7 +647,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         for (final entry in entries)
           () {
             final showRisky =
-                entry.enabled && _isRiskyPermission(_agent, entry.option.id);
+                entry.enabled && isRiskyPermission(_agent, entry.option.id);
             return LiquidGlassMenuItem<String>(
               value: 'create-permission:${entry.option.id}',
               label: entry.name,
@@ -642,7 +756,9 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
       _outcomeUnknown = false;
     });
     try {
-      if (!_owns(host) || !canCreateConversation(host)) {
+      if (!_owns(host) ||
+          !canCreateConversation(host) ||
+          host.access?.disabledProviderIds.contains(values.agent) == true) {
         throw const ApiException('operation_unavailable');
       }
       if (!validMessage(
@@ -707,6 +823,10 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
         }
       }
       if (!mounted || !_owns(host)) return;
+      for (final image in values.images) {
+        PhotoCopies.handOff(image.path);
+      }
+      _handedOff = true;
       Navigator.pop(
         context,
         _CreatedConversation(
@@ -792,16 +912,52 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
     final host = ref.watch(hostProvider);
     final account = ref.watch(accountProvider);
     final prefs = ref.watch(preferencesProvider);
+    final enabledAgents = _enabledNewSessionAgents(host);
+    if (enabledAgents.isEmpty) {
+      return Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              AppPageHeader(
+                title: context.strings.newSession,
+                actions: (_) => const [],
+              ),
+              Expanded(
+                child: EmptyState(
+                  icon: Icons.power_settings_new,
+                  title: context.strings.allAgentsDisabled,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (!enabledAgents.contains(_agent)) {
+      final remembered = prefs.newSessionDefaultsFor(host.current?.address);
+      _recoveringAgent = true;
+      _unavailableDefaults.clear();
+      _agent = _resolveAgent(host, remembered)!;
+      _applyRememberedAgentDefaults(remembered?.forAgent(_agent));
+    }
     return FutureBuilder<ManagedOptions>(
       key: ValueKey((_epoch, _agent)),
       future: _load(host, _agent),
       builder: (context, snapshot) {
+        if (snapshot.data?.available == true) _recoveringAgent = false;
         final bootstrap = snapshot.data ?? host.cachedManagedOptions(_agent);
         final workspaces =
             bootstrap?.workspaces ??
             host.catalog?.workspaces ??
             const <WorkspaceSummary>[];
         final remembered = prefs.newSessionDefaultsFor(host.current?.address);
+        final checkingAlternate =
+            snapshot.connectionState == ConnectionState.done &&
+            (snapshot.data?.available == false ||
+                snapshot.error is ApiException &&
+                    (snapshot.error! as ApiException).code ==
+                        'invalid_agent') &&
+            _tryNextDefault(host, remembered, enabledAgents);
         final chosenWorkspace = resolveNewSessionWorkspace(
           workspaces,
           explicitWorkspace: _explicitWorkspace,
@@ -830,7 +986,9 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
           context,
           host: host,
           account: account,
-          snapshot: snapshot,
+          snapshot: checkingAlternate
+              ? const AsyncSnapshot<ManagedOptions>.waiting()
+              : snapshot,
           workspaces: workspaces,
           chosenWorkspace: chosenWorkspace,
           fallback: bootstrap?.create?.workspaceScoped == true
@@ -1198,7 +1356,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
                               }
                             },
                             items: [
-                              for (final name in newSessionAgents)
+                              for (final name in _enabledNewSessionAgents(host))
                                 if (name == 'deepseek-harness' &&
                                     dshPresets.isNotEmpty)
                                   LiquidGlassMenuItem<String>(
@@ -1254,7 +1412,12 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
                             ),
                             onRemove: _submitting
                                 ? null
-                                : () => setState(() => _images.remove(item)),
+                                : () {
+                                    setState(() => _images.remove(item));
+                                    unawaited(
+                                      PhotoCopies.release(item.file.path),
+                                    );
+                                  },
                           ),
                       ],
                       onChanged: (_) => setState(() {}),
@@ -1262,7 +1425,7 @@ class _NewConversationScreenState extends ConsumerState<NewConversationScreen> {
                           ? _addImages
                           : null,
                       permission: permissionLabel,
-                      permissionRisky: _isRiskyPermission(
+                      permissionRisky: isRiskyPermission(
                         _agent,
                         effectivePermission,
                       ),

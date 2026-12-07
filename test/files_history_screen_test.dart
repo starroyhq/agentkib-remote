@@ -2,7 +2,6 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/files/files_screen.dart';
 import 'package:agentkib_remote/history/history_search_screen.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'files_test_support.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
@@ -26,6 +25,9 @@ Widget shell(
   ),
   home: home,
 );
+
+final _historyQuery = find.byKey(const ValueKey('history-query'));
+
 void main() {
   for (final locale in [
     const Locale('en'),
@@ -67,7 +69,7 @@ void main() {
         shell(HistorySearchScreen(host: host), locale: locale),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(LiquidGlassSearchField), findsOneWidget);
+      expect(_historyQuery, findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       host.dispose();
@@ -88,7 +90,7 @@ void main() {
     final host = contentHost(client);
     await tester.pumpWidget(shell(HistorySearchScreen(host: host)));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
+    await tester.enterText(_historyQuery, 'Hello');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
     expect(queries.last.workspaceIds, isNull);
@@ -141,7 +143,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Codex'), findsNothing);
     expect(find.byKey(const ValueKey('filter-agent')), findsNothing);
-    expect(find.byType(LiquidGlassSearchField), findsNothing);
+    expect(_historyQuery, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     host.dispose();
@@ -177,7 +179,7 @@ void main() {
       );
       await tester.tap(find.text('open search'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
+      await tester.enterText(_historyQuery, 'Hello');
       // Query validation enables the action on the next rendered frame.
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -193,7 +195,7 @@ void main() {
       expect(selected!.end, contentRecord().content.length);
       await tester.tap(find.text('open search'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(LiquidGlassSearchField), 'Hello');
+      await tester.enterText(_historyQuery, 'Hello');
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
@@ -202,7 +204,7 @@ void main() {
       host.synchronizeAccess();
       await tester.pumpAndSettle();
       expect(find.text('Synthetic conversation'), findsNothing);
-      expect(find.byType(LiquidGlassSearchField), findsNothing);
+      expect(_historyQuery, findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       host.dispose();
     },

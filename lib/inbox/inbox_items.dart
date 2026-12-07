@@ -34,6 +34,7 @@ class InboxItems extends StatelessWidget {
     final representedTasks = <(TaskKind, String)>{};
     final done = inbox.done;
     for (final entry in done.entries) {
+      if (inbox.host.isSessionExcluded(entry.value.session.id)) continue;
       cards.add(
         _DoneCard(key: ValueKey(('done', entry.key)), done: entry.value),
       );

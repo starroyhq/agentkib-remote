@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/solid_surface.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -474,7 +475,7 @@ void main() {
       expect(repository.profile, isNotNull);
       expect(_key('recovery-codes'), findsOneWidget);
       expect(
-        tester.widget<LiquidGlassButton>(_key('finish')).onPressed,
+        tester.widget<AppSolidButton>(_key('finish')).onPressed,
         isNull,
       );
       await tester.binding.handlePopRoute();

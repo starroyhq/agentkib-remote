@@ -309,6 +309,45 @@ void main() {
     },
   );
 
+  test('turn-interleaved offers no retry', () {
+    final resolved = resolveReasonCode(
+      const ApiException(
+        'stale_state',
+        statusCode: 409,
+        reason: 'turn-interleaved',
+        controlOutcome: 'not-dispatched',
+      ),
+      const Locale('en'),
+    );
+
+    expect(resolved.code, 'turn-interleaved');
+    expect(resolved.retry, ReasonRetryClass.never);
+    expect(resolved.action, ReasonActionKind.none);
+  });
+
+  test('worker-restart-not-ready requires a refresh before retry', () {
+    final resolved = resolveReasonCode(
+      const ApiException('worker-restart-not-ready', statusCode: 409),
+      const Locale('en'),
+    );
+
+    expect(resolved.code, 'worker-restart-not-ready');
+    expect(resolved.retry, ReasonRetryClass.afterRefresh);
+    expect(resolved.action, ReasonActionKind.refresh);
+  });
+
+  test('catalog-stale detail requires a refresh before retry', () {
+    final resolved = resolveReasonCode(
+      'catalog-stale',
+      const Locale('en'),
+      scope: ReasonScope.catalog,
+    );
+
+    expect(resolved.code, 'catalog-stale');
+    expect(resolved.retry, ReasonRetryClass.afterRefresh);
+    expect(resolved.action, ReasonActionKind.retry);
+  });
+
   test(
     'D04: ConversationController.more rebuilds only for stale_cursor, never for other read failures',
     () async {

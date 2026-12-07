@@ -3,10 +3,12 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import '../account/computer_names.dart';
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/tokens.dart';
 import 'host_repository.dart';
 
@@ -349,7 +351,7 @@ class _WaitingApproval extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const LiquidGlassActivityIndicator(size: 20),
+                const AppActivityIndicator(size: 20),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
@@ -380,7 +382,7 @@ class _WaitingApproval extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            LiquidGlassButton(
+            AppSolidButton(
               key: const ValueKey('pair-cancel'),
               id: 'pair-cancel',
               label: s.cancelPairing,

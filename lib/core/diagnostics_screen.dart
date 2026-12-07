@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'strings.dart';
 import 'diagnostics.dart';
 import '../hosts/host_repository.dart';
+import '../push/push_diagnostic.dart';
 import '../push/push_provider.dart';
 import '../ui/account_rows.dart';
 import '../ui/app_theme.dart';
@@ -55,6 +56,12 @@ final diagnosticPushStatusProvider = Provider<DiagnosticPushStatus>((ref) {
   );
 });
 
+final diagnosticPushExportProvider =
+    Provider<Future<PushDiagnosticsSnapshot?> Function()>(
+      (ref) =>
+          () => ref.read(pushProvider).collectDiagnostics(),
+    );
+
 class DiagnosticsScreen extends ConsumerStatefulWidget {
   const DiagnosticsScreen({super.key, this.share});
   final DiagnosticShare? share;
@@ -67,6 +74,14 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   static const _visibleEventLimit = 5;
   bool _exporting = false;
   bool _exportFailed = false;
+
+  Future<PushDiagnosticsSnapshot?> _readPushDiagnostics() async {
+    try {
+      return await ref.read(diagnosticPushExportProvider)();
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> _export(AppDiagnostics log, BuildContext buttonContext) async {
     if (_exporting) return;
@@ -82,6 +97,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     try {
       await log.initialize();
       if (!current()) return;
+      final pushRead = _readPushDiagnostics();
       var hostRates = const <HostRateDiagnostic>[];
       DiagnosticHostRatesStatus? hostRateStatus;
       try {
@@ -97,8 +113,10 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       } catch (_) {
         // The local export is still useful when the paired host is unreachable.
       }
+      final push = await pushRead;
       if (!current()) return;
       final document = log.exportJson(
+        pushDiagnostics: push,
         hostRateDiagnostics: hostRates,
         hostRateStatus: hostRateStatus,
       );
@@ -191,7 +209,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   label: s.clearDiagnostics,
                   icon: Icons.delete_sweep_outlined,
                   sfSymbol: 'eraser',
-                  onPressed: _exporting || log.length == 0
+                  onPressed: _exporting || !log.hasEvents
                       ? null
                       : () {
                           if (_exportFailed) {
@@ -364,15 +382,16 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   }
 
   static bool _isConnectionError(Map<String, dynamic> event) {
-    if (event['code'] is! String) return false;
     if (event['kind'] == 'connection') {
-      return (event['state'] == DiagnosticConnectionState.disconnected.name ||
+      return event['code'] is String &&
+          (event['state'] == DiagnosticConnectionState.disconnected.name ||
               event['state'] == DiagnosticConnectionState.unavailable.name) &&
           event['code'] != DiagnosticDisconnectReason.routeChanged.code &&
           event['code'] !=
               DiagnosticDisconnectReason.taskSummaryScopeChanged.code;
     }
     return event['kind'] == 'error' &&
+        (event['code'] is String || event['httpStatus'] is int) &&
         (event['source'] == DiagnosticErrorSource.host.name ||
             event['source'] == DiagnosticErrorSource.conversation.name) &&
         event['category'] != DiagnosticErrorCategory.cancelled.name &&
@@ -424,6 +443,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
 
   Widget _connectionError(Map<String, dynamic> event) {
     final s = context.strings;
+    final label = _connectionErrorLabel(event, s);
+    final status = event['httpStatus'];
+    final genericHttpFailure = label == s.failed && status is int;
     final lines = [
       ?_clock(event['at']),
       ?_attemptRoute(event),
@@ -432,7 +454,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       if (event['elapsedMs'] case final int elapsed) '$elapsed ms',
       if (event['wasReady'] case final bool ready)
         ready ? s.diagnosticStreamWasReady : s.diagnosticStreamNotReady,
-      if (event['httpStatus'] case final int status) 'HTTP $status',
+      if (!genericHttpFailure && status is int) 'HTTP $status',
       if (event['transportCategory'] case final String category)
         s.diagnosticStreamTransport(category),
       if (event['retryDelayMs'] case final int delay)
@@ -440,7 +462,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     ];
     return SettingsRow(
       icon: Icons.link_off,
-      label: _connectionErrorLabel(event, s),
+      label: genericHttpFailure ? '$label · HTTP $status' : label,
       subtitle: lines.isEmpty ? null : lines.join(' · '),
     );
   }
@@ -453,7 +475,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     final category = switch (kind) {
       'connection' || 'route' || 'routeFailure' => s.diagnosticConnection,
       'receipt' => s.diagnosticReceipt,
-      'error' => s.diagnosticError,
+      'error' => s.failed,
       _ => s.diagnosticLifecycle,
     };
     final title = switch (kind) {
@@ -496,8 +518,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       },
       _ => category,
     };
+    final status = event['httpStatus'];
+    final genericHttpFailure =
+        kind == 'error' && title == s.failed && status is int;
     final details = [
-      if (title != category) category,
+      if (kind != 'error' && title != category) category,
+      if (kind == 'error' && !genericHttpFailure && status is int)
+        'HTTP $status',
       if (event['attempt'] is String) ...[
         ?_attemptRoute(event),
         if (event['phase'] case final String phase)
@@ -520,7 +547,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         'error' => Icons.error_outline,
         _ => Icons.web_asset,
       },
-      title: title,
+      title: genericHttpFailure ? '$title · HTTP $status' : title,
       subtitle: details.isEmpty ? null : details.join(' · '),
       time: _clock(event['at']),
       warning: kind == 'error' || kind == 'routeFailure',
@@ -563,6 +590,7 @@ class _DiagnosticsJson extends StatelessWidget {
       appBar: appNavigationBar(
         context,
         title: context.strings.previewDiagnostics,
+        subtitle: context.strings.diagnosticHint,
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(

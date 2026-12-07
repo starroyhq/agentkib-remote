@@ -6,9 +6,9 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 
@@ -465,6 +465,7 @@ class ComposerAttachmentItem {
     this.uploading = false,
     this.progress,
     this.failed = false,
+    this.showRetry = false,
     this.onRetry,
     this.onRemove,
     this.removeKey,
@@ -481,7 +482,7 @@ class ComposerAttachmentItem {
   final AttachmentContentPreview? contentPreview;
   final bool uploading;
   final double? progress;
-  final bool failed;
+  final bool failed, showRetry;
   final VoidCallback? onRetry;
   final VoidCallback? onRemove;
   final Key? removeKey;
@@ -603,6 +604,8 @@ class _AttachmentTile extends StatelessWidget {
                           Expanded(
                             child: item.failed
                                 ? _FailedOverlayBody(
+                                    showRetry:
+                                        item.showRetry || item.onRetry != null,
                                     onRetry: item.onRetry,
                                   )
                                 : _PreviewBody(
@@ -870,7 +873,8 @@ class _IconBody extends StatelessWidget {
 }
 
 class _FailedOverlayBody extends StatelessWidget {
-  const _FailedOverlayBody({this.onRetry});
+  const _FailedOverlayBody({required this.showRetry, this.onRetry});
+  final bool showRetry;
   final VoidCallback? onRetry;
 
   @override
@@ -879,6 +883,9 @@ class _FailedOverlayBody extends StatelessWidget {
     final colors = AppColors.of(context);
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final retryColor = onRetry == null
+        ? colors.textTertiary
+        : colors.textPrimary;
     return ColoredBox(
       key: const ValueKey('attachment-upload-failed'),
       color: scheme.error.withValues(alpha: isDark ? 0.16 : 0.08),
@@ -906,13 +913,11 @@ class _FailedOverlayBody extends StatelessWidget {
                 ),
               ],
             ),
-            if (onRetry != null) ...[
+            if (showRetry) ...[
               const SizedBox(height: 4),
               Material(
-                color: colors.surface,
-                shape: StadiumBorder(
-                  side: BorderSide(color: colors.separator),
-                ),
+                color: onRetry == null ? colors.surface2 : colors.surface,
+                shape: StadiumBorder(side: BorderSide(color: colors.separator)),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   key: const ValueKey('attachment-retry'),
@@ -925,11 +930,7 @@ class _FailedOverlayBody extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.refresh,
-                          size: 10,
-                          color: colors.textPrimary,
-                        ),
+                        Icon(Icons.refresh, size: 10, color: retryColor),
                         const SizedBox(width: 2),
                         Flexible(
                           child: Text(
@@ -939,7 +940,7 @@ class _FailedOverlayBody extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w500,
-                              color: colors.textPrimary,
+                              color: retryColor,
                             ),
                           ),
                         ),
@@ -1009,7 +1010,7 @@ class _DelayedUploadOverlayState extends State<_DelayedUploadOverlay> {
                     trackColor: colors.separator,
                   ),
                 )
-              : LiquidGlassActivityIndicator(
+              : AppActivityIndicator(
                   size: 18,
                   color: colors.textPrimary,
                 ),
@@ -1160,7 +1161,7 @@ class _RemoveBadge extends StatelessWidget {
           onTap: onRemove,
           child: Padding(
             padding: const EdgeInsets.all(2),
-            child: enabled ? badge : Opacity(opacity: 0.55, child: badge),
+            child: badge,
           ),
         ),
       ),

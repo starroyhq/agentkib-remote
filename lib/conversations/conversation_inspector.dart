@@ -19,6 +19,31 @@ import 'tool_details.dart';
 
 enum _Section { files, tools, details }
 
+/// Routes the conversation menu into the existing docked inspector when it
+/// fits. In a compact window the same menu opens the normal full-page routes.
+class ConversationInspectorNavigation extends InheritedWidget {
+  const ConversationInspectorNavigation._({
+    required this.available,
+    required this.openFiles,
+    required this.openDetails,
+    required super.child,
+  });
+
+  final bool available;
+  final bool Function() openFiles;
+  final bool Function() openDetails;
+
+  static ConversationInspectorNavigation? maybeOf(BuildContext context) {
+    final navigation = context
+        .dependOnInheritedWidgetOfExactType<ConversationInspectorNavigation>();
+    return navigation?.available == true ? navigation : null;
+  }
+
+  @override
+  bool updateShouldNotify(ConversationInspectorNavigation oldWidget) =>
+      oldWidget.available != available;
+}
+
 /// A conversation owns the same page and controller through window changes.
 /// The inspector is docked in a wide iPad window and becomes modal when an
 /// already open inspector no longer fits.
@@ -39,36 +64,27 @@ class ConversationInspector extends ConsumerStatefulWidget {
 
 class _ConversationInspectorState extends ConsumerState<ConversationInspector> {
   ConversationController? _controller;
+  _Section _section = _Section.files;
+  int _opening = 0;
 
-  void _toggle(ConversationController controller) {
-    if (!controller.valid) return;
-    setState(() => _controller = _controller == null ? controller : null);
-  }
-
-  void _close() => setState(() => _controller = null);
-
-  List<LiquidGlassAction> _headerActions(List<LiquidGlassAction> actions) {
+  bool _open(_Section section) {
     final controller = ref
         .read(conversationStateProvider)
         .attachedController(widget.session);
-    if (controller == null) return actions;
-    final files = actions
-        .where((action) => action.id == 'conversation-files')
-        .firstOrNull;
-    final canUseFiles = files?.onPressed != null && _canReadFiles(controller);
-    final inspector = LiquidGlassAction(
-      id: canUseFiles ? files!.id : 'conversation-inspector',
-      label: canUseFiles ? files!.label : context.strings.details,
-      icon: canUseFiles ? files!.icon : Icons.view_sidebar_outlined,
-      sfSymbol: canUseFiles ? files!.sfSymbol : 'sidebar.right',
-      onPressed: () => _toggle(controller),
-    );
-    return [
-      for (final action in actions)
-        if (canUseFiles && identical(action, files)) inspector else action,
-      if (!canUseFiles) inspector,
-    ];
+    if (controller == null ||
+        !controller.valid ||
+        section == _Section.files && !_canReadFiles(controller)) {
+      return false;
+    }
+    setState(() {
+      _controller = controller;
+      _section = section;
+      _opening++;
+    });
+    return true;
   }
+
+  void _close() => setState(() => _controller = null);
 
   @override
   Widget build(BuildContext context) {
@@ -104,8 +120,10 @@ class _ConversationInspectorState extends ConsumerState<ConversationInspector> {
                       data: modal && glass.mode != LiquidGlassMode.opaque
                           ? glass.copyWith(mode: LiquidGlassMode.fallback)
                           : glass,
-                      child: AppPageHeaderActions(
-                        adapt: wide ? _headerActions : null,
+                      child: ConversationInspectorNavigation._(
+                        available: wide,
+                        openFiles: () => _open(_Section.files),
+                        openDetails: () => _open(_Section.details),
                         child: widget.child,
                       ),
                     ),
@@ -129,7 +147,9 @@ class _ConversationInspectorState extends ConsumerState<ConversationInspector> {
                   top: 0,
                   bottom: 0,
                   child: _InspectorPane(
+                    key: ValueKey(_opening),
                     controller: controller,
+                    initialSection: _section,
                     onClose: _close,
                   ),
                 ),
@@ -145,9 +165,15 @@ bool _canReadFiles(ConversationController controller) =>
     controller.valid && controller.host.access?.device?.files == true;
 
 class _InspectorPane extends StatefulWidget {
-  const _InspectorPane({required this.controller, required this.onClose});
+  const _InspectorPane({
+    super.key,
+    required this.controller,
+    required this.initialSection,
+    required this.onClose,
+  });
 
   final ConversationController controller;
+  final _Section initialSection;
   final VoidCallback onClose;
 
   @override
@@ -155,7 +181,7 @@ class _InspectorPane extends StatefulWidget {
 }
 
 class _InspectorPaneState extends State<_InspectorPane> {
-  _Section? _selection;
+  late _Section _selection = widget.initialSection;
 
   PreferredSizeWidget _header(
     BuildContext context, {
@@ -260,7 +286,7 @@ class _InspectorPaneState extends State<_InspectorPane> {
         _Section.details: s.details,
       };
       final section = sections.containsKey(_selection)
-          ? _selection!
+          ? _selection
           : sections.keys.first;
       return DecoratedBox(
         decoration: BoxDecoration(
@@ -305,6 +331,7 @@ class _InspectorPaneState extends State<_InspectorPane> {
                                   host: controller.host,
                                   workspaceId: controller.session.workspaceId,
                                   sessionId: controller.session.id,
+                                  openDirectory: true,
                                 ),
                                 _Section.tools => Scaffold(
                                   appBar: InspectorHeaderScope.maybeBuild(

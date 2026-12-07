@@ -67,6 +67,8 @@ class SearchView extends StatefulWidget {
 
 class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   final query = TextEditingController();
+  // The native and solid surface paths use different parent widgets.
+  final _editorKey = GlobalKey();
   late _Scope scope = widget.fullTextOnly ? _Scope.fullText : _Scope.titles;
   HistoryFilters filters = const HistoryFilters();
   HistoryController? history;
@@ -361,6 +363,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
             ],
             _SearchDock(
               controller: unavailable ? null : query,
+              editorKey: _editorKey,
               fieldKey: ValueKey(
                 widget.fullTextOnly ? 'history-query' : 'search-query',
               ),
@@ -729,6 +732,7 @@ class _SearchHeader extends StatelessWidget {
 class _SearchDock extends StatelessWidget {
   const _SearchDock({
     required this.controller,
+    required this.editorKey,
     required this.fieldKey,
     required this.hint,
     required this.autofocus,
@@ -738,27 +742,85 @@ class _SearchDock extends StatelessWidget {
 
   /// Null hides the field, leaving the close button.
   final TextEditingController? controller;
-  final Key fieldKey;
+  final Key editorKey, fieldKey;
   final String hint;
   final bool autofocus;
   final ValueChanged<String> onChanged, onSubmitted;
+
+  // The glass package fixes its search placeholder at .55 opacity.
+  Widget _field(BuildContext context, TextEditingController input) {
+    final glass = LiquidGlassTheme.of(context);
+    final colors = AppColors.of(context);
+    final foreground = glass.colors.foreground ?? colors.textPrimary;
+    final placeholder = MediaQuery.highContrastOf(context)
+        ? colors.textPrimary
+        : Theme.of(context).brightness == Brightness.light
+        ? colors.textTertiary
+        : colors.textSecondary;
+    final localizations = MaterialLocalizations.of(context);
+    return LiquidGlassSurface(
+      key: fieldKey,
+      radius: 26,
+      style: LiquidGlassSurfaceStyle.control,
+      padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
+      child: Row(
+        children: [
+          ExcludeSemantics(child: Icon(Icons.search, color: foreground)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              key: editorKey,
+              controller: input,
+              autofocus: autofocus,
+              onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              textInputAction: TextInputAction.search,
+              style: TextStyle(color: foreground),
+              cursorColor: glass.colors.accent ?? colors.prominent,
+              decoration: InputDecoration(
+                hintText: hint,
+                hintStyle: TextStyle(color: placeholder),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                filled: false,
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            ),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: input,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox(width: 10)
+                : IconButton(
+                    enableFeedback: false,
+                    tooltip: localizations.deleteButtonTooltip,
+                    onPressed: () {
+                      Feedback.forTap(context);
+                      input.clear();
+                      onChanged('');
+                    },
+                    color: foreground,
+                    icon: const Icon(Icons.cancel_outlined),
+                    constraints: const BoxConstraints(
+                      minHeight: 48,
+                      minWidth: 48,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
     child: Row(
       children: [
-        if (controller != null)
-          Expanded(
-            child: LiquidGlassSearchField(
-              key: fieldKey,
-              controller: controller,
-              autofocus: autofocus,
-              hintText: hint,
-              onChanged: onChanged,
-              onSubmitted: onSubmitted,
-            ),
-          )
+        if (controller case final input?)
+          Expanded(child: _field(context, input))
         else
           const Spacer(),
         const SizedBox(width: 10),

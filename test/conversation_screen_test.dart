@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/conversations/tool_details.dart';
 import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
+import 'package:agentkib_remote/conversations/new_conversation_screen.dart';
 import 'package:agentkib_remote/conversations/advanced_screen.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -15,6 +21,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'support/fakes.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'support/sheet_actions.dart';
@@ -410,6 +417,15 @@ void main() {
       c.dispose();
     },
   );
+  final connectionHeader = find.byType(ConversationHeader);
+  final connectionLost = find.descendant(
+    of: connectionHeader,
+    matching: find.text('Connection lost'),
+  );
+  final oldConnectionDot = find.byKey(
+    const ValueKey('conversation-connection-dot'),
+  );
+
   for (final edited in [false, true]) {
     testWidgets(
       'reconnection verifies only the submitted draft (edited=$edited)',
@@ -440,16 +456,12 @@ void main() {
         client.disconnect();
         await tester.pumpAndSettle();
         // Under 2s: silent (desktop #378).
-        expect(
-          find.byKey(const ValueKey('conversation-connection-dot')),
-          findsNothing,
-        );
+        expect(connectionLost, findsNothing);
+        expect(oldConnectionDot, findsNothing);
         await tester.pump(ConversationStatusStrip.settleDelay);
         await settle(tester);
-        expect(
-          find.byKey(const ValueKey('conversation-connection-dot')),
-          findsOneWidget,
-        );
+        expect(connectionLost, findsOneWidget);
+        expect(oldConnectionDot, findsNothing);
         expect(find.text('Connection lost, restoring…'), findsNothing);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
         expect(find.byKey(const ValueKey('error-refresh')), findsNothing);
@@ -468,13 +480,466 @@ void main() {
         );
         expect(client.sends, 1);
         expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-        expect(
-          find.byKey(const ValueKey('conversation-connection-dot')),
-          findsNothing,
-        );
+        expect(connectionLost, findsNothing);
+        expect(oldConnectionDot, findsNothing);
       },
     );
   }
+
+  Future<void> pauseAndReturnInactive(WidgetTester tester) async {
+    host.setForeground(false);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 4));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+  }
+
+  testWidgets('a pending relay stream does not report the computer offline', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => host.connect(
+        'https://00000000000000000000000000000000.control.remote.agentkib.com',
+        name: 'Synthetic computer',
+      ),
+    );
+    expect(host.connectionIsOffline, isFalse);
+    expect(client.connection.isOfficialRelay, isTrue);
+    await chat(tester, streamReady: false);
+    final slot = find.byKey(const ValueKey('session-status-slot-a'));
+    final retry = find.byKey(const ValueKey('slot-a-retry-connection'));
+    final connecting = find.text('Connecting to Synthetic computer');
+    expect(slot, findsNothing);
+    expect(connecting, findsNothing);
+
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    expect(find.text('Synthetic computer offline'), findsNothing);
+    expect(
+      find.descendant(of: connectionHeader, matching: connecting),
+      findsOneWidget,
+    );
+    expect(connecting, findsOneWidget);
+    expect(retry, findsNothing);
+    expect(slot, findsNothing);
+    expect(oldConnectionDot, findsNothing);
+
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(slot, findsNothing);
+    expect(connecting, findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+  });
+
+  testWidgets('only repeated computer failures show the named offline status', (
+    tester,
+  ) async {
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'device': {...client.identity!.device!.json, 'settings': true},
+    });
+    host.synchronizeAccess();
+    client.settingsAvailable = true;
+    client.state = client.state.merge({
+      'settings': {
+        'sessionId': 'session-test',
+        'revision': client.state.revision,
+        'available': true,
+        'current': {
+          'modelId': 'fixture-model',
+          'policyId': 'workspace-write-on-request',
+        },
+      },
+    });
+    await chat(tester);
+    final slot = find.byKey(const ValueKey('session-status-slot-a'));
+    final offline = find.descendant(
+      of: slot,
+      matching: find.text('synthetic.example.test offline'),
+    );
+    final retry = find.descendant(
+      of: slot,
+      matching: find.byKey(const ValueKey('slot-a-retry-connection')),
+    );
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'Draft remains offline');
+    await tester.pump();
+    final focus = tester.widget<TextField>(field).focusNode!;
+    final input = find.byType(ChatComposer);
+    final connected = tester.widget<ChatComposer>(input);
+    expect(connected.onAdd, isNotNull);
+    expect(connected.onModel, isNotNull);
+    expect(connected.onPermission, isNotNull);
+    const recoveryFailure = ConnectionRouteFailure(
+      route: ConnectionRouteState.public,
+      stage: ConnectionRouteFailureStage.recovery,
+      category: ConnectionRouteFailureCategory.timeout,
+    );
+
+    client.disconnect();
+    client.changeRoute(ConnectionRouteState.recovering);
+    client.failures.add(recoveryFailure);
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    expect(tester.widget<ChatComposer>(input).onAdd, isNull);
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    expect(connectionLost, findsOneWidget);
+    expect(offline, findsNothing);
+    expect(retry, findsNothing);
+
+    client.failures.add(recoveryFailure);
+    await settle(tester);
+    expect(offline, findsOneWidget);
+    expect(find.text('synthetic.example.test offline'), findsOneWidget);
+    expect(find.text('Connection lost'), findsNothing);
+    expect(oldConnectionDot, findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('conversation-floating-footer')),
+        matching: offline,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ConversationHeader),
+        matching: find.textContaining('offline'),
+      ),
+      findsNothing,
+    );
+    final composer = tester.widget<ChatComposer>(input);
+    expect(composer.onAdd, isNull);
+    expect(composer.onSend, isNull);
+    expect(composer.onSendLongPress, isNull);
+    expect(composer.onPermission, isNull);
+    expect(composer.onModel, isNull);
+    expect(composer.model, isNotNull);
+    expect(composer.permission, isNotNull);
+    expect(composer.enabled, isTrue);
+    expect(focus.hasFocus, isTrue);
+    final addButton = find.byKey(const ValueKey('composer-attach'));
+    expect(addButton, findsOneWidget);
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'Draft remains offline',
+    );
+    await tester.enterText(field, 'Draft edited offline');
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    focus.unfocus();
+    tester.widget<TextField>(field).controller!.clear();
+    await settle(tester);
+    expect(
+      tester.getRect(field).left,
+      greaterThanOrEqualTo(tester.getRect(addButton).right),
+    );
+    await tester.enterText(field, 'Draft edited offline');
+    await tester.pump();
+    expect(retry.hitTestable(), findsOneWidget);
+    expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
+
+    client.changeRoute(ConnectionRouteState.public);
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(slot, findsNothing);
+    expect(focus.hasFocus, isTrue);
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'Draft edited offline',
+    );
+    expect(find.text('Hello'), findsOneWidget);
+  });
+
+  testWidgets('connection loss disables only remote attachment actions', (
+    tester,
+  ) async {
+    UploadedAttachment file(String id) => UploadedAttachment.fromJson({
+      'id': id,
+      'name': '$id.txt',
+      'mime': 'text/plain',
+      'version': '1',
+    });
+    final uploaded = file('uploaded');
+    final expired = file('expired');
+    client.availableAttachments = [uploaded];
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'historySearch': true,
+      'historySearchScope': 'test-scope',
+    });
+    host.synchronizeAccess();
+    await chat(tester, size: const Size(540, 844));
+    final store = ProviderScope.containerOf(
+      tester.element(find.byType(ConversationScreen)),
+    ).read(conversationStateProvider);
+    final controller = store.acquire(testSession());
+    addTearDown(() => store.release(controller));
+    controller.attachments = [uploaded, expired];
+    controller.invalidAttachmentIds.add(expired.id);
+    controller.references = [
+      HistoryReference.fromJson({'recordId': 'ref'}),
+    ];
+    controller.draftUploads = [
+      DraftAttachmentUpload(
+        id: 'failed',
+        name: 'failed.txt',
+        mime: 'text/plain',
+        size: 1,
+        openStream: () => Stream.value([1]),
+        status: DraftUploadStatus.failed,
+      ),
+    ];
+    await tester.enterText(find.byType(TextField), 'Keep this draft');
+    await settle(tester);
+
+    final retry = find.byKey(const ValueKey('attachment-retry'));
+    final removeUploaded = find.byTooltip('Remove uploaded.txt');
+    final removeExpired = find.byTooltip('Remove expired.txt');
+    final removeFailed = find.byTooltip('Remove failed.txt');
+    final composer = find.byType(ChatComposer);
+    final referenceLabel = tester.element(composer).strings.reference;
+    final removeReference = find.byTooltip('Remove $referenceLabel');
+    VoidCallback? removal(String id) => tester
+        .widget<ChatComposer>(composer)
+        .attachments
+        .singleWhere((item) => item.keyId == id)
+        .onRemove;
+    expect(tester.widget<InkWell>(retry).onTap, isNotNull);
+    expect(removal(uploaded.id), isNotNull);
+
+    const failure = ConnectionRouteFailure(
+      route: ConnectionRouteState.public,
+      stage: ConnectionRouteFailureStage.recovery,
+      category: ConnectionRouteFailureCategory.timeout,
+    );
+    client.disconnect();
+    client.changeRoute(ConnectionRouteState.recovering);
+    await settle(tester);
+    expect(tester.widget<InkWell>(retry).onTap, isNull);
+    expect(removal(uploaded.id), isNull);
+    client.failures.add(failure);
+    client.failures.add(failure);
+    await tester.pump();
+    await tester.pump(ConversationStatusStrip.settleDelay);
+    await settle(tester);
+    expect(find.text('synthetic.example.test offline'), findsOneWidget);
+    expect(tester.widget<InkWell>(retry).onTap, isNull);
+    expect(removeUploaded, findsOneWidget);
+    expect(removal(uploaded.id), isNull);
+
+    await tester.tap(retry);
+    await tester.tap(removeUploaded);
+    expect(client.deletedAttachments, isEmpty);
+    expect(controller.draftUploads.single.status, DraftUploadStatus.failed);
+    expect(controller.attachments, hasLength(2));
+    expect(removal(expired.id), isNotNull);
+    expect(removal('ref:ref'), isNotNull);
+    expect(removal('failed'), isNotNull);
+    await tester.tap(removeReference);
+    await settle(tester);
+    await tester.tap(removeExpired);
+    await settle(tester);
+    expect(controller.references, isEmpty);
+    expect(controller.attachments.single.id, uploaded.id);
+    expect(client.deletedAttachments, isEmpty);
+
+    client.changeRoute(ConnectionRouteState.public);
+    client.ready();
+    await tester.pumpAndSettle();
+    expect(tester.widget<InkWell>(retry).onTap, isNotNull);
+    expect(removal(uploaded.id), isNotNull);
+    await tester.tap(removeUploaded);
+    await tester.pumpAndSettle();
+    expect(client.deletedAttachments, ['uploaded']);
+    expect(controller.attachments, isEmpty);
+
+    client.changeRoute(ConnectionRouteState.recovering);
+    await settle(tester);
+    await tester.tap(removeFailed);
+    await settle(tester);
+    expect(controller.draftUploads, isEmpty);
+    expect(client.deletedAttachments, ['uploaded']);
+  });
+
+  testWidgets(
+    'foreground resume discards a stale offline status and settles at 2s',
+    (tester) async {
+      await chat(tester);
+      final offline = find.text('synthetic.example.test offline');
+      const recoveryFailure = ConnectionRouteFailure(
+        route: ConnectionRouteState.public,
+        stage: ConnectionRouteFailureStage.recovery,
+        category: ConnectionRouteFailureCategory.timeout,
+      );
+      client.disconnect();
+      client.changeRoute(ConnectionRouteState.recovering);
+      client.failures.add(recoveryFailure);
+      client.failures.add(recoveryFailure);
+      await tester.pump();
+      await tester.pump(ConversationStatusStrip.settleDelay);
+      expect(offline, findsOneWidget);
+      final access = client.foregroundAccess = Completer<Access>();
+      addTearDown(() => access.complete(client.identity!));
+
+      await pauseAndReturnInactive(tester);
+      expect(oldConnectionDot, findsNothing);
+      expect(connectionLost, findsNothing);
+      expect(offline, findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const lastTick = Duration(milliseconds: 1);
+      await tester.pump(const Duration(milliseconds: 1999));
+      expect(oldConnectionDot, findsNothing);
+      expect(connectionLost, findsNothing);
+      expect(offline, findsNothing);
+
+      await tester.pump(lastTick);
+      expect(oldConnectionDot, findsNothing);
+      expect(connectionLost, findsOneWidget);
+      expect(offline, findsNothing);
+      expect(find.text('Connecting to synthetic.example.test'), findsNothing);
+      expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsNothing);
+    },
+  );
+
+  testWidgets('reopening a cached conversation shows Connecting at 2s', (
+    tester,
+  ) async {
+    final session = testSession();
+    final open = ValueNotifier(true);
+    addTearDown(open.dispose);
+    providerOwnsHost = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [hostProvider.overrideWith((ref) => host)],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: ValueListenableBuilder(
+            valueListenable: open,
+            builder: (context, isOpen, _) => isOpen
+                ? ConversationScreen(session: session)
+                : const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    client.ready();
+    await tester.pumpAndSettle();
+
+    final strip = find.byType(ConversationStatusStrip);
+    final controller = tester.widget<ConversationStatusStrip>(strip).controller;
+    expect(controller.connected, isTrue);
+    open.value = false;
+    await tester.pump();
+    expect(strip, findsNothing);
+    expect(controller.suspended, isTrue);
+
+    final access = client.foregroundAccess = Completer<Access>();
+    addTearDown(() => access.complete(client.identity!));
+    open.value = true;
+    await tester.pump();
+    await tester.pump();
+    expect(
+      tester.widget<ConversationStatusStrip>(strip).controller,
+      same(controller),
+    );
+    final connecting = find.text('Connecting to synthetic.example.test');
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(connecting, findsNothing);
+    expect(connectionLost, findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(connectionLost, findsNothing);
+    expect(connecting, findsOneWidget);
+    expect(
+      find.descendant(of: connectionHeader, matching: connecting),
+      findsOneWidget,
+    );
+    expect(oldConnectionDot, findsNothing);
+    expect(find.byKey(const ValueKey('slot-a-retry-connection')), findsNothing);
+  });
+
+  testWidgets('foreground resubscription keeps each message once', (tester) async {
+    await chat(tester);
+
+    await pauseAndReturnInactive(tester);
+    expect(oldConnectionDot, findsNothing);
+    expect(connectionLost, findsNothing);
+
+    client.page = ConversationEventPage.fromJson({
+      'events': [
+        ...client.page.events.map((item) => item.json),
+        {
+          'id': 'while-away',
+          'kind': 'user-message',
+          'content': 'Message written in the background',
+        },
+      ],
+    });
+
+    await tester.runAsync(() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await host.resume();
+    });
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(oldConnectionDot, findsNothing);
+    expect(connectionLost, findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+    expect(
+      find.text('Message written in the background'),
+      findsOneWidget,
+    );
+
+    var stream = ConversationState(sessionId: testSession().id);
+    void deliver(String type, int seq, JsonMap payload) {
+      final event = SessionStreamEvent.fromJson({
+        'protocolVersion': 2,
+        'subscriptionId': 'resumed-stream',
+        'sessionId': stream.sessionId,
+        'runtimeBootId': 'boot-1',
+        'epoch': 1,
+        'seq': seq,
+        'cursor': 'resumed-$seq',
+        'type': type,
+        'payload': payload,
+      });
+      stream = reduceSessionEvent(stream, event);
+      client.updates.add(
+        ConversationUpdate(
+          state: stream,
+          event: HostEvent(type: 'session-event', data: event.json),
+        ),
+      );
+    }
+
+    deliver('snapshot', 0, {
+      'live': client.state.json,
+      'items': client.page.events.map((item) => item.json).toList(),
+    });
+    stream = stream.copyWith(ready: true);
+    client.updates.add(
+      ConversationUpdate(
+        state: stream,
+        event: const HostEvent(type: 'session-ready'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    deliver('item-upsert', 1, {
+      'id': 'after-resubscribe',
+      'kind': 'user-message',
+      'content': 'Message received on the new stream',
+    });
+    await tester.pumpAndSettle();
+
+    expect(oldConnectionDot, findsNothing);
+    expect(connectionLost, findsNothing);
+    expect(find.text('Hello'), findsOneWidget);
+    expect(find.text('Message written in the background'), findsOneWidget);
+    expect(find.text('Message received on the new stream'), findsOneWidget);
+  });
 
   testWidgets('not dispatched leaves the original draft for a manual send', (
     tester,
@@ -501,10 +966,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(ConversationStatusStrip.settleDelay);
     await settle(tester);
-    expect(
-      find.byKey(const ValueKey('conversation-connection-dot')),
-      findsOneWidget,
-    );
+    expect(connectionLost, findsOneWidget);
+    expect(oldConnectionDot, findsNothing);
     expect(find.text('Connection lost, restoring…'), findsNothing);
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
@@ -517,10 +980,8 @@ void main() {
       'Keep this message',
     );
     expect(find.byKey(const ValueKey('conversation-verify')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('conversation-connection-dot')),
-      findsNothing,
-    );
+    expect(connectionLost, findsNothing);
+    expect(oldConnectionDot, findsNothing);
     expect(
       tester
           .widget<ComposerCircleButton>(
@@ -831,10 +1292,220 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final worker in [false, true]) {
+    testWidgets(
+      'subtitle uses remaining width before truncation (worker=$worker)',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 667);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const computer = 'Work Mac';
+        const name = 'mobile-review-w1';
+        final session = SessionSummary.fromJson({
+          ...testSession().json,
+          if (worker) 'orchestration': {'role': 'worker', 'name': name},
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: ConversationHeader(
+                title: 'Fixture',
+                session: session,
+                workspace: worker ? 'synthetic-workspace' : 'agentkib',
+                computer: computer,
+                actions: (_) => [
+                  const LiquidGlassAction(
+                    id: 'new',
+                    label: 'New',
+                    icon: Icons.edit,
+                  ),
+                  const LiquidGlassAction(
+                    id: 'menu',
+                    label: 'Menu',
+                    icon: Icons.more_horiz,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        final subtitle = find.text(
+          worker ? '$name · synthetic-workspace' : 'agentkib · $computer',
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: subtitle, matching: find.byType(RichText)),
+        );
+        if (worker) {
+          final nameBoxes = paragraph.getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: name.length),
+          );
+          expect(nameBoxes.single.right, greaterThan(100));
+          expect(nameBoxes.single.right, lessThan(paragraph.size.width));
+        } else {
+          expect(paragraph.didExceedMaxLines, isFalse);
+        }
+      },
+    );
+  }
+
+  for (final missingWorkspace in [false, true]) {
+    testWidgets(
+      'new conversation action needs an enabled Agent and a workspace (missingWorkspace=$missingWorkspace)',
+      (tester) async {
+        client.showWorkspace = !missingWorkspace;
+        if (!missingWorkspace) {
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            'disabledSessionProviders': {'codex': 'session-unavailable'},
+          });
+          // A partial catalog can omit the open session. Its controller
+          // stays valid, so the current Agent must still gate the action.
+          client.extraSessions = [
+            SessionSummary.fromJson({
+              ...testSession(agent: 'devin').json,
+              'id': 'other-session',
+            }),
+          ];
+        }
+        await tester.runAsync(host.refresh);
+        await chat(tester);
+        expect(canCreateConversation(host), isTrue);
+        final actions = tester
+            .widget<LiquidGlassButtonGroup>(
+              find.byKey(const ValueKey('conversation-actions')),
+            )
+            .actions;
+        expect(
+          actions
+              .firstWhere((action) => action.id == 'conversation-controls')
+              .onPressed,
+          isNotNull,
+        );
+        expect(
+          actions
+              .firstWhere((action) => action.id == 'conversation-create')
+              .onPressed,
+          isNull,
+        );
+      },
+    );
+  }
+
+  testWidgets('Devin dangerous mode marks the composer shield as risky', (
+    tester,
+  ) async {
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'device': {
+        ...client.identity!.device!.json,
+        'advancedControl': true,
+        'settings': true,
+        'accessMode': 'full',
+      },
+    });
+    host.synchronizeAccess();
+    final settings = SessionSettings.fromJson({
+      'sessionId': 'session-test',
+      'revision': 1,
+      'available': true,
+      'current': {'permissionMode': 'dangerous'},
+      'options': {
+        'permissionModes': [
+          {'id': 'dangerous'},
+        ],
+      },
+    });
+    client.state = idleLive().merge({'settings': settings.json});
+    client.settingsAvailable = true;
+    await chat(tester, session: testSession(agent: 'devin'));
+    await tester.enterText(find.byType(TextField), 'Draft');
+    await tester.pumpAndSettle();
+    final shield = find.descendant(
+      of: find.byKey(const ValueKey('composer-permission')),
+      matching: find.byIcon(Icons.shield_outlined),
+    );
+    expect(shield, findsOneWidget);
+    expect(
+      tester.widget<Icon>(shield).color,
+      AppColors.of(tester.element(shield)).waiting.main,
+    );
+  });
+
+  for (final showLead in [false, true]) {
+    testWidgets(
+      'Worker menu identifies the delegation and opens a visible lead (visible=$showLead)',
+      (tester) async {
+        final worker = SessionSummary.fromJson({
+          ...testSession().json,
+          'orchestration': {
+            'role': 'worker',
+            'name': 'synthetic-worker',
+            'leadId': 'lead-fixture',
+          },
+        });
+        client.extraSessions = [
+          worker,
+          if (showLead)
+            SessionSummary.fromJson({
+              ...testSession().json,
+              'id': 'lead-fixture',
+              'title': 'Synthetic lead',
+            }),
+        ];
+        await tester.runAsync(host.refresh);
+        providerOwnsHost = true;
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => ConversationScreen(session: worker),
+            ),
+            GoRoute(
+              path: '/conversation/:id',
+              builder: (_, state) =>
+                  Scaffold(body: Text((state.extra! as SessionSummary).title)),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [hostProvider.overrideWith((ref) => host)],
+            child: MaterialApp.router(
+              routerConfig: router,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        final openLead = find.byKey(const ValueKey('menu-open-lead'));
+        expect(openLead, showLead ? findsOneWidget : findsNothing);
+        if (showLead) {
+          expect(
+            find.textContaining(
+              'synthetic-worker · Delegated by Synthetic lead',
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(openLead);
+          await tester.pumpAndSettle();
+          expect(find.text('Synthetic lead'), findsOneWidget);
+        }
+      },
+    );
+  }
+
   testWidgets(
     'adjacent actions share one glass capsule and retain real navigation and attachment actions',
     (tester) async {
       client.composerFeatures = true;
+      client.menuFeatures = true;
       client.identity = Access.fromJson({
         ...client.identity!.json,
         'device': {...client.identity!.device!.json, 'advancedControl': true},
@@ -847,14 +1518,20 @@ void main() {
             .widget<LiquidGlassButtonGroup>(header)
             .actions
             .map((action) => action.id),
-        ['conversation-files'],
+        ['conversation-create', 'conversation-controls'],
       );
-      final title = tester.widget<Semantics>(
-        find.byKey(const ValueKey('conversation-controls')),
+      expect(find.byKey(const ValueKey('conversation-files')), findsNothing);
+      expect(find.text('Synthetic conversation'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('conversation-create')));
+      await tester.pumpAndSettle();
+      final newSession = tester.widget<NewConversationScreen>(
+        find.byType(NewConversationScreen),
       );
-      expect(title.properties.button, isTrue);
-      expect(title.properties.label, isNotEmpty);
-      expect(title.properties.value, contains('Synthetic conversation'));
+      expect(newSession.initialAgent, 'codex');
+      expect(newSession.initialWorkspace, 'workspace-test');
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pumpAndSettle();
       expect(
         find.descendant(of: header, matching: find.byType(LiquidGlassSurface)),
         findsOneWidget,
@@ -889,11 +1566,7 @@ void main() {
       await tester.pumpAndSettle();
       // Choices reach the composer only through "Add".
       expect(picker.controller.resourceIds, isEmpty);
-      tester
-          .widget<LiquidGlassButton>(
-            find.byKey(const ValueKey('resources-add')),
-          )
-          .onPressed!();
+      await tester.tap(find.byKey(const ValueKey('resources-add')));
       await tester.pumpAndSettle();
       expect(find.byType(ResourcePicker), findsNothing);
       expect(picker.controller.resourceIds, ['resource-one']);
@@ -920,6 +1593,45 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('More pins via the host and copies the AgentKib session ID', (
+    tester,
+  ) async {
+    client.menuPinning = true;
+    client.identity = Access.fromJson({
+      ...client.identity!.json,
+      'device': {...client.identity!.device!.json, 'organize': true},
+    });
+    host.synchronizeAccess();
+    await tester.runAsync(host.refresh);
+    await chat(tester);
+
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    Future<void> showMore() async {
+      await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+      await tester.pumpAndSettle();
+    }
+
+    await showMore();
+    await tester.tap(find.byKey(const ValueKey('menu-pin')));
+    await tester.pumpAndSettle();
+    expect(client.pinWrites, [('session-test', true)]);
+
+    await showMore();
+    await tester.tap(find.byKey(const ValueKey('menu-copy-session-id')));
+    await tester.pumpAndSettle();
+    expect(clipboard, ['session-test']);
+    expect(client.pinWrites, hasLength(1));
+  });
+
   testWidgets(
     'shared header actions remain disabled after authorization ends',
     (tester) async {
@@ -1479,7 +2191,7 @@ void main() {
     expect(find.text('+y'), findsOneWidget);
   });
 
-  testWidgets('a folded tool group shows the turn duration', (tester) async {
+  testWidgets('a replyless turn shows completion and duration', (tester) async {
     transcript([
       {'id': 'u', 'kind': 'user-message', 'content': 'go', 'turn_id': 't'},
       {
@@ -1496,13 +2208,19 @@ void main() {
         'tool_name': 'bash',
         'tool_status': 'completed',
         'turn_id': 't',
-        'turn_meta': {'duration_ms': 5000},
         'tool': {'kind': 'execute', 'content': <Object?>[]},
+      },
+      {
+        'id': 'end',
+        'kind': 'agent-message',
+        'turn_id': 't',
+        'turn_meta': {'outcome': 'completed', 'duration_ms': 5000},
       },
     ]);
     await chat(tester, size: const Size(800, 1600));
     expect(find.byType(ToolActivityGroup), findsOneWidget);
-    expect(find.textContaining('Worked 5s'), findsOneWidget);
+    expect(find.text('Completed · 5s'), findsOneWidget);
+    expect(find.textContaining('commands'), findsNothing);
   });
 
   SessionSummary titled(String title) =>
@@ -1537,7 +2255,7 @@ void main() {
       );
       // A fixed-height header used to overflow by 19 pixels here.
       expect(tester.takeException(), isNull);
-      for (final id in ['conversation-files']) {
+      for (final id in ['conversation-create', 'conversation-controls']) {
         expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
       }
       expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
@@ -1548,6 +2266,50 @@ void main() {
 class ScreenClient extends FakeHostClient {
   ScreenClient(super.connection);
   final sentDrafts = <String>[];
+  List<UploadedAttachment>? availableAttachments;
+  final deletedAttachments = <String>[];
+
+  @override
+  Future<List<UploadedAttachment>> attachments(String sessionId) async =>
+      availableAttachments ?? await super.attachments(sessionId);
+
+  @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String attachmentId, {
+    required String version,
+  }) async {
+    deletedAttachments.add(attachmentId);
+  }
+
+  Completer<Access>? foregroundAccess;
+  final routes = StreamController<ConnectionRouteState>.broadcast();
+  final failures = StreamController<ConnectionRouteFailure>.broadcast();
+  ConnectionRouteState? _testRoute;
+  @override
+  ConnectionRouteState get routeState => _testRoute ?? super.routeState;
+  @override
+  Stream<ConnectionRouteState> get routeChanges => routes.stream;
+  @override
+  Stream<ConnectionRouteFailure> get routeFailures => failures.stream;
+
+  void changeRoute(ConnectionRouteState next) {
+    _testRoute = next;
+    routes.add(next);
+  }
+
+  @override
+  void close() {
+    if (closed) return;
+    unawaited(routes.close());
+    unawaited(failures.close());
+    super.close();
+  }
+
+  @override
+  Future<Access> accessWhenAvailable() =>
+      foregroundAccess?.future ?? super.accessWhenAvailable();
+
   @override
   Future<ControlResult> send(
     ControlContext context, {
@@ -1566,7 +2328,37 @@ class ScreenClient extends FakeHostClient {
     );
   }
 
-  bool composerFeatures = false;
+  bool menuPinning = false, showWorkspace = true;
+  List<SessionSummary> extraSessions = [];
+  bool settingsAvailable = false;
+  bool _pinned = false;
+  final pinWrites = <(String, bool)>[];
+
+  @override
+  Future<ConversationCatalog> catalog() async {
+    final data = await super.catalog();
+    return ConversationCatalog.fromJson({
+      ...data.json,
+      if (!showWorkspace) 'workspaces': [],
+      'sessions': [
+        for (final session
+            in extraSessions.isEmpty ? data.sessions : extraSessions)
+          {
+            ...session.json,
+            if (menuPinning) 'pinningAvailable': true,
+            if (menuPinning) 'pinned': _pinned,
+          },
+      ],
+    });
+  }
+
+  @override
+  Future<bool> setSessionPinned(String sessionId, bool pinned) async {
+    pinWrites.add((sessionId, pinned));
+    return _pinned = pinned;
+  }
+
+  bool composerFeatures = false, menuFeatures = false;
   int resourceReads = 0, queueReads = 0;
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -1575,8 +2367,15 @@ class ScreenClient extends FakeHostClient {
   }) async => SessionCapabilities.fromJson({
     'sessionId': sessionId,
     'features': {
+      if (settingsAvailable) ...{
+        'settings': {'available': true},
+        'settings-state': {'available': true},
+      },
       if (composerFeatures) 'attachments': {'available': true},
       if (composerFeatures) 'resources': {'available': true},
+      if (menuFeatures)
+        for (final name in ['rename', 'archive', 'fork'])
+          name: {'available': true},
     },
   });
   @override

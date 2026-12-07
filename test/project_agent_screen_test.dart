@@ -67,6 +67,36 @@ ConversationCatalog _catalog(List<Map<String, Object?>> sessions) =>
     });
 
 void main() {
+  test(
+    'uses the disconnected Worker label for both Claude handover reasons',
+    () {
+      const locales = [
+        Locale('zh', 'CN'),
+        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        Locale('en'),
+        Locale('ja'),
+      ];
+      for (final locale in locales) {
+        for (final code in [
+          'claude-handover-initialize-unconfirmed',
+          'claude-handover-settings-unconfirmed',
+        ]) {
+          final failure = extractProjectAgentFailure(
+            StateError('Request refused [reason=$code]'),
+            locale,
+          );
+          expect(failure.code, code);
+          expect(
+            failure.phrase,
+            projectAgentReasonPhrase(locale, 'worker-terminal-disconnected'),
+          );
+          expect(failure.retry, ProjectAgentRetryPolicy.afterRefresh);
+          expect(failure.recovery, ProjectAgentRecoveryKind.refresh);
+        }
+      }
+    },
+  );
+
   late _Host host;
   late _Client client;
   late _Controller controller;
@@ -642,7 +672,7 @@ void main() {
       // English formatting.
       await pump(tester);
       expect(find.text('GPT-5.4 · High · Fast'), findsOneWidget);
-      expect(find.text('Opus 4.6 · Maximum'), findsOneWidget);
+      expect(find.text('Opus 4.6 · Max'), findsOneWidget);
       expect(find.text('o3 · None · Standard'), findsOneWidget);
       expect(find.text('Ultrafast'), findsOneWidget);
       expect(find.text('Ultra · Turbo'), findsOneWidget);
@@ -805,7 +835,7 @@ void main() {
   );
 
   testWidgets(
-    'separates worker role badge from task title, renders unavailable short status word without tooltip/prose, honors actions.stop, and edits/clears roles with 5 presets and roleChanges',
+    'separates worker role badge from task title, renders unavailable short status word without tooltip/prose, honors actions.stop, and edits/clears roles with 8 presets and roleChanges',
     (tester) async {
       var currentStatus = ProjectAgentStatus.fromJson({
         'capable': true,
@@ -979,13 +1009,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('worker-role-edit-codex-1')));
       await tester.pumpAndSettle();
       expect(find.text('api · 职责'), findsOneWidget);
-      // Verify all 5 formal job-title presets exist.
+      // Verify all eight formal job-title presets are available.
       for (final (id, label) in [
         ('architect', '软件架构师'),
         ('frontend', '前端工程师'),
         ('backend', '后端工程师'),
         ('qa', '测试工程师'),
         ('release', '发布工程师'),
+        ('reviewer', '代码审查工程师'),
+        ('product', '产品经理'),
+        ('designer', 'UI/UX 设计师'),
       ]) {
         expect(
           find.descendant(
@@ -995,6 +1028,31 @@ void main() {
           findsOneWidget,
         );
       }
+      final reviewer = workerRolePresets(
+        const Locale('zh'),
+      ).singleWhere((preset) => preset.id == 'reviewer');
+      await tester.tap(
+        find.byKey(const ValueKey('worker-role-preset-reviewer')),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('worker-role-label-input')),
+            )
+            .controller!
+            .text,
+        reviewer.label,
+      );
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('worker-role-description-input')),
+            )
+            .controller!
+            .text,
+        reviewer.description,
+      );
       // Single-line sanitization and >48 length disables Save.
       await tester.enterText(
         find.byKey(const ValueKey('worker-role-label-input')),
@@ -1156,7 +1214,7 @@ void main() {
       );
       await tester.tap(find.text('暂停委派'));
       await tester.pumpAndSettle();
-      expect(find.text('已停用'), findsOneWidget);
+      expect(find.text('仅可查看'), findsOneWidget);
       verify(() => client.manageProjectAgent('s', 'pause')).called(1);
 
       // Unknown write reason -> 操作未完成, no replay, no desktop-only U35 text.
@@ -1203,7 +1261,16 @@ void main() {
       const Locale('en'),
     ]) {
       final presets = workerRolePresets(locale);
-      expect(presets, hasLength(5));
+      expect(presets.map((preset) => preset.id), [
+        'architect',
+        'frontend',
+        'backend',
+        'qa',
+        'release',
+        'reviewer',
+        'product',
+        'designer',
+      ]);
       for (final preset in presets) {
         expect(
           validateWorkerRoleDraft(preset.label, preset.description),

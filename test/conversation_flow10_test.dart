@@ -1,5 +1,6 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/conversation_status.dart';
 import 'package:agentkib_remote/core/preferences.dart';
@@ -280,10 +281,20 @@ void main() {
     );
     final anchor = find.text('Earlier answer 3');
     await tester.scrollUntilVisible(anchor, -180, scrollable: conversation);
+    // The full-height viewport includes the overlay. Place the answer below
+    // the heading before measuring its offset in the readable area.
+    await Scrollable.ensureVisible(tester.element(anchor), alignment: .35);
     await tester.pumpAndSettle();
+    final header = find.byType(ConversationHeader);
+    final footer = find.byKey(const ValueKey('conversation-floating-footer'));
     double anchorOffset() =>
-        tester.getTopLeft(anchor).dy - tester.getTopLeft(conversation).dy;
+        tester.getTopLeft(anchor).dy - tester.getBottomLeft(header).dy;
     final before = anchorOffset();
+    expect(before, greaterThanOrEqualTo(0));
+    expect(
+      tester.getBottomLeft(anchor).dy,
+      lessThan(tester.getTopLeft(footer).dy),
+    );
 
     final idle = _live(outcome: 'succeeded');
     await report(tester, idle);
@@ -480,16 +491,21 @@ void main() {
     },
   );
 
-  testWidgets('a read-only device disables composer without quick replies', (
+  testWidgets('a read-only device replaces composer without quick replies', (
     tester,
   ) async {
     await open(tester, events: _turn, live: _live(), device: {'send': false});
     expectNoQuickReplyEntry();
     expect(
-      tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
-      isFalse,
+      find.descendant(
+        of: find.byKey(const ValueKey('composer-read-only')),
+        matching: find.text('View only'),
+      ),
+      findsOneWidget,
     );
-    expect(composerField(tester).enabled, isFalse);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
     expect(client.sends, 0);
   });
 
@@ -569,10 +585,15 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
+    final lost = find.text('Connection lost');
     expect(
-      find.byKey(const ValueKey('conversation-connection-dot')),
+      find.descendant(
+        of: find.byKey(const ValueKey('conversation-header-connection')),
+        matching: lost,
+      ),
       findsOneWidget,
     );
+    expect(lost, findsOneWidget);
     expect(plan, findsNothing);
   });
 

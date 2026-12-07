@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
 import '../ui/form_fields.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'account_scope.dart';
@@ -108,10 +108,10 @@ class _RecoveryCodesSheetState extends State<_RecoveryCodesSheet> {
               onChanged: (value) => setState(() => _saved = value),
             ),
             const SizedBox(height: 8),
-            LiquidGlassButton(
+            AppSolidButton(
               key: ValueKey(widget.continueId),
               id: widget.continueId,
-              prominent: true,
+              primary: true,
               label: s.continueAction,
               onPressed: _saved ? () => Navigator.pop(context, true) : null,
             ),
@@ -237,9 +237,8 @@ class RecoveryCodeList extends StatelessWidget {
             ),
             Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: LiquidGlassButton(
+              child: AppSolidButton(
                 icon: Icons.copy_outlined,
-                sfSymbol: 'doc.on.doc',
                 label: s.copy,
                 onPressed: onCopy,
               ),

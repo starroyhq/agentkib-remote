@@ -223,6 +223,8 @@ class AppPageHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.detail,
+    this.detailContent,
+    this.alignTitleStart = false,
     required this.actions,
     this.actionsKey,
     this.titleAction,
@@ -230,6 +232,8 @@ class AppPageHeader extends StatelessWidget {
   });
   final String title;
   final String? detail;
+  final Widget? detailContent;
+  final bool alignTitleStart;
   final List<LiquidGlassAction> Function(BuildContext anchor) actions;
   final Key? actionsKey;
   final ({String id, String label, ValueChanged<BuildContext> onTap})?
@@ -246,7 +250,8 @@ class AppPageHeader extends StatelessWidget {
         AppPageHeaderActions.of(context)?.showSidebar != false &&
         rail != null &&
         rail.active;
-    final textAlign = mergeIntoRail ? TextAlign.start : TextAlign.center;
+    final leadingTitle = mergeIntoRail || alignTitleStart;
+    final textAlign = leadingTitle ? TextAlign.start : TextAlign.center;
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -294,12 +299,15 @@ class AppPageHeader extends StatelessWidget {
           );
     final titleContent = Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: mergeIntoRail
+      crossAxisAlignment: leadingTitle
           ? CrossAxisAlignment.start
           : CrossAxisAlignment.center,
       children: [
         heading,
-        if (detail != null) ...[
+        if (detailContent != null) ...[
+          const SizedBox(height: 2),
+          detailContent!,
+        ] else if (detail != null) ...[
           const SizedBox(height: 2),
           Text(
             detail!,
@@ -387,7 +395,12 @@ class AppPageHeader extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        alignTitleStart ? 2 : 8,
+        12,
+        alignTitleStart ? 2 : 8,
+      ),
       child: Row(
         children: [
           if (sidebar != null) ...[
@@ -403,7 +416,7 @@ class AppPageHeader extends StatelessWidget {
               onPressed: () => Navigator.maybePop(context),
             ),
             const SizedBox(width: 8),
-          ] else if (sidebar == null)
+          ] else if (sidebar == null && !alignTitleStart)
             const SizedBox(width: 56),
           Expanded(child: titleWidget),
           if (dotWidget != null) ...[

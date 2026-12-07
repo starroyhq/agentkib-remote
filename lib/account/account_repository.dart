@@ -645,6 +645,18 @@ class AccountRepository extends ChangeNotifier {
     return registration;
   }
 
+  /// The relay returns only token presence under the current mobile login.
+  Future<bool> readLiveActivityStartTokenPresence() async {
+    final generation = _generation;
+    final data = await _request('GET', '/v1/account/push');
+    _checkIdentity(generation);
+    if (data['registered'] == false) return false;
+    if (data['registered'] == true && data['liveActivities'] is bool) {
+      return data['liveActivities'] as bool;
+    }
+    throw const AccountException('invalid_response');
+  }
+
   /// Removes this login's notification tokens: computers no longer reach it.
   Future<void> unregisterPush() async {
     final generation = _generation;

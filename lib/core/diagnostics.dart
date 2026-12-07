@@ -13,6 +13,9 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_repository.dart';
+import '../push/push_diagnostic.dart';
+
+part 'diagnostics_send_failures.dart';
 
 const _hostErrors = AgentKibRemoteContract.remoteErrorCodes;
 
@@ -127,6 +130,34 @@ enum DiagnosticReceiptOutcome {
   unknown,
   notFound,
   pending,
+}
+
+enum DiagnosticRequest {
+  info,
+  access,
+  catalog,
+  taskSummary,
+  pendingControls,
+  catalogStream,
+  conversationStream,
+  networkProbe,
+  history,
+  live,
+  capabilities,
+  settings,
+  receipt,
+  send,
+  steer,
+  enqueue,
+  control;
+
+  static DiagnosticRequest forSubmission(String operation) =>
+      switch (operation) {
+        'send' => send,
+        'steer' => steer,
+        'enqueue' || 'queue-add' => enqueue,
+        _ => control,
+      };
 }
 
 enum DiagnosticErrorSource {
@@ -319,21 +350,25 @@ class AppDiagnostics extends ChangeNotifier {
   static const _maxLegacyRetryMs = 5 * 60 * 1000;
   static const _maxDurationMs = 7 * 24 * 60 * 60 * 1000;
   static const _storageKey = 'diagnostics.events.v1';
+  static const _sendFailureStorageKey = 'diagnostics.sendFailures.v1';
   static const _maxStoredLength = 256 * 1024;
   final DiagnosticBuildInfo buildInfo;
   final DateTime Function() _now;
   final Future<SharedPreferences> Function()? _loadStore;
   final Queue<Map<String, Object>> _events = Queue();
+  final _sendFailures = _DiagnosticSendFailures();
+  final _dirtyStorageKeys = <String>{};
   List<int> _salt = _newSalt();
   SharedPreferences? _store;
   Future<void>? _initialization, _saving;
-  bool _needsSave = false;
+  Timer? _sendFailureExpiry;
   int _generation = 0;
   int _attemptSerial = 0;
   bool _notificationQueued = false;
   bool _disposed = false;
   int get generation => _generation;
   int get length => _events.length;
+  bool get hasEvents => _events.isNotEmpty || !_sendFailures.isEmpty;
 
   static List<int> _newSalt() {
     final random = Random.secure();
@@ -351,14 +386,18 @@ class AppDiagnostics extends ChangeNotifier {
 
   void _record(String kind, Map<String, Object> fields) {
     if (_disposed) return;
+    final now = _now().toUtc();
     if (_events.length == capacity) _events.removeFirst();
-    _events.add({
-      'at': _now().toUtc().toIso8601String(),
-      'kind': kind,
-      ...fields,
-    });
+    final event = {'at': now.toIso8601String(), 'kind': kind, ...fields};
+    _events.add(event);
+    if (_DiagnosticSendFailures.includes(event)) {
+      _expireSendFailures(now);
+      _sendFailures.add(event, now);
+      _scheduleSendFailureExpiry(now);
+      _scheduleSave(_sendFailureStorageKey);
+    }
     _notifyAfterBuild();
-    _scheduleSave();
+    _scheduleSave(_storageKey);
   }
 
   /// Restores the previous process's anonymized events before early events
@@ -373,49 +412,96 @@ class AppDiagnostics extends ChangeNotifier {
       if (_disposed) return;
       _store = store;
       if (_generation == 0) {
-        final raw = store.getString(_storageKey);
-        if (raw != null && raw.length <= _maxStoredLength) {
-          final decoded = jsonDecode(raw);
-          if (decoded is List) {
-            final restored = decoded
-                .skip(max(0, decoded.length - capacity))
-                .map(_safeStoredEvent)
-                .whereType<Map<String, Object>>()
-                .toList(growable: false);
-            // _record can run before the store loads. Whatever happened in
-            // this process is newer than any retained event on disk.
-            for (final event in restored.reversed.take(
-              capacity - _events.length,
-            )) {
-              _events.addFirst(event);
-            }
-            if (restored.isNotEmpty) _notifyAfterBuild();
-          }
+        final stored = _readStoredEvents(store, _storageKey, _maxStoredLength);
+        final restored = stored
+            .skip(max(0, stored.length - capacity))
+            .map(_safeStoredEvent)
+            .whereType<Map<String, Object>>()
+            .toList(growable: false);
+        // Early events in this process take precedence over restored ones.
+        for (final event in restored.reversed.take(capacity - _events.length)) {
+          _events.addFirst(event);
         }
+        final now = _now().toUtc();
+        _sendFailures.restore(
+          _readStoredEvents(
+            store,
+            _sendFailureStorageKey,
+            _DiagnosticSendFailures.maxBytes,
+          ).map(_safeStoredEvent).whereType<Map<String, Object>>(),
+          now,
+        );
+        _scheduleSendFailureExpiry(now);
+        if (restored.isNotEmpty || !_sendFailures.isEmpty) _notifyAfterBuild();
+      }
+      _scheduleSave(_storageKey);
+      if (store.containsKey(_sendFailureStorageKey) || !_sendFailures.isEmpty) {
+        _scheduleSave(_sendFailureStorageKey);
       }
     } catch (_) {
       // A missing store or damaged diagnostic file cannot block startup.
     }
-    _scheduleSave();
   }
 
-  void _scheduleSave() {
+  List<Object?> _readStoredEvents(
+    SharedPreferences store,
+    String key,
+    int maxBytes,
+  ) {
+    try {
+      final raw = store.getString(key);
+      if (raw != null &&
+          raw.length <= maxBytes &&
+          utf8.encode(raw).length <= maxBytes) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) return decoded;
+      }
+    } catch (_) {
+      // The other diagnostic key can still be restored.
+    }
+    return const [];
+  }
+
+  void _expireSendFailures(DateTime now) {
+    if (_sendFailures.expire(now)) {
+      _notifyAfterBuild();
+      _scheduleSave(_sendFailureStorageKey);
+    }
+  }
+
+  void _scheduleSendFailureExpiry(DateTime now) {
+    _sendFailureExpiry?.cancel();
+    // In-memory logs are pruned on use. The timer also expires persisted data.
+    final nextExpiry = _store == null ? null : _sendFailures.nextExpiry;
+    _sendFailureExpiry = nextExpiry == null
+        ? null
+        : Timer(nextExpiry.difference(now), () {
+            final current = _now().toUtc();
+            _expireSendFailures(current);
+            _scheduleSendFailureExpiry(current);
+          });
+  }
+
+  void _scheduleSave(String key) {
     final store = _store;
     if (_disposed || store == null) return;
-    _needsSave = true;
+    _dirtyStorageKeys.add(key);
     if (_saving != null) return;
     _saving =
         Future<void>.microtask(() async {
-          while (_needsSave && !_disposed) {
-            _needsSave = false;
+          while (_dirtyStorageKeys.isNotEmpty && !_disposed) {
+            final key = _dirtyStorageKeys.first;
+            _dirtyStorageKeys.remove(key);
             try {
-              if (_events.isEmpty) {
-                await store.remove(_storageKey);
+              final value = key == _sendFailureStorageKey
+                  ? _sendFailures.encoded
+                  : _events.isEmpty
+                  ? null
+                  : jsonEncode(_events.toList());
+              if (value == null) {
+                await store.remove(key);
               } else {
-                await store.setString(
-                  _storageKey,
-                  jsonEncode(_events.toList()),
-                );
+                await store.setString(key, value);
               }
             } catch (_) {
               // Keep the in-memory log available if the local write fails.
@@ -423,7 +509,9 @@ class AppDiagnostics extends ChangeNotifier {
           }
         }).whenComplete(() {
           _saving = null;
-          if (_needsSave) _scheduleSave();
+          if (_dirtyStorageKeys.isNotEmpty) {
+            _scheduleSave(_dirtyStorageKeys.first);
+          }
         });
   }
 
@@ -471,7 +559,7 @@ class AppDiagnostics extends ChangeNotifier {
         if (reason != null) {
           event['code'] = reason.code;
           event['reason'] = reason.name;
-        } else if (code is String && _knownErrorCodes.containsKey(code)) {
+        } else if (code is String && _isKnownErrorCode(code)) {
           event['code'] = code;
         }
         if (value['attempt'] case final String attempt
@@ -489,6 +577,7 @@ class AppDiagnostics extends ChangeNotifier {
         if (value['wasReady'] case final bool ready) event['wasReady'] = ready;
         intField('protocolVersion', 1, 65535);
         intField('httpStatus', 100, 599);
+        enumField('request', DiagnosticRequest.values);
         intField(
           'retryDelayMs',
           0,
@@ -521,11 +610,14 @@ class AppDiagnostics extends ChangeNotifier {
           return null;
         }
         final code = value['code'];
-        if (code is String && _knownErrorCodes.containsKey(code)) {
+        if (code is String && _isKnownErrorCode(code)) {
           event['code'] = code;
-          event['category'] = _knownErrorCodes[code]!.name;
+          if (_knownErrorCodes[code] case final category?) {
+            event['category'] = category.name;
+          }
         }
         intField('httpStatus', 100, 599);
+        enumField('request', DiagnosticRequest.values);
       default:
         return null;
     }
@@ -581,6 +673,7 @@ class AppDiagnostics extends ChangeNotifier {
     String? reason,
     int? httpStatus,
     int? retryDelayMs,
+    DiagnosticRequest? request,
   }) {
     final code = reason ?? (error == null ? null : _errorCode(error));
     final status =
@@ -597,13 +690,14 @@ class AppDiagnostics extends ChangeNotifier {
       if (disconnect != null) ...{
         'reason': disconnect.name,
         'code': disconnect.code,
-      } else if (code != null && _knownErrorCodes.containsKey(code))
+      } else if (code != null && _isKnownErrorCode(code))
         'code': code
       else if (state == DiagnosticConnectionState.disconnected ||
           state == DiagnosticConnectionState.unavailable)
         'code': 'connection_attempt_failed',
       if (status != null && status >= 100 && status <= 599)
         'httpStatus': status,
+      if (request != null) 'request': request.name,
       if (retryDelayMs != null &&
           retryDelayMs >= 0 &&
           retryDelayMs <= _maxDurationMs)
@@ -625,15 +719,23 @@ class AppDiagnostics extends ChangeNotifier {
     };
     if (state == null) return;
     final details = event.streamDisconnect;
-    final reason = DiagnosticDisconnectReason.fromWire(
-      details?.reason ?? event.data['reason'],
-    );
+    final code = details?.reason ?? event.data['reason'];
+    final reason = DiagnosticDisconnectReason.fromWire(code);
     final httpStatus = details?.httpStatus;
     final retryDelayMs = details?.retryDelayMs;
     _record('connection', {
       ..._identity(hostKey, sessionKey),
       'state': state.name,
-      if (reason != null) ...{'reason': reason.name, 'code': reason.code},
+      'request':
+          (sessionKey == null
+                  ? DiagnosticRequest.catalogStream
+                  : DiagnosticRequest.conversationStream)
+              .name,
+      if (reason != null) ...{
+        'reason': reason.name,
+        'code': reason.code,
+      } else if (code is String && _isKnownErrorCode(code))
+        'code': code,
       if (details != null) ...{
         'phase': details.phase.name,
         'wasReady': details.wasReady,
@@ -681,16 +783,32 @@ class AppDiagnostics extends ChangeNotifier {
   void recordError(
     Object error, {
     DiagnosticErrorSource source = DiagnosticErrorSource.framework,
+    DiagnosticRequest? request,
     String? hostKey,
     String? sessionKey,
   }) {
-    final code = _errorCode(error);
-    final status = error is ApiException ? error.statusCode : null;
+    final refusalReason = switch (error) {
+      ApiException(
+        controlOutcome: 'not-dispatched',
+        reason: final String reason,
+      )
+          when request == DiagnosticRequest.send &&
+              _registeredHostCodes.contains(reason) =>
+        reason,
+      _ => null,
+    };
+    final code = refusalReason ?? _errorCode(error);
+    final status = switch (error) {
+      ApiException(:final statusCode) => statusCode,
+      AccountException(:final status) => status,
+      _ => null,
+    };
     _record('error', {
       ..._identity(hostKey, sessionKey),
       'source': source.name,
       'category': classifyError(error).name,
-      if (code != null && _knownErrorCodes.containsKey(code)) 'code': code,
+      if (request != null) 'request': request.name,
+      if (code != null && _isKnownErrorCode(code)) 'code': code,
       if (status != null && status >= 100 && status <= 599)
         'httpStatus': status,
     });
@@ -742,10 +860,13 @@ class AppDiagnostics extends ChangeNotifier {
     'client_closed': DiagnosticErrorCategory.cancelled,
   };
 
+  static final _registeredHostCodes = _hostErrors.values.toSet();
+
+  static bool _isKnownErrorCode(String code) =>
+      _knownErrorCodes.containsKey(code) || _registeredHostCodes.contains(code);
+
   static String? _errorCode(Object error) => switch (error) {
-    ApiException(statusCode: 429, :final code)
-        when code != 'stream_rate_limited' &&
-            code != _hostErrors['streamLimit'] =>
+    ApiException(statusCode: 429, :final code) when !_isKnownErrorCode(code) =>
       _hostErrors['rateLimited']!,
     ApiException(:final code) => code,
     AccountException(:final code) => code,
@@ -765,6 +886,9 @@ class AppDiagnostics extends ChangeNotifier {
   static DiagnosticErrorCategory classifyError(Object error) {
     final known = _knownErrorCodes[_errorCode(error)];
     if (known != null) return known;
+    if (error is ApiException && error.statusCode == 429) {
+      return DiagnosticErrorCategory.rateLimited;
+    }
     if (error is HandshakeException) return DiagnosticErrorCategory.tls;
     if (error is TimeoutException) return DiagnosticErrorCategory.timeout;
     if (error is SocketException || error is http.ClientException) {
@@ -780,16 +904,22 @@ class AppDiagnostics extends ChangeNotifier {
   void clear() {
     if (_disposed) return;
     _events.clear();
+    _sendFailures.clear();
+    _sendFailureExpiry?.cancel();
+    _sendFailureExpiry = null;
     _salt = _newSalt();
     _generation++;
     _notifyAfterBuild();
-    _scheduleSave();
+    _scheduleSave(_sendFailureStorageKey);
+    _scheduleSave(_storageKey);
   }
 
   @override
   void dispose() {
     _disposed = true;
     _events.clear();
+    _sendFailures.clear();
+    _sendFailureExpiry?.cancel();
     _salt = [];
     super.dispose();
   }
@@ -806,21 +936,30 @@ class AppDiagnostics extends ChangeNotifier {
   String exportJson({
     List<HostRateDiagnostic> hostRateDiagnostics = const [],
     DiagnosticHostRatesStatus? hostRateStatus,
-  }) => const JsonEncoder.withIndent('  ').convert({
-    ...snapshot(),
-    if (hostRateStatus != null)
-      'hostRateDiagnosticsStatus': hostRateStatus.code,
-    if (hostRateDiagnostics.isNotEmpty)
-      'hostRateDiagnostics': [
-        for (final row in hostRateDiagnostics)
-          {
-            'deviceId': _alias('device', [row.deviceId]),
-            'category': row.category.name,
-            'requests': row.requests,
-            'rejected': row.rejected,
-          },
-      ],
-  });
+    PushDiagnosticsSnapshot? pushDiagnostics,
+  }) {
+    final now = _now().toUtc();
+    _expireSendFailures(now);
+    _scheduleSendFailureExpiry(now);
+    final failures = _sendFailures.encoded;
+    return const JsonEncoder.withIndent('  ').convert({
+      ...snapshot(),
+      if (failures != null) 'sendFailureEvents': jsonDecode(failures),
+      if (pushDiagnostics != null) 'push': pushDiagnostics.toJson(),
+      if (hostRateStatus != null)
+        'hostRateDiagnosticsStatus': hostRateStatus.code,
+      if (hostRateDiagnostics.isNotEmpty)
+        'hostRateDiagnostics': [
+          for (final row in hostRateDiagnostics)
+            {
+              'deviceId': _alias('device', [row.deviceId]),
+              'category': row.category.name,
+              'requests': row.requests,
+              'rejected': row.rejected,
+            },
+        ],
+    });
+  }
 }
 
 final appDiagnostics = AppDiagnostics(loadStore: SharedPreferences.getInstance);

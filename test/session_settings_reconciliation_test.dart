@@ -131,6 +131,11 @@ class _PlanClient extends FakeHostClient {
   Future<ControlResult> Function()? settingsFlight;
   final sendRevisions = <int>[];
   final sendTexts = <String>[];
+  Future<LiveState> Function()? onLiveRead;
+
+  @override
+  Future<LiveState> live(String sessionId) =>
+      onLiveRead?.call() ?? super.live(sessionId);
 
   @override
   Future<ControlResult> send(
@@ -149,6 +154,23 @@ class _PlanClient extends FakeHostClient {
       resourceIds: resourceIds,
       historyReferences: historyReferences,
     );
+  }
+
+  @override
+  Future<ControlResult> sendWithAdmission(
+    ControlContext context, {
+    required LiveState shown,
+    required String text,
+    required bool Function() isCurrent,
+    required void Function(LiveState) onRefresh,
+    required void Function(String) onRetry,
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) {
+    expect(isCurrent(), isTrue);
+    expect(context.expectedRevision, shown.revision);
+    return send(context, text: text);
   }
 
   @override
@@ -295,6 +317,120 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final caseName in [
+    'legacy host',
+    'immediate settings',
+    'changed owner',
+    'failed read',
+    'timed-out read',
+    'stale read',
+  ]) {
+    testWidgets('send checks control state after settings ACK: $caseName', (
+      tester,
+    ) async {
+      await open(tester, claude: true);
+      final controller =
+          ProviderScope.containerOf(
+                tester.element(find.byType(ConversationScreen)),
+              )
+              .read(conversationStateProvider)
+              .attachedController(testSession(agent: 'claude-code'))!;
+      final editor = find.byType(TextField);
+      const draft = 'Send with the saved settings';
+      final before = client.state;
+      final changesOwner = caseName == 'changed owner';
+      final next = before.merge({
+        'revision': 2,
+        if (changesOwner) 'connectionGeneration': 5,
+      });
+      final liveRead = Completer<LiveState>();
+      var liveReads = 0;
+      client.onLiveRead = () {
+        liveReads++;
+        return liveRead.future;
+      };
+      client.settingsAck = (params) {
+        client.read = {...client.read, 'revision': 2, 'selected': params};
+        return {
+          'accepted': true,
+          'completed': true,
+          'sessionId': before.sessionId,
+          'runtimeBootId': 'runtime',
+          if (caseName == 'legacy host') 'appliesTo': 'next-turn',
+          'settings': {'model': params['model'], 'effort': params['effort']},
+        };
+      };
+      await tester.enterText(editor, draft);
+      await tester.pump();
+      controller.stageModelChoice({'model': 'model-b', 'effort': 'high'});
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pump();
+      expect(tester.widget<TextField>(editor).controller!.text, isEmpty);
+      expect(client.sendRevisions, isEmpty);
+      expect(liveReads, 1);
+      final readTimedOut = caseName == 'timed-out read';
+      final readFailed = caseName == 'failed read' || readTimedOut;
+      final readStale = caseName == 'stale read';
+      if (readTimedOut) {
+        liveRead.completeError(TimeoutException('request_timeout'));
+      } else if (readFailed) {
+        liveRead.completeError(const ApiException('request_failed'));
+      } else {
+        liveRead.complete(readStale ? before : next);
+      }
+      await tester.pumpAndSettle();
+      expect(client.actions.single['model'], 'model-b');
+      expect(client.actions.single['effort'], 'high');
+      if (changesOwner || readFailed || readStale) {
+        expect(client.sendRevisions, isEmpty);
+        expect(tester.widget<TextField>(editor).controller!.text, draft);
+        expect(
+          find.byKey(const ValueKey('conversation-not-dispatched')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('conversation-not-dispatched-retry')),
+          findsOneWidget,
+        );
+        if (readTimedOut) {
+          await expectLater(
+            controller.runComposerAction(
+              (_) => throw StateError('Action must not dispatch'),
+            ),
+            throwsA(
+              isA<ApiException>()
+                  .having((error) => error.code, 'code', 'stale_state')
+                  .having(
+                    (error) => error.controlOutcome,
+                    'controlOutcome',
+                    'not-dispatched',
+                  ),
+            ),
+          );
+        }
+        if (readFailed || readStale) {
+          client.onLiveRead = () async => next;
+          await tester.tap(
+            find.byKey(const ValueKey('conversation-not-dispatched-retry')),
+          );
+          await tester.pumpAndSettle();
+          expect(client.actions, hasLength(1));
+          expect(client.sendRevisions, [2]);
+          expect(client.sendTexts, [draft]);
+        }
+      } else {
+        expect(client.sendRevisions, [2]);
+        expect(client.sendTexts, [draft]);
+        await tester.enterText(editor, 'Send another message');
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('composer-send')));
+        await tester.pumpAndSettle();
+        expect(client.sendRevisions, [2, 2]);
+        expect(liveReads, 1);
+      }
+    });
+  }
+
   testWidgets('send moves the draft on tap while the model write is pending', (
     tester,
   ) async {
@@ -342,6 +478,70 @@ void main() {
     expect(tester.widget<TextField>(editor).controller!.text, next);
     expect(find.text(first), findsOneWidget);
   });
+
+  test(
+    'admission waits for settings but keeps click revision and skips live read',
+    () async {
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) {
+          client = _PlanClient(connection, read: _settings());
+          client.identity = Access.fromJson({
+            ...client.identity!.json,
+            'sendAdmissionVersion': 1,
+          });
+          return client;
+        },
+      );
+      await host.connect('https://trial.example.test');
+      client.state = _live().merge({
+        'executionMode': 'claude-managed',
+        'runtimeBootId': 'runtime-1',
+        'connectionGeneration': 1,
+        'execution': {'owner': 'agentkib'},
+        'sendAdmissionVersion': 1,
+      });
+      final controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      addTearDown(() {
+        controller.dispose();
+        host.dispose();
+      });
+      await controller.initialize();
+      client.ready();
+      await Future<void>.delayed(Duration.zero);
+
+      final receipt = Completer<ControlResult>();
+      final started = Completer<void>();
+      client.settingsFlight = () {
+        started.complete();
+        return receipt.future;
+      };
+      const text = 'Use the new model';
+      controller.updateDraft(text);
+      controller.stageModelChoice({'model': 'model-b'});
+      final sent = controller.submitDraft('send', text);
+      await started.future;
+      expect(client.sendRevisions, isEmpty);
+      expect(controller.draftText, isEmpty);
+      expect(controller.displayItems.last.content, text);
+
+      final liveReads = client.liveReads;
+      receipt.complete(
+        ControlResult.fromJson({
+          'accepted': true,
+          'sessionId': 'session-test',
+          'appliesTo': 'next-turn',
+          'settings': {'modelId': 'model-b'},
+        }),
+      );
+      expect((await sent).accepted, isTrue);
+      expect(client.sendRevisions, [1]);
+      expect(client.liveReads, liveReads);
+    },
+  );
 
   for (final (outcome, edit) in [
     ('accepted', false),
@@ -515,7 +715,10 @@ void main() {
         await open(tester, claude: true, locale: locale, textScale: 3.1);
         await tester.tap(find.byKey(const ValueKey('conversation-controls')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('menu-settings')));
+        final settings = find.byKey(const ValueKey('menu-settings'));
+        await tester.ensureVisible(settings);
+        await tester.pumpAndSettle();
+        await tester.tap(settings.hitTestable());
         await tester.pumpAndSettle();
         final effort = find.byWidgetPredicate(
           (widget) =>

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,13 +14,16 @@ import 'support/fakes.dart';
 void main() {
   late MemorySecrets secrets;
   late HostRepository host;
+  late AppDiagnostics diagnostics;
   late _DraftClient client;
   late ConversationController controller;
 
   setUp(() async {
     secrets = MemorySecrets();
+    diagnostics = AppDiagnostics();
     host = HostRepository(
       secrets,
+      diagnostics: diagnostics,
       clientFactory: (connection, _, _) => client = _DraftClient(connection),
     );
     await host.connect('https://draft.example.test');
@@ -33,6 +37,7 @@ void main() {
   tearDown(() {
     controller.dispose();
     host.dispose();
+    diagnostics.dispose();
   });
 
   Future<void> sendWithoutReceipt(String text) async {
@@ -40,6 +45,27 @@ void main() {
     await expectLater(controller.send(text), throwsA(isA<ApiException>()));
     expect(controller.hasUncertainSend, isTrue);
   }
+
+  test(
+    'dispatched send refusal records the operation and safe response facts',
+    () async {
+      const text = 'private message';
+      client.onSend = () async => throw const ApiException(
+        'operation_busy',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        requestId: 'private request ID',
+      );
+      controller.updateDraft(text);
+      await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+      final item = (diagnostics.snapshot()['events'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((event) => event['code'] == 'operation_busy');
+      expect(item['request'], 'send');
+      expect(item['httpStatus'], 409);
+      expect(diagnostics.exportJson(), isNot(contains('private')));
+    },
+  );
 
   test(
     'moves the draft on tap while preserving newer text on refusal',

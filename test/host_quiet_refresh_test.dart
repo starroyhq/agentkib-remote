@@ -66,23 +66,25 @@ void main() {
   late HostRepository host;
   late _Client client;
 
-  Future<void> prepare() async {
+  Future<void> prepare({Duration Function()? catalogElapsed}) async {
     store = MemorySecrets();
     host = HostRepository(
       store,
+      catalogElapsed: catalogElapsed,
       clientFactory: (connection, _, _) => client = _Client(connection),
-    );
+    )..setCatalogVisible(true);
     await host.connect('https://synthetic.example.test');
   }
 
-  setUp(prepare);
+  setUp(() => prepare());
   tearDown(() => host.dispose());
 
-  Future<void> prepareInWidgetZone() async {
+  Future<void> prepareInWidgetZone(WidgetTester tester) async {
     // Futures owning the repository's storage queues must use the same fake
     // clock as the retry timers, rather than the outer setUp zone.
     host.dispose();
-    await prepare();
+    final clock = tester.binding.clock, start = clock.now();
+    await prepare(catalogElapsed: () => clock.now().difference(start));
   }
 
   test(
@@ -248,7 +250,7 @@ void main() {
   testWidgets(
     'quiet failure retries a safe read without waiting for another catalog event',
     (tester) async {
-      await prepareInWidgetZone();
+      await prepareInWidgetZone(tester);
       client.catalogError = const ApiException('rate_limited', statusCode: 429);
       await expectLater(
         host.refresh(background: true),
@@ -268,7 +270,7 @@ void main() {
   testWidgets(
     'background retries back off and pause cancels the pending retry',
     (tester) async {
-      await prepareInWidgetZone();
+      await prepareInWidgetZone(tester);
       client.accessError = const ApiException('connection_failed');
       await expectLater(
         host.refresh(background: true),
@@ -289,7 +291,7 @@ void main() {
   testWidgets('switching computers cancels the old background retry', (
     tester,
   ) async {
-    await prepareInWidgetZone();
+    await prepareInWidgetZone(tester);
     client.accessError = const ApiException('connection_failed');
     await expectLater(
       host.refresh(background: true),
@@ -307,7 +309,7 @@ void main() {
   testWidgets('a failed catalog stream also recovers through a quiet read', (
     tester,
   ) async {
-    await prepareInWidgetZone();
+    await prepareInWidgetZone(tester);
     client.updates.addError(const ApiException('stream_recovery_failed'));
     await tester.pump();
     expect(host.refreshError, isA<ApiException>());
@@ -318,6 +320,33 @@ void main() {
     expect(client.accessReads, 1);
     expect(host.catalogIsStale, isFalse);
     expect(host.busy, isFalse);
+  });
+
+  test('foreground resume starts a new computer-level failure count', () {
+    client.setRoute(ConnectionRouteState.recovering);
+    void failRecovery() =>
+        client.failRoute(ConnectionRouteFailureStage.recovery);
+
+    failRecovery();
+    failRecovery();
+    expect(host.hasRepeatedConnectionFailures, isTrue);
+    host.setForeground(true);
+    expect(host.hasRepeatedConnectionFailures, isTrue);
+
+    host.setForeground(false);
+    final reported = <bool>[];
+    host.addListener(() => reported.add(host.hasRepeatedConnectionFailures));
+    host.setForeground(true);
+    expect(host.hasRepeatedConnectionFailures, isFalse);
+    expect(reported, [false]);
+    expect(host.routeState, ConnectionRouteState.recovering);
+    expect(host.canDisplayConnectedContent, isTrue);
+
+    failRecovery();
+    host.setForeground(true);
+    expect(host.hasRepeatedConnectionFailures, isFalse);
+    failRecovery();
+    expect(host.hasRepeatedConnectionFailures, isTrue);
   });
 
   test('terminal route recovery failures count once per failed round', () async {

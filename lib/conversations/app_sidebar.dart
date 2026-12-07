@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../inbox/inbox_controller.dart';
+import '../hosts/catalog_visibility.dart';
 import '../ui/adaptive_layout.dart';
 import '../ui/app_theme.dart';
 import 'catalog_screen.dart';
@@ -35,7 +36,12 @@ class AppSidebar extends ConsumerWidget {
     // The Conversations tab already shows the catalog in the detail pane.
     final catalog = location == '/sessions'
         ? const SizedBox.shrink()
-        : CatalogScreen(sidebarPath: location, selectedSessionId: sessionId);
+        : CatalogVisibility(
+            child: CatalogScreen(
+              sidebarPath: location,
+              selectedSessionId: sessionId,
+            ),
+          );
 
     if (scope.usesNavigationRail) {
       final colors = AppColors.of(context);

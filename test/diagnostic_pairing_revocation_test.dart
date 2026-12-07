@@ -12,6 +12,7 @@ const _firstAddress = 'https://first.example.test';
 const _secondAddress = 'https://second.example.test';
 const _oldLifecycle = DiagnosticLifecycleState.paused;
 const _newLifecycle = DiagnosticLifecycleState.resumed;
+const _failuresKey = 'diagnostics.sendFailures.v1';
 
 Iterable<String> _lifecycleStates(AppDiagnostics diagnostics) sync* {
   for (final event in diagnostics.snapshot()['events'] as List<Object?>) {
@@ -48,7 +49,13 @@ void main() {
     () async {
       await repository.connect(_firstAddress);
       diagnostics.recordLifecycle(_oldLifecycle);
+      diagnostics.recordReceipt(
+        hostKey: _firstAddress,
+        operation: DiagnosticOperation.send,
+        outcome: DiagnosticReceiptOutcome.unknown,
+      );
       await Future<void>.delayed(Duration.zero);
+      expect(preferences.getString(_failuresKey), contains('unknown'));
 
       final previous = AppDiagnostics(loadStore: () async => preferences);
       addTearDown(previous.dispose);
@@ -64,6 +71,7 @@ void main() {
       client.identity = Access.fromJson({'status': 'ended'});
       await repository.refresh();
       expect(_lifecycleStates(diagnostics), isEmpty);
+      expect(diagnostics.exportJson(), isNot(contains('sendFailureEvents')));
       final generation = diagnostics.generation;
       diagnostics.recordLifecycle(_newLifecycle);
       repository.synchronizeAccess();
@@ -74,6 +82,8 @@ void main() {
       addTearDown(restored.dispose);
       await restored.initialize();
       expect(_lifecycleStates(restored), [_newLifecycle.name]);
+      expect(preferences.containsKey(_failuresKey), isFalse);
+      expect(restored.exportJson(), isNot(contains('sendFailureEvents')));
     },
   );
 

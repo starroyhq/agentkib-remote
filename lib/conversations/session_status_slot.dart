@@ -2,13 +2,15 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'conversation_controls.dart';
+
+const _queueResumeActionKey = ValueKey('slot-b-queue-resume');
 
 /// Semantic tone of a session status slot (NEON-D6 / NEON-31).
 enum SessionStatusTone { amber, red, blue, muted }
@@ -62,14 +64,13 @@ class SessionStatusSlotData {
     this.semanticLabel,
   }) : assert(actions.length <= 2, 'Status slots hold at most two actions');
 
-  /// Ready-to-bind Slot B factory for physically stuck owned background
-  /// processes (`占用中 [后台进程]`, prepared for backend PR #504) with dual
-  /// escape-hatch actions (`结束进程` + `另开分叉继续`).
+  /// Recovery for a background writer that the host can stop.
   factory SessionStatusSlotData.occupiedProcessEscape({
     required AppLocalizations strings,
     String? scopePill,
     VoidCallback? onEndProcess,
     VoidCallback? onForkContinue,
+    bool busy = false,
   }) => SessionStatusSlotData(
     slotKey: const ValueKey('session-status-slot-b'),
     placement: SessionStatusPlacement.composerDock,
@@ -77,6 +78,7 @@ class SessionStatusSlotData {
     icon: Icons.error_outline,
     title: strings.statusSlotOccupied,
     pill: scopePill,
+    busy: busy,
     actions: [
       SessionStatusAction(
         key: const ValueKey('slot-b-end-process'),
@@ -85,12 +87,13 @@ class SessionStatusSlotData {
         destructive: true,
         onPressed: onEndProcess,
       ),
-      SessionStatusAction(
-        key: const ValueKey('slot-b-fork-continue'),
-        label: strings.statusSlotForkContinue,
-        style: SessionStatusActionStyle.primary,
-        onPressed: onForkContinue,
-      ),
+      if (onForkContinue != null)
+        SessionStatusAction(
+          key: const ValueKey('slot-b-fork-continue'),
+          label: strings.statusSlotForkContinue,
+          style: SessionStatusActionStyle.primary,
+          onPressed: onForkContinue,
+        ),
     ],
   );
 
@@ -103,6 +106,14 @@ class SessionStatusSlotData {
   final String? pill;
   final bool busy;
   final List<SessionStatusAction> actions;
+
+  SessionStatusAction? get queueResumeAction {
+    for (final action in actions) {
+      if (action.key == _queueResumeActionKey) return action;
+    }
+    return null;
+  }
+
   final String? semanticLabel;
 }
 
@@ -264,7 +275,7 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
             key: ValueKey('status-slot-spinner'),
             width: 15,
             height: 15,
-            child: Center(child: LiquidGlassActivityIndicator(size: 14)),
+            child: Center(child: AppActivityIndicator(size: 14)),
           )
         : Icon(data.icon, size: isTop ? 14 : 15, color: palette.fg);
 
@@ -439,14 +450,19 @@ class _SlotActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = action.onPressed != null;
     final isPrimary = action.style == SessionStatusActionStyle.primary;
-    final bg = isPrimary
+    final colors = AppColors.of(context);
+    final bg = !enabled
+        ? colors.surface2
+        : isPrimary
         ? palette.primaryBg
-        : palette.pillBg.withValues(alpha: 0.45);
-    final fg = isPrimary
+        : Color.alphaBlend(palette.pillBg.withValues(alpha: 0.45), palette.bg);
+    final fg = !enabled
+        ? colors.textTertiary
+        : isPrimary
         ? palette.primaryFg
         : (action.destructive ? palette.destructiveFg : palette.fg);
-    final borderColor = isPrimary
-        ? Colors.transparent
+    final borderColor = !enabled
+        ? colors.textTertiary
         : (action.destructive ? palette.destructiveBorder : palette.border);
 
     final capsule = Container(
@@ -456,7 +472,9 @@ class _SlotActionButton extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(AppRadius.xl),
-        border: isPrimary ? null : Border.all(color: borderColor, width: 1),
+        border: enabled && isPrimary
+            ? null
+            : Border.all(color: borderColor, width: 1),
       ),
       child: Text(
         action.label,
@@ -472,21 +490,14 @@ class _SlotActionButton extends StatelessWidget {
       ),
     );
 
-    // Maintain a >= 44x44 pt accessible tap region (D6 §2.3) around the
-    // compact 26/28 pt capsule while keeping disabled controls silently dimmed
-    // at 0.36 (light) / 0.32 (dark) (D6 §2.4 / U16).
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final disabledOpacity = dark ? 0.32 : 0.36;
-    final visual = enabled
-        ? capsule
-        : Opacity(opacity: disabledOpacity, child: capsule);
+    // Keep the >= 44x44 pt hit area around the compact capsule.
     final hitArea = ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       child: Padding(
         padding: compact
             ? const EdgeInsets.fromLTRB(2, 5, 2, 13)
             : const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
-        child: Center(widthFactor: 1, heightFactor: 1, child: visual),
+        child: Center(widthFactor: 1, heightFactor: 1, child: capsule),
       ),
     );
 
@@ -505,56 +516,48 @@ class _SlotActionButton extends StatelessWidget {
   }
 }
 
-/// Resolves Slot A (top environment bar) with strict single-row priority:
-/// 1. Computer offline / reconnecting (`电脑离线` + `重试连接`)
-/// 2. Project Agent delegation paused (`委派已暂停` + `[N 条汇报]` + `恢复`)
-SessionStatusSlotData? resolveTopStatusSlot({
+enum SessionConnectionStatus { connecting, interrupted, computerOffline }
+
+/// Actionable connection and delegation states share the composer capsule.
+SessionStatusSlotData? resolveConversationActionStatus({
   required AppLocalizations strings,
-  required bool valid,
   required bool offline,
-  required bool reconnecting,
   String? computerName,
   VoidCallback? onRetryConnection,
   SessionOrchestration? orchestration,
-  required bool canResumeDelegation,
-  required bool resumingDelegation,
+  bool canResumeDelegation = false,
+  bool resumingDelegation = false,
   VoidCallback? onResumeDelegation,
 }) {
-  if (!valid) return null;
-  if (offline || reconnecting) {
-    final trimmedName = computerName?.trim();
-    final title = trimmedName != null && trimmedName.isNotEmpty
-        ? strings.statusSlotComputerOfflineNamed(trimmedName)
-        : strings.statusSlotComputerOffline;
+  if (offline) {
+    final name = computerName?.trim();
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-a'),
-      placement: SessionStatusPlacement.topBar,
-      tone: reconnecting ? SessionStatusTone.blue : SessionStatusTone.muted,
+      placement: SessionStatusPlacement.composerDock,
+      tone: SessionStatusTone.muted,
       icon: Icons.cloud_off_outlined,
-      title: title,
-      busyTitle: strings.statusSlotReconnecting,
-      busy: reconnecting,
-      actions: reconnecting
-          ? const []
-          : [
-              SessionStatusAction(
-                key: const ValueKey('slot-a-retry-connection'),
-                label: strings.retryConnection,
-                style: SessionStatusActionStyle.secondary,
-                onPressed: onRetryConnection,
-              ),
-            ],
+      title: name != null && name.isNotEmpty
+          ? strings.statusSlotComputerOfflineNamed(name)
+          : strings.statusSlotComputerOffline,
+      actions: [
+        SessionStatusAction(
+          key: const ValueKey('slot-a-retry-connection'),
+          label: strings.offlineRetryShort,
+          onPressed: onRetryConnection,
+        ),
+      ],
     );
   }
 
   if (orchestration != null &&
       orchestration.isLead &&
       orchestration.paused &&
-      !orchestration.recovering) {
+      !orchestration.recovering &&
+      (canResumeDelegation || resumingDelegation)) {
     final reports = orchestration.reports;
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-a'),
-      placement: SessionStatusPlacement.topBar,
+      placement: SessionStatusPlacement.composerDock,
       tone: resumingDelegation
           ? SessionStatusTone.blue
           : SessionStatusTone.amber,
@@ -595,11 +598,31 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   required bool hasActiveRequestCard,
   required VoidCallback onResumeSchedule,
   required VoidCallback onTakeOver,
+  required ValueChanged<int> onEndProcess,
+  required ValueChanged<int> onRecoveryFork,
 }) {
   if (!controller.valid) return null;
   final live = controller.live;
   final schedule = controls.schedule;
   if (controller.loading || hasActiveRequestCard) return null;
+
+  final busy = controller.endingOwnedProcess;
+  final revision = live?.revision;
+  if (revision != null &&
+      !controller.connectionRestoring &&
+      (busy || controller.canEndOwnedProcess)) {
+    final canFork =
+        !busy &&
+        controller.capabilities?.allows('recovery-fork') == true &&
+        controls.allowed('fork', revision: revision);
+    return SessionStatusSlotData.occupiedProcessEscape(
+      strings: strings,
+      scopePill: strings.statusSlotBackgroundProcess,
+      busy: busy,
+      onEndProcess: busy ? null : () => onEndProcess(revision),
+      onForkContinue: canFork ? () => onRecoveryFork(revision) : null,
+    );
+  }
 
   final availability = controller.composerAvailability;
   if (controls.terminalClaude &&
@@ -711,7 +734,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     busy: resuming,
     actions: [
       SessionStatusAction(
-        key: const ValueKey('slot-b-queue-resume'),
+        key: _queueResumeActionKey,
         label: strings.resume,
         style: SessionStatusActionStyle.primary,
         onPressed: canResume ? onResumeSchedule : null,

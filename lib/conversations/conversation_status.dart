@@ -1,10 +1,9 @@
-import 'dart:async';
-
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/duo_layout.dart';
@@ -149,7 +148,7 @@ Future<void> showContextUsage(
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            LiquidGlassProgressView(
+            AppProgressView(
               progress: (percent / 100).clamp(0.0, 1.0),
               height: 6,
               semanticLabel: s.contextUsage,
@@ -177,9 +176,11 @@ class ConversationStatusStrip extends StatefulWidget {
   const ConversationStatusStrip({
     super.key,
     required this.controller,
+    required this.hasConnected,
     this.onOpenRequests,
   });
   final ConversationController controller;
+  final bool hasConnected;
 
   final VoidCallback? onOpenRequests;
 
@@ -197,21 +198,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
   @override
   bool get wantKeepAlive => true;
 
-  /// Whether this conversation has been connected while the strip was
-  /// shown. Before that, a missing connection is still being made rather
-  /// than lost.
-  bool _wasConnected = false;
-  bool _disconnectPending = false;
-  bool _showDisconnectStatus = false;
-  Timer? _disconnectTimer;
-
   ConversationController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
     controller.addListener(_changed);
-    _observeDisconnect();
   }
 
   @override
@@ -220,50 +212,21 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
     if (oldWidget.controller != controller) {
       oldWidget.controller.removeListener(_changed);
       controller.addListener(_changed);
-      _wasConnected = false;
-      _disconnectPending = false;
-      _showDisconnectStatus = false;
-      _disconnectTimer?.cancel();
-      _disconnectTimer = null;
-      _observeDisconnect();
     }
   }
 
   @override
   void dispose() {
-    _disconnectTimer?.cancel();
     controller.removeListener(_changed);
     super.dispose();
   }
 
   bool get _lost =>
       controller.connectionRestoring &&
-      (_wasConnected ||
+      (widget.hasConnected ||
           controller.client.routeState == ConnectionRouteState.recovering);
 
-  bool get _disconnected =>
-      controller.valid &&
-      (controller.relayConnectionInterrupted ||
-          controller.composerAvailability ==
-              ComposerAvailability.reconnecting ||
-          _lost);
-
-  void _observeDisconnect() {
-    if (controller.connected) _wasConnected = true;
-    final disconnected = _disconnected;
-    if (disconnected == _disconnectPending) return;
-    _disconnectPending = disconnected;
-    _showDisconnectStatus = false;
-    _disconnectTimer?.cancel();
-    _disconnectTimer = disconnected
-        ? Timer(ConversationStatusStrip.settleDelay, () {
-            if (mounted) setState(() => _showDisconnectStatus = true);
-          })
-        : null;
-  }
-
   void _changed() {
-    _observeDisconnect();
     if (mounted) setState(() {});
   }
 
@@ -294,17 +257,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       };
       return (StatusTone.neutral, s.relaySendUnavailable, reason, false, null);
     }
-    if (controller.relayConnectionInterrupted) {
-      return _showDisconnectStatus
-          ? (
-              StatusTone.neutral,
-              _wasConnected ? s.reconnectingShort : s.connecting,
-              null,
-              true,
-              null,
-            )
-          : null;
-    }
+    if (controller.relayConnectionInterrupted) return null;
     final availability = controller.composerAvailability;
     final agent = agentName(controller.session.agent);
     // Following the agent's own app is not being held elsewhere: this device
@@ -338,20 +291,9 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.readOnlyPermission,
     }.contains(availability);
     final activeQuestions = activeLiveQuestions(controller);
-    // A connection loss supersedes old live state and shows a single short
-    // status word in the strip after settleDelay, clearing automatically on
-    // recovery (no explanatory prose, U68).
+    // The header owns connection status. Old live state must not replace it.
     return switch (availability) {
-      _ when _lost =>
-        _showDisconnectStatus
-            ? (
-                StatusTone.neutral,
-                _wasConnected ? s.reconnectingShort : s.connecting,
-                null,
-                true,
-                null,
-              )
-            : null,
+      _ when _lost => null,
       _ when live?.approvals.isNotEmpty == true => (
         StatusTone.waiting,
         s.composerAwaitingApproval,
@@ -366,17 +308,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         null,
         widget.onOpenRequests,
       ),
-      ComposerAvailability.reconnecting =>
-        _showDisconnectStatus
-            ? (
-                StatusTone.neutral,
-                _wasConnected ? s.reconnectingShort : s.connecting,
-                null,
-                true,
-                null,
-              )
-            : null,
-      ComposerAvailability.loading => null,
+      ComposerAvailability.reconnecting || ComposerAvailability.loading => null,
       ComposerAvailability.compacting => (
         StatusTone.running,
         s.compacting,
@@ -386,6 +318,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ),
       _ when live?.status == 'running' || live?.externalTurn?.running == true =>
         (StatusTone.running, s.conversationWorking, null, null, null),
+      // Writer recovery has its own composer status.
+      _
+          when controller.writerRestartRequired ||
+              controller.canEndOwnedProcess ||
+              controller.endingOwnedProcess =>
+        null,
       // Native ownership by itself is not evidence of ongoing work.
       _ when elsewhere => null,
       // A Devin turn that ended without running leaves the session idle and

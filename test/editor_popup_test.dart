@@ -1,4 +1,5 @@
 import 'package:agentkib_remote/ui/editor_popup.dart';
+import 'package:agentkib_remote/ui/solid_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -169,7 +170,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('editor-popup-surface')),
-          matching: find.byType(LiquidGlassSurface),
+          matching: find.byType(AppSolidSurface),
           matchRoot: true,
         ),
         findsOneWidget,

@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'app_theme.dart';
 import 'tokens.dart';
 
 /// Sizes each Markdown table column so header cells never wrap onto multiple
@@ -180,8 +182,7 @@ class _OverflowHintBehavior extends ScrollBehavior {
 }
 
 /// Fades the trailing edge of one horizontal scroll view while it can still
-/// scroll further. The mask is always present, so the scroll view below keeps
-/// its state when the fade comes or goes.
+/// scroll further. Opaque mode marks that edge with a line instead.
 class HorizontalOverflowHint extends StatefulWidget {
   const HorizontalOverflowHint({super.key, required this.child});
   final Widget child;
@@ -193,6 +194,7 @@ class HorizontalOverflowHint extends StatefulWidget {
 }
 
 class HorizontalOverflowHintState extends State<HorizontalOverflowHint> {
+  final _contentKey = GlobalKey();
   bool _more = false;
 
   /// More content lies past the trailing edge.
@@ -215,12 +217,32 @@ class HorizontalOverflowHintState extends State<HorizontalOverflowHint> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      NotificationListener<ScrollMetricsNotification>(
-        onNotification: _observeMetrics,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _observe,
-          child: ShaderMask(
+  Widget build(BuildContext context) {
+    // The mask and the line use different parents. Reparent the scroll view
+    // without losing its offset or selection when the accessibility mode flips.
+    final content = KeyedSubtree(key: _contentKey, child: widget.child);
+    final opaque = LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque;
+    final decorated = opaque
+        ? Stack(
+            children: [
+              content,
+              if (_more)
+                PositionedDirectional(
+                  top: 0,
+                  bottom: 0,
+                  end: 0,
+                  child: IgnorePointer(
+                    child: SizedBox(
+                      width: 1 / MediaQuery.devicePixelRatioOf(context),
+                      child: ColoredBox(
+                        color: AppColors.of(context).textTertiary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          )
+        : ShaderMask(
             blendMode: BlendMode.dstIn,
             shaderCallback: (bounds) {
               final rtl = Directionality.of(context) == TextDirection.rtl;
@@ -237,8 +259,14 @@ class HorizontalOverflowHintState extends State<HorizontalOverflowHint> {
                 stops: [0, 1 - fade, 1],
               ).createShader(bounds);
             },
-            child: widget.child,
-          ),
-        ),
-      );
+            child: content,
+          );
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _observeMetrics,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _observe,
+        child: decorated,
+      ),
+    );
+  }
 }

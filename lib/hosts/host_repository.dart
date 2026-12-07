@@ -10,6 +10,7 @@ import '../core/development_transport.dart';
 import '../core/diagnostics.dart';
 import '../core/network_monitor.dart';
 import '../account/account_repository.dart';
+import 'catalog_session_patch.dart';
 import 'catalog_snapshot_store.dart';
 
 class SecureHostCredentials implements CredentialStore {
@@ -135,6 +136,7 @@ class _HostAccessAttempt {
   final int generation, id;
   final _clock = Stopwatch()..start();
   AgentKibClient? client;
+  DiagnosticRequest request = DiagnosticRequest.access;
   StreamDisconnectPhase phase = StreamDisconnectPhase.connect;
   bool finished = false;
 
@@ -159,6 +161,7 @@ class _HostAccessAttempt {
               : ConnectionRouteState.public),
       elapsedMs: _clock.elapsedMilliseconds,
       error: error,
+      request: request,
     );
   }
 }
@@ -174,8 +177,10 @@ class HostRepository extends ChangeNotifier {
     this.requireOfficialAccount = false,
     AppDiagnostics? diagnostics,
     Map<String, HostRequestBackoff>? requestBackoffs,
+    Duration Function()? catalogElapsed,
   }) : _snapshots = CatalogSnapshotStore(store),
        _requestBackoffs = requestBackoffs ?? {},
+       _catalogElapsed = catalogElapsed,
        diagnostics = diagnostics ?? appDiagnostics;
   final SecretStore store;
 
@@ -219,18 +224,27 @@ class HostRepository extends ChangeNotifier {
     if (value?.status == 'ended' && previous?.status != 'ended') {
       diagnostics.clear();
     }
-    if (!_sameTaskSummaryScope(previous, value)) _resetTaskSummary();
+    if (!_sameTaskSummaryScope(previous, value)) {
+      _catalogPatchReplay = null;
+      _resetTaskSummary();
+    }
   }
 
   ConversationCatalog? _catalog;
+
+  /// Read, approval, and exclusion evidence comes from a full directory read.
+  ConversationCatalog? _catalogReadSnapshot;
+  ConversationCatalog? get catalogReadSnapshot => _catalogReadSnapshot;
   int _catalogReadsStarted = 0;
   int? _catalogRequestOrder;
+  ({int order, List<Object> patches})? _catalogPatchReplay;
 
   // Local ordering only. A cached directory has no request order.
   int get catalogReadsStarted => _catalogReadsStarted;
   int? get catalogRequestOrder => _catalogRequestOrder;
 
   Set<String> _excludedSessionIds = {};
+  Map<String, String> _catalogProviders = {};
   ConversationCatalog? get catalog => _catalog;
   set catalog(ConversationCatalog? value) {
     // Publish the selection guard with the new catalog, before listeners can
@@ -241,12 +255,18 @@ class HostRepository extends ChangeNotifier {
       for (final session in value?.sessions ?? <SessionSummary>[])
         if (!isSessionVisible(session)) session.id,
     };
-    _catalog = value;
+    _catalogProviders = {
+      for (final session in value?.sessions ?? const <SessionSummary>[])
+        session.id: session.agent,
+    };
+    _catalog = _catalogReadSnapshot = value;
     _catalogRequestOrder = null;
   }
 
   /// [id] 不能列出或打开：目录把它标为隐藏，或者在这里删掉了。
-  bool isSessionExcluded(String id) => _excludedSessionIds.contains(id);
+  bool isSessionExcluded(String id) =>
+      _excludedSessionIds.contains(id) ||
+      access?.disabledProviderIds.contains(_catalogProviders[id]) == true;
 
   /// 删除成功后乐观地把会话排除出目录围栏，待下一次刷新落地真实状态。
   void dropDeletedSession(String id) {
@@ -259,6 +279,7 @@ class HostRepository extends ChangeNotifier {
   DateTime? catalogFetchedAt;
   bool _catalogStale = false, _catalogCached = false;
   bool _hasVerifiedCatalog = false;
+  bool _hasUsableCatalog = false;
   int _connectionFailures = 0;
   bool _refreshVisible = false, _showRecovery = false;
   Timer? _recoveryIndicator;
@@ -283,8 +304,11 @@ class HostRepository extends ChangeNotifier {
       _snapshotBootId == access?.bootId &&
       _snapshotDeviceId == access?.device?.id;
 
+  /// Requires failures at computer scope, independently of session streams.
+  bool get hasRepeatedConnectionFailures => _connectionFailures >= 2;
+
   bool get connectionIsOffline =>
-      !canDisplayConnectedContent || _connectionFailures >= 2;
+      !canDisplayConnectedContent || hasRepeatedConnectionFailures;
   bool get showConnectionRecovery =>
       _showRecovery && routeState == ConnectionRouteState.recovering;
   ConnectionRouteState get displayedRouteState =>
@@ -315,7 +339,11 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  void _refreshFailed(Object failure, {required bool accessConfirmed}) {
+  void _refreshFailed(
+    Object failure, {
+    required bool accessConfirmed,
+    required DiagnosticRequest request,
+  }) {
     // Routed recovery reports its terminal result separately. Counting this
     // waiting read too would turn one failed recovery into two failures.
     if (!accessConfirmed &&
@@ -334,6 +362,7 @@ class HostRepository extends ChangeNotifier {
       failure,
       source: DiagnosticErrorSource.host,
       hostKey: current?.address,
+      request: request,
     );
   }
 
@@ -362,7 +391,8 @@ class HostRepository extends ChangeNotifier {
               }.contains(error.code) ||
               const {429, 502, 503, 504}.contains(error.statusCode));
 
-  void _retryBackgroundRead() {
+  void _retryBackgroundRead({bool catalogInvalidation = false}) {
+    if (catalogInvalidation) _catalogDirty = true;
     if (_disposed ||
         !_foreground ||
         !_canRetryHostRead ||
@@ -386,7 +416,11 @@ class HostRepository extends ChangeNotifier {
         return;
       }
       if ((client?.requestBackoffRemaining ?? Duration.zero) > Duration.zero) {
-        _retryBackgroundRead();
+        _retryBackgroundRead(catalogInvalidation: catalogInvalidation);
+        return;
+      }
+      if (catalogInvalidation) {
+        _scheduleCatalogRead();
         return;
       }
       unawaited(
@@ -404,6 +438,10 @@ class HostRepository extends ChangeNotifier {
   String? _snapshotBootId, _snapshotDeviceId;
   bool get requiresAuthorization => access != null && !access!.approved;
   bool get hasCatalogSnapshot => catalog != null && !requiresAuthorization;
+
+  /// Presentation only. An empty first partial read is not a usable directory.
+  bool get hasUsableCatalog =>
+      _hasUsableCatalog && hasCatalogSnapshot && access?.approved == true;
 
   /// 目录不能当作这台电脑的现状展示：connect() 或 accessWhenAvailable() 还没
   /// 为目录所属的 boot 批准这台设备、上次读取失败、访问未获批准，或线路正在
@@ -442,7 +480,7 @@ class HostRepository extends ChangeNotifier {
   /// Last observed summary for the authorized host, never persisted.
   TaskSummary? get taskSummary =>
       supportsTaskSummary && _sameTaskSummaryScope(access, client?.accessState)
-      ? _taskSummary
+      ? _taskSummary?.withoutProviders(access!.disabledProviderIds)
       : null;
 
   bool get taskSummaryCurrent =>
@@ -490,7 +528,7 @@ class HostRepository extends ChangeNotifier {
 
   /// Reads only the optional summary. Ordinary catalog refreshes retain their
   /// existing shape. A stream snapshot or version notice supersedes an older GET.
-  Future<void> refreshTaskSummary() {
+  Future<void> refreshTaskSummary({bool afterControlChange = false}) {
     final connection = client, identity = access;
     if (_disposed ||
         !_foreground ||
@@ -500,7 +538,10 @@ class HostRepository extends ChangeNotifier {
       return Future<void>.value();
     }
     final existing = _taskSummaryFlight;
-    if (existing != null) return existing;
+    if (existing != null) {
+      if (afterControlChange) _taskSummaryReadAgain = true;
+      return existing;
+    }
     final epoch = _taskSummaryReadEpoch;
     final cancellation = CancellationToken();
     _taskSummaryCancellation = cancellation;
@@ -533,6 +574,7 @@ class HostRepository extends ChangeNotifier {
           failure,
           source: DiagnosticErrorSource.host,
           hostKey: connection.connection.baseUri.origin,
+          request: DiagnosticRequest.taskSummary,
         );
         _publishTaskSummary(null);
       }
@@ -636,17 +678,29 @@ class HostRepository extends ChangeNotifier {
   }
 
   Timer? _pairTimer;
-  Timer? _catalogDebounce;
+  static const _catalogReadInterval = Duration(seconds: 5);
+  final _catalogClock = Stopwatch()..start();
+  final Duration Function()? _catalogElapsed;
+  Duration _nextCatalogRead = Duration.zero;
+  Duration get _catalogTime => _catalogElapsed?.call() ?? _catalogClock.elapsed;
+  Timer? _catalogReadWake;
+  bool _catalogVisible = false, _catalogDirty = false;
+  final _catalogSurfaces = <Object, bool>{};
+  bool get inboxVisible => _catalogSurfaces.containsValue(true);
+  int get inboxControlChanges => _inboxControlChanges;
+  int _inboxControlChanges = 0;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
+  int _catalogWatchEpoch = 0;
+  bool _watchingActivityPatches = false;
+  bool _catalogWatchNeedsBaseline = false;
+  bool get _wantActivityPatches => _catalogSurfaces.isNotEmpty && !inboxVisible;
   bool _foreground = true;
   bool get isForeground => _foreground;
   int _foregroundEpoch = 0;
   int _routeRecovery = 0;
   int get routeRecovery => _routeRecovery;
 
-  /// 目录流每报告一次变化就加一（catalog-invalidated、control-changed、
-  /// access-changed，以及断开后重新订阅成功），在重读目录之前通知。没有
-  /// 自己事件流的读者（收件箱关注的会话）据此重读实时状态。
+  /// 在处理目录流的一批变化时加一。没有自己事件流的收件箱会话据此补读。
   int get catalogChanges => _catalogChanges;
   int _catalogChanges = 0;
   bool _disposed = false;
@@ -672,21 +726,23 @@ class HostRepository extends ChangeNotifier {
     final observed = client!;
     _networkSubscription = networkChanges!.listen(
       (_) {
-        if (_foreground && identical(client, observed)) {
-          unawaited(
-            (observed.accessState == null && !busy
-                    ? refresh(background: true)
-                    : observed.networkChanged())
-                .catchError((Object error) {
-                  if (!_disposed && identical(client, observed)) {
-                    diagnostics.recordError(
-                      error,
-                      source: DiagnosticErrorSource.host,
-                    );
-                  }
-                }),
-          );
+        if (!_foreground || !identical(client, observed)) return;
+        if (observed.accessState == null && !busy) {
+          // The refresh records the particular request that failed.
+          unawaited(refresh(background: true).catchError((Object _) {}));
+          return;
         }
+        unawaited(
+          observed.networkChanged().catchError((Object error) {
+            if (!_disposed && identical(client, observed)) {
+              diagnostics.recordError(
+                error,
+                source: DiagnosticErrorSource.host,
+                request: DiagnosticRequest.networkProbe,
+              );
+            }
+          }),
+        );
       },
       onError: (Object error) {
         if (!_disposed && identical(client, observed)) {
@@ -764,7 +820,13 @@ class HostRepository extends ChangeNotifier {
 
   void setForeground(bool value) {
     if (_disposed) return;
-    if (_foreground != value) ++_foregroundEpoch;
+    final clearOffline = value && !_foreground && hasRepeatedConnectionFailures;
+    if (_foreground != value) {
+      ++_foregroundEpoch;
+      // Only failures in the current foreground should mark the computer
+      // offline while the route is being verified again.
+      if (value) _connectionFailures = 0;
+    }
     _foreground = value;
     client?.setForeground(value);
     if (!value) {
@@ -781,13 +843,99 @@ class HostRepository extends ChangeNotifier {
       _networkSubscription = null;
       _catalogSubscription?.cancel();
       _catalogSubscription = null;
-      _catalogDebounce?.cancel();
+      _catalogReadWake?.cancel();
+      _catalogReadWake = null;
       _pairTimer?.cancel();
       _pairTimer = null;
     } else {
       _watchNetwork();
       _watchPairing();
+      _scheduleCatalogRead();
     }
+    if (clearOffline) _changed();
+  }
+
+  /// Track the displayed panes independently during transitions and split views.
+  void setCatalogSurface(
+    Object surface, {
+    required bool visible,
+    bool home = false,
+  }) {
+    if (_disposed || _catalogSurfaces[surface] == (visible ? home : null)) {
+      return;
+    }
+    final homeWasVisible = inboxVisible;
+    if (visible) {
+      _catalogSurfaces[surface] = home;
+    } else {
+      _catalogSurfaces.remove(surface);
+    }
+    setCatalogVisible(_catalogSurfaces.isNotEmpty);
+    if (_catalogSurfaces.isNotEmpty) _updateCatalogWatch();
+    if (homeWasVisible != inboxVisible) _changed();
+  }
+
+  // The host's two global projections share one stream slot. A fresh read
+  // after switching covers any notices during the subscription gap.
+  void _updateCatalogWatch() {
+    final previous = _catalogSubscription;
+    if (previous == null || _watchingActivityPatches == _wantActivityPatches) {
+      return;
+    }
+    ++_catalogWatchEpoch;
+    _catalogSubscription = null;
+    _catalogWatchNeedsBaseline = true;
+    _resetTaskSummary(retain: true);
+    unawaited(previous.cancel().whenComplete(_watchCatalog));
+  }
+
+  void setCatalogVisible(bool visible) {
+    if (_catalogVisible == visible) return;
+    _catalogVisible = visible;
+    if (visible) {
+      _scheduleCatalogRead();
+    } else {
+      _catalogReadWake?.cancel();
+      _catalogReadWake = null;
+    }
+  }
+
+  bool get _canReadDirtyCatalog =>
+      !_disposed &&
+      _foreground &&
+      _catalogVisible &&
+      _catalogDirty &&
+      access?.approved == true &&
+      routeState != ConnectionRouteState.recovering &&
+      _connectFlight == null &&
+      _refreshFlight == null &&
+      _backgroundRetry == null;
+
+  void _scheduleCatalogRead() {
+    if (!_canReadDirtyCatalog || _catalogReadWake != null) return;
+    final wait = _nextCatalogRead - _catalogTime;
+    _catalogReadWake = Timer(wait, () {
+      _catalogReadWake = null;
+      if (!_canReadDirtyCatalog) return;
+      if (_catalogTime < _nextCatalogRead) {
+        _scheduleCatalogRead();
+        return;
+      }
+      if ((client?.requestBackoffRemaining ?? Duration.zero) > Duration.zero) {
+        _retryBackgroundRead(catalogInvalidation: true);
+        return;
+      }
+      _scheduleRefresh(background: true, catalogInvalidation: true).ignore();
+    });
+  }
+
+  void _clearCatalogRefresh() {
+    _catalogDirty = false;
+    _nextCatalogRead = Duration.zero;
+    _catalogWatchNeedsBaseline = false;
+    _catalogPatchReplay = null;
+    _catalogReadWake?.cancel();
+    _catalogReadWake = null;
   }
 
   Future<void> resume() {
@@ -821,111 +969,155 @@ class HostRepository extends ChangeNotifier {
         _catalogSubscription != null) {
       return;
     }
+    final watchEpoch = ++_catalogWatchEpoch;
+    final activityPatches = _watchingActivityPatches = _wantActivityPatches;
     bool observing() =>
         !_disposed &&
         _foreground &&
+        watchEpoch == _catalogWatchEpoch &&
         epoch == generation &&
         foregroundEpoch == _foregroundEpoch &&
         identical(client, connection);
     // 断开期间的变化不会补发：重新订阅成功（session-ready）后按变化处理一次。
     var interrupted = false;
-    var catalogInvalidated = false;
-    final recoveryClock = Stopwatch()..start();
-    var nextRecoveryRead = Duration.zero;
-    _catalogSubscription = connection
-        .watchSession('')
-        .listen(
-          (update) {
-            if (!observing()) return;
-            final type = update.event.type;
-            if (type == 'disconnected') interrupted = true;
-            if (type == 'disconnected' || type == 'unavailable') {
-              final wasCurrent = taskSummaryCurrent;
-              _resetTaskSummary(retain: true);
-              if (wasCurrent) _changed();
-            }
-            final resumed = type == 'session-ready' && interrupted;
-            if (resumed) interrupted = false;
-            final state = switch (update.event.type) {
-              'connected' => DiagnosticConnectionState.connected,
-              'access-ended' => DiagnosticConnectionState.accessEnded,
-              'access-changed' => DiagnosticConnectionState.accessChanged,
-              _ => null,
-            };
-            if (type == 'disconnected' || type == 'unavailable') {
-              diagnostics.recordStreamDisconnect(
-                hostKey: connection.connection.baseUri.origin,
-                event: update.event,
-              );
-            } else if (state != null) {
-              diagnostics.recordConnection(
-                hostKey: connection.connection.baseUri.origin,
-                state: state,
-              );
-            }
-            if ([
-              'access-ended',
-              'access-changed',
-            ].contains(update.event.type)) {
-              _resetTaskSummary();
-              synchronizeAccess();
-            }
-            if (type == 'session-ready' || type == 'catalog-invalidated') {
-              _receiveTaskSummaryEvent(update.event);
-            }
-            final invalidated = const {
-              'catalog-invalidated',
-              'control-changed',
-              'access-changed',
-            }.contains(type);
-            if (resumed || invalidated) {
-              catalogInvalidated = catalogInvalidated || invalidated;
-              // Preserve the first due read when repeated handshakes recover
-              // the same stream before the deadline. Real invalidations stay fast.
-              if (!invalidated && _catalogDebounce?.isActive == true) return;
-              _catalogDebounce?.cancel();
-              const debounce = Duration(milliseconds: 250);
-              final remaining = nextRecoveryRead - recoveryClock.elapsed;
-              _catalogDebounce = Timer(
-                catalogInvalidated || remaining < debounce
-                    ? debounce
-                    : remaining,
-                () async {
-                  if (!observing() || (interrupted && !catalogInvalidated)) {
-                    return;
-                  }
-                  catalogInvalidated = false;
-                  nextRecoveryRead =
-                      recoveryClock.elapsed + const Duration(seconds: 15);
-                  ++_catalogChanges;
-                  _changed();
-                  try {
-                    await refresh(background: true);
-                  } catch (_) {
-                    /* Retained contents stay visible; failure is diagnostic. */
-                  }
-                },
-              );
-            }
-          },
-          onError: (Object e) {
-            if (observing()) {
-              _resetTaskSummary(retain: true);
-              _catalogStale = true;
-              refreshError = e;
-              _refreshFailed(e, accessConfirmed: false);
-              _retryBackgroundRead();
+    var readingReceipts = false, receiptsChanged = false;
+    Future<void> reconcileReceipts() async {
+      receiptsChanged = true;
+      if (readingReceipts) return;
+      readingReceipts = true;
+      try {
+        while (observing() && receiptsChanged) {
+          receiptsChanged = false;
+          final identity = access;
+          if (identity == null || !identity.approved) return;
+          try {
+            final requests = await connection.reconcilePending();
+            if (observing() &&
+                access?.approved == true &&
+                access?.bootId == identity.bootId &&
+                access?.device?.id == identity.device?.id &&
+                (pending.isNotEmpty || requests.isNotEmpty)) {
+              pending = requests;
               _changed();
             }
-          },
-          onDone: () {
-            if (observing()) {
-              _resetTaskSummary(retain: true);
-              _catalogSubscription = null;
-              synchronizeAccess();
-            }
-          },
-        );
+          } catch (_) {
+            // Keep pending receipts and check again on a later control notice.
+          }
+        }
+      } finally {
+        readingReceipts = false;
+      }
+    }
+
+    final events = activityPatches
+        ? connection.watchCatalogPatches()
+        : connection.watchSession('');
+    _catalogSubscription = events.listen(
+      (update) {
+        if (!observing()) return;
+        final type = update.event.type;
+        if (type == 'disconnected') interrupted = true;
+        if (type == 'disconnected' || type == 'unavailable') {
+          final wasCurrent = taskSummaryCurrent;
+          _resetTaskSummary(retain: true);
+          if (wasCurrent) _changed();
+        }
+        final ready = type == 'session-ready';
+        final needsBaseline =
+            ready && (interrupted || _catalogWatchNeedsBaseline);
+        if (ready) {
+          interrupted = false;
+          _catalogWatchNeedsBaseline = false;
+        }
+        final state = switch (update.event.type) {
+          'connected' => DiagnosticConnectionState.connected,
+          'access-ended' => DiagnosticConnectionState.accessEnded,
+          'access-changed' => DiagnosticConnectionState.accessChanged,
+          _ => null,
+        };
+        if (type == 'disconnected' || type == 'unavailable') {
+          diagnostics.recordStreamDisconnect(
+            hostKey: connection.connection.baseUri.origin,
+            event: update.event,
+          );
+        } else if (state != null) {
+          diagnostics.recordConnection(
+            hostKey: connection.connection.baseUri.origin,
+            state: state,
+          );
+        }
+        if (['access-ended', 'access-changed'].contains(update.event.type)) {
+          _catalogPatchReplay = null;
+          _resetTaskSummary();
+          synchronizeAccess();
+        }
+        if (!activityPatches &&
+            (type == 'session-ready' || type == 'catalog-invalidated')) {
+          _receiveTaskSummaryEvent(update.event);
+        }
+        if (type == 'control-changed') {
+          unawaited(reconcileReceipts());
+          // The host can settle an approval without a directory notice.
+          // Home follows up at its own cadence without dirtying the catalog.
+          ++_inboxControlChanges;
+          if (inboxVisible) _changed();
+        } else if (needsBaseline ||
+            type == 'catalog-invalidated' ||
+            type == 'access-changed') {
+          if (activityPatches &&
+              type == 'catalog-invalidated' &&
+              _tryCatalogPatch(update.event.data['catalogPatch'])) {
+            return;
+          }
+          _catalogDirty = true;
+          _scheduleCatalogRead();
+        }
+      },
+      onError: (Object e) {
+        if (observing()) {
+          _resetTaskSummary(retain: true);
+          _catalogStale = true;
+          refreshError = e;
+          _refreshFailed(
+            e,
+            accessConfirmed: false,
+            request: DiagnosticRequest.catalogStream,
+          );
+          _retryBackgroundRead(catalogInvalidation: true);
+          _changed();
+        }
+      },
+      onDone: () {
+        if (observing()) {
+          _resetTaskSummary(retain: true);
+          _catalogSubscription = null;
+          synchronizeAccess();
+        }
+      },
+    );
+  }
+
+  bool _tryCatalogPatch(Object? patch) {
+    final before = catalog;
+    if (patch == null ||
+        before == null ||
+        catalogIsCached ||
+        catalogIsStale ||
+        _connectFlight != null ||
+        !_catalogVisible) {
+      return false;
+    }
+    final result = applyCatalogSessionPatch(before, patch);
+    if (result == null) return false;
+    final replay = _catalogPatchReplay?.patches;
+    // Bound replay when the fallback read is unusually slow.
+    if (replay != null && replay.length >= 32) return false;
+    replay?.add(patch);
+    if (!identical(result.catalog, before)) {
+      _catalog = result.catalog;
+      _changed();
+    }
+    return !result.needsReadState;
   }
 
   /// Loading the saved computers; account events wait for it.
@@ -1127,7 +1319,10 @@ class HostRepository extends ChangeNotifier {
     final operation = _connect(address, name: name);
     _connectFlight = operation;
     return operation.whenComplete(() {
-      if (identical(_connectFlight, operation)) _connectFlight = null;
+      if (identical(_connectFlight, operation)) {
+        _connectFlight = null;
+        _scheduleCatalogRead();
+      }
     });
   }
 
@@ -1174,7 +1369,6 @@ class HostRepository extends ChangeNotifier {
     final epoch = ++generation;
     _stopBackgroundRetry();
     _pairTimer?.cancel();
-    _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _catalogSubscription = null;
     _closeClient();
@@ -1291,6 +1485,7 @@ class HostRepository extends ChangeNotifier {
     error = null;
     busy = true;
     _changed();
+    var request = DiagnosticRequest.access;
     try {
       final initial = await next.connect();
       if (epoch != generation || !identical(client, next)) return;
@@ -1322,10 +1517,12 @@ class HostRepository extends ChangeNotifier {
         await _remember();
         if (epoch != generation) return;
         unawaited(refreshTaskSummary());
+        request = DiagnosticRequest.catalog;
         final data = await _readCatalog(next, () => epoch == generation);
         if (epoch == generation) {
           await _receiveCatalog(data, result);
           if (epoch != generation) return;
+          request = DiagnosticRequest.pendingControls;
           final requests = await next.pendingControls();
           if (epoch == generation) pending = requests;
         }
@@ -1336,7 +1533,11 @@ class HostRepository extends ChangeNotifier {
     } catch (e) {
       if (epoch == generation) {
         if (attempt.finished) {
-          _refreshFailed(e, accessConfirmed: access?.approved == true);
+          _refreshFailed(
+            e,
+            accessConfirmed: access?.approved == true,
+            request: request,
+          );
         }
         _catalogStale = true;
         error = e;
@@ -1386,6 +1587,9 @@ class HostRepository extends ChangeNotifier {
           StreamAttemptState.failed => DiagnosticConnectionState.disconnected,
           StreamAttemptState.cancelled => DiagnosticConnectionState.closed,
         },
+        request: event.sessionId.isEmpty
+            ? DiagnosticRequest.catalogStream
+            : DiagnosticRequest.conversationStream,
         phase: event.phase,
         route: event.route,
         elapsedMs: event.elapsedMs,
@@ -1454,6 +1658,7 @@ class HostRepository extends ChangeNotifier {
   Future<void> _scheduleRefresh({
     required bool background,
     bool traceConnection = false,
+    bool catalogInvalidation = false,
   }) {
     final connection = client;
     if (_disposed || !_foreground || connection == null) {
@@ -1470,12 +1675,14 @@ class HostRepository extends ChangeNotifier {
       }
       return _refreshFlight!;
     }
+    _nextCatalogRead = _catalogTime + _catalogReadInterval;
     final operation = _refresh(
       connection,
       epoch,
       _foregroundEpoch,
       background: background,
       traceConnection: traceConnection,
+      catalogInvalidation: catalogInvalidation,
     );
     _refreshGeneration = epoch;
     _refreshFlight = operation;
@@ -1483,6 +1690,7 @@ class HostRepository extends ChangeNotifier {
       if (identical(_refreshFlight, operation)) {
         _refreshFlight = null;
         _refreshGeneration = null;
+        _scheduleCatalogRead();
       }
     });
   }
@@ -1493,6 +1701,7 @@ class HostRepository extends ChangeNotifier {
     int foregroundEpoch, {
     required bool background,
     required bool traceConnection,
+    required bool catalogInvalidation,
   }) async {
     bool current() =>
         !_disposed &&
@@ -1509,6 +1718,7 @@ class HostRepository extends ChangeNotifier {
     error = null;
     _changed();
     var accessConfirmed = false;
+    var request = DiagnosticRequest.access;
     final attempt = traceConnection
         ? _HostAccessAttempt(
             diagnostics,
@@ -1520,9 +1730,13 @@ class HostRepository extends ChangeNotifier {
       if (traceConnection &&
           connection.connection.isLan &&
           connection.hostInfo == null) {
+        request = DiagnosticRequest.info;
+        attempt?.request = request;
         await connection.info();
         if (!current()) return;
       }
+      request = DiagnosticRequest.access;
+      attempt?.request = request;
       final initial = await connection.accessWhenAvailable();
       if (!current()) return;
       attempt?.phase = StreamDisconnectPhase.validation;
@@ -1548,13 +1762,21 @@ class HostRepository extends ChangeNotifier {
         if (_confirmCatalog(identity)) _changed();
         await _remember();
         if (!current()) return;
-        if (!taskSummaryCurrent) unawaited(refreshTaskSummary());
-        final next = await _readCatalog(connection, current);
-        if (current()) {
+        if (!_watchingActivityPatches && !taskSummaryCurrent) {
+          unawaited(refreshTaskSummary());
+        }
+        if (!catalogInvalidation || _catalogVisible || _refreshVisible) {
+          request = DiagnosticRequest.catalog;
+          final next = await _readCatalog(connection, current);
+          if (!current()) return;
           await _receiveCatalog(next, identity);
           if (!current()) return;
+          request = DiagnosticRequest.pendingControls;
           final requests = await connection.pendingControls();
           if (current()) pending = requests;
+        } else {
+          // The page was covered while this refresh was checking access.
+          _catalogDirty = true;
         }
         if (current()) _watchCatalog();
       }
@@ -1566,13 +1788,15 @@ class HostRepository extends ChangeNotifier {
       if (current()) {
         attempt?.finish(DiagnosticConnectionState.disconnected, error: e);
         _catalogStale = true;
-        _refreshFailed(e, accessConfirmed: accessConfirmed);
+        _refreshFailed(e, accessConfirmed: accessConfirmed, request: request);
         if (_refreshVisible) {
           error = e;
-          if (background && _isTransientHostRead(e)) _retryBackgroundRead();
+          if (background && _isTransientHostRead(e)) {
+            _retryBackgroundRead(catalogInvalidation: catalogInvalidation);
+          }
         } else {
           refreshError = e;
-          _retryBackgroundRead();
+          _retryBackgroundRead(catalogInvalidation: catalogInvalidation);
         }
         synchronizeAccess();
       }
@@ -1618,9 +1842,11 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _resetCatalog() {
+    _clearCatalogRefresh();
     _resetTaskSummary();
     _stopBackgroundRetry();
     _hasVerifiedCatalog = false;
+    _hasUsableCatalog = false;
     _connectionFailures = 0;
     refreshError = null;
     _catalogReadError = null;
@@ -1664,9 +1890,18 @@ class HostRepository extends ChangeNotifier {
     bool Function() current,
   ) async {
     final order = ++_catalogReadsStarted;
+    // A catalog GET covers notices through access preflight. Changes received
+    // after the GET starts still need a patch or one trailing read.
+    if (_catalogDirty) {
+      _catalogDirty = false;
+      ++_catalogChanges;
+    }
+    _nextCatalogRead = _catalogTime + _catalogReadInterval;
+    _catalogPatchReplay = (order: order, patches: <Object>[]);
     try {
       return (catalog: await connection.catalog(), order: order);
     } catch (error) {
+      if (_catalogPatchReplay?.order == order) _catalogPatchReplay = null;
       if (!_disposed && current()) _catalogReadError = error;
       rethrow;
     }
@@ -1681,8 +1916,28 @@ class HostRepository extends ChangeNotifier {
     final next = response.catalog;
     catalog = next;
     _catalogRequestOrder = response.order;
+    // A full read may have sampled activity before frames received during it.
+    // Replay only patches for rows still validated by the directory response.
+    if (_catalogPatchReplay case (
+      order: final order,
+      :final patches,
+    ) when order == response.order) {
+      _catalogPatchReplay = null;
+      for (final patch in patches) {
+        final applied = applyCatalogSessionPatch(_catalog!, patch);
+        if (applied != null) {
+          _catalog = applied.catalog;
+        } else {
+          _catalogDirty = true;
+        }
+      }
+    }
     _catalogReadError = null;
     _hasVerifiedCatalog = true;
+    _hasUsableCatalog =
+        _hasUsableCatalog ||
+        next.complete != false ||
+        next.sessions.any(isSessionVisible);
     catalogFetchedAt = fetchedAt;
     _catalogStale = _catalogCached = false;
     _snapshotInvalidated = false;
@@ -1995,7 +2250,6 @@ class HostRepository extends ChangeNotifier {
       ++generation;
       _connectFlight = null;
       _pairTimer?.cancel();
-      _catalogDebounce?.cancel();
       unawaited(_catalogSubscription?.cancel());
       _catalogSubscription = null;
       access = Access.fromJson({'status': 'ended'});
@@ -2185,7 +2439,6 @@ class HostRepository extends ChangeNotifier {
     _connectFlight = null;
     restoringSelection = false;
     _pairTimer?.cancel();
-    _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _catalogSubscription = null;
     _closeClient();
@@ -2202,11 +2455,11 @@ class HostRepository extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _resetTaskSummary();
+    _clearCatalogRefresh();
     _stopBackgroundRetry();
     _recoveryIndicator?.cancel();
     ++generation;
     _pairTimer?.cancel();
-    _catalogDebounce?.cancel();
     _catalogSubscription?.cancel();
     _closeClient();
     for (final approval in _pushApprovalClients.values) {

@@ -164,7 +164,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(find.byType(ErrorNotice), findsNothing);
       expect(
-        find.byKey(const ValueKey('conversation-connection-dot')),
+        find.byKey(const ValueKey('conversation-header-connection')),
         findsOneWidget,
       );
       expect(find.text('Connection lost, restoring…'), findsNothing);

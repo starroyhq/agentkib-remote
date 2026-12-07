@@ -129,7 +129,7 @@ void main() {
       );
       expect(options.capable, isTrue);
       expect(options.remaining, 2);
-      expect(options.candidates, hasLength(3));
+      expect(options.candidates, hasLength(5));
 
       final read = requests.last;
       expect(read.$1, 'GET');

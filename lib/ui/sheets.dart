@@ -4,9 +4,10 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'app_theme.dart';
 import 'duo_layout.dart';
 import 'editor_popup.dart';
+import 'solid_surface.dart';
 import 'tokens.dart';
 
-/// Opens [builder] in the shared glass sheet used for every form and detail
+/// Opens [builder] in the shared solid sheet used for every form and detail
 /// dialog. The sheet is as tall as its content, up to 92% of the space the
 /// keyboard and the system bars leave, and rides above the keyboard. A sheet
 /// that is not [dismissible] has no drag handle, cannot be dragged away and
@@ -17,6 +18,7 @@ Future<T?> showAppSheet<T>(
   String? title,
   bool dismissible = true,
   bool preserveEditorFocus = false,
+  bool allowGlassControls = false,
 }) {
   if (preserveEditorFocus) {
     assert(dismissible, 'Editor accessory sheets must be dismissible.');
@@ -28,13 +30,14 @@ Future<T?> showAppSheet<T>(
     barrierDismissible: dismissible,
     enableDrag: dismissible,
     showDragHandle: dismissible,
+    allowGlassControls: allowGlassControls,
     builder: builder,
   );
 }
 
 /// Layout of every app sheet: a title, scrolling content and a footer of
 /// [actions]. Put the confirming action last: it becomes the prominent button,
-/// and any earlier actions share one quieter glass capsule. Content that must
+/// and any earlier actions use quieter filled buttons. Content that must
 /// stay above the keyboard scrolls; the footer stays put unless the window is
 /// too short for both.
 ///
@@ -99,10 +102,7 @@ class AppSheetPage extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                       child: footer,
                     )
-                  : LiquidGlassActionBar(
-                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                      actions: actions,
-                    ),
+                  : AppSheetActionBar(actions: actions),
             ),
           ),
         ],
@@ -110,6 +110,38 @@ class AppSheetPage extends StatelessWidget {
     );
     return formKey == null ? page : Form(key: formKey, child: page);
   }
+}
+
+class AppSheetActionBar extends StatelessWidget {
+  const AppSheetActionBar({super.key, required this.actions});
+
+  final List<LiquidGlassAction> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+    child: OverflowBar(
+      spacing: 12,
+      overflowSpacing: 8,
+      alignment: actions.length == 1
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.spaceBetween,
+      overflowAlignment: OverflowBarAlignment.end,
+      children: [
+        for (final (index, action) in actions.indexed)
+          AppSolidButton(
+            key: ValueKey(action.id),
+            id: action.id,
+            label: action.label,
+            icon: action.icon,
+            primary: index == actions.length - 1,
+            onPressed: action.onPressed,
+            onLongPress: action.onLongPress,
+            longPressSemanticLabel: action.longPressSemanticLabel,
+          ),
+      ],
+    ),
+  );
 }
 
 /// The top of a sheet: an optional mark (an icon tile or an agent icon), the

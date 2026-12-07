@@ -143,11 +143,20 @@ void main() {
       if (http != null) {
         final httpSpec = jsonObject(http);
         final reasonFor = httpSpec['reasonFor'];
+        final bodySchema = httpSpec['body'];
+        expect(
+          bodySchema,
+          anyOf(isNull, 'UserTodoMutationResult'),
+          reason: name,
+        );
         expect(sample['http'], {
           'status': httpSpec['status'],
-          'body': reasonFor is String
-              ? {'error': reasonFor, 'reason': code}
-              : {'error': code},
+          'body': {
+            if (bodySchema == 'UserTodoMutationResult') 'accepted': false,
+            'error': reasonFor is String ? reasonFor : code,
+            if (reasonFor is String || bodySchema == 'UserTodoMutationResult')
+              'reason': code,
+          },
         }, reason: name);
         expect(
           sample['httpStatusOverrides'],
@@ -494,7 +503,20 @@ void main() {
       expect(options.eligibility?.executionSide, 'agentkib');
       expect(options.eligibility?.availability.available, isTrue);
       expect(options.eligibility?.toolsReady, isNull);
-      expect(options.candidates, hasLength(3));
+      expect(options.candidates, hasLength(5));
+      expect(options.candidates.map((candidate) => candidate.agent), [
+        'codex',
+        'claude-code',
+        'devin',
+        'devin',
+        'codex',
+      ]);
+      expect(
+        ProjectAgentAssignmentCandidate.fromJson({
+          'sessionId': 'example-legacy-worker',
+        }).agent,
+        isNull,
+      );
       expect(options.candidates[0].sessionId, 'example-new-worker');
       expect(options.candidates[0].selectable, isTrue);
       expect(options.candidates[0].assigned, isFalse);
@@ -505,9 +527,15 @@ void main() {
         options.candidates[1].eligibility?.availability.available,
         isFalse,
       );
-      expect(options.candidates[2].sessionId, 'example-assigned-worker');
-      expect(options.candidates[2].assigned, isTrue);
+      expect(options.candidates[2].sessionId, 'example-devin-untrusted');
+      expect(options.candidates[2].reason, 'devin-workspace-untrusted');
       expect(options.candidates[2].selectable, isFalse);
+      expect(options.candidates[3].sessionId, 'example-devin-trust-unverified');
+      expect(options.candidates[3].reason, 'devin-workspace-trust-unverified');
+      expect(options.candidates[3].selectable, isFalse);
+      expect(options.candidates[4].sessionId, 'example-assigned-worker');
+      expect(options.candidates[4].assigned, isTrue);
+      expect(options.candidates[4].selectable, isFalse);
 
       final assigned = ProjectAgentAssignWorkersResult.fromJson(
         jsonObject(sample['assigned']),

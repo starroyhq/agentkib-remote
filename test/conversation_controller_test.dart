@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/photo_copies.dart';
+import 'package:agentkib_remote/conversations/photo_uploads.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'support/fakes.dart';
 
 void main() {
@@ -299,6 +303,389 @@ void main() {
     client.ready();
     await settle();
   }
+
+  final managed = idleLive(533).merge({
+    'runtimeBootId': 'test-runtime',
+    'executionMode': 'claude-managed',
+    'connectionGeneration': 1,
+  });
+  final follower = managed.merge({
+    'revision': 57,
+    'executionMode': 'claude-follower',
+  });
+  final reconnectedFollower = follower.merge({
+    'revision': 58,
+    'connectionGeneration': 2,
+  });
+  for (final (scenario, before, streamed, returned, expected)
+      in <(String, LiveState, LiveState?, LiveState, LiveState)>[
+        (
+          'changed source without a stream update',
+          managed,
+          null,
+          follower,
+          follower,
+        ),
+        (
+          'old managed source after a follower frame',
+          managed,
+          follower,
+          managed.merge({'revision': 534}),
+          follower,
+        ),
+        (
+          'old follower connection after reconnection',
+          follower,
+          reconnectedFollower,
+          follower,
+          reconnectedFollower,
+        ),
+        (
+          'older revision from the same source',
+          managed,
+          null,
+          managed.merge({'revision': 532}),
+          managed,
+        ),
+      ]) {
+    test('control reply live snapshot: $scenario', () async {
+      client.state = before;
+      await controller.initialize();
+      client.frame('snapshot', 0, {'live': before.json, 'items': []});
+      client.streamReady();
+      await settle();
+
+      final reply = Completer<ControlResult>();
+      final operation = controller.run((context) {
+        expect(context.expectedRevision, before.revision);
+        return reply.future;
+      });
+      if (streamed != null) {
+        client.frame('snapshot', 1, {'live': streamed.json, 'items': []});
+        await settle();
+        expect(controller.live?.json, streamed.json);
+      }
+      reply.complete(
+        ControlResult.fromJson({'accepted': true, 'live': returned.json}),
+      );
+
+      expect((await operation).accepted, isTrue);
+      expect(controller.live?.json, expected.json);
+    });
+  }
+
+  for (final version in [null, 1]) {
+    test(
+      'a visible reply to another device does not enable running send: $version',
+      () async {
+        controller.dispose();
+        client.identity = Access.fromJson({
+          ...approvedAccess().json,
+          'sendAdmissionVersion': 1,
+        });
+        host.synchronizeAccess();
+        client.state = LiveState.fromJson({
+          ...idleLive(10).json,
+          'sendAdmissionVersion': ?version,
+          'executionMode': 'claude-managed',
+          'runtimeBootId': 'runtime-test',
+          'status': 'running',
+          'turnId': 'other-device-turn',
+          'sendEnabled': false,
+        });
+        client.page = ConversationEventPage.fromJson({
+          'events': [
+            {
+              'id': 'other-reply',
+              'kind': 'agent-message',
+              'turn_id': 'other-device-turn',
+              'content': 'Reply to the other device',
+            },
+          ],
+        });
+        controller = ConversationController(
+          host,
+          testSession(agent: 'claude-code'),
+        );
+        await ready();
+        const text = 'Continue';
+        controller.updateDraft(text);
+        expect(controller.canSend, isFalse);
+        await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+        expect(client.admissionSends, isEmpty);
+        expect(client.sends, 0);
+        expect(controller.draftText, text);
+      },
+    );
+  }
+
+  for (final refreshResult in ['fresh', 'failure', 'streamed']) {
+    test(
+      'a refused send refreshes live without replay: $refreshResult',
+      () async {
+        controller.dispose();
+        client.identity = Access.fromJson({
+          ...approvedAccess().json,
+          'sendAdmissionVersion': 1,
+        });
+        host.synchronizeAccess();
+        client.state = idleLive(
+          13,
+        ).merge({'sendAdmissionVersion': 1, 'executionMode': 'claude-managed'});
+        controller = ConversationController(
+          host,
+          testSession(agent: 'claude-code'),
+        );
+        await ready();
+        client.frame('snapshot', 0, {'live': client.state.json, 'items': []});
+        await settle();
+
+        const text = 'Keep this draft';
+        const refusal = ApiException(
+          'stale_state',
+          statusCode: 409,
+          controlOutcome: 'not-dispatched',
+          reason: 'send-admission-revision-unavailable',
+        );
+        final refresh = Completer<LiveState>();
+        var reads = 0;
+        client.onLive = () {
+          reads++;
+          return refresh.future;
+        };
+        client.onAdmission = (_, _) async => throw refusal;
+        controller.updateDraft(text);
+        final rejected = expectLater(
+          controller.send(text),
+          throwsA(same(refusal)),
+        );
+        await settle();
+        expect(reads, 1);
+        expect(controller.acting, isTrue);
+        final first = client.admissionSends.single;
+        expect(first.expectedRevision, 13);
+
+        final fresh = client.state.merge({'revision': 533});
+        if (refreshResult == 'failure') {
+          refresh.completeError(TimeoutException('Live read timed out'));
+        } else {
+          if (refreshResult == 'streamed') {
+            final streamed = fresh.merge({'revision': 534});
+            client.frame('snapshot', 1, {'live': streamed.json, 'items': []});
+            await settle();
+            expect(controller.live!.revision, 534);
+          }
+          refresh.complete(fresh);
+        }
+        await rejected;
+        expect(controller.draftText, text);
+        expect(controller.lastSendNotDispatched, isTrue);
+        expect(controller.trackedUncertainSendRequestIds, isEmpty);
+        expect(client.receiptReads, isEmpty);
+        expect(client.admissionSends, hasLength(1));
+
+        if (refreshResult != 'failure') {
+          // An unrelated stream frame still carries its previous live state.
+          client.frame('invalidate', refreshResult == 'fresh' ? 1 : 2, {
+            'domains': ['queue'],
+          });
+          await settle();
+          client.onAdmission = (_, _) async =>
+              ControlResult.fromJson({'accepted': true});
+          expect((await controller.send(text)).accepted, isTrue);
+          expect(client.admissionSends, hasLength(2));
+          final retry = client.admissionSends.last;
+          expect(retry.expectedRevision, refreshResult == 'fresh' ? 533 : 534);
+          expect(retry.requestId, isNot(first.requestId));
+          expect(reads, 1);
+        }
+      },
+    );
+  }
+
+  for (final afterRefusal in [true, false]) {
+    for (final (scenario, sourceChange) in const <(String, JsonMap)>[
+      ('same source', {}),
+      ('new runtime boot', {'runtimeBootId': 'new-runtime'}),
+      ('terminal follower', {'executionMode': 'claude-follower'}),
+      ('new connection generation', {'connectionGeneration': 2}),
+    ]) {
+      final refresh = afterRefusal ? 'Send refusal' : 'Control refresh';
+      test(
+        '$refresh orders revisions within a source only: $scenario',
+        () async {
+          controller.dispose();
+          client.identity = Access.fromJson({
+            ...approvedAccess().json,
+            'sendAdmissionVersion': 1,
+          });
+          host.synchronizeAccess();
+          final before = idleLive(533).merge({
+            'sendAdmissionVersion': 1,
+            'executionMode': 'claude-managed',
+            'runtimeBootId': 'runtime',
+            'connectionGeneration': 1,
+          });
+          client.state = before;
+          controller = ConversationController(
+            host,
+            testSession(agent: 'claude-code'),
+          );
+          await ready();
+
+          final readsBefore = client.liveReads;
+          final next = before.merge({'revision': 57, ...sourceChange});
+          client.state = next;
+          if (afterRefusal) {
+            const refusal = ApiException(
+              'stale_state',
+              statusCode: 409,
+              controlOutcome: 'not-dispatched',
+              reason: 'send-admission-revision-unavailable',
+            );
+            client.onAdmission = (_, _) async => throw refusal;
+            const draft = 'Keep this draft';
+            controller.updateDraft(draft);
+            await expectLater(controller.send(draft), throwsA(same(refusal)));
+            expect(client.admissionSends.single.expectedRevision, 533);
+          } else {
+            await controller.reconcile();
+          }
+
+          expect(client.liveReads, readsBefore + 1);
+          expect(
+            controller.live?.json,
+            (sourceChange.isEmpty ? before : next).json,
+          );
+        },
+      );
+    }
+  }
+
+  for (final (scenario, refusal) in const [
+    (
+      'no confirmed outcome',
+      ApiException(
+        'stale_state',
+        statusCode: 409,
+        reason: 'send-admission-revision-unavailable',
+      ),
+    ),
+    (
+      'a different refusal reason',
+      ApiException(
+        'stale_state',
+        statusCode: 409,
+        controlOutcome: 'not-dispatched',
+        reason: 'turn-interleaved',
+      ),
+    ),
+  ]) {
+    test('a send with $scenario does not refresh live', () async {
+      controller.dispose();
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'sendAdmissionVersion': 1,
+      });
+      host.synchronizeAccess();
+      client.state = idleLive(
+        13,
+      ).merge({'sendAdmissionVersion': 1, 'executionMode': 'claude-managed'});
+      controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      await ready();
+
+      var reads = 0;
+      client.onLive = () async {
+        reads++;
+        return client.state;
+      };
+      client.onAdmission = (_, _) async => throw refusal;
+      const text = 'Keep this draft';
+      controller.updateDraft(text);
+      await expectLater(controller.send(text), throwsA(same(refusal)));
+
+      expect(reads, 0);
+      expect(client.admissionSends, hasLength(1));
+    });
+  }
+
+  test(
+    'unknown retry receipt leaves the composer free for a new message',
+    () async {
+      controller.dispose();
+      client.identity = Access.fromJson({
+        ...approvedAccess().json,
+        'sendAdmissionVersion': 1,
+      });
+      host.synchronizeAccess();
+      client.state = LiveState.fromJson({
+        ...idleLive(10).json,
+        'sendAdmissionVersion': 1,
+        'executionMode': 'claude-managed',
+      });
+      controller = ConversationController(
+        host,
+        testSession(agent: 'claude-code'),
+      );
+      await ready();
+      const text = 'Continue';
+      const retryId = '00000000-0000-4000-8000-000000000099';
+      client.onAdmission = (context, retry) async {
+        final previewId = controller.displayItems.last.id;
+        retry(retryId);
+        expect(controller.displayItems.last.id, previewId);
+        throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: retryId,
+        );
+      };
+      controller.updateDraft(text);
+      await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+      expect(controller.trackedUncertainSendRequestIds, [retryId]);
+      expect(
+        controller.messageReceiptDeadline(controller.displayItems.last),
+        isNotNull,
+      );
+      final firstId = client.admissionSends.single.requestId;
+
+      // A stale invocation does not count as a new editor submission.
+      await expectLater(controller.send(text), throwsA(isA<ApiException>()));
+      expect(client.admissionSends, hasLength(1));
+
+      // An explicit new submission may happen even with identical text.
+      controller.updateDraft(text);
+      expect(controller.canSubmitDraft('send'), isTrue);
+      client.onAdmission = (_, _) async =>
+          ControlResult.fromJson({'accepted': true});
+      await controller.send(text);
+      expect(client.admissionSends, hasLength(2));
+      final secondId = client.admissionSends.last.requestId;
+      expect(secondId, isNot(anyOf(firstId, retryId)));
+      expect(controller.trackedUncertainSendRequestIds, [retryId]);
+      final bubbles = controller.displayItems.where(
+        (item) => item.content == text,
+      );
+      expect(bubbles, hasLength(2));
+      expect(
+        bubbles.where(
+          (item) => controller.messageReceiptDeadline(item) != null,
+        ),
+        hasLength(1),
+      );
+      client.disconnect();
+      await settle();
+      client.ready();
+      await settle();
+      await settle();
+      expect(client.receiptReads, isNotEmpty);
+      expect(client.receiptReads, everyElement(retryId));
+      expect(client.admissionSends, hasLength(2));
+    },
+  );
 
   for (final changedAttachment in [false, true]) {
     test(
@@ -1213,6 +1600,220 @@ void main() {
       expect(controller.references.single.recordId, 'b');
     },
   );
+  group('photo picker copies', () {
+    late Directory folder;
+    setUp(() => folder = Directory.systemTemp.createTempSync('photo-copies-'));
+    tearDown(() => folder.deleteSync(recursive: true));
+    // A copy the photo picker made, adopted as the photo menu does; the
+    // caller lets go of its own hold once the upload holds the copy.
+    Future<File> copy([String name = 'image_picker_ABC.jpg']) async {
+      final made = File('${folder.path}/$name')..writeAsBytesSync([1]);
+      final adopted = await PhotoCopies.adopt(
+        XFile(made.path),
+        temporary: folder,
+      );
+      expect(adopted.path, isNot(made.path));
+      return File(adopted.path);
+    }
+
+    // The copy is deleted on the file system's schedule, not the test's.
+    Future<bool> gone(File file) async {
+      for (var i = 0; i < 100 && file.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      return !file.existsSync();
+    }
+
+    Future<void> upload(File file) async {
+      expect(
+        await controller.startUpload(
+          'photo.jpg',
+          'image/jpeg',
+          openStream: () => Stream.value([1]),
+          size: 1,
+          previewFilePath: file.path,
+          photoCopy: file.path,
+        ),
+        isTrue,
+      );
+    }
+
+    Future<void> attach(File file) async {
+      await upload(file);
+      await PhotoCopies.release(file.path);
+    }
+
+    // A photo as the photo menu hands it on: the picker's hold is still on it.
+    XFile picked(File file, [String mime = 'image/jpeg']) =>
+        XFile(file.path, mimeType: mime);
+
+    test(
+      'a photo picked in a conversation is deleted once its send is accepted',
+      () async {
+        await ready();
+        final file = await copy();
+        expect(
+          await uploadPickedPhotos(controller, [
+            picked(file),
+          ], proceed: () => true),
+          isTrue,
+        );
+        await settle();
+        expect(file.existsSync(), isTrue);
+        expect((await controller.send('With a photo')).accepted, isTrue);
+        expect(await gone(file), isTrue);
+      },
+    );
+    test(
+      'a rejected photo and the ones after it lose their copies at once',
+      () async {
+        client.attachmentKinds = {'image': true};
+        await ready();
+        final first = await copy('first.jpg');
+        final rejected = await copy('rejected.heic');
+        final later = await copy('later.jpg');
+        expect(
+          await uploadPickedPhotos(controller, [
+            picked(first),
+            picked(rejected, 'image/heic'),
+            picked(later),
+          ], proceed: () => true),
+          isFalse,
+        );
+        expect(await gone(rejected), isTrue);
+        expect(await gone(later), isTrue);
+        expect(first.existsSync(), isTrue);
+        expect(controller.attachments, hasLength(1));
+        await controller.removeAttachment(controller.attachments.single);
+        expect(await gone(first), isTrue);
+      },
+    );
+    test(
+      'photos handed off by the new session form keep only their upload hold',
+      () async {
+        await ready();
+        final file = await copy();
+        PhotoCopies.handOff(file.path);
+        expect(
+          await uploadHandedOffPhotos(
+            controller,
+            [picked(file)],
+            ready: () async => true,
+            proceed: () => true,
+          ),
+          isTrue,
+        );
+        await settle();
+        expect(file.existsSync(), isTrue);
+        expect((await controller.send('With a photo')).accepted, isTrue);
+        expect(await gone(file), isTrue);
+      },
+    );
+    test(
+      'photos handed off to a conversation that never takes files are let go',
+      () async {
+        await ready();
+        final file = await copy();
+        PhotoCopies.handOff(file.path);
+        expect(
+          await uploadHandedOffPhotos(
+            controller,
+            [picked(file)],
+            ready: () async => false,
+            proceed: () => true,
+          ),
+          isFalse,
+        );
+        expect(await gone(file), isTrue);
+      },
+    );
+    test('deletes the copy once the send is accepted', () async {
+      await ready();
+      final file = await copy();
+      await attach(file);
+      expect((await controller.send('With a photo')).accepted, isTrue);
+      expect(await gone(file), isTrue);
+    });
+    test(
+      'keeps the copy when the send fails or its result is unknown',
+      () async {
+        await ready();
+        final file = await copy();
+        await attach(file);
+        client.onSend = () async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: 'unknown-photo-send',
+        );
+        await expectLater(
+          controller.send('With a photo'),
+          throwsA(isA<ApiException>()),
+        );
+        await settle();
+        expect(file.existsSync(), isTrue);
+      },
+    );
+    test('deletes the copy when the photo is removed from the draft', () async {
+      await ready();
+      final file = await copy();
+      await attach(file);
+      await controller.removeAttachment(controller.attachments.single);
+      expect(await gone(file), isTrue);
+    });
+    test('deletes the copy of a dismissed failed upload', () async {
+      await ready();
+      final file = await copy();
+      client.onUpload = () async => throw const ApiException('upload_failed');
+      expect(
+        await controller.startUpload(
+          'photo.jpg',
+          'image/jpeg',
+          openStream: () => Stream.value([1]),
+          size: 1,
+          photoCopy: file.path,
+        ),
+        isFalse,
+      );
+      await PhotoCopies.release(file.path);
+      expect(file.existsSync(), isTrue);
+      controller.removeDraftUpload(controller.draftUploads.single.id);
+      expect(await gone(file), isTrue);
+    });
+    test(
+      'keeps a copy two attachments share until the last one is removed',
+      () async {
+        await ready();
+        var uploads = 0;
+        client.onUpload = () async => UploadedAttachment.fromJson({
+          'id': 'upload-${++uploads}',
+          'name': 'photo.jpg',
+          'version': 'v1',
+        });
+        final file = await copy();
+        await upload(file);
+        await upload(file);
+        await PhotoCopies.release(file.path);
+        expect(controller.attachments, hasLength(2));
+        await controller.removeAttachment(controller.attachments.first);
+        await settle();
+        expect(file.existsSync(), isTrue);
+        await controller.removeAttachment(controller.attachments.single);
+        expect(await gone(file), isTrue);
+      },
+    );
+    test(
+      'never deletes a Files import, even under a photo picker name',
+      () async {
+        await ready();
+        final file = File('${folder.path}/image_picker_customer.jpg')
+          ..writeAsBytesSync([1]);
+        await attach(file);
+        await controller.removeAttachment(controller.attachments.single);
+        await settle();
+        expect(file.existsSync(), isTrue);
+      },
+    );
+  });
   test('cancelled upload completion cleans unused attachment once', () async {
     await ready();
     final delayed = Completer<UploadedAttachment>();
@@ -1447,6 +2048,29 @@ class _IndependentlyWritableConversation extends ConversationController {
 
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
+  Map<String, bool>? attachmentKinds;
+  final admissionSends = <ControlContext>[];
+  Future<ControlResult> Function(ControlContext, void Function(String))?
+  onAdmission;
+
+  @override
+  Future<ControlResult> sendWithAdmission(
+    ControlContext context, {
+    required LiveState shown,
+    required String text,
+    required bool Function() isCurrent,
+    required void Function(LiveState) onRefresh,
+    required void Function(String) onRetry,
+    List<String> attachmentIds = const [],
+    List<String> resourceIds = const [],
+    List<HistoryReference> historyReferences = const [],
+  }) async {
+    expect(isCurrent(), isTrue);
+    expect(context.expectedRevision, shown.revision);
+    admissionSends.add(context);
+    return onAdmission!(context, onRetry);
+  }
+
   List<UploadedAttachment>? visibleAttachments;
 
   @override
@@ -1594,6 +2218,7 @@ class ReviewClient extends FakeHostClient {
     String? agentPreset,
     String? prompt,
     int? expectedRevision,
+    bool endOwnedProcess = false,
   }) async {
     managedCalls++;
     return managedResult;
@@ -1639,7 +2264,7 @@ class ReviewClient extends FakeHostClient {
       if (queueAppend) 'queueActions': ['add'],
       'features': {
         if (queueAppend) 'queue-add': {'available': true},
-        'attachments': {'available': true},
+        'attachments': {'available': true, 'attachmentKinds': ?attachmentKinds},
         'resources': {'available': true},
       },
     });

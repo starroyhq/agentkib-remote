@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
@@ -16,9 +17,9 @@ import '../account/computer_names.dart';
 import '../core/strings.dart';
 import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
-import '../ui/web_page_screen.dart';
+import '../ui/web_page_links.dart';
 import '../ui/app_theme.dart';
-import '../ui/chrome.dart';
+import '../ui/chrome.dart' show appNavigationBar;
 import '../ui/common.dart';
 import '../ui/compaction_boundary.dart';
 import '../ui/duo_layout.dart';
@@ -32,13 +33,15 @@ import '../ui/status_tag.dart';
 import '../ui/toast.dart';
 import '../ui/tool_activity.dart';
 import '../ui/turn_cards.dart';
+import 'advanced_screen.dart' show SessionSettingsPanel, composerModelDisplay;
 import 'conversation_controller.dart';
 import 'outcome_status_slot.dart';
 import 'chat_composer.dart';
 import 'composer_attachments.dart';
+import 'composer_writer_lock.dart';
 import 'conversation_controls.dart';
 import 'conversation_menu.dart';
-import 'delegation.dart';
+import 'conversation_header.dart';
 import 'slash_command_menu.dart';
 import 'tool_details.dart';
 import 'conversation_status.dart';
@@ -50,12 +53,14 @@ import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'message_images.dart';
 import 'photo_picking.dart';
+import 'photo_uploads.dart';
 import 'policy_labels.dart';
 import 'queue_dock.dart';
 import 'sent_attachments.dart';
 import 'session_status_slot.dart';
 import 'subagents.dart';
 import 'usage_limit_notice.dart';
+import 'user_message_fold.dart';
 import 'worker_report_card.dart';
 import 'conversation_scroll.dart';
 import 'read_state_repository.dart';
@@ -120,7 +125,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   String? _readingProofVersion, _readingProofResultId;
   List<ConversationItem> _readingProofEvents = const [];
   final _attemptedReadingResults = <String>{};
-  Timer? _readingRetryTimer;
+  Timer? _readingRetryTimer, _readingWriteCooldown;
+  ({ConversationReadState state, Object scope})? _pendingReadAck;
+  static const _readingWriteInterval = Duration(seconds: 5);
   int _readingRetryAttempts = 0;
   Duration _readingRetryElapsed = Duration.zero;
   static const _readRetryFirstDelay = Duration(milliseconds: 400);
@@ -130,12 +137,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   final composer = TextEditingController();
   late final ScrollController scroll;
   final _viewport = GlobalKey();
-  final _topSlotKey = GlobalKey();
+  final _headerKey = GlobalKey();
   final _footerKey = GlobalKey();
   final _footerControlsKey = GlobalKey();
   FocusNode? _activityRequestFocus;
   bool _focusedActivityRequest = false;
-  double _topSlotHeight = 0, _footerHeight = 0, _footerControlsHeight = 0;
+  double _headerHeight = 48, _footerHeight = 0, _footerControlsHeight = 0;
   bool _footerMeasureScheduled = false;
   bool _reconnecting = false, _resumingDelegation = false;
   final _messageKeys = <String, GlobalKey>{};
@@ -160,7 +167,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   List<ConversationItem>? _transcriptItems;
   String _dockedQuestionKey = '';
   List<_TranscriptBlock> _transcriptBlocks = const [];
-  bool _wasConnected = false;
+  // A new page starts its own connection even when it reuses cached history.
+  bool _hasConnected = false;
   bool _disconnectPending = false;
   bool _showDisconnectDot = false;
   Timer? _disconnectTimer;
@@ -412,6 +420,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   Rect? _visibleTranscriptBounds() {
     final viewport = _viewport.currentContext?.findRenderObject();
     final footer = _footerKey.currentContext?.findRenderObject();
+    final header = _headerKey.currentContext?.findRenderObject();
     if (viewport is! RenderBox ||
         footer is! RenderBox ||
         !viewport.attached ||
@@ -421,12 +430,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       return null;
     }
     final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+    final headerBottom = header is RenderBox && header.attached && header.hasSize
+        ? header.localToGlobal(Offset(0, header.size.height)).dy
+        : bounds.top;
+    final top = math.max(bounds.top, headerBottom);
     final footerTop = footer.localToGlobal(Offset.zero).dy;
     return Rect.fromLTRB(
       bounds.left,
-      bounds.top,
+      top,
       bounds.right,
-      math.max(bounds.top, math.min(bounds.bottom, footerTop)),
+      math.max(top, math.min(bounds.bottom, footerTop)),
     );
   }
 
@@ -496,6 +509,42 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  void _queueAcknowledgement(ConversationReadState reading, String resultKey) {
+    // Only called with proof for the visible result. The newest verified
+    // result covers the preceding results in the same conversation.
+    if (_readingWriteCooldown != null) {
+      _pendingReadAck = (state: reading, scope: _reading.scopeIdentity);
+      return;
+    }
+    _pendingReadAck = null;
+    _readingWriteCooldown = Timer(_readingWriteInterval, () {
+      _readingWriteCooldown = null;
+      if (_pendingReadAck != null) _scheduleReadCheck();
+    });
+    unawaited(_acknowledgeReading(reading, resultKey));
+  }
+
+  void _flushPendingReadAck() {
+    final pending = _pendingReadAck;
+    _pendingReadAck = null;
+    if (pending == null ||
+        _readingAcknowledging ||
+        !_readForeground ||
+        !_reading.current ||
+        pending.scope != _reading.scopeIdentity ||
+        !controller.valid ||
+        !controller.connected ||
+        controller.suspended) {
+      return;
+    }
+    final current = _reading.state(widget.session.id);
+    if (current != null &&
+        current.version == pending.state.version &&
+        _sameReadResult(current, pending.state)) {
+      unawaited(_reading.acknowledge(widget.session.id, pending.state));
+    }
+  }
+
   Future<void> _acknowledgeReading(
     ConversationReadState reading,
     String resultKey,
@@ -528,6 +577,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       }
     } finally {
       _readingAcknowledging = false;
+      if (mounted) _scheduleReadCheck();
     }
   }
 
@@ -573,7 +623,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         return;
       }
       if (_historyCoversReading(reading)) {
-        unawaited(_acknowledgeReading(reading, resultKey));
+        _queueAcknowledgement(reading, resultKey);
       } else if (!_preparingReading && _readingRetryTimer == null) {
         _scheduleReadingRetry();
       }
@@ -651,14 +701,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final key = anchor == null ? null : controller.messagePresentationId(anchor);
     final render = _messageKeys[key]?.currentContext
         ?.findRenderObject();
-    final viewport = _viewport.currentContext?.findRenderObject();
-    if (render is RenderBox &&
-        viewport is RenderBox &&
-        render.hasSize &&
-        viewport.hasSize) {
-      final actual =
-          render.localToGlobal(Offset.zero).dy -
-          viewport.localToGlobal(Offset.zero).dy;
+    final bounds = _visibleTranscriptBounds();
+    if (render is RenderBox && render.hasSize && bounds != null) {
+      final actual = render.localToGlobal(Offset.zero).dy - bounds.top;
       _adjustingScroll = true;
       scroll.jumpTo(
         (scroll.offset + actual - position.viewportOffset).clamp(
@@ -671,15 +716,26 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _restoring = false;
   }
 
+  SessionConnectionStatus? get _connectionStatus {
+    if (!_showDisconnectDot) return null;
+    if (controller.host.hasRepeatedConnectionFailures) {
+      return SessionConnectionStatus.computerOffline;
+    }
+    return _hasConnected
+        ? SessionConnectionStatus.interrupted
+        : SessionConnectionStatus.connecting;
+  }
+
   void _observeConnection() {
-    if (controller.connected) _wasConnected = true;
+    if (controller.connected) _hasConnected = true;
     final availability = controller.composerAvailability;
     final disconnected =
         controller.valid &&
+        controller.shouldReportConnectionLoss &&
         (controller.relayConnectionInterrupted ||
             availability == ComposerAvailability.reconnecting ||
             (controller.connectionRestoring &&
-                (_wasConnected ||
+                (_hasConnected ||
                     controller.client.routeState ==
                         ConnectionRouteState.recovering)));
     if (disconnected == _disconnectPending) return;
@@ -881,6 +937,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_readForeground && state != AppLifecycleState.resumed) {
+      // Flush a verified read before hidden/paused suspends the host route.
+      _flushPendingReadAck();
+      _readingWriteCooldown?.cancel();
+      _readingWriteCooldown = null;
+    }
     _readForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
@@ -1281,24 +1343,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           context,
           () => pickPhotos(ImagePicker(), camera: choice == 'add-camera'),
         );
-        if (!mounted || !controller.valid || photos == null) return;
-        // One upload runs at a time; failed photos remain on the strip to retry.
-        for (final photo in photos) {
-          final compressed = await photoWasCompressed(photo);
-          final length = await photo.length();
-          final preview = await _imagePreviewForXFile(photo);
-          if (!mounted || !controller.valid) return;
-          final uploaded = await controller.startUpload(
-            photo.name,
-            photo.mimeType ?? attachmentMime(photo.name),
-            openStream: () => photo.openRead(),
-            size: length,
-            compressed: compressed,
-            previewFilePath: preview.filePath,
-            previewBytes: preview.bytes,
-          );
-          if (!uploaded) return;
-        }
+        if (photos == null) return;
+        await uploadPickedPhotos(
+          controller,
+          photos,
+          proceed: () => mounted && controller.valid,
+        );
       case 'add-resources':
         await _resources();
       case 'add-history':
@@ -1332,53 +1382,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   VoidCallback? _firstMessageListener;
 
-  /// Resolves a memory-safe thumbnail source for [image]: uses its file path
-  /// directly when the file exists on disk so full photo bytes are never held
-  /// in Dart memory, and falls back to a downscaled thumbnail PNG only for
-  /// in-memory [XFile] instances without an on-disk path.
-  Future<({String? filePath, Uint8List? bytes})> _imagePreviewForXFile(
-    XFile image,
-  ) async {
-    final path = image.path;
-    if (path.isNotEmpty && File(path).existsSync()) {
-      return (filePath: path, bytes: null);
-    }
-    try {
-      final raw = await image.readAsBytes();
-      if (raw.length <= 256 * 1024) {
-        return (filePath: null, bytes: raw);
-      }
-      final thumb = await buildAttachmentImageThumbnailBytes(raw);
-      return (filePath: null, bytes: thumb);
-    } catch (_) {
-      return (filePath: null, bytes: null);
-    }
-  }
-
   /// Uploads the images chosen with the new conversation, then sends the
   /// first message with them, unless the person changed the draft meanwhile.
   Future<void> _uploadFirstImages(String message) async {
-    if (!await _whenUploadable()) return;
-    for (final image in widget.firstImages) {
-      if (!mounted || !controller.valid || composer.text != message) return;
-      final compressed = await photoWasCompressed(image);
-      final length = await image.length();
-      final preview = await _imagePreviewForXFile(image);
-      if (!mounted || !controller.valid || composer.text != message) return;
-      final uploaded = await controller.startUpload(
-        image.name,
-        image.mimeType ?? attachmentMime(image.name),
-        openStream: () => image.openRead(),
-        size: length,
-        compressed: compressed,
-        previewFilePath: preview.filePath,
-        previewBytes: preview.bytes,
-      );
-      if (!uploaded) return;
-    }
-    if (mounted && controller.valid && composer.text == message) {
-      _sendFirstMessage(message);
-    }
+    bool proceed() => mounted && controller.valid && composer.text == message;
+    final uploaded = await uploadHandedOffPhotos(
+      controller,
+      widget.firstImages,
+      ready: _whenUploadable,
+      proceed: proceed,
+    );
+    if (uploaded && proceed()) _sendFirstMessage(message);
   }
 
   VoidCallback? _uploadableListener;
@@ -1452,6 +1466,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _cancelReadingRetryTimer();
     _cancelChangeFrame();
     _reading.removeListener(_readChanged);
+    _readingWriteCooldown?.cancel();
+    _flushPendingReadAck();
     _releaseReading();
     if (_firstMessageListener != null) {
       controller.removeListener(_firstMessageListener!);
@@ -1479,106 +1495,89 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   @override
   Widget build(BuildContext context) {
-    final s = context.strings,
-        live = controller.live,
-        access = controller.host.access?.device;
+    final s = context.strings, live = controller.live, host = controller.host;
+    final session = _catalogEntry() ?? widget.session;
     final title = controller.title.isEmpty ? s.sessions : controller.title;
-    // Offline, the last known state may be stale; the dot says so instead.
+    final writerRestart = controller.writerRestartRequired;
     final turnStatus = _showDisconnectDot
         ? null
+        : writerRestart
+        ? s.restartComputerShort
         : sessionTurnStatus(s, Localizations.localeOf(context), live);
-    final current = controller.host.current;
-    final computer = current == null ? null : context.computerName(current);
+    final computer = host.current == null ? '' : context.computerName(host.current!);
     final readOnly = switch (controller.composerAvailability) {
       ComposerAvailability.readOnlyProtocol ||
       ComposerAvailability.readOnlyHost ||
       ComposerAvailability.readOnlyPermission => true,
       _ => false,
     };
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final composerBottom = readOnly
+    final insets = MediaQuery.paddingOf(context);
+    final composerBottom = readOnly || writerRestart
         ? 4.0
-        : math.max(4.0, bottomInset - (_composerExpanded ? 0 : 12));
+        : math.max(4.0, insets.bottom - (_composerExpanded ? 0 : 12));
     return Scaffold(
       body: SafeArea(
+        top: false,
         bottom: !controller.valid,
-        child: Column(
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            AppPageHeader(
-              title: title,
-              actionsKey: const ValueKey('conversation-actions'),
-              statusDot: _showDisconnectDot
-                  ? (
-                      key: const ValueKey('conversation-connection-dot'),
-                      label: s.connectionRestoring,
-                      color: AppColors.of(context).waiting.main,
-                    )
-                  : null,
-              detail: [
-                // The turn's short state, such as a usage limit, leads.
-                ?turnStatus,
-                // A Project Agent, or a Worker and the Project Agent it
-                // works for, as the catalog reports it now. It comes before
-                // the agent: the line is one line, cut short on a phone.
-                ?delegationMark(
-                  _catalogEntry()?.orchestration ??
-                      widget.session.orchestration,
-                  s,
-                  catalog: controller.host.catalog,
-                )?.label,
-                agentName(widget.session.agent),
-                if (computer != null && computer.isNotEmpty) computer,
-              ].join(' · '),
-              titleAction: controller.valid
-                  ? (
-                      id: 'conversation-controls',
-                      label: s.controls,
-                      onTap: (anchor) => showConversationMenu(
-                        context,
-                        anchorContext: anchor,
-                        controls: controls,
-                        usage: _usage,
-                      ),
-                    )
-                  : null,
-              actions: (_) => [
-                LiquidGlassAction(
-                  id: 'conversation-files',
-                  label: s.files,
-                  sfSymbol: 'folder',
-                  icon: Icons.folder_open_outlined,
-                  onPressed: access?.files != true || !controller.valid
-                      ? null
-                      : () {
-                          if (!controller.valid ||
-                              controller.host.access?.device?.files != true) {
-                            return;
-                          }
-                          Navigator.push<void>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => FilesScreen(
-                                host: controller.host,
-                                workspaceId: widget.session.workspaceId,
-                                sessionId: widget.session.id,
-                              ),
-                            ),
-                          );
-                        },
-                ),
-              ],
-            ),
             if (!controller.valid)
-              const Expanded(child: HostChangedState())
+              Padding(
+                padding: EdgeInsets.only(top: insets.top + _headerHeight),
+                child: const HostChangedState(),
+              )
             else
-              Expanded(
-                child: _floatingConversation(
-                  context,
-                  live,
-                  composerBottom,
-                  readOnly: readOnly,
+              _floatingConversation(
+                context,
+                live,
+                composerBottom,
+                topInset: insets.top + _headerHeight + 8,
+                readOnly: readOnly,
+                writerRestart: writerRestart,
+              ),
+            PositionedDirectional(
+              top: insets.top,
+              start: 0,
+              end: 0,
+              child: NotificationListener<SizeChangedLayoutNotification>(
+                onNotification: (_) {
+                  _scheduleFooterMeasure();
+                  return false;
+                },
+                child: SizeChangedLayoutNotifier(
+                  child: ConversationHeader(
+                    key: _headerKey,
+                    title: title,
+                    session: session,
+                    workspace: conversationWorkspaceName(host.catalog, session.workspaceId),
+                    computer: computer,
+                    terminalClaude: controls.terminalClaude,
+                    connectionStatus: _connectionStatus,
+                    reconnecting: _reconnecting,
+                    shortStatus: turnStatus,
+                    actions: (anchor) => [
+                      LiquidGlassAction(
+                        id: 'conversation-create',
+                        label: s.newSession,
+                        icon: Icons.edit_square,
+                        sfSymbol: 'square.and.pencil',
+                        onPressed: controls.canCreateInWorkspace
+                            ? () => controls.createInWorkspace(context)
+                            : null,
+                      ),
+                      LiquidGlassAction(
+                        id: 'conversation-controls',
+                        label: s.sessionMenu,
+                        icon: Icons.more_horiz,
+                        sfSymbol: 'ellipsis',
+                        onPressed: controller.valid ? () => controls.openHeaderMenu(context, anchor, usage: _usage) : null,
+                      ),
+                    ],
+                  ),
                 ),
               ),
+            ),
           ],
         ),
       ),
@@ -1590,31 +1589,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _footerMeasureScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _footerMeasureScheduled = false;
-      if (!mounted || !controller.valid) return;
+      if (!mounted) return;
       final footer = _footerKey.currentContext?.findRenderObject();
       final controlsBox = _footerControlsKey.currentContext?.findRenderObject();
-      final topSlot = _topSlotKey.currentContext?.findRenderObject();
-      final nextTopHeight = topSlot is RenderBox && topSlot.hasSize
-          ? topSlot.size.height
-          : 0.0;
-      if (footer is! RenderBox ||
-          controlsBox is! RenderBox ||
-          !footer.hasSize ||
-          !controlsBox.hasSize) {
-        if ((_topSlotHeight - nextTopHeight).abs() >= .5) {
-          setState(() => _topSlotHeight = nextTopHeight);
-        }
-        return;
-      }
-      if ((_topSlotHeight - nextTopHeight).abs() < .5 &&
-          (_footerHeight - footer.size.height).abs() < .5 &&
-          (_footerControlsHeight - controlsBox.size.height).abs() < .5) {
+      final header = _headerKey.currentContext?.findRenderObject();
+      double measure(RenderObject? box, double previous) =>
+          box is RenderBox && box.hasSize ? box.size.height : previous;
+      final nextHeaderHeight = measure(header, _headerHeight);
+      final nextFooterHeight = measure(footer, _footerHeight);
+      final nextControlsHeight = measure(controlsBox, _footerControlsHeight);
+      if ((_headerHeight - nextHeaderHeight).abs() < .5 &&
+          (_footerHeight - nextFooterHeight).abs() < .5 &&
+          (_footerControlsHeight - nextControlsHeight).abs() < .5) {
         return;
       }
       setState(() {
-        _topSlotHeight = nextTopHeight;
-        _footerHeight = footer.size.height;
-        _footerControlsHeight = controlsBox.size.height;
+        _headerHeight = nextHeaderHeight;
+        _footerHeight = nextFooterHeight;
+        _footerControlsHeight = nextControlsHeight;
       });
       _scheduleCapture();
       _scheduleReadCheck();
@@ -1625,7 +1617,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     BuildContext context,
     LiveState? live,
     double composerBottom, {
+    required double topInset,
     required bool readOnly,
+    required bool writerRestart,
   }) {
     _scheduleFooterMeasure();
     return LayoutBuilder(
@@ -1644,7 +1638,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         );
         final available = math.max(
           0.0,
-          constraints.maxHeight - _footerControlsHeight,
+          constraints.maxHeight - _footerControlsHeight - topInset,
         );
         final s = context.strings;
         final currentHost = controller.host.current;
@@ -1659,24 +1653,30 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           live,
           maxHeight: math.max(available * .45, available - 160),
         );
-        final topSlot = resolveTopStatusSlot(
+        final actionStatus = resolveConversationActionStatus(
           strings: s,
-          valid: controller.valid,
-          offline: _showDisconnectDot,
-          reconnecting: _reconnecting,
+          offline: _connectionStatus == SessionConnectionStatus.computerOffline &&
+              !_reconnecting,
           computerName: computerName,
           onRetryConnection: _retryConnection,
-          orchestration: orchestration,
+          orchestration: _connectionStatus == null && !_reconnecting
+              ? orchestration
+              : null,
           canResumeDelegation: _canResumeDelegation(orchestration),
           resumingDelegation: _resumingDelegation,
           onResumeDelegation: _resumeDelegation,
         );
-        final outcomeSlot = _notSentSlot(
-          context,
-          readOnly: readOnly,
-          hasActiveRequests: requests != null,
-        );
-        final composerSlot = outcomeSlot != null
+        final writerRecovery =
+            controller.canEndOwnedProcess || controller.endingOwnedProcess;
+        final outcomeSlot =
+            writerRestart || (writerRecovery && requests == null)
+            ? null
+            : _notSentSlot(
+                context,
+                readOnly: readOnly,
+                hasActiveRequests: requests != null,
+              );
+        final composerSlot = writerRestart || outcomeSlot != null
             ? null
             : resolveComposerStatusSlot(
                 strings: s,
@@ -1687,40 +1687,44 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 onResumeSchedule: () =>
                     unawaited(controls.resumeSchedule(context)),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
+                onEndProcess: (revision) => unawaited(
+                  perform(
+                    context,
+                    () => controller.endOwnedProcess(revision),
+                    errorMessage: (error) =>
+                        error is ApiException && error.outcomeUnknown
+                        ? null
+                        : s.errorText(error),
+                  ),
+                ),
+                onRecoveryFork: (revision) => unawaited(
+                  controls.run(context, 'fork', revision: revision),
+                ),
               );
+        final scheduleResumeInline = controls.queueHasVisibleItems
+            ? composerSlot?.queueResumeAction
+            : null;
         final activeSlotB =
             outcomeSlot ??
-            (composerSlot != null
+            (composerSlot != null && scheduleResumeInline == null
                 ? SessionStatusSlot(data: composerSlot)
                 : null);
-        final scheduleHandledBySlot = schedule?.paused == true;
         return Stack(
           fit: StackFit.expand,
           children: [
-            _messages(
-              context,
-              horizontalInset: transcriptInset,
-              messagePaneWidth: messagePaneWidth,
-              topInset: topSlot == null ? 8.0 : 8.0 + _topSlotHeight,
-            ),
-            if (topSlot != null)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: NotificationListener<SizeChangedLayoutNotification>(
-                  onNotification: (_) {
-                    _scheduleFooterMeasure();
-                    return false;
-                  },
-                  child: SizeChangedLayoutNotifier(
-                    child: KeyedSubtree(
-                      key: _topSlotKey,
-                      child: SessionStatusSlot(data: topSlot),
-                    ),
-                  ),
-                ),
+            LiquidGlassScrollEdgeEffect(
+              bottom: _footerHeight + 12,
+              child: _messages(
+                context,
+                horizontalInset: transcriptInset,
+                messagePaneWidth: messagePaneWidth,
+                topInset: topInset,
               ),
+            ),
+            ConversationHeaderBackdrop(
+              scroll: scroll,
+              headerBottom: topInset - 8,
+            ),
             Positioned(
               left: footerInset,
               right: footerInset,
@@ -1745,7 +1749,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                           key: _footerControlsKey,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (const {
+                            if (actionStatus != null)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: _floatingControlGutter),
+                                child: ConversationActionCapsule(data: actionStatus),
+                              )
+                            else if (const {
                               'codex',
                               'claude-code',
                               'deepseek-harness',
@@ -1761,7 +1770,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ),
                               child: QueueDock(
                                 controls: controls,
-                                scheduleHandledBySlot: scheduleHandledBySlot,
+                                maxListHeight: math.min(
+                                  220,
+                                  constraints.maxHeight / 2,
+                                ),
+                                schedulePaused: schedule?.paused == true,
+                                scheduleResumeAction: scheduleResumeInline,
                               ),
                             ),
                             if (activeSlotB != null)
@@ -1786,12 +1800,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                               ),
                               child: SafeArea(
                                 top: false,
-                                bottom: readOnly,
+                                bottom: readOnly || writerRestart,
                                 child: KeyedSubtree(
                                   key: readOnly
                                       ? const ValueKey('composer-read-only')
                                       : null,
-                                  child: _composer(context, readOnly: readOnly),
+                                  child: writerRestart
+                                      ? _writerLock(context, readOnly: readOnly)
+                                      : readOnly
+                                      ? const ComposerWriterLock(readOnly: true)
+                                      : _composer(context),
                                 ),
                               ),
                             ),
@@ -1962,27 +1980,29 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _dockedQuestionKey != dockedKey) {
       _transcriptItems = controller.displayItems;
       _dockedQuestionKey = dockedKey;
-      // 隐藏被包装的工具项（其内部原生项会替代它显示）、纯空白消息（避免在「执行过程」里
-      // 产生空白行或打断连续工具调用分组），以及当前由底部实时交互卡接管的待回答历史提问项。
-      final visible = [
+      bool visible(ConversationItem item) =>
+          !isHiddenWrapperTool(item) &&
+          !isHiddenBlankMessage(item) &&
+          !dockedQuestions.contains(item.id);
+
+      // A hidden end marker can carry the duration or outcome for the turn.
+      final turns = conversationTurns([
         for (final item in controller.displayItems)
-          if (!isHiddenWrapperTool(item) &&
-              !isHiddenBlankMessage(item) &&
-              !dockedQuestions.contains(item.id))
-            item,
-      ];
-      // 状态、额度或输入框变化不必重新计算未变化的会话分组。
+          if (visible(item) || item.turnMeta != null) item,
+      ]);
       final blocks = <_TranscriptBlock>[];
-      for (final turn in conversationTurns(visible)) {
-        for (final row in groupTurnRows(turn)) {
+      for (final (index, turn) in turns.indexed) {
+        final rows = turn.where(visible).toList();
+        final process = ProcessTurn(turn, latest: index == turns.length - 1);
+        for (final row in groupTurnRows(rows)) {
           blocks.add(
             row.isProcess
-                ? _TranscriptBlock.process(row.items, anchor: row.anchor)
+                ? _TranscriptBlock.process(row.items, process, anchor: row.anchor)
                 : _TranscriptBlock.row(row.items),
           );
         }
-        if (turnFileChanges(turn).isNotEmpty) {
-          blocks.add(_TranscriptBlock.files(turn));
+        if (turnFileChanges(rows).isNotEmpty) {
+          blocks.add(_TranscriptBlock.files(rows));
         }
       }
       _transcriptBlocks = blocks;
@@ -2033,6 +2053,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     ConversationStatusStrip(
                       key: const ValueKey('conversation-transcript-status'),
                       controller: controller,
+                      hasConnected: _hasConnected,
                       onOpenRequests: _openRequests,
                     ),
                   ],
@@ -2075,7 +2096,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               final row = block.items, anchor = block.anchor ?? row.first;
               final presentationId = controller.messagePresentationId(anchor);
               final key = _messageKeys.putIfAbsent(presentationId, GlobalKey.new);
-              if (!block.process && row.length == 1) {
+              final process = block.process;
+              if (process == null) {
                 return MessageCard(
                   key: key,
                   item: row.first,
@@ -2087,6 +2109,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
               return ToolActivityGroup(
                 key: key,
                 items: row,
+                turn: process,
+                live: controller.live,
                 expanded: _expandedTools.contains(anchor.id),
                 onExpandedChanged: (value) => setState(
                   () => value
@@ -2282,18 +2306,53 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
-  Widget _composer(BuildContext context, {bool readOnly = false}) {
+  Widget _writerLock(BuildContext context, {required bool readOnly}) {
     final s = context.strings;
-    final enabled =
+    final revision = controller.live!.revision;
+    final canFork =
         !readOnly &&
+        controller.capabilities?.allows('recovery-fork') == true &&
+        controls.allowed('fork', revision: revision);
+    return ComposerWriterLock(
+      key: const ValueKey('composer-writer-lock'),
+      readOnly: readOnly,
+      draftText: composer.text,
+      draftItems: [
+        for (final item in controller.attachments)
+          item.name.isNotEmpty ? item.name : s.permAttachments,
+        for (final item in controller.draftUploads) item.name,
+        for (final _ in controller.references) s.reference,
+        for (final _ in controller.resourceIds) s.resources,
+      ],
+      onFork: canFork
+          ? () {
+              if (controller.writerRestartRequired &&
+                  controller.host.access?.device?.send == true &&
+                  controller.capabilities?.allows('recovery-fork') == true) {
+                unawaited(controls.run(context, 'fork', revision: revision));
+              }
+            }
+          : null,
+    );
+  }
+
+  Widget _composer(BuildContext context) {
+    final s = context.strings;
+    // An HTTP snapshot can still send during the initial stream grace period.
+    // A recovering route or a visible connection status disables host actions.
+    final waitingForConnection =
+        _connectionStatus != null ||
+        _reconnecting ||
+        controller.client.routeState == ConnectionRouteState.recovering;
+    final enabled =
         controller.valid &&
-        (!controller.acting || controller.sendingDraft);
+        (waitingForConnection || !controller.acting || controller.sendingDraft);
     final alternatives = [
       for (final op in ['steer', 'queue-add'])
         if (controller.capabilities?.features.containsKey(op) == true) op,
     ];
     final sendable =
-        !readOnly &&
+        !waitingForConnection &&
         !controller.hasUploadingDrafts &&
         !controller.hasFailedDraftUploads &&
         controller.validDraft(composer.text) &&
@@ -2316,13 +2375,24 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final showStop =
         !sendBusy &&
         (stopBusy ||
-            !sendable && (controller.canStop || running && !_hasDraftContent));
+            !sendable &&
+                (!waitingForConnection && controller.canStop ||
+                    running && !_hasDraftContent));
     final plan = _plan;
+    final model = composerModelDisplay(
+      controller.effectiveSettings,
+      terminalClaude: isTerminalClaudeSession(controller),
+    );
+    final effort = model.effort ?? model.defaultEffort;
+    final settingsOptions = controller.effectiveSettings?.options;
+    final hasPermissionOptions =
+        settingsOptions?.policies.isNotEmpty == true ||
+        settingsOptions?.permissionModes.isNotEmpty == true;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
-      onPlanOff: !readOnly && plan.available
+      onPlanOff: !waitingForConnection && plan.available
           ? () => unawaited(_setPlan(false))
           : null,
       text: composer,
@@ -2337,7 +2407,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             previewFilePath: controller.attachmentImagePaths[item.id],
             previewBytes: controller.attachmentImagePreviews[item.id],
             contentPreview: controller.attachmentContentPreviews[item.id],
-            onRemove: readOnly || controller.acting
+            onRemove:
+                controller.acting ||
+                    (waitingForConnection &&
+                        !controller.invalidAttachmentIds.contains(item.id))
                 ? null
                 : () =>
                       perform(context, () => controller.removeAttachment(item)),
@@ -2356,14 +2429,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             uploading: draft.status == DraftUploadStatus.uploading,
             progress: draft.progress,
             failed: draft.status == DraftUploadStatus.failed,
+            showRetry: draft.canRetry,
             onRetry:
-                !readOnly &&
+                !waitingForConnection &&
                     !controller.acting &&
                     draft.status == DraftUploadStatus.failed &&
                     draft.canRetry
                 ? () => unawaited(controller.retryDraftUpload(draft.id))
                 : null,
-            onRemove: readOnly || controller.acting
+            onRemove: controller.acting
                 ? null
                 : () => controller.removeDraftUpload(draft.id),
           ),
@@ -2374,7 +2448,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             detail: item.recordId,
             icon: Icons.format_quote_outlined,
             iconKind: AttachmentIconKind.reference,
-            onRemove: readOnly || controller.acting
+            onRemove: controller.acting
                 ? null
                 : () => controller.removeReference(item),
           ),
@@ -2384,33 +2458,49 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             label: s.resources,
             icon: Icons.account_tree_outlined,
             iconKind: AttachmentIconKind.resource,
-            onRemove: readOnly || controller.acting
+            onRemove: controller.acting
                 ? null
                 : () => controller.toggleResource(id),
           ),
       ],
       onChanged: (_) => setState(() {}),
-      onAdd: controller.client.supportsControl ? _add : null,
-      permission: _permissionLabel(context),
+      showAdd: controller.client.supportsControl,
+      onAdd: controller.client.supportsControl && !waitingForConnection
+          ? _add
+          : null,
+      compactPermission: true,
+      permission:
+          _permissionLabel(context) ??
+          (hasPermissionOptions ? s.permission : null),
       permissionRisky: _permissionRisky(),
       permissionDimmed:
+          waitingForConnection ||
           running ||
           (!(isTerminalClaudeSession(controller) && !running) &&
-              (readOnly || !controls.allowed('settings'))),
+              (!controls.allowed('settings'))),
       onPermission:
-          !readOnly &&
+          !waitingForConnection &&
               !isTerminalClaudeSession(controller) &&
               controls.allowed('settings')
-          ? () => controls.openSettings(context, preserveEditorFocus: true)
+          ? () => controls.openSettings(
+              context,
+              preserveEditorFocus: true,
+              panel: SessionSettingsPanel.approval,
+            )
           : null,
       model: controller.capabilities?.features.containsKey('settings') == true
-          ? _modelLabel(context)
+          ? model.model ?? s.model
           : null,
-      onModel: !readOnly && controller.valid && !controller.loading
-          ? () => controls.openSettings(context, preserveEditorFocus: true)
+      modelEffort: effort == null ? null : s.effortLabel(effort),
+      onModel: !waitingForConnection && controller.valid && !controller.loading
+          ? () => controls.openSettings(
+              context,
+              preserveEditorFocus: true,
+              panel: SessionSettingsPanel.model,
+            )
           : null,
       showStop: showStop,
-      onStop: !readOnly && controller.canStop ? _stop : null,
+      onStop: !waitingForConnection && controller.canStop ? _stop : null,
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
       onSendLongPress: sendable
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
@@ -2424,7 +2514,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final commands = controller.capabilities?.commands;
     // DeepSeek Harness 自己运行以它的命令开头的消息；它没有上报命令时不出现菜单。
     final dsh = agent == 'deepseek-harness' && (commands?.isNotEmpty ?? false);
-    final query = (agent == 'codex' || agent == 'claude-code' || dsh) && enabled
+    final query =
+        (agent == 'codex' || agent == 'claude-code' || dsh) &&
+            enabled &&
+            !waitingForConnection
         ? slashCommandQuery(draft)
         : null;
     final catalogKnown = agent == 'codex' || (commands?.isNotEmpty ?? false);
@@ -2439,7 +2532,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // Plan mode, where this conversation can switch it: first in the list
     // when the agent's own commands have none, and for `/plan` typed after a
     // space anywhere in the draft.
-    final planOption = enabled && plan.available
+    final planOption = enabled && !waitingForConnection && plan.available
         ? SlashCommandOption(name: 'plan', description: s.slashPlanMode)
         : null;
     final planQuery = planOption != null && query == null
@@ -2522,9 +2615,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// in preferences: queue the message for after the turn, or insert it into
   /// the current turn. When that cannot be done now, offers both.
   Future<void> _sendPressed(BuildContext anchor) async {
-    // TS Web composer 的 slash 分派绑定在需 canSubmit/canSend 的 send("send")，
-    // 运行中不可达；运行中只有 steer/queue-add 按字面文本发送。此处与之对齐，
-    // 仅在可普通发送（canSend/idle）时拦截分派，无移动端特例理由保留旧行为。
+    // Slash commands keep the existing send gate. The negotiated Claude
+    // admission path is only for ordinary messages.
     if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
     final preferred = ref.read(preferencesProvider).sendWhileRunning == 'steer'
@@ -2937,9 +3029,14 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         (live?.permission?.previous == true ? null : live?.permission?.mode);
   }
 
-  bool _permissionRisky() =>
-      controller.session.agent == 'claude-code' &&
-      isClaudeRiskyPermissionMode(_claudePermissionMode());
+  bool _permissionRisky() {
+    final settings = controller.effectiveSettings;
+    final policy = settings?.selected?.policyId ?? settings?.current.policyId;
+    final mode = controller.session.agent == 'claude-code'
+        ? _claudePermissionMode()
+        : settings?.selected?.permissionMode ?? settings?.current.permissionMode;
+    return isRiskyPermission(controller.session.agent, policy ?? mode);
+  }
 
   String? _permissionLabel(BuildContext context) {
     final settings = controller.effectiveSettings;
@@ -2986,39 +3083,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             mode,
     };
   }
-
-  String _modelLabel(BuildContext context) {
-    final s = context.strings;
-    final settings = controller.effectiveSettings;
-    final selected = settings?.selected;
-    final current = settings?.current;
-    final modelId =
-        (selected?.modelId != null && selected!.modelId!.isNotEmpty)
-        ? selected.modelId
-        : (current?.modelId != null && current!.modelId!.isNotEmpty)
-        ? current.modelId
-        : null;
-    final modelName = modelId == null
-        ? s.model
-        : settings?.options.models
-                  .where((item) => item.id == modelId)
-                  .firstOrNull
-                  ?.name ??
-              modelId;
-    final followsComputerEffort =
-        controller.session.agent == 'claude-code' &&
-        selected?.json.containsKey('effort') == true &&
-        selected?.effort == null;
-    final effort = followsComputerEffort
-        ? null
-        : (selected?.effort != null && selected!.effort!.isNotEmpty)
-        ? selected.effort
-        : current?.effort;
-    return [
-      modelName,
-      if (effort != null && effort.isNotEmpty) s.effortLabel(effort),
-    ].join(' · ');
-  }
 }
 
 String attachmentMime(String name) =>
@@ -3051,70 +3115,141 @@ String attachmentMime(String name) =>
 class _TranscriptBlock {
   _TranscriptBlock.row(this.items)
     : files = false,
-      process = false,
+      process = null,
       anchor = null;
-  _TranscriptBlock.process(this.items, {this.anchor})
-    : files = false,
-      process = true;
+  _TranscriptBlock.process(this.items, this.process, {this.anchor})
+    : files = false;
   _TranscriptBlock.files(this.items)
     : files = true,
-      process = false,
+      process = null,
       anchor = null;
 
   final List<ConversationItem> items;
   final bool files;
-  final bool process;
+  final ProcessTurn? process;
   final ConversationItem? anchor;
 }
 
-class SafeMarkdown extends StatelessWidget {
+class SafeMarkdown extends StatefulWidget {
   const SafeMarkdown(this.text, {super.key, this.onOpenFile});
   final String text;
 
   /// Opens a file the text refers to, by a Markdown link to a local path or
   /// a path in a code span. Without it, file references stay plain text.
   final ValueChanged<String>? onOpenFile;
+  @override
+  State<SafeMarkdown> createState() => _SafeMarkdownState();
+}
+
+class _SafeMarkdownState extends State<SafeMarkdown> {
   static final _fileSyntaxes = [FileCodeSyntax()];
+  ValueChanged<String?>? _readLink;
+  ValueChanged<String>? get onOpenFile => widget.onOpenFile;
+
+  void _tapLink(String? href) {
+    final readLink = _readLink;
+    if (readLink != null) {
+      readLink(href);
+      return;
+    }
+    final openFile = onOpenFile;
+    final reference = openFile == null ? null : fileReference(href);
+    if (reference != null) {
+      openFile!(reference);
+      return;
+    }
+    final uri = Uri.tryParse(href ?? '');
+    if (uri != null) unawaited(openWebPage(context, uri));
+  }
+
+  Uri? _selectedLoopback(EditableTextState editor) {
+    final selection = editor.textEditingValue.selection;
+    if (!selection.isValid || selection.isCollapsed) return null;
+    final text = editor.renderEditable.text;
+    TapGestureRecognizer? linkAt(int offset) {
+      final span = text?.getSpanForPosition(TextPosition(offset: offset));
+      final link = span is TextSpan ? span.recognizer : null;
+      return link is TapGestureRecognizer ? link : null;
+    }
+
+    final link = linkAt(selection.start);
+    if (link == null || !identical(link, linkAt(selection.end - 1))) {
+      return null;
+    }
+
+    // Markdown exposes the href through onTapLink, not through its text span.
+    // For this synchronous lookup, capture the href before routing any action.
+    String? href;
+    _readLink = (value) => href = value;
+    try {
+      link.onTap?.call();
+    } finally {
+      _readLink = null;
+    }
+    final uri = Uri.tryParse(href ?? '');
+    return uri != null && isWebPage(uri) && isComputerLoopback(uri) ? uri : null;
+  }
+
+  Widget _selectionMenu(BuildContext context, EditableTextState editor) {
+    final loopback = _selectedLoopback(editor);
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editor.contextMenuAnchors,
+      buttonItems: [
+        ...editor.contextMenuButtonItems,
+        if (loopback != null)
+          ContextMenuButtonItem(
+            label: context.strings.copyLink,
+            onPressed: () {
+              editor.hideToolbar();
+              unawaited(
+                Clipboard.setData(ClipboardData(text: loopback.toString())),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => MarkdownOverflowHints(
     child: MarkdownBody(
       // The text is parsed again only when it changes; a new key parses it
       // again when file links come or go.
       key: ValueKey(onOpenFile != null),
-      data: text,
+      data: widget.text,
       selectable: true,
+      contextMenuBuilder: _selectionMenu,
       inlineSyntaxes: onOpenFile == null ? null : _fileSyntaxes,
-      onTapLink: (_, href, _) async {
-        final reference = onOpenFile == null ? null : fileReference(href);
-        if (reference != null) {
-          onOpenFile!(reference);
-          return;
-        }
-        // Web pages open as the next page here; it offers the browser. A page
-        // on the computer's own address, such as a dev server, cannot.
-        final uri = Uri.tryParse(href ?? '');
-        if (uri != null && WebPageScreen.opens(uri)) {
-          if (WebPageScreen.onComputer(uri)) {
-            WebPageScreen.explainComputerAddress(context);
-            return;
-          }
-          await Navigator.push<void>(
-            context,
-            MaterialPageRoute(builder: (_) => WebPageScreen(uri: uri)),
+      onTapLink: (_, href, _) {
+        _tapLink(href);
+      },
+      imageBuilder: (uri, _, alt) {
+        final label = alt?.trim().isNotEmpty == true
+            ? alt!
+            : context.strings.photo;
+        if (uri.scheme == 'https' && uri.userInfo.isEmpty) {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: Image.network(
+              uri.toString(),
+              semanticLabel: alt,
+              errorBuilder: (_, _, _) => Text(label),
+            ),
           );
         }
+        final local =
+            !uri.hasAuthority || uri.scheme == 'file' && uri.host.isEmpty;
+        final reference = local ? fileReference(uri.toString()) : null;
+        final openFile = onOpenFile;
+        if (reference == null || openFile == null) return Text(label);
+        return Semantics(
+          link: true,
+          child: InkWell(
+            onTap: () => openFile(reference),
+            child: Text(label, style: appMarkdownStyle(context).a),
+          ),
+        );
       },
-      imageBuilder: (uri, title, alt) =>
-          uri.scheme == 'https' && uri.userInfo.isEmpty
-          ? ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child: Image.network(
-                uri.toString(),
-                semanticLabel: alt,
-                errorBuilder: (_, _, _) => Text(alt ?? context.strings.photo),
-              ),
-            )
-          : Text(alt ?? context.strings.photo),
       styleSheet: appMarkdownStyle(context),
   ),
   );
@@ -3250,6 +3385,16 @@ class MessageCard extends StatelessWidget {
     if (!bubble && images.isEmpty && sentAttachments.isEmpty) {
       return const SizedBox.shrink();
     }
+    final displayText = text.length > 40000
+        ? String.fromCharCodes(text.runes.take(40000))
+        : text;
+    final body = SafeMarkdown(
+      key: text.trim().isEmpty ? null : contentKey,
+      displayText,
+      onOpenFile: conversation == null || conversation.host.access?.device?.files != true
+          ? null
+          : (reference) => openFileReference(context, conversation, reference),
+    );
     const receiptSpace = 14.0;
     final message = Padding(
       padding: EdgeInsets.fromLTRB(0, user ? 14 : 12, 0, user ? receiptSpace : 16),
@@ -3320,25 +3465,7 @@ class MessageCard extends StatelessWidget {
                             ),
                           )
                         else
-                          SafeMarkdown(
-                            key: text.trim().isEmpty ? null : contentKey,
-                            text.length > 40000
-                                ? String.fromCharCodes(text.runes.take(40000))
-                                : text,
-                            // Only a device that may read the computer's files
-                            // gets file links; the open flow checks the grant
-                            // again.
-                            onOpenFile:
-                                conversation == null ||
-                                    conversation.host.access?.device?.files !=
-                                        true
-                                ? null
-                                : (reference) => openFileReference(
-                                    context,
-                                    conversation,
-                                    reference,
-                                  ),
-                          ),
+                          if (user) UserMessageFold(child: body) else body,
                         if (text.length > 40000)
                           TextButton(
                             onPressed: () => _details(context),

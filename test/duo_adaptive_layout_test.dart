@@ -405,28 +405,25 @@ void main() {
         of: rail,
         matching: find.byKey(const ValueKey('page-back')),
       );
-      final filesInRail = find.descendant(
+      final createInRail = find.descendant(
         of: rail,
-        matching: find.byKey(const ValueKey('conversation-files')),
+        matching: find.byKey(const ValueKey('conversation-create')),
       );
       final moreInRail = find.descendant(
         of: rail,
-        matching: find.byIcon(Icons.more_horiz),
+        matching: find.byKey(const ValueKey('conversation-controls')),
       );
-      final titleMenu = find.byKey(const ValueKey('conversation-controls'));
-      final titleChevron = find.descendant(
-        of: titleMenu,
-        matching: find.byIcon(Icons.keyboard_arrow_down),
-      );
+      final more = find.byKey(const ValueKey('conversation-controls'));
 
-      // 17.2 Duo outer screen · conversation (U37 title menu + Files in rail, no More button)
+      // The D25 header's two actions move to the rail with the back button.
       expect(rail, findsOneWidget);
       expect(sidebar, findsNothing);
       expect(backInRail, findsOneWidget);
-      expect(filesInRail, findsOneWidget);
-      expect(moreInRail, findsNothing);
-      expect(titleMenu, findsOneWidget);
-      expect(titleChevron, findsOneWidget);
+      expect(createInRail, findsOneWidget);
+      expect(moreInRail, findsOneWidget);
+      expect(more, findsOneWidget);
+      expect(find.byKey(const ValueKey('conversation-files')), findsNothing);
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
       expect(tester.getRect(backInRail).top, greaterThanOrEqualTo(176));
       expect(
         tester.getRect(conversation).right,
@@ -480,10 +477,9 @@ void main() {
         lessThanOrEqualTo(tester.getRect(rail).left),
       );
       expect(backInRail, findsNothing);
-      expect(filesInRail, findsOneWidget);
-      expect(moreInRail, findsNothing);
-      expect(titleMenu, findsOneWidget);
-      expect(titleChevron, findsOneWidget);
+      expect(createInRail, findsOneWidget);
+      expect(moreInRail, findsOneWidget);
+      expect(more, findsOneWidget);
 
       // 17.4 Duo inner portrait: sidebar hidden by default, opens as floating rounded overlay
       await _emitGeometry(
@@ -494,14 +490,13 @@ void main() {
       expectStatePreserved();
       expect(rail, findsNothing);
       expect(sidebar, findsNothing);
-      expect(titleMenu, findsOneWidget);
-      expect(titleChevron, findsOneWidget);
+      expect(more, findsOneWidget);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('conversation-actions')),
-          matching: find.byIcon(Icons.more_horiz),
+          matching: more,
         ),
-        findsNothing,
+        findsOneWidget,
       );
       final portraitViewport = tester.getRect(transcript);
       final toggle = find.byWidgetPredicate(
@@ -540,13 +535,14 @@ void main() {
       expect(halfConvRect.left, closeTo(offCenterFold.right, 0.5));
       expect(halfConvRect.right, lessThanOrEqualTo(halfRailRect.left));
 
-      // Title menu opens popover inside the right half (never straddling the 40pt fold).
-      expect(moreInRail, findsNothing);
-      expect(titleMenu, findsOneWidget);
-      expect(titleChevron, findsOneWidget);
-      await tester.tap(titleMenu);
+      // More opens its popover inside the right half (never straddling the fold).
+      expect(moreInRail, findsOneWidget);
+      expect(more, findsOneWidget);
+      await tester.tap(moreInRail);
       await _pumpLayout(tester);
-      final popover = find.byKey(const ValueKey('liquid-glass-popover-surface'));
+      final popover = find.byKey(
+        const ValueKey('liquid-glass-popover-surface'),
+      );
       expect(popover, findsOneWidget);
       final popoverRect = tester.getRect(popover);
       expect(popoverRect.left, greaterThanOrEqualTo(offCenterFold.right));

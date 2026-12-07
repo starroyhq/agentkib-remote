@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import '../core/strings.dart';
+import 'activity_indicator.dart';
 import 'app_theme.dart';
 import 'duo_layout.dart';
 import 'form_fields.dart';
@@ -56,7 +57,7 @@ class _DelayedSpinnerState extends State<DelayedSpinner> {
   @override
   Widget build(BuildContext context) {
     if (!_visible) return const SizedBox.shrink();
-    Widget child = LiquidGlassActivityIndicator(
+    Widget child = AppActivityIndicator(
       size: widget.size,
       style: widget.style,
     );
@@ -113,11 +114,22 @@ Future<bool> confirmAction(
   String message, {
   bool destructive = false,
   String? confirmLabel,
+  Widget? detail,
 }) async =>
     await showPaneAwareAlert<bool>(
       context: context,
       title: Text(title),
-      content: Text(message),
+      content: detail == null
+          ? Text(message)
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(message, textAlign: TextAlign.start),
+                const SizedBox(height: 12),
+                detail,
+              ],
+            ),
       semanticLabel: title,
       actions: [
         LiquidGlassAlertAction(

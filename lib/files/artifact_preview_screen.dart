@@ -14,6 +14,7 @@ import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/inspector_header.dart';
@@ -21,7 +22,7 @@ import '../ui/common.dart';
 import '../ui/markdown.dart';
 import '../ui/preview_parts.dart';
 import '../ui/toast.dart';
-import '../ui/web_page_screen.dart';
+import '../ui/web_page_links.dart';
 import 'artifact_preview_controller.dart';
 import 'artifact_transport.dart';
 import 'content_strings.dart';
@@ -240,8 +241,8 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
     if (!model.current || text == null) return;
     final s = context.strings, uri = Uri.tryParse(href ?? '');
     if (uri == null ||
-        !WebPageScreen.opens(uri) ||
-        WebPageScreen.onComputer(uri)) {
+        !isWebPage(uri) ||
+        isComputerLoopback(uri)) {
       showAppToast(context, s.webPageUnavailable, success: false);
       return;
     }
@@ -410,7 +411,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                               horizontal: AppSpace.gutter,
                               vertical: 4,
                             ),
-                            child: LiquidGlassProgressView(
+                            child: AppProgressView(
                               progress:
                                   (model.loadedBytes / model.totalBytes!).clamp(
                                     0.0,

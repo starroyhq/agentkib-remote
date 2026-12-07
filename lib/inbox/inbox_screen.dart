@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../account/auth_screen.dart';
 import '../conversations/catalog_screen.dart';
+import '../conversations/new_conversation_screen.dart'
+    show allSessionProvidersDisabled;
 import '../core/providers.dart';
 import '../core/strings.dart';
 import '../hosts/computer_switcher_sheet.dart';
@@ -109,6 +111,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                   summary.group(TaskKind.running).count == 0 &&
                   summary.group(TaskKind.needsReview).count == 0);
     final quickStart = idle && InboxQuickStart.pairs(inbox).isNotEmpty;
+    final allAgentsDisabled = allSessionProvidersDisabled(host);
     final canCreate = !creating && canCreateConversation(host);
     final connected =
         host.canDisplayConnectedContent ||
@@ -141,7 +144,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
           AppLargeTitle(
             s.home,
             actions: [
-              if (host.current != null)
+              if (host.current != null && !allAgentsDisabled)
                 LiquidGlassAction(
                   id: 'home-create',
                   icon: Icons.add,
@@ -161,12 +164,13 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
                   onChoice: handleComputerChoice,
                 ),
               ),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(context).width * .42,
+              if (!allAgentsDisabled)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * .42,
+                  ),
+                  child: InboxCoverage(inbox: inbox, onRefresh: _refresh),
                 ),
-                child: InboxCoverage(inbox: inbox, onRefresh: _refresh),
-              ),
             ],
           ),
           loading,
@@ -184,9 +188,17 @@ class _InboxScreenState extends ConsumerState<InboxScreen>
             )
           else if (host.current != null && !connected)
             currentComputerSection(host)
+          else if (allAgentsDisabled)
+            EmptyState(
+              icon: Icons.power_settings_new,
+              title: s.allAgentsDisabled,
+            )
           else if (connected) ...[
             InboxItems(inbox: inbox, taskDirectory: directory),
-            InboxDelegation(catalog: host.catalog),
+            InboxDelegation(
+              catalog: host.catalog,
+              isSessionExcluded: host.isSessionExcluded,
+            ),
             if (quickStart)
               InboxQuickStart(
                 inbox: inbox,

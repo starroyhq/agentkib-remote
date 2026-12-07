@@ -18,6 +18,43 @@ class TaskSummary {
 
   TaskGroup group(TaskKind kind) => groups[kind]!;
 
+  TaskSummary withoutProviders(Set<String> disabled) {
+    if (disabled.isEmpty) return this;
+    final filtered = <TaskKind, TaskGroup>{};
+    var changed = false;
+    for (final MapEntry(key: kind, value: group) in groups.entries) {
+      final entries = group.entries
+          .where((entry) => !disabled.contains(entry.agent))
+          .toList(growable: false);
+      final removed = entries.length != group.count;
+      filtered[kind] = removed
+          ? TaskGroup._(entries.length, List.unmodifiable(entries))
+          : group;
+      changed |= removed;
+    }
+    final sources = coverage.sources
+        .where((source) => !disabled.contains(source.agent))
+        .toList(growable: false);
+    final sourcesChanged = sources.length != coverage.sources.length;
+    if (!changed && !sourcesChanged) return this;
+    final complete =
+        coverage.complete ||
+        (coverage.reasons.isEmpty &&
+            coverage.sources.any((source) => !source.complete) &&
+            sources.every((source) => source.complete));
+    return TaskSummary._(
+      version,
+      Map.unmodifiable(filtered),
+      sourcesChanged
+          ? TaskCoverage._(
+              complete,
+              List.unmodifiable(sources),
+              coverage.reasons,
+            )
+          : coverage,
+    );
+  }
+
   /// Missing or malformed optional snapshots are unavailable, not empty.
   static TaskSummary? tryFromJson(Object? value) {
     if (value case {
@@ -118,6 +155,23 @@ class TaskCoverage {
 
   /// Gaps not attributable to one authorized source.
   final List<String> reasons;
+
+  /// Task summaries report the source reasons rather than the directory hint.
+  bool get hasOnlyScanProgress {
+    if (complete || reasons.isNotEmpty) return false;
+    final unfinished = sources.where((source) => !source.complete);
+    const scanReasons = {'not-scanned', 'refreshing', 'classification-pending'};
+    return unfinished.isNotEmpty &&
+        unfinished.every(
+          (source) =>
+              source.reasons.every(scanReasons.contains) &&
+              source.reasons.any(
+                (reason) =>
+                    reason == 'refreshing' ||
+                    reason == 'classification-pending',
+              ),
+        );
+  }
 
   static TaskCoverage? _decode(Object? value) {
     if (value case {

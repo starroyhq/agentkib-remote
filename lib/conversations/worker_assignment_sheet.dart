@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
+import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
@@ -53,6 +55,7 @@ void clearWorkerAssignmentCache() {
 Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
   BuildContext context, {
   required AgentKibClient client,
+  required HostRepository host,
   required ConversationCatalog? catalog,
   required SessionSummary leadSession,
   required ProjectAgent? lead,
@@ -63,6 +66,7 @@ Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
   title: context.strings.projectAgentAssignWorkers,
   builder: (_) => WorkerAssignmentSheet(
     client: client,
+    host: host,
     catalog: catalog,
     leadSession: leadSession,
     lead: lead,
@@ -75,6 +79,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
   const WorkerAssignmentSheet({
     super.key,
     required this.client,
+    this.host,
     required this.catalog,
     required this.leadSession,
     required this.lead,
@@ -83,6 +88,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
   });
 
   final AgentKibClient client;
+  final HostRepository? host;
   final ConversationCatalog? catalog;
   final SessionSummary leadSession;
   final ProjectAgent? lead;
@@ -175,7 +181,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       return;
     }
     final eligible = {
-      for (final candidate in options.candidates)
+      for (final candidate in _visibleCandidates(options))
         if (candidate.selectable) candidate.sessionId,
     };
     _selected.removeWhere((id) => !eligible.contains(id));
@@ -184,7 +190,8 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     }
   }
 
-  Future<void> _confirm(List<String> workers) async {
+  Future<void> _confirm() async {
+    final workers = _validSelected(_options);
     if (workers.isEmpty ||
         !widget.mayAssign ||
         _submitting ||
@@ -279,9 +286,29 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     }
   }
 
+  List<ProjectAgentAssignmentCandidate> _visibleCandidates(
+    ProjectAgentAssignmentOptions options,
+  ) {
+    final disabled =
+        (widget.host?.access ?? widget.client.accessState)?.disabledProviderIds;
+    if (disabled == null || disabled.isEmpty) return options.candidates;
+    final sessions = _sessionsById();
+    return options.candidates
+        .where((candidate) {
+          final agent = candidate.agent ?? sessions[candidate.sessionId]?.agent;
+          return agent != null && !disabled.contains(agent);
+        })
+        .toList(growable: false);
+  }
+
   Map<String, SessionSummary> _sessionsById() {
     final map = <String, SessionSummary>{};
-    for (final session in widget.catalog?.sessions ?? const <SessionSummary>[]) {
+    for (final session
+        in widget.catalog?.sessions ?? const <SessionSummary>[]) {
+      map[session.id] = session;
+    }
+    for (final session
+        in widget.host?.catalog?.sessions ?? const <SessionSummary>[]) {
       map[session.id] = session;
     }
     return map;
@@ -303,7 +330,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       return const [];
     }
     final eligible = {
-      for (final candidate in options.candidates)
+      for (final candidate in _visibleCandidates(options))
         if (candidate.selectable) candidate.sessionId,
     };
     return _selected
@@ -314,10 +341,22 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final host = widget.host;
+    return host == null
+        ? _buildSheet(context)
+        : ListenableBuilder(
+            listenable: host,
+            builder: (context, _) => _buildSheet(context),
+          );
+  }
+
+  Widget _buildSheet(BuildContext context) {
     final s = context.strings;
     final colors = AppColors.of(context);
     final locale = Localizations.localeOf(context);
     final options = _options;
+    if (options != null) _pruneSelection(options);
+    final candidates = options == null ? null : _visibleCandidates(options);
     final validSelected = _validSelected(options);
     final effectiveRemaining = options == null
         ? 0
@@ -351,9 +390,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
           LiquidGlassAction(
             id: 'assign-workers-confirm',
             label: s.projectAgentAssignConfirm,
-            onPressed: canConfirm
-                ? () => unawaited(_confirm(validSelected))
-                : null,
+            onPressed: canConfirm ? () => unawaited(_confirm()) : null,
           ),
         ],
         children: [
@@ -374,7 +411,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                 const SizedBox(width: 8),
                 const SizedBox.square(
                   dimension: 18,
-                  child: LiquidGlassActivityIndicator(),
+                  child: AppActivityIndicator(),
                 ),
               ],
             ],
@@ -432,12 +469,12 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
               height: 120,
               child: Center(
                 child: _showLoading
-                    ? const LiquidGlassActivityIndicator()
+                    ? const AppActivityIndicator()
                     : const SizedBox.shrink(),
               ),
             )
           else if (options != null) ...[
-            if (options.candidates.isEmpty)
+            if (candidates!.isEmpty)
               AppGroup(
                 children: [
                   Padding(
@@ -464,7 +501,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
               AppGroup(
                 separatorIndent: 48,
                 children: [
-                  for (final candidate in options.candidates)
+                  for (final candidate in candidates)
                     _candidateRow(
                       context,
                       candidate: candidate,
@@ -550,7 +587,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
               ? worker!.title!.trim()
               : worker?.name.trim().isNotEmpty == true
               ? worker!.name.trim()
-              : candidate.sessionId);
+              : s.untitledSession);
     final worktreeText = session?.worktree == null
         ? null
         : worktreeChip(session!.worktree!, s);
@@ -589,12 +626,12 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
                 builder: (context, constraints) => Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Opacity(
-                      opacity: dimmed ? 0.45 : 1,
-                      child: SizedBox.square(
-                        dimension: 24,
-                        child: Center(
-                          child: AgentMark(agent: session?.agent, size: 20),
+                    SizedBox.square(
+                      dimension: 24,
+                      child: Center(
+                        child: AgentMark(
+                          agent: candidate.agent ?? session?.agent,
+                          size: 20,
                         ),
                       ),
                     ),
