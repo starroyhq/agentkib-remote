@@ -163,6 +163,27 @@ void main() {
     }),
   );
 
+  for (final (platform, code) in [
+    (TargetPlatform.iOS, 'no_ui_available'),
+    (TargetPlatform.iOS, 'argument_error'),
+    (TargetPlatform.android, 'NO_ACTIVITY'),
+  ]) {
+    testWidgets(
+      'shows a notice when the browser panel cannot be presented ($code)',
+      (tester) async {
+        browser.panelError = code;
+        await markdown(tester, '[Public]($publicUrl)');
+        _tapLink(tester, 'Public');
+        await tester.pump();
+        expect(browser.opens, [panel]);
+        expect(find.text('The page could not be opened'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
   for (final throws in [false, true]) {
     testWidgets(
       'shows a notice after external launch fails (throws: $throws)',

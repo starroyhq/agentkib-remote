@@ -27,6 +27,7 @@ Future<void> openWebPage(BuildContext context, Uri uri) async {
   if (!isWebPage(uri)) return;
   if (!isComputerLoopback(uri)) {
     const panel = LaunchMode.inAppBrowserView;
+    var tryExternalBrowser = defaultTargetPlatform == TargetPlatform.android;
     try {
       // Without this check the Android plugin can fall back to a plain WebView.
       if (await supportsLaunchMode(panel)) {
@@ -36,16 +37,17 @@ Future<void> openWebPage(BuildContext context, Uri uri) async {
         return;
       }
     } on PlatformException catch (error) {
-      // iOS can report a load error while still presenting the panel.
-      if (error.code != 'ACTIVITY_NOT_FOUND') return;
+      // The panel already shows an initial-load error.
+      if (error.code == 'Error') return;
+      tryExternalBrowser =
+          tryExternalBrowser && error.code == 'ACTIVITY_NOT_FOUND';
     }
-    if (!context.mounted || defaultTargetPlatform != TargetPlatform.android) {
-      return;
-    }
-    try {
-      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-    } on PlatformException {
-      // Use the same notice for an external launch that throws or returns false.
+    if (tryExternalBrowser && context.mounted) {
+      try {
+        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+      } on PlatformException {
+        // Use the same notice for an external launch that throws or returns false.
+      }
     }
   }
   if (!context.mounted) return;
