@@ -11,6 +11,9 @@ class SceneDelegate: FlutterSceneDelegate {
     for activity in connectionOptions.userActivities {
       openInbox(for: activity)
     }
+    for context in connectionOptions.urlContexts {
+      _ = openLiveActivity(context.url)
+    }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     if let response = connectionOptions.notificationResponse {
       PushBridge.shared.receiveOnSceneLaunch(response)
@@ -40,9 +43,21 @@ class SceneDelegate: FlutterSceneDelegate {
     if !openInbox(for: userActivity) { super.scene(scene, continue: userActivity) }
   }
 
+  override func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    let remaining = contexts.filter { !openLiveActivity($0.url) }
+    if !remaining.isEmpty { super.scene(scene, openURLContexts: remaining) }
+  }
+
+  private func openLiveActivity(_ url: URL) -> Bool {
+    guard url.scheme == "agentkib" else { return false }
+    if let link = LiveActivityLink.parse(url) { PushBridge.shared.openLiveActivity(link) }
+    return true
+  }
+
   @discardableResult
   private func openInbox(for activity: NSUserActivity) -> Bool {
     guard activity.userInfo?[WidgetCenter.UserInfoKey.kind] as? String == AgentKibWidget.inboxKind
+      || activity.activityType == NSUserActivityTypeLiveActivity
     else { return false }
     PushBridge.shared.openWidgetInbox()
     return true

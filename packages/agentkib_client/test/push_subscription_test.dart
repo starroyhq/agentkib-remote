@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:test/test.dart';
 
@@ -122,5 +125,51 @@ void main() {
       approvalActions: true,
     );
     expect(sent.single['approvalActions'], 1);
+  });
+
+  test('matches the negotiated live activity subscription fixture', () async {
+    final example = jsonObject(
+      jsonDecode(
+        File('fixtures/live-activity-envelopes.json').readAsStringSync(),
+      ),
+    );
+    final offered = (example['access'] as JsonMap)['push'] as JsonMap;
+    final fields = example['subscriptionFields'] as JsonMap;
+    for (final (access, extensionReady, live, expected) in [
+      (offered, true, true, fields),
+      (offered, false, true, const <String, Object?>{}),
+      (offered, true, false, const <String, Object?>{}),
+      (
+        {...offered}..remove('activityEnvelopeVersion'),
+        true,
+        true,
+        const <String, Object?>{},
+      ),
+    ]) {
+      final sent = <JsonMap>[];
+      final h = Harness(
+        access: _access(access),
+        handler: (request) async {
+          sent.add(requestBody(request));
+          return response({'subscribed': true});
+        },
+      );
+      addTearDown(h.client.closeAndWait);
+      await h.client.connect();
+      await h.client.subscribePush(
+        publicKey: _key,
+        ref: _device,
+        alerts: true,
+        liveActivity: live,
+        activityDetailsV2: extensionReady,
+      );
+      expect(sent.single, {
+        'publicKey': _key,
+        'ref': _device,
+        'alerts': true,
+        'liveActivity': live,
+        ...expected,
+      });
+    }
   });
 }

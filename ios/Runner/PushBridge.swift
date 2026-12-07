@@ -155,6 +155,12 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         visible = nil
       }
       result(nil)
+    case "setLiveActivityComputerCount":
+      if let count = arguments["count"] as? Int {
+        // A missing group (unsigned simulator, for example) simply keeps the name hidden.
+        try? LiveActivityShared.setPairedComputerCount(count)
+      }
+      result(nil)
     case "takeOpen":
       result(pendingOpen)
       pendingOpen = nil
@@ -197,6 +203,8 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
           value["liveActivitiesSupported"] = true
           let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
           value["liveActivitiesEnabled"] = enabled
+          value["activityDetailsV2"] =
+            enabled && self.started && Self.hasLiveActivityDetailsKey
           if let token = self.reportedActivityStartToken { value["activityStartToken"] = token }
           // Registering without it would replace a start token the relay still holds.
           value["activityStartTokenPending"] =
@@ -205,6 +213,16 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
         result(value)
       }
     }
+  }
+
+  private static var hasLiveActivityDetailsKey: Bool {
+    let groupKey = "AgentKibPushKeychainGroup"
+    guard let group = Bundle.main.object(forInfoDictionaryKey: groupKey) as? String,
+      let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("LiveActivity.appex"),
+      let widget = Bundle(url: path),
+      widget.object(forInfoDictionaryKey: groupKey) as? String == group
+    else { return false }
+    return PushKeychain.hasSharedAgreementKey
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
@@ -364,12 +382,16 @@ final class PushBridge: NSObject, FlutterStreamHandler, UNUserNotificationCenter
 
   /// WidgetKit opens the same inbox without a host or a session identifier.
   func openWidgetInbox() {
-    let open: [String: Any] = ["type": "open", "inbox": true]
-    if let events {
-      events(open)
-    } else {
-      pendingOpen = open
-    }
+    openNotification(["type": "open", "inbox": true])
+  }
+
+  func openLiveActivity(_ link: LiveActivityLink) {
+    var open: [String: Any] = [
+      "type": "open", "liveActivity": true, "device": link.device,
+      "focusInteraction": link.focus, "refreshInbox": link.refresh,
+    ]
+    if let session = link.sessionId { open["sessionId"] = session }
+    openNotification(open)
   }
 
   /// The APNs gateway the device token belongs to: the signing profile's `aps-environment`.

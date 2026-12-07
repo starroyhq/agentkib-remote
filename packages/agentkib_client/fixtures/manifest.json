@@ -11,6 +11,13 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "live-activity-envelopes.json",
+      "sourceCommit": "85ef008cf78db36f5a379992dd995ce9ccee89be",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/live-activity-envelopes.json"],
+      "sourceBlob": "3b79aef19cd645371fcc45ac9371184b142296c2",
+      "status": "Byte-for-byte shared examples for negotiation and Live Activity body decoding."
+    },
+    {
       "fixture": "send-admission-scenarios.json",
       "sourceCommit": "ac5338b68352bc629d12a5b59d543bb6eafb52d9",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/send-admission-scenarios.json"],

@@ -20,23 +20,29 @@ struct ComputerActivityAttributes: ActivityAttributes {
     let running: Int
     /// Sessions waiting for the person.
     let waiting: Int
-    /// The only waiting category the host supplies, when present.
+    /// The highest-priority waiting category the host supplies, when present.
     let need: Need?
     /// UNIX seconds when the work began.
     let startedAt: Double
     /// UNIX seconds when the work ended, once it has.
     let endedAt: Double?
+    /// Optional encrypted details, available only to the phone that subscribed.
+    let activityEnvelope: String?
 
-    init(running: Int, waiting: Int, need: Need?, startedAt: Double, endedAt: Double? = nil) {
+    init(
+      running: Int, waiting: Int, need: Need?, startedAt: Double, endedAt: Double? = nil,
+      activityEnvelope: String? = nil
+    ) {
       self.running = running
       self.waiting = waiting
       self.need = need
       self.startedAt = startedAt
       self.endedAt = endedAt
+      self.activityEnvelope = activityEnvelope
     }
 
     private enum CodingKeys: String, CodingKey {
-      case running, waiting, need, startedAt, endedAt
+      case running, waiting, need, startedAt, endedAt, activityEnvelope
     }
 
     init(from decoder: Decoder) throws {
@@ -47,6 +53,12 @@ struct ComputerActivityAttributes: ActivityAttributes {
       need = try? values.decode(Need.self, forKey: .need)
       startedAt = try values.decode(Double.self, forKey: .startedAt)
       endedAt = try values.decodeIfPresent(Double.self, forKey: .endedAt)
+      // Only a supplied category that we cannot decode invalidates the details.
+      if need == nil, values.contains(.need), try values.decodeNil(forKey: .need) == false {
+        activityEnvelope = nil
+      } else {
+        activityEnvelope = try? values.decode(String.self, forKey: .activityEnvelope)
+      }
     }
   }
 
