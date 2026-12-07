@@ -1,5 +1,6 @@
 import ActivityKit
 import SwiftUI
+import UIKit
 import WidgetKit
 
 @main
@@ -689,8 +690,11 @@ private struct ActivityAgentMark: View {
       if workers > 0 {
         Image(systemName: "point.3.connected.trianglepath.dotted")
           .resizable().scaledToFit()
-      } else if known.contains(agent) {
-        Image(agent)
+      } else if known.contains(agent),
+        let url = Bundle.main.url(forResource: agent, withExtension: "png"),
+        let icon = UIImage(contentsOfFile: url.path)
+      {
+        Image(uiImage: icon)
           .renderingMode(.template).resizable().scaledToFit()
       } else {
         Image(systemName: "terminal")
