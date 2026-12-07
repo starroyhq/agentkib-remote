@@ -21,6 +21,7 @@ import '../ui/session_row.dart';
 import '../ui/tokens.dart';
 import '../ui/agent_identity.dart';
 import 'catalog_folds.dart';
+import 'catalog_overflow.dart';
 import 'delegation.dart';
 import 'new_conversation_screen.dart';
 import 'read_state_repository.dart';
@@ -433,7 +434,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     };
     // Folded groups are remembered per computer; they start unfolded.
     final folds = ref.watch(catalogFoldsProvider);
+    final expansion = ref.watch(catalogProjectExpansionProvider);
     final computer = host.current?.address;
+    final expansionScope = computer ?? '';
     bool unfolded(SessionGroup group) =>
         computer == null || !folds.isFolded(computer, group.id);
     final anyOpen = groups.any(unfolded);
@@ -494,123 +497,169 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               ),
             ),
           for (final group in groups) ...[
-            // Keyed so that a group keeps its own fold animation when the
-            // groups change order.
-            SliverToBoxAdapter(
-              key: ValueKey('catalog-heading:${group.id}'),
-              child: Padding(
-                // The folder lines up with the page; the rounded highlight
-                // reaches into the margin.
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpace.gutter - WorkspaceGroupHeader.headingInset,
-                  6,
-                  AppSpace.gutter - 8,
-                  0,
-                ),
-                child: WorkspaceGroupHeader(
-                  name: group.label,
-                  count: group.sessions.length,
-                  // Shown while the group is folded too.
-                  running: group.sessions
-                      .where((item) => activities[item.id]?.isRunning == true)
-                      .length,
-                  waiting: group.sessions
-                      .where(
-                        (item) =>
-                            activities[item.id] == SessionActivity.waiting,
-                      )
-                      .length,
-                  worktreeCount: group.worktrees.length,
-                  isWorktreeGroup: group.worktree,
-                  toggleKey: ValueKey('catalog-group:${group.id}'),
-                  expanded: unfolded(group),
-                  onToggle: computer == null
-                      ? null
-                      : () => folds.setFolded(
-                          computer,
-                          group.id,
-                          unfolded(group),
-                        ),
-                ),
-              ),
-            ),
-            SliverPadding(
-              key: ValueKey('catalog-body:${group.id}'),
-              padding: const EdgeInsets.fromLTRB(
-                AppSpace.gutter - WorkspaceGroupHeader.headingInset,
-                0,
-                AppSpace.gutter - 8,
-                0,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: FoldTransition(
-                  open: unfolded(group),
-                  child: WorkspaceGroupBody(
-                    children: [
-                      for (final item in group.sessions)
-                        SessionRow(
-                          key: ValueKey('session:${item.id}'),
-                          selected: widget.selectedSessionId == item.id,
-                          unread:
-                              live &&
-                              !host.catalogIsCached &&
-                              reading.state(item.id)?.unread == true,
-                          unreadDotKey: ValueKey('session-unread:${item.id}'),
-                          title: displaySessionTitle(
-                            item.title,
-                            s.untitledSession,
-                          ),
-                          agent: item.agent,
-                          // Needs you, running here, in a terminal or in
-                          // the Codex app: only what the computer reports,
-                          // with what the inbox read live.
-                          status: activities[item.id]?.status,
-                          statusLabel: activities[item.id]?.label(s),
-                          pinnedLabel: item.pinned == true
-                              ? s.pinnedSession
-                              : null,
-                          worktreeName: item.worktree?.name,
-                          worktreeDeleted: item.worktree?.status == 'deleted',
-                          worktreeLabel: item.worktree == null
-                              ? null
-                              : worktreeLabel(item.worktree!, s),
-                          delegation: marks[item.id]?.text,
-                          delegationLabel: marks[item.id]?.label,
-                          delegationLead: marks[item.id]?.lead ?? false,
-                          meta: [
-                            ?activities[item.id]?.place(s, item),
-                            if (item.gitBranch?.isNotEmpty == true)
-                              item.gitBranch!,
-                            displayTime(
-                              context,
-                              item.updatedAt?.toIso8601String(),
-                            ),
-                          ].join(' · '),
-                          errorText: _rowErrorGeneration == host.generation
-                              ? _rowErrors[item.id]?.message
-                              : null,
-                          onRetry: _rowErrorGeneration == host.generation
-                              ? _rowErrors[item.id]?.onRetry
-                              : null,
-                          trailing: SessionRowMenu(
-                            key: _menuKey(item.id),
-                            session: item,
-                            host: host,
-                            onStatusError: (message, {onRetry}) => _setRowError(
-                              item.id,
-                              host.generation,
-                              message,
-                              onRetry: onRetry,
-                            ),
-                          ),
-                          onLongPress: () => _menuKey(item.id).currentState?.open(),
-                          onTap: item.readable ? () => _open(item) : null,
-                        ),
-                    ],
+            () {
+              final partition = partitionProjectSessions(
+                group.sessions,
+                retained: {?widget.selectedSessionId},
+              );
+              final showAll = expansion.isExpanded(expansionScope, group.id);
+              final visibleRows = showAll ? group.sessions : partition.visible;
+              final hiddenWaiting = showAll
+                  ? 0
+                  : partition.hidden
+                        .where(
+                          (item) =>
+                              activities[item.id] == SessionActivity.waiting,
+                        )
+                        .length;
+              final hiddenRunning = showAll
+                  ? 0
+                  : partition.hidden
+                        .where((item) => activities[item.id]?.isRunning == true)
+                        .length;
+              return SliverMainAxisGroup(
+                key: ValueKey('catalog-group-section:${group.id}'),
+                slivers: [
+                  // Keyed so that a group keeps its own fold animation when the
+                  // groups change order.
+                  SliverToBoxAdapter(
+                    key: ValueKey('catalog-heading:${group.id}'),
+                    child: Padding(
+                      // The folder lines up with the page; the rounded highlight
+                      // reaches into the margin.
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpace.gutter - WorkspaceGroupHeader.headingInset,
+                        6,
+                        AppSpace.gutter - 8,
+                        0,
+                      ),
+                      child: WorkspaceGroupHeader(
+                        name: group.label,
+                        count: group.sessions.length,
+                        // Shown while the group is folded too.
+                        running: group.sessions
+                            .where(
+                              (item) => activities[item.id]?.isRunning == true,
+                            )
+                            .length,
+                        waiting: group.sessions
+                            .where(
+                              (item) =>
+                                  activities[item.id] ==
+                                  SessionActivity.waiting,
+                            )
+                            .length,
+                        worktreeCount: group.worktrees.length,
+                        isWorktreeGroup: group.worktree,
+                        toggleKey: ValueKey('catalog-group:${group.id}'),
+                        expanded: unfolded(group),
+                        onToggle: computer == null
+                            ? null
+                            : () => folds.setFolded(
+                                computer,
+                                group.id,
+                                unfolded(group),
+                              ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
+                  SliverPadding(
+                    key: ValueKey('catalog-body:${group.id}'),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.gutter - WorkspaceGroupHeader.headingInset,
+                      0,
+                      AppSpace.gutter - 8,
+                      0,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: FoldTransition(
+                        open: unfolded(group),
+                        child: WorkspaceGroupBody(
+                          children: [
+                            for (final item in visibleRows)
+                              SessionRow(
+                                key: ValueKey('session:${item.id}'),
+                                selected: widget.selectedSessionId == item.id,
+                                unread:
+                                    live &&
+                                    !host.catalogIsCached &&
+                                    reading.state(item.id)?.unread == true,
+                                unreadDotKey: ValueKey(
+                                  'session-unread:${item.id}',
+                                ),
+                                title: displaySessionTitle(
+                                  item.title,
+                                  s.untitledSession,
+                                ),
+                                agent: item.agent,
+                                // Needs you, running here, in a terminal or in
+                                // the Codex app: only what the computer reports,
+                                // with what the inbox read live.
+                                status: activities[item.id]?.status,
+                                statusLabel: activities[item.id]?.label(s),
+                                pinnedLabel: item.pinned == true
+                                    ? s.pinnedSession
+                                    : null,
+                                worktreeName: item.worktree?.name,
+                                worktreeDeleted:
+                                    item.worktree?.status == 'deleted',
+                                worktreeLabel: item.worktree == null
+                                    ? null
+                                    : worktreeLabel(item.worktree!, s),
+                                delegation: marks[item.id]?.text,
+                                delegationLabel: marks[item.id]?.label,
+                                delegationLead: marks[item.id]?.lead ?? false,
+                                meta: [
+                                  ?activities[item.id]?.place(s, item),
+                                  if (item.gitBranch?.isNotEmpty == true)
+                                    item.gitBranch!,
+                                  displayTime(
+                                    context,
+                                    item.updatedAt?.toIso8601String(),
+                                  ),
+                                ].join(' · '),
+                                errorText:
+                                    _rowErrorGeneration == host.generation
+                                    ? _rowErrors[item.id]?.message
+                                    : null,
+                                onRetry: _rowErrorGeneration == host.generation
+                                    ? _rowErrors[item.id]?.onRetry
+                                    : null,
+                                trailing: SessionRowMenu(
+                                  key: _menuKey(item.id),
+                                  session: item,
+                                  host: host,
+                                  onStatusError: (message, {onRetry}) =>
+                                      _setRowError(
+                                        item.id,
+                                        host.generation,
+                                        message,
+                                        onRetry: onRetry,
+                                      ),
+                                ),
+                                onLongPress: () =>
+                                    _menuKey(item.id).currentState?.open(),
+                                onTap: item.readable ? () => _open(item) : null,
+                              ),
+                            if (partition.hasOverflow)
+                              ProjectSessionOverflowRow(
+                                key: ValueKey('catalog-show-more:${group.id}'),
+                                expanded: showAll,
+                                waiting: hiddenWaiting,
+                                running: hiddenRunning,
+                                onToggle: () => expansion.toggle(
+                                  expansionScope,
+                                  group.id,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }(),
           ],
           SliverToBoxAdapter(
             child: SizedBox(
