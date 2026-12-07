@@ -36,6 +36,9 @@
 		0D31355EC7ED01C74EF3ABF2 /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = D155C48C8E413DF656D23EB4 /* PushEnvelope.swift */; };
 		138D4D83EA67C646A46EE9FF /* ComputerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4DE9D5FF08F27B6BDC3D21C /* ComputerActivityAttributes.swift */; };
 		1480241A774EDA82259D9F8F /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB57A19CDCF61876D3FF7109 /* Localizable.strings */; };
+		E24A00000000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E24A00000000000000000001 /* PrivacyInfo.xcprivacy */; };
+		E24A00000000000000000004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E24A00000000000000000003 /* PrivacyInfo.xcprivacy */; };
+		E24A00000000000000000006 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E24A00000000000000000005 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -172,6 +175,9 @@
 		17026A96590C63F742E76564 /* NotificationService.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		0AFC37D52F8D74DDDDF47EFC /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		065E521E36108E8ECE6771A5 /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		E24A00000000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		E24A00000000000000000003 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		E24A00000000000000000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -300,6 +306,7 @@
 		97C146F01CF9000F007C117D /* Runner */ = {
 			isa = PBXGroup;
 			children = (
+				E24A00000000000000000001 /* PrivacyInfo.xcprivacy */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
@@ -338,6 +345,7 @@
 		DED0D177DC43671BE4A80025 /* NotificationService */ = {
 			isa = PBXGroup;
 			children = (
+				E24A00000000000000000003 /* PrivacyInfo.xcprivacy */,
 				2DBCB05A5AD5D8BDF27A839E /* Info.plist */,
 				17026A96590C63F742E76564 /* NotificationService.entitlements */,
 				0AFC37D52F8D74DDDDF47EFC /* NotificationService.swift */,
@@ -371,6 +379,7 @@
 		7CD99EDF4ED45D36CF656B00 /* LiveActivity */ = {
 			isa = PBXGroup;
 			children = (
+				E24A00000000000000000005 /* PrivacyInfo.xcprivacy */,
 				A857612D2235DB96EAE0E91D /* Info.plist */,
 				56F2A0C39A7E4F71BA5C89F1 /* LiveActivity.entitlements */,
 				DDE8D4BB442F5CB85DA8CBF7 /* ComputerLiveActivity.swift */,
@@ -557,6 +566,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E24A00000000000000000002 /* PrivacyInfo.xcprivacy in Resources */,
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
@@ -576,6 +586,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E24A00000000000000000006 /* PrivacyInfo.xcprivacy in Resources */,
 				1480241A774EDA82259D9F8F /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -584,6 +595,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E24A00000000000000000004 /* PrivacyInfo.xcprivacy in Resources */,
 				5832839D29F1E42293CF6894 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
