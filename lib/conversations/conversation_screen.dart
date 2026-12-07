@@ -2432,7 +2432,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             previewFilePath: controller.attachmentImagePaths[item.id],
             previewBytes: controller.attachmentImagePreviews[item.id],
             contentPreview: controller.attachmentContentPreviews[item.id],
-            onRemove: controller.acting
+            onRemove:
+                controller.acting ||
+                    (waitingForConnection &&
+                        !controller.invalidAttachmentIds.contains(item.id))
                 ? null
                 : () =>
                       perform(context, () => controller.removeAttachment(item)),
@@ -2451,8 +2454,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             uploading: draft.status == DraftUploadStatus.uploading,
             progress: draft.progress,
             failed: draft.status == DraftUploadStatus.failed,
+            showRetry: draft.canRetry,
             onRetry:
-                            !controller.acting &&
+                !waitingForConnection &&
+                    !controller.acting &&
                     draft.status == DraftUploadStatus.failed &&
                     draft.canRetry
                 ? () => unawaited(controller.retryDraftUpload(draft.id))

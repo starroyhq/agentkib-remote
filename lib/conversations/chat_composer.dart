@@ -28,6 +28,7 @@ class ComposerAttachment {
     this.uploading = false,
     this.progress,
     this.failed = false,
+    this.showRetry = false,
     this.onRetry,
     this.onRemove,
     this.removeKey,
@@ -43,7 +44,7 @@ class ComposerAttachment {
   final AttachmentContentPreview? contentPreview;
   final bool uploading;
   final double? progress;
-  final bool failed;
+  final bool failed, showRetry;
   final VoidCallback? onRetry;
   final VoidCallback? onRemove;
   final Key? removeKey;
@@ -61,6 +62,7 @@ class ComposerAttachment {
     uploading: uploading,
     progress: progress,
     failed: failed,
+    showRetry: showRetry,
     onRetry: onRetry,
     onRemove: onRemove,
     removeKey: removeKey,
