@@ -926,9 +926,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               Text(
                 s.effort,
                 style: AppText.rowTitle.copyWith(
-                  color: AppColors.of(
-                    context,
-                  ).textPrimary.withValues(alpha: enabled ? 1 : .48),
+                  color: enabled
+                      ? AppColors.of(context).textPrimary
+                      : AppColors.of(context).textTertiary,
                 ),
               ),
               const SizedBox(height: 10),

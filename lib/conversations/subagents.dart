@@ -1000,7 +1000,7 @@ Color _subagentColor(BuildContext context, SubagentSummary value, bool stale) {
   if (value.status == 'failed') return theme.failed.main;
   if (value.status == 'completed') return theme.completed.main;
   // Distinguish concurrent children within the same status.
-  final colors = [theme.completed.main, theme.verify.main, theme.running.main];
+  final colors = [theme.completed.main, theme.accentPurple, theme.running.main];
   final hash = value.id.codeUnits.fold<int>(
     0,
     (value, unit) => (value * 31 + unit) & 0x7fffffff,
