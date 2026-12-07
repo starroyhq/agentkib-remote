@@ -372,7 +372,7 @@ void main() {
       expect(find.text('未连接'), findsOneWidget);
       expect(find.text('未登录'), findsOneWidget);
       expect(find.text('占用中'), findsOneWidget);
-      expect(find.text('已停用'), findsOneWidget);
+      expect(find.text('仅可查看'), findsOneWidget);
       expect(find.text('还可指派 2 个 Worker'), findsOneWidget);
 
       // Long title uses single-line ellipsis without overflow (ref #482).
