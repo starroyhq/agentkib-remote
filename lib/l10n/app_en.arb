@@ -2380,6 +2380,8 @@
   "approvalSheetTitle": "Approval mode",
   "advancedEffortTitle": "Advanced",
   "composerSpeed": "Speed",
+  "showMoreSessions": "Show more",
+  "showFewerSessions": "Show less",
   "@capsuleSubagentsCount": {
     "placeholders": {
       "count": {
